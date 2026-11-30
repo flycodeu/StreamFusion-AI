@@ -17,9 +17,6 @@ public class CameraChannelEntity {
 
     private Long sourceId;
     private Long deviceId;
-    private String externalChannelKey;
-    private String externalChannelRef;
-    private Long groupId;
     private Long defaultPreviewProfileId;
     private String name;
     private String sourceName;

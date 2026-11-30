@@ -49,9 +49,15 @@ class PreviewLocatorDeadlineTest {
         locator.setProfileId(20L);
         locator.setSourceId(30L);
         locator.setLocatorKind("RTSP");
+        locator.setEndpointPurpose("RTSP");
+        locator.setConfigKeyId("fixture");
+        locator.setConfigNonce(new byte[12]);
+        locator.setConfigTag(new byte[16]);
+        locator.setConfigCiphertext(new byte[] {1});
         var source = new CameraSourceEntity();
         source.setId(30L);
         source.setEnabled(true);
+        source.setAdapterType("RTSP");
         source.setNetworkPolicyKey("LAN");
         var endpoint = new CameraEndpointEntity();
         endpoint.setHost("127.0.0.1");
@@ -63,6 +69,7 @@ class PreviewLocatorDeadlineTest {
         when(crypto.decrypt(anyString(), any())).thenReturn(new ObjectMapper().createObjectNode());
         when(crypto.sign(eq("preview-connection"), any())).thenReturn(CONNECTION_KEY);
         when(adapter.type()).thenReturn("RTSP");
+        when(adapter.acceptsEndpoint("RTSP")).thenReturn(true);
         when(adapter.resolve(any(), any(), any())).thenReturn(URI.create("rtsp://127.0.0.1/live"));
         service =
                 new PreviewLocatorService(
@@ -86,6 +93,9 @@ class PreviewLocatorDeadlineTest {
     void platformSigningCredentialsAreNeverAttachedToTheReturnedRtspAddress() {
         var locator = locators.selectById(20L);
         locator.setLocatorKind("HIK_PLATFORM");
+        locator.setEndpointPurpose("PLATFORM_HTTP");
+        sources.selectById(30L).setAdapterType("HIK_PLATFORM");
+        when(adapter.acceptsEndpoint("PLATFORM_HTTP")).thenReturn(true);
         var endpoint = endpoints.selectOne(null);
         endpoint.setScheme("https");
         endpoint.setCredentialId(40L);

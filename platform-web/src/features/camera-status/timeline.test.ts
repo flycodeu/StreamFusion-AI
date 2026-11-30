@@ -15,7 +15,6 @@ const failed: LayerStatus = {
     reasonCode: 'RTSP_TIMEOUT',
     observedAt: '2026-10-14T03:00:00Z',
     readAt: '2026-10-14T03:00:00Z',
-    validUntil: '2026-10-14T03:05:00Z',
     checkId: '1',
     mediaEvidence: null,
   },

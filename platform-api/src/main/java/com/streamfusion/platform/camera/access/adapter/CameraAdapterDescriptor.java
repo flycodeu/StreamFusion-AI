@@ -10,7 +10,51 @@ public record CameraAdapterDescriptor(
         int autoOrder,
         boolean paged,
         String endpointPath,
-        String endpointPurpose) {
+        String endpointPurpose,
+        boolean discover,
+        boolean resolve,
+        boolean status) {
+    public CameraAdapterDescriptor(
+            String type,
+            String label,
+            String category,
+            String inputKind,
+            boolean autoDetect,
+            int autoOrder,
+            boolean paged,
+            String endpointPath,
+            String endpointPurpose) {
+        this(
+                type,
+                label,
+                category,
+                inputKind,
+                autoDetect,
+                autoOrder,
+                paged,
+                endpointPath,
+                endpointPurpose,
+                false,
+                false,
+                false);
+    }
+
+    CameraAdapterDescriptor withCapabilities(boolean canDiscover, boolean canResolve) {
+        return new CameraAdapterDescriptor(
+                type,
+                label,
+                category,
+                inputKind,
+                autoDetect,
+                autoOrder,
+                paged,
+                endpointPath,
+                endpointPurpose,
+                canDiscover,
+                canResolve,
+                canResolve);
+    }
+
     public CameraAdapterDescriptor(
             String type,
             String label,

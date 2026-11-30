@@ -5,6 +5,7 @@ import static com.streamfusion.platform.common.exception.BusinessException.error
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.streamfusion.platform.common.config.PlatformProperties;
 import com.streamfusion.platform.common.exception.ErrorCode;
+import com.streamfusion.platform.common.util.PlatformTime;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.channels.SeekableByteChannel;
@@ -15,7 +16,6 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
-import java.time.ZoneId;
 import java.util.*;
 import java.util.concurrent.Semaphore;
 import org.springframework.stereotype.Service;
@@ -25,7 +25,6 @@ public class DiagnosticQueryService {
     private static final int MAX_BYTES = 16 * 1024 * 1024;
     private static final int MAX_LINE = 64 * 1024;
     private static final int LIMIT = 200;
-    private static final ZoneId LOG_ZONE = ZoneId.of("Asia/Shanghai");
     private final Path directory;
     private final ObjectMapper json;
     private final Clock clock;
@@ -159,8 +158,8 @@ public class DiagnosticQueryService {
             if (!file.getFileName().toString().equals("diagnostics.jsonl")) {
                 try {
                     LocalDate date = LocalDate.parse(file.getFileName().toString().split("\\.")[1]);
-                    if (date.isBefore(start.atZone(LOG_ZONE).toLocalDate())
-                            || date.isAfter(end.atZone(LOG_ZONE).toLocalDate())) continue;
+                    if (date.isBefore(start.atZone(PlatformTime.ZONE).toLocalDate())
+                            || date.isAfter(end.atZone(PlatformTime.ZONE).toLocalDate())) continue;
                 } catch (java.time.DateTimeException ex) {
                     unavailable = true;
                     continue;

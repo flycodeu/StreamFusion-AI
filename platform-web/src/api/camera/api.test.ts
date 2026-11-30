@@ -140,23 +140,23 @@ describe('camera requests through the existing HTTP client', () => {
         version: '2',
         mode: 'CUSTOM',
         groupIds: [],
-        cameraIds: [],
+        deviceIds: [],
         groupGrants: [],
-        cameraGrants: [],
+        deviceGrants: [],
         effectiveSummary: {
-          effectiveCameraCount: 0,
-          enabledCameraCount: 0,
+          effectiveDeviceCount: 0,
+          enabledDeviceCount: 0,
           computedAt: '2026-10-06T00:00:00Z',
         },
       }),
     )
     vi.stubGlobal('fetch', fetchMock)
-    await updateCameraScope('1', { version: '1', groupIds: [], cameraIds: [] })
+    await updateCameraScope('1', { version: '1', groupIds: [], deviceIds: [] })
     expect(fetchMock.mock.calls[0]![0]).toBe('/api/camera-scopes/users/1')
     expect(JSON.parse(fetchMock.mock.calls[0]![1].body)).toEqual({
       version: '1',
       groupIds: [],
-      cameraIds: [],
+      deviceIds: [],
     })
   })
   it('does not send an old plaintext secret with KEEP', async () => {

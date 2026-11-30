@@ -97,7 +97,7 @@ public class PreviewLeaseService {
 
     public PreviewModels.LeaseView create(PreviewModels.CreateLease input) {
         validate(input);
-        long cameraId = DecimalInput.id(input.cameraId(), "cameraId");
+        long cameraId = DecimalInput.id(input.channelId(), "channelId");
         var owner = authorization.principal(cameraId);
         var key =
                 new RequestKey(owner.getUserId(), input.clientRequestId().toLowerCase(Locale.ROOT));
@@ -170,7 +170,7 @@ public class PreviewLeaseService {
             closeLater(lease);
             var result =
                     PreviewModels.LeaseView.unavailable(
-                            input.cameraId(),
+                            input.channelId(),
                             lease.profileId == null
                                     ? input.streamProfileId()
                                     : lease.profileId.toString(),
@@ -465,7 +465,7 @@ public class PreviewLeaseService {
 
     private static boolean samePayload(
             PreviewModels.CreateLease first, PreviewModels.CreateLease second) {
-        return first.cameraId().equals(second.cameraId())
+        return first.channelId().equals(second.channelId())
                 && java.util.Objects.equals(first.streamProfileId(), second.streamProfileId())
                 && java.util.Objects.equals(first.usage(), second.usage())
                 && first.videoCodecs().equals(second.videoCodecs());

@@ -62,4 +62,11 @@ public final class AccessQueryRows {
     public static class ExportAssignmentRow extends UserRow {
         private Long menuId;
     }
+
+    @Getter
+    @Setter
+    public static class RolePageRow {
+        private Long roleId;
+        private Long menuId;
+    }
 }

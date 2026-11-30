@@ -25,6 +25,7 @@ import TableActions from '../../components/table/TableActions.vue'
 import ProfileEditor from './ProfileEditor.vue'
 import SourceEditor from '../camera-sources/SourceEditor.vue'
 import CreateDialog from './CreateDialog.vue'
+import type { ExistingCameraTarget } from '../camera-access/useAccessWizard'
 import { connectionLabel, lifecycleLabel, usageLabel, effectiveUsage, streamLabel } from './form'
 import { usePageScope } from '../../composables/usePageScope'
 import { formatDateTime } from '../../utils/dateTime'
@@ -40,9 +41,9 @@ const captureScope = usePageScope(),
   loading = ref(false)
 const profileEditor = ref<{ profileId: string | null } | null>(null)
 const connectionEditor = ref(false),
-  identifying = ref(false)
+  identifying = ref<ExistingCameraTarget | null>(null)
 const childOpen = computed(
-  () => !!profileEditor.value || connectionEditor.value || identifying.value,
+  () => !!profileEditor.value || connectionEditor.value || !!identifying.value,
 )
 const form = reactive({ name: '', remark: '', defaultPreviewProfileId: null as string | null })
 const tab = ref('basic')
@@ -99,6 +100,26 @@ async function load() {
     if (active() && current === sequence) error.value = cause
   } finally {
     if (active() && current === sequence) loading.value = false
+  }
+}
+async function identifyChannel() {
+  const channel = camera.value
+  if (!channel?.deviceId || saving.value) return
+  const active = captureScope()
+  error.value = null
+  try {
+    const owner = await api.getCameraDevice(channel.deviceId)
+    if (active() && camera.value === channel) {
+      identifying.value = {
+        deviceId: owner.deviceId,
+        deviceVersion: owner.version,
+        cameraId: channel.cameraId,
+        version: channel.version,
+        name: channel.name,
+      }
+    }
+  } catch (cause) {
+    if (active()) error.value = cause
   }
 }
 async function save() {
@@ -168,7 +189,7 @@ async function connectionSaved() {
   await profileSaved()
 }
 async function identified() {
-  identifying.value = false
+  identifying.value = null
   await profileSaved()
 }
 onMounted(load)
@@ -401,7 +422,7 @@ onMounted(load)
                     ['ONVIF', 'HIKVISION', 'DAHUA'].includes(camera.sourceType || ''))
                 "
                 :disabled="saving || loading || dirty"
-                @click="identifying = true"
+                @click="identifyChannel"
                 >读取设备资料</ElButton
               >
             </div>
@@ -448,12 +469,8 @@ onMounted(load)
         sourceVersion: camera.sourceVersion,
         method: camera.sourceType || 'AUTO',
       }"
-      :target-camera="
-        !camera.deviceId && !camera.profiles.length
-          ? { cameraId: camera.cameraId, version: camera.version, name: camera.name }
-          : undefined
-      "
-      @close="identifying = false"
+      :target-camera="identifying"
+      @close="identifying = null"
       @saved="identified"
     />
   </ElDialog>

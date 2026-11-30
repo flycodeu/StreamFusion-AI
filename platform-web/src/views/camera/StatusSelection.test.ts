@@ -12,7 +12,7 @@ import { clearIdentity } from '../../session/state'
 const api = vi.hoisted(() => ({
   getCamera: vi.fn(),
   getCameraStatus: vi.fn(),
-  getDeviceChannels: vi.fn(),
+  getChannelsForDevice: vi.fn(),
   rows: [] as StatusChannel[],
 }))
 vi.mock('vue-router', () => ({ useRoute: () => ({ query: {} }) }))
@@ -193,8 +193,8 @@ beforeEach(() => {
   vi.clearAllMocks()
   api.rows = [
     {
-      cameraId: '1',
-      groupKey: 'd7',
+      channelId: '1',
+      deviceId: '7',
       deviceName: '十六路录像机',
       name: '内部通道1',
       lifecycle: 'ENABLED',
@@ -212,8 +212,11 @@ beforeEach(() => {
   api.getCameraStatus.mockImplementation(async (id: string) => ({
     profiles: [{ streamProfileId: `${id}1` }, { streamProfileId: `${id}0` }],
   }))
-  api.getDeviceChannels.mockResolvedValue({
-    items: [camera('1'), camera('2')],
+  api.getChannelsForDevice.mockResolvedValue({
+    items: [
+      { ...camera('1'), channelId: '1' },
+      { ...camera('2'), channelId: '2' },
+    ],
     total: 2,
     page: 1,
     size: 50,
@@ -230,7 +233,7 @@ describe('device status manual target selection', () => {
     expect(text(root)).toContain('十六路录像机')
     expect(text(root)).toContain('当前页 1 台相机')
     await open()
-    expect(api.getDeviceChannels).toHaveBeenCalledWith('d7', { page: 1, size: 50 })
+    expect(api.getChannelsForDevice).toHaveBeenCalledWith('7', { page: 1, size: 50 })
     expect(panel().props.initialProfileId).toBe('11')
     expect((panel().props.camera as Camera).cameraId).toBe('1')
     ;(select('检测通道').props['onUpdate:modelValue'] as (value: string) => void)('2')
@@ -269,7 +272,12 @@ describe('device status manual target selection', () => {
   })
 
   it('does not add channel or profile selectors for a single usable stream', async () => {
-    api.getDeviceChannels.mockResolvedValue({ items: [camera('1')], total: 1, page: 1, size: 50 })
+    api.getChannelsForDevice.mockResolvedValue({
+      items: [{ ...camera('1'), channelId: '1' }],
+      total: 1,
+      page: 1,
+      size: 50,
+    })
     api.getCamera.mockResolvedValue({ ...camera('1'), profiles: [camera('1').profiles[1]!] })
     mount()
     await open()
@@ -294,14 +302,14 @@ describe('device status manual target selection', () => {
     const counts = [
       api.getCamera.mock.calls.length,
       api.getCameraStatus.mock.calls.length,
-      api.getDeviceChannels.mock.calls.length,
+      api.getChannelsForDevice.mock.calls.length,
     ]
     clearIdentity()
     await settle()
     expect([
       api.getCamera.mock.calls.length,
       api.getCameraStatus.mock.calls.length,
-      api.getDeviceChannels.mock.calls.length,
+      api.getChannelsForDevice.mock.calls.length,
     ]).toEqual(counts)
     expect(
       nodes(root).find((item) => item.type === 'ElDialog' || item.type === 'ElDrawer')!.props

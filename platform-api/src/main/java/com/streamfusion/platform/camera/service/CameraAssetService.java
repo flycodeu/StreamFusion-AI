@@ -1,17 +1,22 @@
 package com.streamfusion.platform.camera.service;
 
 import static com.streamfusion.platform.camera.service.CameraAssetRules.invalid;
+import static com.streamfusion.platform.camera.service.CameraAssetRules.requireVersion;
+import static com.streamfusion.platform.camera.service.CameraAssetRules.requireVersionWrite;
+import static com.streamfusion.platform.camera.service.CameraAssetRules.requireWrite;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.streamfusion.platform.camera.mapper.CameraChannelMapper;
+import com.streamfusion.platform.camera.mapper.CameraDeviceGroupMapper;
 import com.streamfusion.platform.camera.mapper.CameraDeviceMapper;
-import com.streamfusion.platform.camera.mapper.CameraProfileMapper;
 import com.streamfusion.platform.camera.mapper.CameraScopeMapper;
+import com.streamfusion.platform.camera.mapper.CameraSourceBindingMapper;
 import com.streamfusion.platform.camera.pojo.dto.CameraCreateDto;
+import com.streamfusion.platform.camera.pojo.dto.CameraDeviceChannelCreateDto;
+import com.streamfusion.platform.camera.pojo.dto.CameraDeviceCreateDto;
 import com.streamfusion.platform.camera.pojo.dto.CameraDeviceUpdateDto;
 import com.streamfusion.platform.camera.pojo.dto.CameraInitialProfileDto;
-import com.streamfusion.platform.camera.pojo.dto.CameraLocatorDto;
 import com.streamfusion.platform.camera.pojo.dto.CameraProfileCreateDto;
 import com.streamfusion.platform.camera.pojo.dto.CameraProfileUpdateDto;
 import com.streamfusion.platform.camera.pojo.dto.CameraQueryDto;
@@ -28,15 +33,13 @@ import com.streamfusion.platform.common.exception.BusinessException;
 import com.streamfusion.platform.common.exception.ErrorCode;
 import com.streamfusion.platform.common.exception.details.CameraReferenceDetails;
 import com.streamfusion.platform.common.pojo.vo.PageResultVo;
+import com.streamfusion.platform.common.util.PlatformTime;
 import com.streamfusion.platform.common.validation.DecimalInput;
 import com.streamfusion.platform.common.validation.VersionCounter;
 import com.streamfusion.platform.monitor.audit.pojo.dto.AuditContextDto;
-import com.streamfusion.platform.monitor.audit.service.AuditService;
 import java.time.Clock;
 import java.time.LocalDateTime;
-import java.time.ZoneId;
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -52,22 +55,22 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 @RequiredArgsConstructor
 public class CameraAssetService {
-    private static final ZoneId BUSINESS_ZONE = ZoneId.of("Asia/Shanghai");
     private final CameraChannelMapper channels;
-    private final CameraProfileMapper profiles;
     private final CameraDeviceMapper devices;
+    private final CameraDeviceGroupMapper memberships;
     private final CameraScopeMapper scopes;
+    private final CameraSourceBindingMapper bindings;
     private final CameraAccessService access;
     private final CameraSourceService sources;
     private final CameraSourceQueries sourceQueries;
-    private final CameraLocatorService locators;
     private final CameraCreateService creates;
     private final CameraGroupService groups;
-    private final AuditService audit;
     private final Clock clock;
     private final CameraAssetQueries queries;
     private final CameraAssetRelations relations;
     private final CameraAssetRemovalService removal;
+    private final CameraProfileWriteService profileWrites;
+    private final CameraAssetAudit assetAudit;
 
     public Map<String, Boolean> options() {
         boolean admin = access.readActor().superAdmin();
@@ -84,13 +87,13 @@ public class CameraAssetService {
     }
 
     @Transactional(readOnly = true)
-    public PageResultVo<CameraDeviceGroupVo> deviceGroups(CameraQueryDto query) {
-        return queries.deviceGroups(query);
+    public PageResultVo<CameraDeviceGroupVo> devicePage(CameraQueryDto query) {
+        return queries.devicePage(query);
     }
 
     @Transactional(readOnly = true)
-    public PageResultVo<CameraVo> deviceChannels(String groupKey, CameraQueryDto query) {
-        return queries.deviceChannels(groupKey, query);
+    public PageResultVo<CameraVo> channelsOfDevice(String deviceId, CameraQueryDto query) {
+        return queries.channelsOfDevice(deviceId, query);
     }
 
     @Transactional(readOnly = true)
@@ -105,9 +108,134 @@ public class CameraAssetService {
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public Map<String, Object> create(CameraCreateDto input, AuditContextDto context) {
-        if (input == null) throw invalid("camera");
         Actor actor = access.lockActor();
         access.requireSuper(actor);
+        var selection = validateChannel(input);
+        return creates.execute(
+                "CREATE_CAMERA",
+                selection.sourceId(),
+                input.getClientRequestId(),
+                input,
+                () -> {
+                    var device =
+                            insertDevice(
+                                    input.getName(), "UNKNOWN", input.getRemark(), actor, context);
+                    var channel = registerChannel(device, selection, input, actor, context);
+                    channel.put("deviceId", device.getId().toString());
+                    return channel;
+                },
+                result -> access.requireVisible(resultId(result, "cameraId"), actor));
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public Map<String, Object> createDevice(CameraDeviceCreateDto input, AuditContextDto context) {
+        if (input == null) throw invalid("device");
+        Actor actor = access.lockActor();
+        access.requireSuper(actor);
+        String name = CameraAssetRules.text(input.localName(), 128, "localName", false);
+        String remark = CameraAssetRules.text(input.remark(), 500, "remark", true);
+        String type = input.deviceType() == null ? "UNKNOWN" : input.deviceType();
+        if (!Set.of("IPC", "NVR", "DVR", "ENCODER", "UNKNOWN").contains(type))
+            throw invalid("deviceType");
+        CameraCreateDto first = input.firstChannel();
+        if (first != null && first.getClientRequestId() != null) throw invalid("firstChannel");
+        ChannelSource selection = first == null ? null : validateChannel(first);
+        var command = new CameraDeviceCreateDto(input.clientRequestId(), name, type, remark, first);
+        return creates.execute(
+                "CREATE_DEVICE",
+                null,
+                input.clientRequestId(),
+                command,
+                () -> {
+                    var device = insertDevice(name, type, remark, actor, context);
+                    Map<String, Object> result = new LinkedHashMap<>();
+                    result.put("deviceId", device.getId().toString());
+                    result.put("version", "0");
+                    result.put("channelCount", first == null ? 0 : 1);
+                    if (first != null) {
+                        result.put(
+                                "firstChannel",
+                                deviceChannelReceipt(
+                                        device.getId(),
+                                        0L,
+                                        registerChannel(device, selection, first, actor, context)));
+                    }
+                    return result;
+                },
+                result -> {
+                    long id = resultId(result, "deviceId");
+                    relations.device(id, false);
+                    if (result.get("firstChannel") instanceof Map<?, ?> firstReceipt) {
+                        long channelId =
+                                DecimalInput.id(
+                                        (String) firstReceipt.get("channelId"), "channelId");
+                        requireOwnedChannel(id, channelId);
+                    }
+                });
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public Map<String, Object> addChannel(
+            String deviceId, CameraDeviceChannelCreateDto input, AuditContextDto context) {
+        Actor actor = access.lockActor();
+        access.requireSuper(actor);
+        long id = DecimalInput.id(deviceId, "deviceId");
+        ChannelSource selection = validateChannel(input);
+        long version = DecimalInput.version(input.getDeviceVersion(), "deviceVersion");
+        return creates.execute(
+                "ADD_CHANNEL",
+                id,
+                input.getClientRequestId(),
+                input,
+                () -> {
+                    var device = relations.device(id, true);
+                    requireVersion(device.getVersion(), version, false);
+                    long next = VersionCounter.next(version);
+                    var channel = registerChannel(device, selection, input, actor, context);
+                    requireVersionWrite(
+                            devices.update(
+                                    null,
+                                    new LambdaUpdateWrapper<CameraDeviceEntity>()
+                                            .eq(CameraDeviceEntity::getId, id)
+                                            .eq(CameraDeviceEntity::getVersion, version)
+                                            .set(CameraDeviceEntity::getVersion, next)
+                                            .set(CameraDeviceEntity::getUpdatedAt, now())
+                                            .set(
+                                                    CameraDeviceEntity::getUpdatedBy,
+                                                    actor.userId())));
+                    return deviceChannelReceipt(id, next, channel);
+                },
+                result -> {
+                    relations.device(id, false);
+                    requireOwnedChannel(id, resultId(result, "channelId"));
+                });
+    }
+
+    private void requireOwnedChannel(long deviceId, long channelId) {
+        var channel = channels.selectById(channelId);
+        if (channel == null || !Objects.equals(channel.getDeviceId(), deviceId))
+            throw BusinessException.error(ErrorCode.NOT_FOUND);
+    }
+
+    private CameraDeviceEntity insertDevice(
+            String name, String type, String remark, Actor actor, AuditContextDto context) {
+        var device = new CameraDeviceEntity();
+        device.setLocalName(name);
+        device.setDeviceType(type);
+        device.setLifecycle("PENDING_ASSIGNMENT");
+        device.setRemark(remark);
+        device.setVersion(0L);
+        device.setCreatedAt(now());
+        device.setUpdatedAt(device.getCreatedAt());
+        device.setCreatedBy(actor.userId());
+        device.setUpdatedBy(actor.userId());
+        requireWrite(devices.insert(device));
+        assetAudit.deviceCreated(actor, device.getId(), name, context);
+        return device;
+    }
+
+    private ChannelSource validateChannel(CameraCreateDto input) {
+        if (input == null) throw invalid("camera");
         boolean inline = input.getConnection() != null;
         if (inline && (input.getSourceId() != null || input.getSourceVersion() != null))
             throw invalid("connection");
@@ -116,26 +244,38 @@ public class CameraAssetService {
                 inline ? null : DecimalInput.version(input.getSourceVersion(), "sourceVersion");
         input.setName(CameraAssetRules.text(input.getName(), 128, "name", false));
         input.setRemark(CameraAssetRules.text(input.getRemark(), 500, "remark", true));
-        validateInitialProfiles(input);
+        profileWrites.validateInitialProfiles(input);
         if (inline && !input.getProfiles().isEmpty()) throw invalid("profiles");
-        return creates.execute(
-                "CREATE_CAMERA",
-                sourceId,
-                input.getClientRequestId(),
-                input,
-                () -> {
-                    var source =
-                            inline
-                                    ? sources.createManualDevice(
-                                            input.getConnection(), input.getName(), actor, context)
-                                    : sources.requireArchiveSource(sourceId, sourceVersion);
-                    return createChannel(
-                            source.getId(), source.getVersion(), input, actor, context);
-                },
-                result -> access.requireVisible(resultId(result, "cameraId"), actor));
+        return new ChannelSource(sourceId, sourceVersion);
     }
 
+    private Map<String, Object> registerChannel(
+            CameraDeviceEntity device,
+            ChannelSource selection,
+            CameraCreateDto input,
+            Actor actor,
+            AuditContextDto context) {
+        var source =
+                selection.sourceId() == null
+                        ? sources.createManualDevice(
+                                input.getConnection(), input.getName(), actor, context)
+                        : sources.requireArchiveSource(
+                                selection.sourceId(), selection.sourceVersion());
+        return createChannel(device, source.getId(), source.getVersion(), input, actor, context);
+    }
+
+    private static Map<String, Object> deviceChannelReceipt(
+            long deviceId, long deviceVersion, Map<String, Object> channel) {
+        channel.put("deviceId", Long.toString(deviceId));
+        channel.put("deviceVersion", Long.toString(deviceVersion));
+        channel.put("channelId", channel.remove("cameraId"));
+        return channel;
+    }
+
+    private record ChannelSource(Long sourceId, Long sourceVersion) {}
+
     private Map<String, Object> createChannel(
+            CameraDeviceEntity device,
             long sourceId,
             long sourceVersion,
             CameraCreateDto input,
@@ -145,11 +285,12 @@ public class CameraAssetService {
         if (!input.getProfiles().isEmpty()) sources.requireManualSource(sourceId, sourceVersion);
         LocalDateTime now = now();
         CameraChannelEntity camera = new CameraChannelEntity();
+        long deviceId = device.getId();
         camera.setSourceId(sourceId);
-        camera.setExternalChannelKey("manual:" + UUID.randomUUID());
+        camera.setDeviceId(deviceId);
         camera.setName(input.getName());
         camera.setRemark(input.getRemark());
-        camera.setLifecycle("PENDING_ASSIGNMENT");
+        camera.setLifecycle(device.getLifecycle());
         camera.setMappingOrigin("MANUAL");
         camera.setVersion(0L);
         camera.setCreatedAt(now);
@@ -157,11 +298,15 @@ public class CameraAssetService {
         camera.setCreatedBy(actor.userId());
         camera.setUpdatedBy(actor.userId());
         requireWrite(channels.insert(camera));
+        String deviceKey = "manual:" + deviceId;
+        if (bindings.deviceId(sourceId, deviceKey) == null)
+            requireWrite(bindings.bindDevice(sourceId, deviceKey, deviceId));
+        requireWrite(bindings.bindChannel(sourceId, "manual:" + UUID.randomUUID(), camera.getId()));
         List<Map<String, Object>> created = new ArrayList<>();
         Long defaultProfileId = null;
         for (CameraInitialProfileDto item : input.getProfiles()) {
             CameraProfileEntity profile =
-                    insertProfile(
+                    profileWrites.insertProfile(
                             camera,
                             item.getLabel(),
                             item.getUsageHint(),
@@ -190,39 +335,16 @@ public class CameraAssetService {
                                             CameraChannelEntity::getDefaultPreviewProfileId,
                                             defaultProfileId)));
         }
-        record(actor, "CAMERA", camera.getId(), "CAMERA_CREATE", camera.getName(), context);
+        assetAudit.channelCreated(actor, camera, context);
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("cameraId", camera.getId().toString());
         result.put("sourceId", source.getId().toString());
         result.put("sourceVersion", source.getVersion().toString());
         result.put("version", "0");
         result.put("lifecycle", camera.getLifecycle());
-        result.put("defaultPreviewProfileId", string(defaultProfileId));
+        result.put("defaultPreviewProfileId", Objects.toString(defaultProfileId, null));
         result.put("profiles", created);
         return result;
-    }
-
-    private void validateInitialProfiles(CameraCreateDto input) {
-        if (input.getProfiles() == null) input.setProfiles(List.of());
-        if (input.getProfiles().size() > 8) throw invalid("profiles");
-        Set<String> keys = new HashSet<>();
-        boolean defaultFound = input.getDefaultProfileClientKey() == null;
-        for (CameraInitialProfileDto profile : input.getProfiles()) {
-            if (profile == null) throw invalid("profiles");
-            profile.setClientKey(
-                    CameraAssetRules.text(profile.getClientKey(), 64, "clientKey", false));
-            if (!keys.add(profile.getClientKey())) throw invalid("clientKey");
-            profile.setLabel(CameraAssetRules.text(profile.getLabel(), 64, "label", false));
-            CameraAssetRules.usage(profile.getUsageHint());
-            CameraAssetRules.enabled(profile.getEnabled());
-            CameraAssetRules.rtsp(profile.getLocatorKind());
-            if (profile.getLocator() == null) throw invalid("locator");
-            if (Objects.equals(profile.getClientKey(), input.getDefaultProfileClientKey())) {
-                if (!profile.getEnabled()) throw invalid("defaultProfileClientKey");
-                defaultFound = true;
-            }
-        }
-        if (!defaultFound) throw invalid("defaultProfileClientKey");
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -230,7 +352,7 @@ public class CameraAssetService {
         if (input == null) throw invalid("camera");
         Actor actor = access.lockActor();
         long id = DecimalInput.id(cameraId, "cameraId");
-        CameraChannelEntity camera = lockedCamera(id, actor);
+        CameraChannelEntity camera = relations.lockedChannel(id, actor);
         long version = DecimalInput.version(input.getVersion(), "version");
         requireVersion(camera.getVersion(), version, false);
         if (!actor.superAdmin()
@@ -251,10 +373,16 @@ public class CameraAssetService {
                 input.isDefaultPreviewProfileIdProvided()
                         ? optionalId(input.getDefaultPreviewProfileId(), "defaultPreviewProfileId")
                         : camera.getDefaultPreviewProfileId();
+        Long currentGroup =
+                input.isGroupIdProvided() || input.isLifecycleProvided()
+                        ? memberships.groupsOf(camera.getDeviceId()).stream()
+                                .findFirst()
+                                .orElse(null)
+                        : null;
         Long groupId =
                 input.isGroupIdProvided()
                         ? optionalId(input.getGroupId(), "groupId")
-                        : camera.getGroupId();
+                        : currentGroup;
         String lifecycle =
                 input.isLifecycleProvided() ? input.getLifecycle() : camera.getLifecycle();
         if (input.isLifecycleProvided()
@@ -262,20 +390,21 @@ public class CameraAssetService {
             throw invalid("lifecycle");
         if (input.isDefaultPreviewProfileIdProvided() && defaultId != null)
             relations.validateDefault(id, defaultId, null);
-        if (!Objects.equals(groupId, camera.getGroupId())
+        if (!Objects.equals(groupId, currentGroup)
                 || !Objects.equals(lifecycle, camera.getLifecycle())) {
             groups.validateCameraChange(
                     actor,
                     new CameraGroupService.CameraPlacement(
-                            id, version, camera.getGroupId(), camera.getLifecycle()),
+                            id, version, currentGroup, camera.getLifecycle()),
                     groupId,
                     lifecycle,
-                    input.getConfirmation());
+                    input.getConfirmation(),
+                    context);
         }
         if (Objects.equals(name, camera.getName())
                 && Objects.equals(remark, camera.getRemark())
                 && Objects.equals(defaultId, camera.getDefaultPreviewProfileId())
-                && Objects.equals(groupId, camera.getGroupId())
+                && Objects.equals(groupId, currentGroup)
                 && Objects.equals(lifecycle, camera.getLifecycle()))
             return queries.detail(id, actor);
         VersionCounter.requireIncrementable(version);
@@ -288,13 +417,11 @@ public class CameraAssetService {
                                 .set(CameraChannelEntity::getName, name)
                                 .set(CameraChannelEntity::getRemark, remark)
                                 .set(CameraChannelEntity::getDefaultPreviewProfileId, defaultId)
-                                .set(CameraChannelEntity::getGroupId, groupId)
                                 .set(CameraChannelEntity::getLifecycle, lifecycle)
                                 .setIncrBy(CameraChannelEntity::getVersion, 1)
                                 .set(CameraChannelEntity::getUpdatedAt, now())
                                 .set(CameraChannelEntity::getUpdatedBy, actor.userId())));
-        recordCameraUpdate(
-                actor, camera, name, groupId, lifecycle, defaultId, version + 1, context);
+        assetAudit.channelUpdated(actor, camera, name, lifecycle, defaultId, version + 1, context);
         return queries.detail(id, actor);
     }
 
@@ -303,7 +430,7 @@ public class CameraAssetService {
         Actor actor = access.lockActor();
         access.requireSuper(actor);
         long id = DecimalInput.id(cameraId, "cameraId");
-        CameraChannelEntity camera = lockedCamera(id, actor);
+        CameraChannelEntity camera = relations.lockedChannel(id, actor);
         requireVersion(
                 camera.getVersion(), DecimalInput.version(requestedVersion, "version"), true);
         removal.deleteChannel(camera, actor, context);
@@ -312,56 +439,7 @@ public class CameraAssetService {
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public Map<String, Object> addProfile(
             String cameraId, CameraProfileCreateDto input, AuditContextDto context) {
-        if (input == null) throw invalid("profile");
-        Actor actor = access.lockActor();
-        access.requireSuper(actor);
-        long id = DecimalInput.id(cameraId, "cameraId");
-        long version = DecimalInput.version(input.getCameraVersion(), "cameraVersion");
-        input.setLabel(CameraAssetRules.text(input.getLabel(), 64, "label", false));
-        CameraAssetRules.usage(input.getUsageHint());
-        CameraAssetRules.enabled(input.getEnabled());
-        CameraAssetRules.rtsp(input.getLocatorKind());
-        if (input.getLocator() == null) throw invalid("locator");
-        return creates.execute(
-                "ADD_PROFILE",
-                id,
-                input.getClientRequestId(),
-                input,
-                () -> {
-                    CameraChannelEntity camera = lockedCamera(id, actor);
-                    requireVersion(camera.getVersion(), version, false);
-                    relations.requireManual(camera);
-                    if (profiles.selectCount(
-                                    new LambdaQueryWrapper<CameraProfileEntity>()
-                                            .eq(CameraProfileEntity::getChannelId, id))
-                            >= 32) throw invalid("profiles");
-                    CameraProfileEntity profile =
-                            insertProfile(
-                                    camera,
-                                    input.getLabel(),
-                                    input.getUsageHint(),
-                                    input.getEnabled(),
-                                    input.getLocator(),
-                                    actor);
-                    record(
-                            actor,
-                            "CAMERA_PROFILE",
-                            profile.getId(),
-                            "CAMERA_PROFILE_CREATE",
-                            profile.getLabel(),
-                            context);
-                    return Map.of(
-                            "streamProfileId",
-                            profile.getId().toString(),
-                            "version",
-                            "0",
-                            "cameraId",
-                            cameraId);
-                },
-                result -> {
-                    access.requireVisible(id, actor);
-                    relations.profile(id, resultId(result, "streamProfileId"), false);
-                });
+        return profileWrites.addProfile(cameraId, input, context);
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -370,112 +448,13 @@ public class CameraAssetService {
             String profileId,
             CameraProfileUpdateDto input,
             AuditContextDto context) {
-        if (input == null) throw invalid("profile");
-        Actor actor = access.lockActor();
-        access.requireSuper(actor);
-        long id = DecimalInput.id(cameraId, "cameraId");
-        long pid = DecimalInput.id(profileId, "streamProfileId");
-        CameraChannelEntity camera = lockedCamera(id, actor);
-        CameraProfileEntity profile = relations.profile(id, pid, true);
-        long version = DecimalInput.version(input.getVersion(), "version");
-        requireVersion(profile.getVersion(), version, false);
-        String label =
-                input.isLabelProvided()
-                        ? CameraAssetRules.text(input.getLabel(), 64, "label", false)
-                        : profile.getLabel();
-        String usage =
-                input.isUsageHintProvided()
-                        ? CameraAssetRules.usage(input.getUsageHint())
-                        : profile.getUsageHint();
-        boolean enabled =
-                input.isEnabledProvided()
-                        ? CameraAssetRules.enabled(input.getEnabled())
-                        : profile.getEnabled();
-        if (input.isLocatorKindProvided()) {
-            relations.requireManual(camera);
-            CameraAssetRules.rtsp(input.getLocatorKind());
-        }
-        if (input.isLocatorProvided()) {
-            if (input.getLocator() == null) throw invalid("locator");
-            relations.requireManual(camera);
-        }
-        boolean clearingDefault =
-                !enabled && Objects.equals(camera.getDefaultPreviewProfileId(), pid);
-        if (clearingDefault) {
-            if (!input.isReplacementDefaultProfileIdProvided())
-                throw invalid("replacementDefaultProfileId");
-            long cameraVersion = DecimalInput.version(input.getCameraVersion(), "cameraVersion");
-            requireVersion(camera.getVersion(), cameraVersion, false);
-            Long replacement =
-                    optionalId(
-                            input.getReplacementDefaultProfileId(), "replacementDefaultProfileId");
-            if (replacement != null) relations.validateDefault(id, replacement, pid);
-            changeDefault(camera, replacement, actor, context);
-        } else if (input.isReplacementDefaultProfileIdProvided()
-                || input.getCameraVersion() != null) {
-            throw invalid("replacementDefaultProfileId");
-        }
-        String usageOrigin = input.isUsageHintProvided() ? "MANUAL" : profile.getUsageOrigin();
-        boolean changed =
-                !Objects.equals(label, profile.getLabel())
-                        || !Objects.equals(usage, profile.getUsageHint())
-                        || !Objects.equals(usageOrigin, profile.getUsageOrigin())
-                        || enabled != profile.getEnabled()
-                        || input.isLocatorProvided();
-        if (!changed) return queries.profileView(profile, actor);
-        VersionCounter.requireIncrementable(version);
-        if (input.isLocatorProvided())
-            locators.update(
-                    camera.getSourceId(), pid, profile.getExternalProfileKey(), input.getLocator());
-        requireVersionWrite(
-                profiles.update(
-                        null,
-                        new LambdaUpdateWrapper<CameraProfileEntity>()
-                                .eq(CameraProfileEntity::getId, pid)
-                                .eq(CameraProfileEntity::getVersion, version)
-                                .set(CameraProfileEntity::getLabel, label)
-                                .set(CameraProfileEntity::getUsageHint, usage)
-                                .set(CameraProfileEntity::getUsageOrigin, usageOrigin)
-                                .set(CameraProfileEntity::getEnabled, enabled)
-                                .setIncrBy(CameraProfileEntity::getVersion, 1)
-                                .set(CameraProfileEntity::getUpdatedAt, now())
-                                .set(CameraProfileEntity::getUpdatedBy, actor.userId())));
-        audit.record(
-                actor.userId(),
-                "CAMERA_PROFILE",
-                pid,
-                "CAMERA_PROFILE_UPDATE",
-                "SUCCESS",
-                null,
-                context,
-                Map.of(
-                        "name",
-                        label,
-                        "label",
-                        label,
-                        "usageHint",
-                        usage,
-                        "enabled",
-                        Boolean.toString(enabled)));
-        return queries.profileView(relations.profile(id, pid, false), actor);
+        return profileWrites.updateProfile(cameraId, profileId, input, context);
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public void deleteProfile(
             String cameraId, String profileId, String requestedVersion, AuditContextDto context) {
-        Actor actor = access.lockActor();
-        access.requireSuper(actor);
-        long id = DecimalInput.id(cameraId, "cameraId");
-        long pid = DecimalInput.id(profileId, "streamProfileId");
-        CameraChannelEntity camera = lockedCamera(id, actor);
-        CameraProfileEntity profile = relations.profile(id, pid, true);
-        requireVersion(
-                profile.getVersion(), DecimalInput.version(requestedVersion, "version"), true);
-        if (Objects.equals(camera.getDefaultPreviewProfileId(), pid))
-            throw referenced("DEFAULT_PREVIEW_PROFILE", 1);
-        locators.delete(pid);
-        requireWrite(profiles.deleteById(pid));
-        record(actor, "CAMERA_PROFILE", pid, "CAMERA_PROFILE_DELETE", profile.getLabel(), context);
+        profileWrites.deleteProfile(cameraId, profileId, requestedVersion, context);
     }
 
     @Transactional(readOnly = true)
@@ -516,7 +495,7 @@ public class CameraAssetService {
                                 .set(CameraDeviceEntity::getUpdatedAt, now())
                                 .set(CameraDeviceEntity::getUpdatedBy, actor.userId())));
         var result = queries.deviceView(relations.device(id, false));
-        record(actor, "CAMERA_DEVICE", id, "CAMERA_DEVICE_UPDATE", result.name(), context);
+        assetAudit.deviceUpdated(actor, device, result.name(), version + 1, context);
         return result;
     }
 
@@ -536,110 +515,7 @@ public class CameraAssetService {
         long deviceGrants = scopes.deviceGrantCount(id);
         if (deviceGrants > 0) throw referenced("DIRECT_DEVICE_GRANT", deviceGrants);
         requireWrite(devices.deleteById(id));
-        record(actor, "CAMERA_DEVICE", id, "CAMERA_DEVICE_DELETE", device.getSourceName(), context);
-    }
-
-    private CameraProfileEntity insertProfile(
-            CameraChannelEntity camera,
-            String label,
-            String usage,
-            boolean enabled,
-            CameraLocatorDto locator,
-            Actor actor) {
-        CameraProfileEntity profile = new CameraProfileEntity();
-        profile.setSourceId(camera.getSourceId());
-        profile.setChannelId(camera.getId());
-        profile.setExternalProfileKey("manual:" + UUID.randomUUID());
-        profile.setLabel(label);
-        profile.setUsageHint(usage);
-        profile.setUsageOrigin("UNKNOWN".equals(usage) ? "UNKNOWN" : "MANUAL");
-        profile.setEnabled(enabled);
-        profile.setVersion(0L);
-        profile.setCreatedAt(now());
-        profile.setUpdatedAt(profile.getCreatedAt());
-        profile.setCreatedBy(actor.userId());
-        profile.setUpdatedBy(actor.userId());
-        requireWrite(profiles.insert(profile));
-        locators.create(
-                camera.getSourceId(), profile.getId(), profile.getExternalProfileKey(), locator);
-        return profile;
-    }
-
-    private void changeDefault(
-            CameraChannelEntity camera, Long replacement, Actor actor, AuditContextDto context) {
-        VersionCounter.requireIncrementable(camera.getVersion());
-        requireVersionWrite(
-                channels.update(
-                        null,
-                        new LambdaUpdateWrapper<CameraChannelEntity>()
-                                .eq(CameraChannelEntity::getId, camera.getId())
-                                .eq(CameraChannelEntity::getVersion, camera.getVersion())
-                                .set(CameraChannelEntity::getDefaultPreviewProfileId, replacement)
-                                .setIncrBy(CameraChannelEntity::getVersion, 1)
-                                .set(CameraChannelEntity::getUpdatedAt, now())
-                                .set(CameraChannelEntity::getUpdatedBy, actor.userId())));
-        recordCameraUpdate(
-                actor,
-                camera,
-                camera.getName(),
-                camera.getGroupId(),
-                camera.getLifecycle(),
-                replacement,
-                camera.getVersion() + 1,
-                context);
-    }
-
-    private CameraChannelEntity lockedCamera(long id, Actor actor) {
-        access.requireVisible(id, actor);
-        CameraChannelEntity value =
-                channels.selectOne(
-                        new LambdaQueryWrapper<CameraChannelEntity>()
-                                .eq(CameraChannelEntity::getId, id)
-                                .last("FOR UPDATE"));
-        if (value == null) throw BusinessException.error(ErrorCode.NOT_FOUND);
-        return value;
-    }
-
-    private void record(
-            Actor actor,
-            String type,
-            long id,
-            String action,
-            String name,
-            AuditContextDto context) {
-        Map<String, Object> summary = new LinkedHashMap<>();
-        summary.put("name", name);
-        audit.record(actor.userId(), type, id, action, "SUCCESS", null, context, summary);
-    }
-
-    private void recordCameraUpdate(
-            Actor actor,
-            CameraChannelEntity before,
-            String name,
-            Long groupId,
-            String lifecycle,
-            Long defaultId,
-            long nextVersion,
-            AuditContextDto context) {
-        Map<String, Object> summary = new LinkedHashMap<>();
-        summary.put("name", name);
-        summary.put("beforeGroupId", string(before.getGroupId()));
-        summary.put("afterGroupId", string(groupId));
-        summary.put("beforeLifecycle", before.getLifecycle());
-        summary.put("afterLifecycle", lifecycle);
-        summary.put("beforeDefaultProfileId", string(before.getDefaultPreviewProfileId()));
-        summary.put("afterDefaultProfileId", string(defaultId));
-        summary.put("beforeVersion", before.getVersion().toString());
-        summary.put("afterVersion", Long.toString(nextVersion));
-        audit.record(
-                actor.userId(),
-                "CAMERA",
-                before.getId(),
-                "CAMERA_UPDATE",
-                "SUCCESS",
-                null,
-                context,
-                summary);
+        assetAudit.deviceDeleted(actor, device, context);
     }
 
     private static BusinessException referenced(String type, long count) {
@@ -647,20 +523,6 @@ public class CameraAssetService {
                 ErrorCode.CAMERA_REFERENCED,
                 new CameraReferenceDetails(
                         List.of(new CameraReferenceDetails.Reference(type, count))));
-    }
-
-    private static void requireVersion(long actual, long expected, boolean delete) {
-        if (actual != expected)
-            throw BusinessException.error(
-                    delete ? ErrorCode.PRECONDITION_FAILED : ErrorCode.VERSION_CONFLICT);
-    }
-
-    private static void requireVersionWrite(int count) {
-        if (count != 1) throw BusinessException.error(ErrorCode.VERSION_CONFLICT);
-    }
-
-    private static void requireWrite(int count) {
-        if (count != 1) throw BusinessException.error(ErrorCode.INTERNAL_ERROR);
     }
 
     private static long resultId(Map<String, Object> result, String field) {
@@ -671,11 +533,7 @@ public class CameraAssetService {
         return value == null ? null : DecimalInput.id(value, field);
     }
 
-    private static String string(Long value) {
-        return value == null ? null : value.toString();
-    }
-
     private LocalDateTime now() {
-        return LocalDateTime.ofInstant(clock.instant(), BUSINESS_ZONE);
+        return PlatformTime.now(clock);
     }
 }

@@ -1,22 +1,25 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
-import { ElTree } from 'element-plus'
+import { ElButton, ElTree } from 'element-plus'
 import { Folder, VideoCamera, VideoPlay } from '@element-plus/icons-vue'
-import type { PreviewChannel } from '../../api/preview/types'
+import type { PreviewChannel, PreviewDevice } from '../../api/preview/types'
 import type { CameraGroup } from '../../api/camera-groups/types'
 import { buildPreviewTree, type PreviewCatalogNode } from './catalog-tree'
+import type { PreviewChildPage } from './usePreviewCatalog'
 
 const props = defineProps<{
-  channels: PreviewChannel[]
+  devices: PreviewDevice[]
+  pages: ReadonlyMap<string, PreviewChildPage>
   groups: CameraGroup[]
   searching: boolean
 }>()
 const emit = defineEmits<{
-  device: [channels: PreviewChannel[]]
+  expandDevice: [deviceId: string]
+  moreChannels: [deviceId: string]
   channel: [channel: PreviewChannel]
 }>()
 const tree = ref<InstanceType<typeof ElTree>>()
-const nodes = computed(() => buildPreviewTree(props.channels, props.groups))
+const nodes = computed(() => buildPreviewTree(props.devices, props.groups, props.pages))
 const expanded = new Set<string>()
 let synchronizing = false
 interface ExpandableNode {
@@ -25,16 +28,18 @@ interface ExpandableNode {
   collapse(): void
 }
 function select(data: PreviewCatalogNode, node: ExpandableNode) {
-  if (data.kind === 'group') {
+  if (data.kind === 'group' || data.kind === 'device') {
     const open = !node.expanded
-    if (open) node.expand()
-    else node.collapse()
+    if (open) {
+      node.expand()
+      if (data.kind === 'device') emit('expandDevice', data.device.deviceId)
+    } else node.collapse()
     remember(data, open)
-  } else if (data.kind === 'device') emit('device', data.channels)
-  else emit('channel', data.channel)
+  } else if (data.kind === 'channel') emit('channel', data.channel)
 }
 function onExpand(data: PreviewCatalogNode) {
   remember(data, true)
+  if (data.kind === 'device' && !synchronizing) emit('expandDevice', data.device.deviceId)
 }
 function onCollapse(data: PreviewCatalogNode) {
   remember(data, false)
@@ -53,7 +58,7 @@ watch(
       for (const item of items) {
         if (!item.children.length) continue
         const node = tree.value?.getNode(item.key)
-        if (props.searching || expanded.has(item.key)) node?.expand()
+        if ((props.searching && item.kind === 'group') || expanded.has(item.key)) node?.expand()
         else node?.collapse()
         sync(item.children)
       }
@@ -81,14 +86,21 @@ watch(
     @node-collapse="onCollapse"
   >
     <template #default="{ data }">
-      <span class="catalog-node" :class="`catalog-${data.kind}`" :title="data.label">
+      <ElButton
+        v-if="data.kind === 'action'"
+        link
+        type="primary"
+        :disabled="data.loading"
+        @click.stop="emit('moreChannels', data.deviceId)"
+        >{{ data.label }}</ElButton
+      >
+      <span v-else class="catalog-node" :class="`catalog-${data.kind}`" :title="data.label">
         <component
           :is="data.kind === 'group' ? Folder : data.kind === 'device' ? VideoCamera : VideoPlay"
           class="catalog-icon"
         />
         <span class="catalog-label">{{ data.label }}</span>
-        <small v-if="data.kind === 'device'">{{ data.channels.length }} 通道</small>
-        <small v-if="data.kind === 'channel' && data.channel.lifecycle !== 'ENABLED'">未启用</small>
+        <small v-if="data.kind === 'device'">{{ data.device.channelCount }} 路</small>
       </span>
     </template>
   </ElTree>

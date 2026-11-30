@@ -3,6 +3,7 @@ package com.streamfusion.platform.camera.access.adapter;
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
+import com.streamfusion.platform.support.AccessDriverFixtures;
 import java.net.URI;
 import java.util.List;
 import org.junit.jupiter.api.Test;
@@ -15,7 +16,7 @@ class CameraAccessAdapterRegistryTest {
     private final CameraAccessAdapter dahua = adapter("DAHUA", 20);
     private final CameraAccessAdapter onvif = adapter("ONVIF", 30);
     private final CameraAccessAdapterRegistry registry =
-            new CameraAccessAdapterRegistry(List.of(hik, dahua, onvif));
+            AccessDriverFixtures.registry(List.of(hik, dahua, onvif));
 
     @Test
     void vendorAuthenticationFailureFallsBackOnceToOnvifWithoutTryingAnotherVendor() {

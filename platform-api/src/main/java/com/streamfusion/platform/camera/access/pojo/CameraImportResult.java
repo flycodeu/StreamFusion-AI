@@ -1,5 +1,6 @@
 package com.streamfusion.platform.camera.access.pojo;
 
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -9,7 +10,9 @@ public record CameraImportResult(
         long sourceVersion,
         List<ImportedCamera> cameras,
         int createdCount,
-        int existingCount) {
+        int existingCount,
+        int createdDeviceCount,
+        int reusedDeviceCount) {
     public CameraImportResult {
         cameras = List.copyOf(cameras);
     }
@@ -19,13 +22,17 @@ public record CameraImportResult(
         EXISTING
     }
 
-    public record ImportedCamera(int candidateIndex, long cameraId, long version, Status status) {
+    public record ImportedCamera(
+            int candidateIndex, Long deviceId, long cameraId, long version, Status status) {
         private Map<String, Object> toView() {
-            return Map.of(
-                    "candidateId", "c" + candidateIndex,
-                    "cameraId", Long.toString(cameraId),
-                    "version", Long.toString(version),
-                    "status", status.name());
+            Map<String, Object> view = new LinkedHashMap<>();
+            view.put("candidateId", "c" + candidateIndex);
+            view.put("deviceId", deviceId == null ? null : deviceId.toString());
+            view.put("channelId", Long.toString(cameraId));
+            view.put("cameraId", Long.toString(cameraId));
+            view.put("version", Long.toString(version));
+            view.put("status", status.name());
+            return view;
         }
     }
 
@@ -35,6 +42,10 @@ public record CameraImportResult(
                 "sourceVersion", Long.toString(sourceVersion),
                 "cameras", cameras.stream().map(ImportedCamera::toView).toList(),
                 "createdCount", createdCount,
-                "existingCount", existingCount);
+                "existingCount", existingCount,
+                "createdDeviceCount", createdDeviceCount,
+                "reusedDeviceCount", reusedDeviceCount,
+                "selectedChannelCount", cameras.size(),
+                "createdChannelCount", createdCount);
     }
 }

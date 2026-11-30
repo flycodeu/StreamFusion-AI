@@ -47,6 +47,36 @@ public abstract class CameraTestSupport extends SecureLoginSupport {
         jdbc = new JdbcTemplate(dataSource);
     }
 
+    protected void setChannelPlacement(Object channelId, Object groupId, String channelState) {
+        long deviceId =
+                jdbc.queryForObject(
+                        "SELECT device_id FROM camera_channel WHERE id=?", Long.class, channelId);
+        if (groupId == null) {
+            jdbc.update("DELETE FROM camera_device_group WHERE device_id=?", deviceId);
+            jdbc.update(
+                    "UPDATE camera_device SET lifecycle='PENDING_ASSIGNMENT' WHERE id=?", deviceId);
+        } else {
+            addFixtureGroup(deviceId, groupId);
+        }
+        if (channelState != null)
+            jdbc.update(
+                    "UPDATE camera_channel SET lifecycle=? WHERE id=?", channelState, channelId);
+    }
+
+    protected void addFixtureGroup(long deviceId, Object groupId) {
+        jdbc.update(
+                """
+                INSERT INTO camera_device_group(device_id,group_id)
+                SELECT ?,? WHERE NOT EXISTS (
+                    SELECT 1 FROM camera_device_group WHERE device_id=? AND group_id=?)
+                """,
+                deviceId,
+                groupId,
+                deviceId,
+                groupId);
+        jdbc.update("UPDATE camera_device SET lifecycle='ENABLED' WHERE id=?", deviceId);
+    }
+
     protected Csrf admin() throws Exception {
         bootstrap.initialize("CameraAdmin", null, "AdminPass1!", null);
         return login("CameraAdmin", "AdminPass1!");
@@ -148,6 +178,16 @@ public abstract class CameraTestSupport extends SecureLoginSupport {
 
     protected JsonNode camera(Csrf auth, String sourceId, String name) throws Exception {
         return write(post("/cameras"), auth, cameraBody(sourceId, name, requestId()), 201);
+    }
+
+    protected String deviceOfChannel(String channelId) {
+        return deviceOfChannel(Long.parseLong(channelId));
+    }
+
+    protected String deviceOfChannel(long channelId) {
+        return jdbc.queryForObject(
+                        "SELECT device_id FROM camera_channel WHERE id=?", Long.class, channelId)
+                .toString();
     }
 
     protected Map<String, Object> cameraBody(String sourceId, String name, String requestId) {

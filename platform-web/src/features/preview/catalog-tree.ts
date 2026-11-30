@@ -1,7 +1,7 @@
 import type { CameraGroup } from '../../api/camera-groups/types'
-import type { PreviewChannel } from '../../api/preview/types'
+import type { PreviewChannel, PreviewDevice } from '../../api/preview/types'
 import { groupTree } from '../camera-groups/tree'
-import { groupCatalog } from './model'
+import type { PreviewChildPage } from './usePreviewCatalog'
 
 export type PreviewCatalogNode = {
   key: string
@@ -9,14 +9,15 @@ export type PreviewCatalogNode = {
   children: PreviewCatalogNode[]
 } & (
   | { kind: 'group' }
-  | { kind: 'device'; channels: PreviewChannel[] }
+  | { kind: 'device'; device: PreviewDevice }
   | { kind: 'channel'; channel: PreviewChannel }
+  | { kind: 'action'; deviceId: string; loading: boolean }
 )
 
-/** Group IDs preserve hierarchy even when names repeat or contain a slash. */
 export function buildPreviewTree(
-  channels: PreviewChannel[],
+  devices: PreviewDevice[],
   groups: CameraGroup[],
+  pages: ReadonlyMap<string, PreviewChildPage>,
 ): PreviewCatalogNode[] {
   const byGroup = new Map<string, PreviewCatalogNode>()
   const convert = (items: ReturnType<typeof groupTree>): PreviewCatalogNode[] =>
@@ -31,42 +32,48 @@ export function buildPreviewTree(
       return node
     })
   const roots = convert(groupTree(groups))
-  const fallback = new Map<string, PreviewCatalogNode>()
-  for (const device of groupCatalog(channels).flatMap((group) => group.devices)) {
-    const ids = new Set(device.channels.map((channel) => channel.groupId))
-    const groupId = ids.size === 1 ? [...ids][0] : undefined
-    let parent = groupId ? byGroup.get(groupId) : undefined
-    if (!parent) {
-      const key = groupId === undefined ? 'mixed' : groupId || 'ungrouped'
-      parent = fallback.get(key)
-      if (!parent) {
-        parent = {
-          key: `fallback:${key}`,
-          label: groupId === undefined ? '多个分组' : device.channels[0]?.groupPath || '未分组',
-          kind: 'group',
-          children: [],
-        }
-        fallback.set(key, parent)
-        roots.push(parent)
-      }
+  const ungrouped: PreviewCatalogNode = {
+    key: 'group:ungrouped',
+    label: '未分组',
+    kind: 'group',
+    children: [],
+  }
+  for (const device of devices) {
+    const parent = device.groupIds.map((id) => byGroup.get(id)).find((group) => group) ?? ungrouped
+    const page = pages.get(device.deviceId)
+    const children: PreviewCatalogNode[] = (page?.channels ?? []).map((channel) => ({
+      key: `channel:${channel.channelId}`,
+      label: channel.name,
+      kind: 'channel',
+      channel,
+      children: [],
+    }))
+    if (!page?.page || page.failed || page.channels.length < page.total) {
+      const label = page?.loading
+        ? '正在加载…'
+        : page?.failed
+          ? '加载失败，点击重试'
+          : page?.page
+            ? '加载更多通道'
+            : '展开读取通道'
+      children.push({
+        key: `action:${device.deviceId}`,
+        label,
+        kind: 'action',
+        deviceId: device.deviceId,
+        loading: page?.loading ?? false,
+        children: [],
+      })
     }
     parent.children.push({
-      key: `device:${device.key}`,
+      key: `device:${device.deviceId}`,
       label: device.name,
       kind: 'device',
-      channels: device.channels,
-      children:
-        device.channels.length > 1
-          ? device.channels.map((channel) => ({
-              key: `channel:${channel.cameraId}`,
-              label: channel.name,
-              kind: 'channel' as const,
-              channel,
-              children: [],
-            }))
-          : [],
+      device,
+      children,
     })
   }
+  if (ungrouped.children.length) roots.push(ungrouped)
   const prune = (items: PreviewCatalogNode[]): PreviewCatalogNode[] =>
     items.filter((node) => {
       node.children = prune(node.children)

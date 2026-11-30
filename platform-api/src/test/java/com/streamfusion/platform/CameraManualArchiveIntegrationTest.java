@@ -48,7 +48,10 @@ class CameraManualArchiveIntegrationTest extends CameraTestSupport {
             assertThat(detail.path("connectionCategory").asText()).isEqualTo("DEVICE");
             assertThat(detail.has("sourceType")).isFalse();
             assertThat(detail.path("vendorHint").asText()).isEqualTo("现场待确认厂商");
-            assertThat(detail.has("deviceSummary")).isFalse();
+            assertThat(detail.has("deviceSummary")).isTrue();
+            assertThat(detail.path("deviceId").asText())
+                    .isEqualTo(created.path("deviceId").asText())
+                    .isNotBlank();
             assertThat(detail.path("profiles")).isEmpty();
             var source = read("/camera-sources/" + sourceId, admin);
             assertThat(source.path("adapterType").isNull()).isTrue();
@@ -59,12 +62,10 @@ class CameraManualArchiveIntegrationTest extends CameraTestSupport {
                     .isEqualTo("DEVICE_HTTP");
             assertThat(source.path("endpoints").get(0).path("port").asInt()).isEqualTo(80);
             assertThat(source.toString()).doesNotContain("offline-user", "offline-password");
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM camera_device", Integer.class))
+                    .isEqualTo(1);
             for (String table :
-                    List.of(
-                            "camera_device",
-                            "camera_stream_profile",
-                            "camera_profile_locator",
-                            "camera_access_job"))
+                    List.of("camera_stream_profile", "camera_profile_locator", "camera_access_job"))
                 assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM " + table, Integer.class))
                         .isZero();
             byte[] ciphertext = credentialBytes(sourceId);

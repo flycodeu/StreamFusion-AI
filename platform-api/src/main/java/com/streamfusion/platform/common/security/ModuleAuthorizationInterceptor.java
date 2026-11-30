@@ -5,6 +5,7 @@ import com.streamfusion.platform.common.exception.ErrorCode;
 import com.streamfusion.platform.common.web.ApiErrorWriter;
 import com.streamfusion.platform.inspection.evidence.InspectionNodeAuthentication;
 import com.streamfusion.platform.system.auth.controller.AuthController;
+import com.streamfusion.platform.system.auth.service.CurrentUserService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
@@ -28,28 +29,33 @@ public final class ModuleAuthorizationInterceptor implements HandlerInterceptor 
     public boolean preHandle(
             HttpServletRequest request, HttpServletResponse response, Object handler)
             throws IOException {
-        if (!(handler instanceof HandlerMethod method)) {
-            return true;
-        }
-        if (request.getAttribute(InspectionNodeAuthentication.NODE_ID) != null) return true;
-        String module = ModuleRegistry.moduleOf(method);
-        if (module == null) {
-            // 认证/个人中心由认证控制器负责；其他业务控制器必须显式声明模块。
-            // 仅豁免已实现的认证接口；新路径或新方法仍默认拒绝。
-            if (isAuthenticationEndpoint(request, method) || isInfrastructure(request)) return true;
-            errors.write(request, response, ErrorCode.FORBIDDEN);
-            return false;
-        }
-        if (module.isEmpty()) {
-            errors.write(request, response, ErrorCode.FORBIDDEN);
-            return false;
-        }
         try {
-            authorization.authorize(request, module);
-            return true;
-        } catch (BusinessException ex) {
-            errors.write(request, response, ex.code());
-            return false;
+            if (!(handler instanceof HandlerMethod method)) {
+                return true;
+            }
+            if (request.getAttribute(InspectionNodeAuthentication.NODE_ID) != null) return true;
+            String module = ModuleRegistry.moduleOf(method);
+            if (module == null) {
+                // 认证/个人中心由认证控制器负责；其他业务控制器必须显式声明模块。
+                // 仅豁免已实现的认证接口；新路径或新方法仍默认拒绝。
+                if (isAuthenticationEndpoint(request, method) || isInfrastructure(request))
+                    return true;
+                errors.write(request, response, ErrorCode.FORBIDDEN);
+                return false;
+            }
+            if (module.isEmpty()) {
+                errors.write(request, response, ErrorCode.FORBIDDEN);
+                return false;
+            }
+            try {
+                authorization.authorize(request, module);
+                return true;
+            } catch (BusinessException ex) {
+                errors.write(request, response, ex.code());
+                return false;
+            }
+        } finally {
+            CurrentUserService.clearEntryUser(request);
         }
     }
 

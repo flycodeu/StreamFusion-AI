@@ -51,7 +51,7 @@ pnpm --dir platform-web install --frozen-lockfile
 .\scripts\start.ps1 web
 ```
 
-打开 [管理界面](http://127.0.0.1:8090) 并使用刚创建的账号登录。API 默认监听 `127.0.0.1:8080`。查看 API 与 Web 的连通状态可从根目录执行 `.\scripts\check-health.ps1 -Services api,web`。
+打开 [管理界面](http://127.0.0.1:8090) 并使用刚创建的账号登录。API 默认监听 `127.0.0.1:8070`。查看 API 与 Web 的连通状态可从根目录执行 `.\scripts\check-health.ps1 -Services api,web`。
 
 Linux 或 macOS 可在 `platform-api` 执行 `sh mvnw -DskipTests package`，沿用上面的 Java 引导命令，再执行 `sh mvnw spring-boot:run -Dspring-boot.run.profiles=local`。在 `platform-web` 执行 `pnpm dev`。
 

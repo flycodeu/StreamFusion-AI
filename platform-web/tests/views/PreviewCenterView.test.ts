@@ -1,8 +1,8 @@
 // @vitest-environment vue-renderer
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { nextTick } from 'vue'
+import { nextTick, reactive } from 'vue'
 import type { App } from 'vue'
-import type { PreviewChannel } from '../../src/api/preview/types'
+import type { PreviewChannel, PreviewDevice } from '../../src/api/preview/types'
 import { ApiRequestError } from '../../src/lib/http/error'
 import { node, nodes, renderer, text } from '../support/renderer'
 import type { Host } from '../support/renderer'
@@ -13,7 +13,7 @@ import type { SavedView } from '../../src/features/preview/saved-views'
 
 const api = vi.hoisted(() => ({
   catalog: vi.fn(),
-  groups: vi.fn(),
+  children: vi.fn(),
   camera: vi.fn(),
   connect: vi.fn(),
   close: vi.fn(),
@@ -23,9 +23,11 @@ vi.mock('vue-router', () => ({
   useRoute: () => ({ query: api.query }),
   useRouter: () => ({ push: vi.fn(), back: vi.fn() }),
 }))
-vi.mock('../../src/api/preview/api', () => ({ getPreviewCatalog: api.catalog }))
-vi.mock('../../src/api/camera-groups/api', () => ({ getGroupTree: api.groups }))
-vi.mock('../../src/api/camera/api', () => ({ getCamera: api.camera }))
+vi.mock('../../src/api/preview/api', () => ({
+  getPreviewDevices: api.catalog,
+  getPreviewDeviceChannels: api.children,
+  getPreviewChannel: api.camera,
+}))
 vi.mock('../../src/features/preview/player', () => ({
   createPreviewPlayer: (events: { lease: (lease: unknown) => void }) => ({
     connect: async (input: unknown) => {
@@ -61,16 +63,23 @@ vi.mock('../../src/features/preview/PreviewCameraTree.vue', async () => {
   const { defineComponent, h } = await import('vue')
   return {
     default: defineComponent({
-      props: ['channels'],
-      emits: ['channel'],
+      props: ['devices', 'pages'],
+      emits: ['channel', 'expandDevice'],
       setup(props, { emit }) {
         return () =>
           h(
             'div',
             {},
-            props.channels.map((channel: PreviewChannel) =>
-              h('button', { onClick: () => emit('channel', channel) }, `添加${channel.name}`),
-            ),
+            props.devices.flatMap((device: PreviewDevice) => [
+              h(
+                'button',
+                { onClick: () => emit('expandDevice', device.deviceId) },
+                `展开${device.name}`,
+              ),
+              ...(props.pages.get(device.deviceId)?.channels ?? []).map((channel: PreviewChannel) =>
+                h('button', { onClick: () => emit('channel', channel) }, `添加${channel.name}`),
+              ),
+            ]),
           )
       },
     }),
@@ -145,13 +154,10 @@ class FocusTarget {
   }
 }
 const channel = (cameraId: string): PreviewChannel => ({
-  cameraId,
+  channelId: cameraId,
   name: `通道${cameraId}`,
-  deviceGroupKey: 'd1',
+  deviceId: '1',
   deviceName: '相机1',
-  groupId: null,
-  groupPath: null,
-  lifecycle: 'ENABLED',
   profiles: [
     {
       streamProfileId: `${cameraId}1`,
@@ -167,6 +173,12 @@ const channel = (cameraId: string): PreviewChannel => ({
     },
   ],
 })
+const device = (id: string): PreviewDevice => ({
+  deviceId: id,
+  name: `设备${id}`,
+  channelCount: 2,
+  groupIds: [],
+})
 let app: App | null = null
 const button = (root: Host, label: string) =>
   nodes(root).find((item) => item.type === 'button' && text(item) === label)!
@@ -178,6 +190,8 @@ async function mount() {
   return root
 }
 async function add(root: Host) {
+  await (button(root, '展开设备1').props.onClick as () => void)()
+  await vi.waitFor(() => expect(button(root, '添加通道1')).toBeDefined())
   await (button(root, '添加通道1').props.onClick as () => void)()
   await vi.waitFor(() => expect(text(root)).toContain('媒体连接被拒绝'))
 }
@@ -190,22 +204,20 @@ beforeEach(() => {
   vi.stubGlobal('innerHeight', 900)
   vi.stubGlobal('document', { addEventListener: vi.fn(), removeEventListener: vi.fn() })
   api.catalog.mockResolvedValue({
-    items: [channel('1'), channel('2')],
+    items: [device('1')],
     page: 1,
     size: 100,
     total: 500,
+    groups: [],
   })
-  api.groups.mockResolvedValue([])
+  api.children.mockResolvedValue({
+    items: [channel('1'), channel('2')],
+    page: 1,
+    size: 100,
+    total: 2,
+  })
   api.close.mockResolvedValue(undefined)
-  api.camera.mockImplementation(async (id: string) => ({
-    ...channel(id),
-    deviceId: '1',
-    profiles: channel(id).profiles.map((profile) => ({
-      ...profile,
-      usageHint: profile.usage,
-      locatorSummary: { configured: true },
-    })),
-  }))
+  api.camera.mockImplementation(async (id: string) => channel(id))
   sessionState.me = { user: { id: '1' } } as AuthUser
 })
 afterEach(() => {
@@ -232,10 +244,12 @@ describe('preview actions and diagnostics', () => {
     expect(text(root)).toContain('媒体连接被拒绝')
     expect(api.close).toHaveBeenCalledTimes(closeCount)
   })
-  it('labels loaded device count separately from total channel count', async () => {
+  it('loads the root by device and leaves channel and media requests idle', async () => {
     const root = await mount()
     expect(text(root)).toContain('已加载 1 台')
-    expect(text(root)).toContain('共 500 个通道')
+    expect(text(root)).toContain('共 500 台')
+    expect(api.children).not.toHaveBeenCalled()
+    expect(api.connect).not.toHaveBeenCalled()
     expect(nodes(root).filter((item) => item.type === 'article')).toHaveLength(4)
   })
   it('paginates only the active search after its first page succeeds', async () => {
@@ -254,27 +268,41 @@ describe('preview actions and diagnostics', () => {
     expect(api.catalog.mock.calls[1]![0]).toMatchObject({ page: 1, name: '车间' })
     expect(button(root, '加载更多')).toBeUndefined()
 
-    api.catalog.mockResolvedValueOnce({ items: [channel('3')], page: 1, size: 100, total: 2 })
+    api.catalog.mockResolvedValueOnce({
+      items: [device('3')],
+      page: 1,
+      size: 100,
+      total: 101,
+      groups: [],
+    })
     const refresh = nodes(root).find((item) => item.props['aria-label'] === '刷新相机')!
     await (refresh.props.onClick as () => void)()
-    await vi.waitFor(() => expect(text(root)).toContain('添加通道3'))
+    await vi.waitFor(() => expect(text(root)).toContain('展开设备3'))
     expect(text(root)).not.toContain('添加通道1')
 
-    api.catalog.mockResolvedValueOnce({ items: [channel('4')], page: 2, size: 100, total: 2 })
+    api.catalog.mockResolvedValueOnce({
+      items: [device('4')],
+      page: 2,
+      size: 100,
+      total: 101,
+      groups: [],
+    })
     await (button(root, '加载更多').props.onClick as () => void)()
-    await vi.waitFor(() => expect(text(root)).toContain('添加通道4'))
+    await vi.waitFor(() => expect(text(root)).toContain('展开设备4'))
     expect(api.catalog.mock.calls[3]![0]).toMatchObject({ page: 2, name: '车间' })
     expect(button(root, '加载更多')).toBeUndefined()
   })
-  it('retries the group tree on the next search if the initial request failed', async () => {
-    api.groups.mockRejectedValueOnce(new Error('分组查询失败'))
-    const root = await mount()
+  it('retries a failed device-page request when a new search starts', async () => {
+    api.catalog.mockRejectedValueOnce(new Error('首屏查询失败'))
+    const root = node('root')
+    app = renderer.createApp(Center)
+    app.mount(root)
+    await nextTick()
     const search = nodes(root).find((item) => item.props.placeholder === '搜索相机')!
-    const input = search.props['onUpdate:modelValue'] as (value: string) => void
-
-    input('入口')
-    await vi.waitFor(() => expect(api.groups).toHaveBeenCalledTimes(2))
+    ;(search.props['onUpdate:modelValue'] as (value: string) => void)('入口')
+    await vi.waitFor(() => expect(api.catalog).toHaveBeenCalledTimes(2))
     expect(api.catalog.mock.calls[1]![0]).toMatchObject({ page: 1, name: '入口' })
+    expect(api.children).not.toHaveBeenCalled()
   })
   it('maximizes an occupied tile on double click and restores it from the visible control', async () => {
     const root = await mount()
@@ -337,12 +365,12 @@ describe('preview actions and diagnostics', () => {
     await vi.waitFor(() => expect(api.connect).toHaveBeenCalledTimes(2))
     expect(api.camera).toHaveBeenCalledTimes(2)
     expect(api.connect).toHaveBeenNthCalledWith(1, {
-      cameraId: '1',
+      channelId: '1',
       profileId: '11',
       usage: 'MAIN',
     })
     expect(api.connect).toHaveBeenNthCalledWith(2, {
-      cameraId: '2',
+      channelId: '2',
       profileId: '21',
       usage: 'MAIN',
     })
@@ -428,12 +456,12 @@ describe('preview actions and diagnostics', () => {
     })
     await vi.waitFor(() => expect(api.connect).toHaveBeenCalledOnce())
     expect(api.camera).toHaveBeenCalledTimes(3)
-    expect(api.connect).toHaveBeenCalledWith({ cameraId: '2', profileId: '21', usage: 'MAIN' })
+    expect(api.connect).toHaveBeenCalledWith({ channelId: '2', profileId: '21', usage: 'MAIN' })
   })
   it('does not let a late device-entry catalog replace an explicitly opened saved workspace', async () => {
-    api.query = { mode: 'device', device: 'd1' }
+    api.query = { mode: 'device', deviceId: '1' }
     let deliver!: (result: unknown) => void
-    api.catalog.mockReturnValueOnce(
+    api.children.mockReturnValueOnce(
       new Promise((resolve) => {
         deliver = resolve
       }),
@@ -442,7 +470,7 @@ describe('preview actions and diagnostics', () => {
     app = renderer.createApp(Center)
     app.mount(root)
     await nextTick()
-    const signal = api.catalog.mock.calls[0]![1] as AbortSignal
+    const signal = api.children.mock.calls[0]![2] as AbortSignal
     expect(signal.aborted).toBe(false)
     expect(api.connect).not.toHaveBeenCalled()
     await (button(root, '打开收藏测试').props.onClick as () => void)()
@@ -456,28 +484,86 @@ describe('preview actions and diagnostics', () => {
     expect(text(tiles[35]!)).toContain('通道2')
     expect(api.connect).toHaveBeenCalledTimes(2)
   })
-  it('cancels directory and group reads when the page closes without starting playback', async () => {
+  it('replaces the current preview when only the device id in the route changes', async () => {
+    api.query = reactive({ mode: 'device', deviceId: '1' })
+    api.children
+      .mockResolvedValueOnce({ items: [channel('1')], page: 1, size: 100, total: 1 })
+      .mockResolvedValueOnce({
+        items: [{ ...channel('2'), deviceId: '2', deviceName: '相机2' }],
+        page: 1,
+        size: 100,
+        total: 1,
+      })
+    const root = node('root')
+    app = renderer.createApp(Center)
+    app.mount(root)
+    await vi.waitFor(() => expect(api.connect).toHaveBeenCalledOnce())
+    expect(text(root)).toContain('相机1')
+
+    api.query.deviceId = '2'
+
+    await vi.waitFor(() =>
+      expect(api.children).toHaveBeenLastCalledWith(
+        '2',
+        { page: 1, size: 100 },
+        expect.any(AbortSignal),
+      ),
+    )
+    await vi.waitFor(() =>
+      expect(api.connect).toHaveBeenLastCalledWith({
+        channelId: '2',
+        profileId: '21',
+        usage: 'MAIN',
+      }),
+    )
+    expect(text(root)).toContain('相机2')
+    expect(text(root)).not.toContain('相机1')
+    expect(api.close).toHaveBeenCalled()
+  })
+  it('replaces the previous trial channel and title when opening another device trial', async () => {
+    api.query = reactive({ mode: 'device', deviceId: '1', channelId: '1' })
+    api.camera.mockImplementation(async (id: string) => ({
+      ...channel(id),
+      deviceId: id,
+      deviceName: `相机${id}`,
+    }))
+    const root = node('root')
+    app = renderer.createApp(Center)
+    app.mount(root)
+    await vi.waitFor(() => expect(api.connect).toHaveBeenCalledOnce())
+    expect(text(root)).toContain('相机1')
+
+    api.query.deviceId = '2'
+    api.query.channelId = '2'
+
+    await vi.waitFor(() =>
+      expect(api.connect).toHaveBeenLastCalledWith({
+        channelId: '2',
+        profileId: '21',
+        usage: 'MAIN',
+      }),
+    )
+    expect(text(root)).toContain('相机2')
+    expect(text(root)).not.toContain('相机1')
+  })
+  it('cancels device-page reads when the page closes without starting playback', async () => {
     let deliverCatalog!: (result: unknown) => void
-    let deliverGroups!: (result: unknown) => void
     api.catalog.mockReturnValueOnce(new Promise((resolve) => (deliverCatalog = resolve)))
-    api.groups.mockReturnValueOnce(new Promise((resolve) => (deliverGroups = resolve)))
     app = renderer.createApp(Center)
     app.mount(node('root'))
     await nextTick()
     const signal = api.catalog.mock.calls[0]![1] as AbortSignal
-    expect(api.groups.mock.calls[0]![0]).toBe(signal)
     expect(signal.aborted).toBe(false)
     app.unmount()
     app = null
     expect(signal.aborted).toBe(true)
-    deliverCatalog({ items: [channel('3')], page: 1, size: 100, total: 1 })
-    deliverGroups([])
+    deliverCatalog({ items: [device('3')], page: 1, size: 100, total: 1, groups: [] })
     await nextTick()
     expect(api.connect).not.toHaveBeenCalled()
   })
   it('shows unavailable saved windows even when a device-entry catalog has no visible channels', async () => {
-    api.query = { mode: 'device', device: 'd1' }
-    api.catalog.mockResolvedValue({ items: [], page: 1, size: 100, total: 0 })
+    api.query = { mode: 'device', deviceId: '1' }
+    api.children.mockResolvedValue({ items: [], page: 1, size: 100, total: 0 })
     api.camera.mockRejectedValue(new ApiRequestError('FORBIDDEN', '权限不足'))
     const root = node('root')
     app = renderer.createApp(Center)

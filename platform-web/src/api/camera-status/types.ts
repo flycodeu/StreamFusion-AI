@@ -19,7 +19,6 @@ export interface StatusObservation {
   reasonCode: string
   observedAt: string
   readAt: string
-  validUntil: string
   checkId: string
   mediaEvidence: MediaEvidence | null
 }
@@ -87,8 +86,8 @@ export interface StatusProfile extends ProfileStatus {
   enabled: boolean
 }
 export interface StatusChannel {
-  cameraId: string
-  groupKey?: string
+  channelId: string
+  deviceId: string
   defaultPreviewProfileId?: string | null
   name: string
   deviceName: string | null
@@ -146,7 +145,6 @@ function observation(value: unknown): StatusObservation | null {
     reasonCode: reason(row.reasonCode),
     observedAt: instant(row.observedAt),
     readAt: instant(row.readAt),
-    validUntil: instant(row.validUntil),
     checkId: entityId(row.checkId),
     mediaEvidence: mediaEvidence(row.mediaEvidence),
   }
@@ -293,10 +291,10 @@ export function parseStatusPage(value: unknown): StatusPage {
   const serverNow = instant(row.serverNow)
   const result = page(row, (entry): StatusChannel => {
     const channel = object(entry)
-    const snapshot = parseCameraStatus({ ...channel, serverNow })
+    const snapshot = parseCameraStatus({ ...channel, cameraId: channel.channelId, serverNow })
     return {
-      cameraId: snapshot.cameraId,
-      groupKey: parseGroupKey(channel.groupKey),
+      channelId: snapshot.cameraId,
+      deviceId: entityId(channel.deviceId),
       defaultPreviewProfileId:
         channel.defaultPreviewProfileId == null ? null : entityId(channel.defaultPreviewProfileId),
       name: string(channel.name),
@@ -316,8 +314,8 @@ export function parseStatusPage(value: unknown): StatusPage {
       }),
     }
   })
-  if (new Set(result.items.map((channel) => channel.cameraId)).size !== result.items.length)
-    throw new Error('duplicate status channel')
+  if (new Set(result.items.map((channel) => channel.deviceId)).size !== result.items.length)
+    throw new Error('duplicate status device')
   const summaryRow = object(row.summary)
   const summary: StatusSummary = {
     total: integer(summaryRow.total),
@@ -336,11 +334,4 @@ export function parseStatusPage(value: unknown): StatusPage {
   )
     throw new Error('status summary bounds')
   return { ...result, serverNow, summary }
-}
-
-function parseGroupKey(value: unknown): string {
-  const result = string(value)
-  if (!/^[dc][1-9][0-9]{0,18}$/.test(result)) throw new Error('status group key')
-  entityId(result.slice(1))
-  return result
 }

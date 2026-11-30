@@ -11,19 +11,19 @@ export interface GroupInput {
 function parsePlacement(value: unknown) {
   const row = object(value)
   return {
-    groupId: row.groupId == null ? null : id(row.groupId),
-    groupPath: string(row.groupPath),
-    channelCount: integer(row.channelCount),
+    deviceId: id(row.deviceId),
+    version: id(row.version),
+    lifecycle: string(row.lifecycle),
+    groupIds: list(row.groupIds, id),
   }
 }
-export async function getDevicePlacements(groupKey: string) {
-  if (!/^[dc][1-9][0-9]{0,18}$/.test(groupKey)) throw new Error('groupKey')
+export async function getDevicePlacements(deviceId: string) {
   return (
     await request({
-      path: `/cameras/devices/${groupKey}/placements`,
+      path: `/camera-devices/${id(deviceId)}/groups`,
       method: 'GET',
       successStatus: 200,
-      decode: (v) => list(v, parsePlacement),
+      decode: parsePlacement,
     })
   ).data
 }
@@ -38,33 +38,38 @@ export async function getGroupTree(signal?: AbortSignal) {
     })
   ).data
 }
-export async function previewDeviceMove(groupKey: string, targetGroupId: string) {
-  if (!/^[dc][1-9][0-9]{0,18}$/.test(groupKey)) throw new Error('groupKey')
+type DeviceGroupChange = { version: string; groupIds: string[] }
+export async function previewDeviceMove(deviceId: string, input: DeviceGroupChange) {
   return (
     await request({
-      path: `/cameras/devices/${groupKey}/move-preview`,
+      path: `/camera-devices/${id(deviceId)}/groups/preview`,
       method: 'POST',
-      body: { targetGroupId: id(targetGroupId) },
+      body: input,
       successStatus: 200,
       decode: (v) => {
         const row = object(v)
         return {
-          groupKey: string(row.groupKey),
-          impact: parseImpact(row.impact),
-          placements: list(row.placements, parsePlacement),
+          current: parsePlacement(row.current),
+          groupIds: list(row.groupIds, id),
+          affectedDeviceCount: integer(row.affectedDeviceCount),
+          gainedUserCount: integer(row.gainedUserCount),
+          lostUserCount: integer(row.lostUserCount),
+          confirmation: string(row.confirmation),
         }
       },
     })
   ).data
 }
-export async function moveDevice(groupKey: string, targetGroupId: string, confirmation: string) {
-  if (!/^[dc][1-9][0-9]{0,18}$/.test(groupKey)) throw new Error('groupKey')
+export async function moveDevice(
+  deviceId: string,
+  input: DeviceGroupChange & { confirmation: string },
+) {
   await request({
-    path: `/cameras/devices/${groupKey}/move`,
-    method: 'POST',
-    body: { targetGroupId: id(targetGroupId), confirmation },
+    path: `/camera-devices/${id(deviceId)}/groups`,
+    method: 'PUT',
+    body: input,
     successStatus: 200,
-    decode: empty,
+    decode: parsePlacement,
   })
 }
 export async function createGroup(input: GroupInput) {

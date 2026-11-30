@@ -5,15 +5,6 @@ export { usageLabels } from '../camera/streamLabels'
 
 export type StreamUsage = 'MAIN' | 'SUB'
 export type PreviewMenuAction = 'snapshot' | 'maximize' | 'reconnect' | 'close' | 'diagnostics'
-export interface PreviewDevice {
-  key: string
-  name: string
-  channels: PreviewChannel[]
-}
-export interface PreviewGroup {
-  path: string
-  devices: PreviewDevice[]
-}
 export function selectProfile(channel: PreviewChannel, usage: StreamUsage): PreviewProfile | null {
   return (
     channel.profiles.find(
@@ -34,33 +25,6 @@ export function defaultPlaybackProfile(channel: PreviewChannel): PreviewProfile 
     available.find((profile) => profile.usage === 'MAIN') ??
     available[0]
   )
-}
-export function groupCatalog(channels: PreviewChannel[]): PreviewGroup[] {
-  const devices = new Map<string, PreviewDevice>()
-  for (const channel of channels) {
-    let device = devices.get(channel.deviceGroupKey)
-    if (!device) {
-      device = {
-        key: channel.deviceGroupKey,
-        name: channel.deviceName || channel.name,
-        channels: [],
-      }
-      devices.set(channel.deviceGroupKey, device)
-    }
-    device.channels.push(channel)
-  }
-  const groups = new Map<string, PreviewGroup>()
-  for (const device of devices.values()) {
-    const paths = new Set(device.channels.map((channel) => channel.groupPath || '未分组'))
-    const path = paths.size === 1 ? [...paths][0]! : '多个分组'
-    let group = groups.get(path)
-    if (!group) {
-      group = { path, devices: [] }
-      groups.set(path, group)
-    }
-    group.devices.push(device)
-  }
-  return [...groups.values()]
 }
 export function findPreviewPath(routes: readonly MenuRoute[]): string | null {
   return findMenuPagePath(routes, '/preview/Center', 'camera')

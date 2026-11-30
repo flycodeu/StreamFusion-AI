@@ -14,17 +14,16 @@ import {
   ElTableColumn,
 } from 'element-plus'
 import * as api from '../../api/camera-access/api'
-import { createCamera } from '../../api/camera/api'
+import { createCameraDevice, type DeviceCreate } from '../../api/camera/api'
 import type { AccessJob, AccessOptions, ScanInput } from '../../api/camera-access/types'
-import type { ManualCameraCreate } from '../../api/camera/types'
 import { usePageScope } from '../../composables/usePageScope'
 import { sessionState } from '../../session/state'
 import { accessWarningLabel } from './form'
 import RequestError from '../../components/feedback/RequestError.vue'
 import GroupSelect from '../camera-groups/GroupSelect.vue'
 import DeviceConnectionFields from '../camera/DeviceConnectionFields.vue'
-import PlacementContent from '../camera/PlacementContent.vue'
-import { newManualCamera, manualCameraError, manualCameraInput } from '../camera/manual'
+import DeviceMoveDialog from '../camera/DeviceMoveDialog.vue'
+import { newManualCamera, manualCameraError, manualDeviceInput } from '../camera/manual'
 import { formError, isRequestRejected, useCreateRequest } from '../camera/form'
 
 interface ScanRow {
@@ -35,8 +34,9 @@ interface ScanRow {
   name: string
   selected: boolean
   cameraId: string | null
+  deviceId: string | null
   assigned: boolean
-  pending: (Omit<ManualCameraCreate, 'clientRequestId'> & { clientRequestId: string }) | null
+  pending: DeviceCreate | null
   error: unknown
 }
 const emit = defineEmits<{ close: []; saved: [cameraIds: string[]] }>()
@@ -63,6 +63,7 @@ const running = computed(
   () => !!jobId.value && (!job.value || ['QUEUED', 'RUNNING'].includes(job.value.status)),
 )
 const frozen = computed(() => !!creation.pending.value)
+const placementDevice = computed(() => rows.value.find((row) => row.cameraId === placementId.value))
 const savedIds = computed(() => rows.value.flatMap((row) => (row.cameraId ? [row.cameraId] : [])))
 const paused = ref(false)
 const refreshing = ref(false)
@@ -87,6 +88,7 @@ function receive(value: AccessJob) {
           cameraId: null,
           assigned: false,
           pending: null,
+          deviceId: null,
           error: null,
         },
     )
@@ -228,13 +230,15 @@ async function saveSelected() {
       }
       if (!row.pending)
         row.pending = {
-          ...manualCameraInput(draft),
+          ...manualDeviceInput(draft),
           clientRequestId: `${Date.now()}-${crypto.randomUUID()}`,
         }
       try {
-        const result = await createCamera(row.pending)
+        const result = await createCameraDevice(row.pending)
         if (active()) {
-          row.cameraId = result.cameraId
+          if (!result.channelId) throw new Error('设备建档回执缺少首路通道编号')
+          row.cameraId = result.channelId
+          row.deviceId = result.deviceId
           row.pending = null
         }
       } catch (cause) {
@@ -274,7 +278,17 @@ onBeforeUnmount(() => {
 })
 </script>
 <template>
+  <DeviceMoveDialog
+    v-if="placementDevice?.deviceId"
+    :key="placementDevice.deviceId"
+    :device-id="placementDevice.deviceId"
+    :name="placementDevice.name"
+    :initial-group-id="groupId ?? undefined"
+    @close="placementId = null"
+    @saved="placed"
+  />
   <ElDialog
+    v-else
     class="management-dialog"
     align-center
     :model-value="true"
@@ -285,16 +299,7 @@ onBeforeUnmount(() => {
     :close-on-press-escape="!running && !saving && !placementId"
     @update:model-value="close"
   >
-    <PlacementContent
-      v-if="placementId"
-      :key="placementId"
-      :camera-id="placementId"
-      action="move"
-      :initial-group-id="groupId || undefined"
-      @close="placementId = null"
-      @saved="placed"
-    />
-    <template v-else>
+    <template>
       <RequestError :error="error" />
       <ElAlert
         v-if="options && !options.networkPolicies.length"

@@ -5,9 +5,12 @@ import com.streamfusion.platform.camera.access.adapter.*;
 import com.streamfusion.platform.camera.access.mapper.CameraAccessImportItemMapper;
 import com.streamfusion.platform.camera.access.pojo.*;
 import com.streamfusion.platform.camera.mapper.CameraAccessJobMapper;
+import com.streamfusion.platform.camera.mapper.CameraChannelMapper;
+import com.streamfusion.platform.camera.pojo.entity.CameraChannelEntity;
 import com.streamfusion.platform.camera.service.*;
 import com.streamfusion.platform.common.exception.*;
 import com.streamfusion.platform.common.pojo.vo.PageResultVo;
+import com.streamfusion.platform.common.util.PlatformTime;
 import com.streamfusion.platform.common.validation.DecimalInput;
 import com.streamfusion.platform.monitor.audit.pojo.dto.AuditContextDto;
 import com.streamfusion.platform.system.access.mapper.AccessMapper;
@@ -25,10 +28,10 @@ public class CameraBulkImportService {
     public static final int MAX_ITEMS = 10000;
     public static final int PAGE_SIZE = 100;
     public static final int MAX_PAGES = 100;
-    private static final ZoneId ZONE = ZoneId.of("Asia/Shanghai");
     private final CameraAccessJobsService jobs;
     private final CameraAccessJobMapper rows;
     private final CameraAccessImportItemMapper items;
+    private final CameraChannelMapper channels;
     private final CameraAccessImportService imports;
     private final CameraSourceService sources;
     private final CameraGroupService groups;
@@ -303,7 +306,7 @@ public class CameraBulkImportService {
             CameraAccessCatalog page,
             int index,
             String status,
-            Long cameraId,
+            Long channelId,
             String reason) {
         var channel = page.channels().get(index);
         var item = new CameraAccessImportItemEntity();
@@ -312,7 +315,7 @@ public class CameraBulkImportService {
         item.setPageNumber(page.page().pageNumber());
         item.setItemIndex(index);
         item.setStatus(status);
-        item.setCameraId(cameraId);
+        item.setChannelId(channelId);
         item.setName(
                 channel.name() == null
                         ? null
@@ -407,20 +410,43 @@ public class CameraBulkImportService {
                 items.selectList(
                         query.orderByAsc(CameraAccessImportItemEntity::getId)
                                 .last("LIMIT " + size + " OFFSET " + ((long) (page - 1) * size)));
-        return new PageResultVo<>(found.stream().map(this::itemView).toList(), page, size, total);
+        var channelIds =
+                found.stream()
+                        .map(CameraAccessImportItemEntity::getChannelId)
+                        .filter(Objects::nonNull)
+                        .distinct()
+                        .toList();
+        var deviceIds = new HashMap<Long, Long>();
+        if (!channelIds.isEmpty()) {
+            for (var channel :
+                    channels.selectList(
+                            new LambdaQueryWrapper<CameraChannelEntity>()
+                                    .select(
+                                            CameraChannelEntity::getId,
+                                            CameraChannelEntity::getDeviceId)
+                                    .in(CameraChannelEntity::getId, channelIds))) {
+                deviceIds.put(channel.getId(), channel.getDeviceId());
+            }
+        }
+        return new PageResultVo<>(
+                found.stream().map(item -> itemView(item, deviceIds)).toList(), page, size, total);
     }
 
-    private Map<String, Object> itemView(CameraAccessImportItemEntity item) {
+    private Map<String, Object> itemView(
+            CameraAccessImportItemEntity item, Map<Long, Long> deviceIds) {
         var map = new LinkedHashMap<String, Object>();
         map.put("id", item.getId().toString());
         map.put("externalKey", item.getExternalKey());
         map.put("pageNumber", item.getPageNumber());
         map.put("itemIndex", item.getItemIndex());
         map.put("status", item.getStatus());
-        map.put("cameraId", item.getCameraId() == null ? null : item.getCameraId().toString());
+        Long channelId = item.getChannelId();
+        Long deviceId = deviceIds.get(channelId);
+        map.put("channelId", channelId == null ? null : channelId.toString());
+        map.put("deviceId", deviceId == null ? null : deviceId.toString());
         map.put("name", item.getName());
         map.put("reasonCode", item.getReasonCode());
-        map.put("createdAt", item.getCreatedAt().atZone(ZONE).toInstant());
+        map.put("createdAt", item.getCreatedAt().atZone(PlatformTime.ZONE).toInstant());
         return map;
     }
 
@@ -439,6 +465,6 @@ public class CameraBulkImportService {
     }
 
     private LocalDateTime now() {
-        return LocalDateTime.ofInstant(clock.instant(), ZONE);
+        return PlatformTime.now(clock);
     }
 }

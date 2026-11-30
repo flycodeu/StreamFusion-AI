@@ -32,10 +32,10 @@ class ProfileConfigurationTest {
 
     @ParameterizedTest
     @CsvSource({
-        "dev,8080,DEBUG",
+        "dev,8070,DEBUG",
         "local,18765,DEBUG",
-        "test,8080,INFO",
-        "prod,8080,INFO",
+        "test,8070,INFO",
+        "prod,8070,INFO",
         "it,0,WARN"
     })
     void loadsSelectedProfileWithoutLeakingLocalSettings(String profile, int port, String level)
@@ -89,7 +89,7 @@ class ProfileConfigurationTest {
                             assertThat(context).hasNotFailed();
                             var env = context.getEnvironment();
                             assertThat(env.getDefaultProfiles()).containsExactly("test");
-                            assertThat(env.getProperty("server.port")).isEqualTo("8080");
+                            assertThat(env.getProperty("server.port")).isEqualTo("8070");
                             assertThat(env.getProperty("spring.datasource.url"))
                                     .startsWith("jdbc:mysql://127.0.0.1:3306/streamfusion?");
                             assertThat(env.getProperty("spring.datasource.username")).isEmpty();
@@ -112,6 +112,7 @@ class ProfileConfigurationTest {
                         .withPropertyValues(
                                 "DB_URL=jdbc:mysql://db.example.test:3310/other",
                                 "DB_USERNAME=override",
+                                "SERVER_PORT=18765",
                                 "REDIS_HOST=redis.example.test",
                                 "REDIS_PORT=6380",
                                 "REDIS_DATABASE=8",
@@ -125,6 +126,8 @@ class ProfileConfigurationTest {
                                     .isEqualTo("jdbc:mysql://db.example.test:3310/other");
                             assertThat(env.getProperty("spring.datasource.username"))
                                     .isEqualTo("override");
+                            assertThat(env.getProperty("server.port", Integer.class))
+                                    .isEqualTo(18765);
                             assertThat(env.getProperty("spring.data.redis.host"))
                                     .isEqualTo("redis.example.test");
                             assertThat(env.getProperty("spring.data.redis.port")).isEqualTo("6380");
@@ -138,6 +141,7 @@ class ProfileConfigurationTest {
                             var env = context.getEnvironment();
                             assertThat(env.getProperty("spring.datasource.url"))
                                     .startsWith("jdbc:h2:mem:");
+                            assertThat(env.getProperty("server.port", Integer.class)).isZero();
                             assertThat(env.getProperty("spring.data.redis.host"))
                                     .isEqualTo("127.0.0.1");
                             assertThat(env.getProperty("spring.data.redis.password")).isEmpty();

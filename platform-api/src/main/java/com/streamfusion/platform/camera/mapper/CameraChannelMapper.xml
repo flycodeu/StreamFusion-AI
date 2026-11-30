@@ -2,17 +2,26 @@
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.streamfusion.platform.camera.mapper.CameraChannelMapper">
     <sql id="projection">
+        <include refid="displayGroup"/> AS group_id,
         c.*, s.adapter_type AS source_type, s.connection_category, s.vendor_hint,
         s.name AS source_display_name, s.version AS source_version,
-        d.device_type, d.manufacturer, d.model
+        d.device_type, d.manufacturer, d.model, binding.external_channel_key
+    </sql>
+    <sql id="displayGroup">
+        (SELECT MIN(placement.group_id) FROM camera_device_group placement WHERE placement.device_id=c.device_id)
     </sql>
     <sql id="joinedAssets">
         camera_channel c JOIN camera_source s ON s.id=c.source_id
-        LEFT JOIN camera_device d ON d.id=c.device_id AND d.source_id=c.source_id
+        LEFT JOIN camera_device d ON d.id=c.device_id
+        LEFT JOIN camera_channel_source binding ON binding.source_id=c.source_id AND binding.channel_id=c.id
     </sql>
     <select id="pageVisible" resultType="com.streamfusion.platform.camera.mapper.CameraAssetRow">
         SELECT <include refid="projection"/> FROM <include refid="joinedAssets"/>
         WHERE <include refid="com.streamfusion.platform.camera.mapper.CameraScopeMapper.visibleCamera"/>
+        <include refid="assetFilters"/>
+        ORDER BY c.created_at DESC,c.id DESC
+    </select>
+    <sql id="assetFilters">
         <if test="filter.name != null">
             AND LOWER(c.name) LIKE CONCAT('%',LOWER(#{filter.name}),'%') ESCAPE '!'
         </if>
@@ -22,15 +31,21 @@
         <if test="filter.groups != null">
             <choose>
                 <when test="!filter.groups.isEmpty()">
-                    AND c.group_id IN
-                    <foreach collection="filter.groups" item="group" open="(" separator="," close=")">#{group}</foreach>
+                    AND EXISTS (SELECT 1 FROM camera_device_group placement WHERE placement.device_id=c.device_id
+                        AND placement.group_id IN
+                        <foreach collection="filter.groups" item="group" open="(" separator="," close=")">#{group}</foreach>)
                 </when>
                 <otherwise>AND 1=0</otherwise>
             </choose>
         </if>
-        ORDER BY c.created_at DESC,c.id DESC
+    </sql>
+    <select id="pageDeviceChannels" resultType="com.streamfusion.platform.camera.mapper.CameraAssetRow">
+        SELECT <include refid="projection"/> FROM <include refid="joinedAssets"/>
+        WHERE <include refid="com.streamfusion.platform.camera.mapper.CameraScopeMapper.visibleCamera"/>
+        AND c.device_id=#{deviceId}
+        <include refid="assetFilters"/>
+        ORDER BY c.id
     </select>
-    <sql id="deviceGroupKey">CASE WHEN c.device_id IS NULL THEN CONCAT('c',c.id) ELSE CONCAT('d',c.device_id) END</sql>
     <sql id="deviceGroupName">CASE WHEN c.device_id IS NULL THEN c.name ELSE COALESCE(NULLIF(d.local_name,''),CASE WHEN s.connection_category='DEVICE' THEN s.name ELSE COALESCE(NULLIF(d.source_name,''),CONCAT('设备 ',d.id)) END) END</sql>
     <sql id="statusRepresentativeOrder">
         CASE WHEN c.lifecycle='ENABLED' THEN
@@ -46,133 +61,129 @@
         <if test="observation != null">
             AND <choose><when test="observation == 'NEVER'">NOT</when></choose> EXISTS(
                 SELECT 1 FROM camera_status_snapshot f
+                LEFT JOIN camera_profile_locator locator ON locator.profile_id=f.profile_id
                 WHERE f.profile_id=(
                     SELECT p.id FROM camera_stream_profile p
                     WHERE p.channel_id=c.id AND p.enabled=1
                     ORDER BY <include refid="com.streamfusion.platform.camera.mapper.CameraProfileMapper.statusProfileOrder"/> LIMIT 1)
-                AND f.layer=CASE WHEN s.adapter_type='HIK_PLATFORM' THEN 'UPSTREAM' ELSE #{layer} END
+                AND f.layer=<choose>
+                    <when test="!upstreamKinds.isEmpty()">
+                        CASE WHEN locator.locator_kind IN
+                        <foreach collection="upstreamKinds" item="kind" open="(" separator="," close=")">#{kind}</foreach>
+                        THEN 'UPSTREAM' ELSE #{layer} END
+                    </when>
+                    <otherwise>#{layer}</otherwise>
+                </choose>
                 <if test="observation != 'NEVER'">AND f.observation_value=#{observation}</if>)
         </if>
     </sql>
-    <sql id="deviceFilters">
-        <if test="filter.name != null">
-            AND (LOWER(c.name) LIKE CONCAT('%',LOWER(#{filter.name}),'%') ESCAPE '!'
-                OR LOWER(s.name) LIKE CONCAT('%',LOWER(#{filter.name}),'%') ESCAPE '!'
-                OR LOWER(d.source_name) LIKE CONCAT('%',LOWER(#{filter.name}),'%') ESCAPE '!'
-                OR LOWER(d.local_name) LIKE CONCAT('%',LOWER(#{filter.name}),'%') ESCAPE '!'
-                OR EXISTS (
-                    SELECT 1 FROM camera_source_endpoint search_endpoint
-                    WHERE search_endpoint.source_id=s.id
-                        AND ((s.connection_category='PLATFORM' AND search_endpoint.purpose='PLATFORM_HTTP')
-                            OR (s.connection_category='RTSP' AND search_endpoint.purpose='RTSP')
-                            OR (s.connection_category='STREAM' AND search_endpoint.purpose='STREAM')
-                            OR (s.connection_category='DEVICE' AND search_endpoint.purpose IN ('DEVICE_HTTP','VENDOR_HTTP','ONVIF','RTSP')))
-                        AND LOWER(search_endpoint.host) LIKE CONCAT('%',LOWER(#{filter.name}),'%') ESCAPE '!'
-                ))
-        </if>
-        <if test="filter.sourceId != null">AND c.source_id=#{filter.sourceId}</if>
-        <if test="filter.adapterType != null">AND s.adapter_type=#{filter.adapterType}</if>
-        <if test="filter.lifecycle != null">AND c.lifecycle=#{filter.lifecycle}</if>
-        <if test="filter.groups != null">
-            <choose>
-                <when test="!filter.groups.isEmpty()">
-                    AND c.group_id IN
-                    <foreach collection="filter.groups" item="group" open="(" separator="," close=")">#{group}</foreach>
-                </when>
-                <otherwise>AND 1=0</otherwise>
-            </choose>
-        </if>
-    </sql>
-    <select id="pageDeviceGroups" resultType="com.streamfusion.platform.camera.mapper.CameraDeviceGroupRow">
-        SELECT <include refid="deviceGroupKey"/> AS group_key,
-            <include refid="deviceGroupName"/> AS name,
-            CASE WHEN c.device_id IS NULL THEN FALSE ELSE TRUE END AS identified,
-            d.manufacturer,s.vendor_hint,d.model,s.name AS source_display_name,
-            s.id AS source_id,s.adapter_type AS source_type,s.connection_category,
-            COUNT(*) AS channel_count,
-            MIN(c.group_id) AS group_id, COUNT(DISTINCT COALESCE(c.group_id,0)) AS group_count,
-            SUM(CASE WHEN c.lifecycle='ENABLED' THEN 1 ELSE 0 END) AS enabled_count,
-            SUM(CASE WHEN c.lifecycle='DISABLED' THEN 1 ELSE 0 END) AS disabled_count,
-            SUM(CASE WHEN c.lifecycle='PENDING_ASSIGNMENT' THEN 1 ELSE 0 END) AS pending_count
-        FROM <include refid="joinedAssets"/>
-        WHERE <include refid="com.streamfusion.platform.camera.mapper.CameraScopeMapper.visibleCamera"/>
-        <include refid="deviceFilters"/>
-        GROUP BY <include refid="deviceGroupKey"/>,<include refid="deviceGroupName"/>,
-            CASE WHEN c.device_id IS NULL THEN FALSE ELSE TRUE END,
-            d.manufacturer,s.vendor_hint,d.model,s.id,s.name,s.adapter_type,s.connection_category
-        ORDER BY MAX(c.created_at) DESC,MAX(c.id) DESC
-    </select>
-    <select id="pageDeviceChannels" resultType="com.streamfusion.platform.camera.mapper.CameraAssetRow">
-        SELECT <include refid="projection"/> FROM <include refid="joinedAssets"/>
-        WHERE <include refid="com.streamfusion.platform.camera.mapper.CameraScopeMapper.visibleCamera"/>
-        AND <include refid="deviceGroupKey"/>=#{groupKey}
-        <include refid="deviceFilters"/>
-        ORDER BY c.id ASC
-    </select>
-    <select id="statusSelectedChannels" resultType="com.streamfusion.platform.camera.status.CameraStatusPageRow">
+    <select id="statusSelectedChannels" resultType="com.streamfusion.platform.camera.status.query.CameraStatusPageRow">
         SELECT c.*,<include refid="deviceGroupName"/> AS device_name FROM <include refid="joinedAssets"/>
         WHERE (<include refid="com.streamfusion.platform.camera.mapper.CameraScopeMapper.visibleCamera"/>)
-        AND c.lifecycle='ENABLED' AND c.id IN
+        AND c.lifecycle='ENABLED' AND d.lifecycle='ENABLED' AND c.id IN
         <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
         ORDER BY c.id
     </select>
-    <select id="statusGroupRepresentatives" resultType="com.streamfusion.platform.camera.status.CameraStatusPageRow">
-        SELECT representative.* FROM (
-            SELECT c.*,<include refid="deviceGroupName"/> AS device_name,ROW_NUMBER() OVER (
-                PARTITION BY <include refid="deviceGroupKey"/> ORDER BY <include refid="statusRepresentativeOrder"/>
-            ) AS representative_order
-            FROM camera_channel c JOIN camera_source s ON s.id=c.source_id
-            LEFT JOIN camera_device d ON d.id=c.device_id AND d.source_id=c.source_id
-            WHERE (<include refid="com.streamfusion.platform.camera.mapper.CameraScopeMapper.visibleCamera"/>)
-            AND c.lifecycle='ENABLED' AND EXISTS (
-                SELECT 1 FROM camera_channel member
-                WHERE member.lifecycle&lt;&gt;'PENDING_ASSIGNMENT' AND member.group_id IN
-                <foreach collection="groupIds" item="groupId" open="(" separator="," close=")">#{groupId}</foreach>
-                AND ((c.device_id IS NOT NULL AND member.device_id=c.device_id)
-                    OR (c.device_id IS NULL AND member.id=c.id))
+    <sql id="patrolGroupFilter">
+        <if test="groupIds != null">
+            AND EXISTS (
+                SELECT 1 FROM camera_device_group placement
+                WHERE placement.device_id=d.id AND placement.group_id IN
+                <foreach collection="groupIds" item="gid" open="(" separator="," close=")">#{gid}</foreach>
             )
-        ) representative WHERE representative.representative_order=1 ORDER BY representative.id LIMIT #{limit}
-    </select>
-    <select id="statusDeviceRepresentatives" resultType="com.streamfusion.platform.camera.status.CameraStatusPageRow">
+        </if>
+    </sql>
+    <select id="statusRepresentatives" resultType="com.streamfusion.platform.camera.status.query.CameraStatusPageRow">
         SELECT representative.* FROM (
-            SELECT c.*,<include refid="deviceGroupName"/> AS device_name,ROW_NUMBER() OVER (
-                PARTITION BY <include refid="deviceGroupKey"/> ORDER BY <include refid="statusRepresentativeOrder"/>
+            SELECT c.*,<include refid="deviceGroupName"/> AS device_name, ROW_NUMBER() OVER (
+                PARTITION BY c.device_id ORDER BY <include refid="statusRepresentativeOrder"/>
             ) AS representative_order
-            FROM camera_channel c JOIN camera_source s ON s.id=c.source_id
-            LEFT JOIN camera_device d ON d.id=c.device_id AND d.source_id=c.source_id
-            WHERE (<include refid="com.streamfusion.platform.camera.mapper.CameraScopeMapper.visibleCamera"/>)
-            AND c.lifecycle='ENABLED'
-            <if test="keys != null">
-                AND <include refid="deviceGroupKey"/> IN
-                <foreach collection="keys" item="key" open="(" separator="," close=")">#{key}</foreach>
+            FROM <include refid="joinedAssets"/>
+            WHERE (<include refid="com.streamfusion.platform.camera.mapper.CameraScopeMapper.visibleDevice"/>)
+              AND c.lifecycle='ENABLED' AND d.lifecycle='ENABLED'
+            <include refid="patrolGroupFilter"/>
+            <if test="deviceIds != null">
+                AND d.id IN
+                <foreach collection="deviceIds" item="did" open="(" separator="," close=")">#{did}</foreach>
             </if>
         ) representative
         WHERE representative.representative_order=1
         ORDER BY representative.id LIMIT #{limit}
     </select>
+    <select id="patrolDevicePage" resultType="com.streamfusion.platform.camera.mapper.CameraDeviceGroupRow">
+        SELECT d.id AS device_id,
+               (SELECT MIN(binding.source_id) FROM camera_device_source binding WHERE binding.device_id=d.id) AS source_id,
+               COALESCE(NULLIF(d.local_name,''),NULLIF(d.source_name,''),CONCAT('设备 ',d.id)) AS name
+        FROM camera_device d
+        WHERE (<include refid="com.streamfusion.platform.camera.mapper.CameraScopeMapper.visibleDevice"/>)
+          AND d.lifecycle='ENABLED'
+          AND EXISTS (SELECT 1 FROM camera_channel enabled_channel
+                      WHERE enabled_channel.device_id=d.id AND enabled_channel.lifecycle='ENABLED')
+        <include refid="patrolGroupFilter"/>
+        <if test="name != null">
+            AND (LOWER(d.local_name) LIKE CONCAT('%',LOWER(#{name}),'%') ESCAPE '!'
+                 OR LOWER(d.source_name) LIKE CONCAT('%',LOWER(#{name}),'%') ESCAPE '!'
+                 OR EXISTS (SELECT 1 FROM camera_channel named
+                     WHERE named.device_id=d.id AND named.lifecycle='ENABLED'
+                     AND LOWER(named.name) LIKE CONCAT('%',LOWER(#{name}),'%') ESCAPE '!'))
+        </if>
+        ORDER BY d.id
+    </select>
+    <sql id="previewEligibleChannel">
+        c.lifecycle='ENABLED' AND d.lifecycle='ENABLED' AND EXISTS (
+            SELECT 1 FROM camera_stream_profile profile
+            JOIN camera_source profile_source ON profile_source.id=profile.source_id AND profile_source.enabled=1
+            JOIN camera_profile_locator locator ON locator.profile_id=profile.id
+            WHERE profile.channel_id=c.id AND profile.enabled=1 AND locator.locator_kind IN
+            <foreach collection="kinds" item="kind" open="(" separator="," close=")">#{kind}</foreach>
+            AND OCTET_LENGTH(locator.config_ciphertext)&gt;0
+        )
+    </sql>
+    <sql id="previewDeviceName">
+        COALESCE(NULLIF(d.local_name,''),NULLIF(d.source_name,''),CONCAT('设备 ',d.id))
+    </sql>
+    <select id="previewDevicePage" resultType="com.streamfusion.platform.camera.mapper.CameraDeviceGroupRow">
+        SELECT d.id AS device_id, <include refid="previewDeviceName"/> AS name,
+               (SELECT COUNT(*) FROM camera_channel c
+                WHERE c.device_id=d.id AND <include refid="previewEligibleChannel"/>) AS channel_count
+        FROM camera_device d
+        WHERE (<include refid="com.streamfusion.platform.camera.mapper.CameraScopeMapper.visibleDevice"/>)
+            AND d.lifecycle='ENABLED' AND EXISTS (
+                SELECT 1 FROM camera_channel c WHERE c.device_id=d.id AND <include refid="previewEligibleChannel"/>
+            )
+        <if test="name != null">
+            AND (LOWER(d.local_name) LIKE CONCAT('%',LOWER(#{name}),'%') ESCAPE '!'
+                 OR LOWER(d.source_name) LIKE CONCAT('%',LOWER(#{name}),'%') ESCAPE '!'
+                 OR EXISTS (SELECT 1 FROM camera_channel c
+                             WHERE c.device_id=d.id AND <include refid="previewEligibleChannel"/>
+                               AND LOWER(c.name) LIKE CONCAT('%',LOWER(#{name}),'%') ESCAPE '!'))
+        </if>
+        ORDER BY d.id DESC
+    </select>
+    <sql id="previewChannelProjection">
+        SELECT c.*,<include refid="previewDeviceName"/> AS device_name
+        FROM camera_channel c JOIN camera_device d ON d.id=c.device_id
+        WHERE (<include refid="com.streamfusion.platform.camera.mapper.CameraScopeMapper.visibleDevice"/>)
+            AND <include refid="previewEligibleChannel"/>
+    </sql>
+    <select id="previewDeviceChannels" resultType="com.streamfusion.platform.camera.status.query.CameraStatusPageRow">
+        <include refid="previewChannelProjection"/>
+        AND d.id=#{deviceId}
+        ORDER BY c.id
+    </select>
+    <select id="previewChannel" resultType="com.streamfusion.platform.camera.status.query.CameraStatusPageRow">
+        <include refid="previewChannelProjection"/>
+        AND c.id=#{channelId}
+    </select>
     <select id="visible" resultType="com.streamfusion.platform.camera.mapper.CameraAssetRow">
         SELECT <include refid="projection"/> FROM <include refid="joinedAssets"/>
         WHERE c.id=#{id} AND <include refid="com.streamfusion.platform.camera.mapper.CameraScopeMapper.visibleCamera"/>
     </select>
-    <select id="pageStatus" resultType="com.streamfusion.platform.camera.status.CameraStatusPageRow">
-        SELECT c.*,
-            CASE WHEN c.device_id IS NULL THEN NULL ELSE
-                COALESCE(NULLIF(d.local_name,''),NULLIF(d.source_name,'')) END AS device_name
-        FROM <include refid="joinedAssets"/>
-        WHERE (<include refid="com.streamfusion.platform.camera.mapper.CameraScopeMapper.visibleCamera"/>)
-        <if test="name != null">
-            AND (LOWER(c.name) LIKE CONCAT('%',LOWER(#{name}),'%') ESCAPE '!'
-                OR LOWER(d.local_name) LIKE CONCAT('%',LOWER(#{name}),'%') ESCAPE '!'
-                OR LOWER(d.source_name) LIKE CONCAT('%',LOWER(#{name}),'%') ESCAPE '!')
-        </if>
-        <include refid="statusObservationFilter"/>
-        ORDER BY c.created_at DESC,c.id DESC
-    </select>
-    <select id="pageDeviceStatus" resultType="com.streamfusion.platform.camera.status.CameraStatusPageRow">
+    <select id="pageDeviceStatus" resultType="com.streamfusion.platform.camera.status.query.CameraStatusPageRow">
         SELECT c.* FROM (
             SELECT c.*,<include refid="deviceGroupName"/> AS device_name,
                 ROW_NUMBER() OVER (
-                    PARTITION BY <include refid="deviceGroupKey"/> ORDER BY <include refid="statusRepresentativeOrder"/>
+                    PARTITION BY c.device_id ORDER BY <include refid="statusRepresentativeOrder"/>
                 ) AS representative_order
                 <if test="name != null">
                     ,MAX(CASE WHEN LOWER(c.name) LIKE CONCAT('%',LOWER(#{name}),'%') ESCAPE '!'
@@ -183,11 +194,11 @@
                             SELECT 1 FROM camera_source_endpoint search_endpoint
                             WHERE search_endpoint.source_id=s.id
                                 AND LOWER(search_endpoint.host) LIKE CONCAT('%',LOWER(#{name}),'%') ESCAPE '!'
-                        ) THEN 1 ELSE 0 END) OVER (PARTITION BY <include refid="deviceGroupKey"/>) AS matches_name
+                        ) THEN 1 ELSE 0 END) OVER (PARTITION BY c.device_id) AS matches_name
                 </if>
             FROM <include refid="joinedAssets"/>
             WHERE (<include refid="com.streamfusion.platform.camera.mapper.CameraScopeMapper.visibleCamera"/>)
-        ) c JOIN camera_source s ON s.id=c.source_id
+        ) c
         WHERE c.representative_order=1
         <if test="name != null">AND c.matches_name=1</if>
         <include refid="statusObservationFilter"/>

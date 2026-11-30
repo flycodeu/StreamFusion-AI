@@ -46,16 +46,16 @@ const layout = ref<PreviewLayout>('4'),
   catalogOpen = ref(false),
   maximizedSlot = ref<number | null>(null)
 const selectedDevice = computed(() =>
-  typeof route.query.device === 'string' && /^[dc][1-9][0-9]{0,18}$/.test(route.query.device)
-    ? route.query.device
+  typeof route.query.deviceId === 'string' && /^[1-9][0-9]{0,18}$/.test(route.query.deviceId)
+    ? route.query.deviceId
     : undefined,
 )
 const deviceMode = computed(() => route.query.mode === 'device')
-const selectedCamera = computed(() =>
+const selectedChannel = computed(() =>
   deviceMode.value &&
-  typeof route.query.camera === 'string' &&
-  /^[1-9][0-9]{0,18}$/.test(route.query.camera)
-    ? route.query.camera
+  typeof route.query.channelId === 'string' &&
+  /^[1-9][0-9]{0,18}$/.test(route.query.channelId)
+    ? route.query.channelId
     : undefined,
 )
 const activeSlot = ref(0),
@@ -79,8 +79,10 @@ const {
   clearIdentity,
 } = playback
 const {
+  devices,
   channels,
   groups,
+  childPages,
   loading,
   error,
   missingTrialChannel,
@@ -91,22 +93,23 @@ const {
   loadedDeviceCount,
   deviceTitle,
   load,
+  loadDeviceChannels,
   invalidate: invalidateCatalog,
   reset: resetCatalog,
   include: includeChannels,
 } = usePreviewCatalog(
   () => ({
     deviceMode: deviceMode.value,
-    device: selectedDevice.value,
-    trialCamera: selectedCamera.value,
+    deviceId: selectedDevice.value,
+    trialChannelId: selectedChannel.value,
   }),
-  async ({ channels: items, total: count, trialCamera, isCurrent }) => {
-    const single = trialCamera
-      ? items.find((channel) => channel.cameraId === trialCamera)
+  async ({ channels: items, total: count, trialChannelId, isCurrent }) => {
+    const single = trialChannelId
+      ? items.find((channel) => channel.channelId === trialChannelId)
       : count === 1
         ? items[0]
         : undefined
-    if (trialCamera || single) {
+    if (trialChannelId || single) {
       if ((await chooseLayout('1', isCurrent)) && isCurrent()) {
         if (single) void assign(0, single, 'MAIN', defaultPlaybackProfile(single)?.streamProfileId)
         else missingTrialChannel.value = true
@@ -170,7 +173,8 @@ const gridStyle = computed(() => ({
 const contextSlot = computed(() => (context.value ? slots[context.value.slot] : null))
 const contextChannels = computed(() =>
   channels.value.filter(
-    (channel) => channel.deviceGroupKey === contextSlot.value?.channel?.deviceGroupKey,
+    (channel) =>
+      channel.deviceId !== null && channel.deviceId === contextSlot.value?.channel?.deviceId,
   ),
 )
 const contextProfiles = computed(
@@ -183,12 +187,8 @@ const pendingAssignments = new Set<number>()
 let statsTimer: ReturnType<typeof globalThis.setInterval> | undefined
 function addChannel(channel: PreviewChannel) {
   if (openingView.value) return
-  if (channel.lifecycle !== 'ENABLED') {
-    ElMessage.info('该通道未启用')
-    return
-  }
   const existing = slots.findIndex(
-    (slot, index) => index < slotCount.value && slot.channel?.cameraId === channel.cameraId,
+    (slot, index) => index < slotCount.value && slot.channel?.channelId === channel.channelId,
   )
   if (existing >= 0) {
     activeSlot.value = existing
@@ -210,32 +210,6 @@ function addChannel(channel: PreviewChannel) {
     pendingAssignments.delete(index),
   )
 }
-function addDevice(deviceChannels: PreviewChannel[]) {
-  if (openingView.value) return
-  if (deviceChannels.length === 1) addChannel(deviceChannels[0])
-  else {
-    const visibleSlots = slots.slice(0, slotCount.value)
-    const additions = deviceChannels.filter(
-      (channel) =>
-        channel.lifecycle === 'ENABLED' &&
-        !visibleSlots.some((slot) => slot.channel?.cameraId === channel.cameraId),
-    )
-    const available = visibleSlots.filter(
-      (slot, index) => !slot.channel && !pendingAssignments.has(index),
-    ).length
-    if (available < additions.length) {
-      ElMessage.info('当前布局空间不足，请选择更多画面')
-      return
-    }
-    if (!additions.length) {
-      const existing = deviceChannels.find((channel) => channel.lifecycle === 'ENABLED')
-      if (existing) addChannel(existing)
-      else ElMessage.info('该相机没有已启用通道')
-      return
-    }
-    for (const channel of additions) addChannel(channel)
-  }
-}
 let layoutSequence = 0
 async function chooseLayout(value: PreviewLayout, isCurrent = () => true): Promise<boolean> {
   const revision = ++layoutSequence,
@@ -250,7 +224,9 @@ async function chooseLayout(value: PreviewLayout, isCurrent = () => true): Promi
 }
 function openContext(event: globalThis.MouseEvent, index: number) {
   event.preventDefault()
-  if (!slots[index].channel) return
+  const channel = slots[index].channel
+  if (!channel) return
+  if (channel.deviceId) void loadDeviceChannels(channel.deviceId)
   rememberFocus(event.currentTarget)
   activeSlot.value = index
   context.value = {
@@ -271,7 +247,9 @@ function closeContext(restore = true) {
   if (restore) restoreFocus()
 }
 function openMore(event: globalThis.MouseEvent | globalThis.KeyboardEvent, index: number) {
-  if (!slots[index].channel) return
+  const channel = slots[index].channel
+  if (!channel) return
+  if (channel.deviceId) void loadDeviceChannels(channel.deviceId)
   rememberFocus(event.currentTarget)
   if (!menuTrigger) return
   const box = menuTrigger.getBoundingClientRect()
@@ -324,7 +302,7 @@ async function menuAction(action: PreviewMenuAction) {
 function menuChannel(cameraId: string) {
   if (openingView.value) return
   const index = context.value?.slot,
-    channel = channels.value.find((channel) => channel.cameraId === cameraId)
+    channel = channels.value.find((channel) => channel.channelId === cameraId)
   closeContext()
   if (index != null && channel) void assign(index, channel, slots[index].usage)
 }
@@ -353,21 +331,18 @@ function dismissContext(event: globalThis.KeyboardEvent) {
     maximizedSlot.value = null
   }
 }
-watch(
-  () => [route.query.mode, route.query.device, route.query.camera],
-  async () => {
-    cancelSavedView()
-    invalidateCatalog()
-    muteAll()
-    const revision = ++layoutSequence,
-      active = captureScope()
-    const closed = await Promise.all(slots.map((_slot, index) => stop(index)))
-    if (!active() || revision !== layoutSequence || closed.some((result) => result < 0)) return
-    layout.value = deviceMode.value ? '1' : '4'
-    maximizedSlot.value = null
-    void load()
-  },
-)
+watch([deviceMode, selectedDevice, selectedChannel], async () => {
+  cancelSavedView()
+  resetCatalog()
+  muteAll()
+  const revision = ++layoutSequence,
+    active = captureScope()
+  const closed = await Promise.all(slots.map((_slot, index) => stop(index)))
+  if (!active() || revision !== layoutSequence || closed.some((result) => result < 0)) return
+  layout.value = deviceMode.value ? '1' : '4'
+  maximizedSlot.value = null
+  void load()
+})
 watch(
   [() => sessionState.me?.user.id, () => sessionState.epoch],
   () => {
@@ -432,20 +407,22 @@ onBeforeUnmount(() => {
       />
       <div v-loading="loading" class="camera-list">
         <PreviewCameraTree
-          v-if="channels.length"
-          :channels="channels"
+          v-if="devices.length"
+          :devices="devices"
+          :pages="childPages"
           :groups="groups"
           :searching="searching"
-          @device="addDevice"
+          @expand-device="loadDeviceChannels"
+          @more-channels="loadDeviceChannels($event, true)"
           @channel="addChannel"
         />
-        <ElEmpty v-if="!loading && !channels.length" :image-size="66" description="暂无可见相机" />
+        <ElEmpty v-if="!loading && !devices.length" :image-size="66" description="暂无可见相机" />
         <ElButton v-if="hasMore" text :loading="loading" class="load-more" @click="load(true)"
           >加载更多</ElButton
         >
       </div>
       <footer class="preview-sidebar-footer">
-        <span>已加载 {{ loadedDeviceCount }} 台</span><span>共 {{ total }} 个通道</span>
+        <span>已加载 {{ loadedDeviceCount }} 台</span><span>共 {{ total }} 台</span>
       </footer>
     </aside>
     <main class="preview-stage">
@@ -673,7 +650,7 @@ onBeforeUnmount(() => {
       :position="context"
       :channels="contextChannels"
       :profiles="contextProfiles"
-      :camera-id="contextSlot.channel.cameraId"
+      :camera-id="contextSlot.channel.channelId"
       :profile-id="contextSlot.profile?.streamProfileId"
       :playing="contextSlot.state === 'PLAYING'"
       :failed="Boolean(contextSlot.error)"

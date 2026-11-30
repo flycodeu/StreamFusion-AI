@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.toolkit.IdWorker;
 import com.streamfusion.platform.common.exception.*;
+import com.streamfusion.platform.common.util.PlatformTime;
 import com.streamfusion.platform.storage.entity.*;
 import com.streamfusion.platform.storage.mapper.*;
 import com.streamfusion.platform.storage.s3.*;
@@ -216,8 +217,7 @@ public class StorageCleanupService {
         row.setObjectKey(object.key());
         row.setEtag(object.etag());
         row.setSizeBytes(object.size());
-        row.setLastModified(
-                LocalDateTime.ofInstant(object.lastModified(), ZoneId.of("Asia/Shanghai")));
+        row.setLastModified(LocalDateTime.ofInstant(object.lastModified(), PlatformTime.ZONE));
         row.setStatus("NOT_SENT");
         row.setReasonCode("STORAGE_DELETE_IDENTITY_UNVERIFIED");
         items.insert(row);

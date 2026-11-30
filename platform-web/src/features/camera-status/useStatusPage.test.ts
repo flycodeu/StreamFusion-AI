@@ -40,7 +40,8 @@ function page(state: ExecutionState | null = null, cameraId = '1'): StatusPage {
     },
     items: [
       {
-        cameraId,
+        channelId: cameraId,
+        deviceId: cameraId,
         name: '通道一',
         deviceName: null,
         lifecycle: 'ENABLED',
@@ -144,7 +145,6 @@ describe('aggregate camera status page read owner', () => {
         checkId: '100',
         observedAt: now,
         readAt: now,
-        validUntil: '2026-10-13T01:00:05Z',
         mediaEvidence: null,
       },
     }
@@ -194,7 +194,6 @@ describe('aggregate camera status page read owner', () => {
         checkId: '100',
         observedAt: now,
         readAt: now,
-        validUntil: '2026-10-13T01:00:10Z',
         mediaEvidence: null,
       },
     }
@@ -227,7 +226,7 @@ describe('aggregate camera status page read owner', () => {
     signIn('2')
     next.resolve(page(null, 'new'))
     await flush()
-    expect(controls.rows.value[0]?.cameraId).toBe('new')
+    expect(controls.rows.value[0]?.channelId).toBe('new')
   })
   it('does not repeat GET after the request handler clears identity on 401', async () => {
     api.page.mockImplementationOnce(async () => {
@@ -260,7 +259,6 @@ describe('aggregate camera status page read owner', () => {
       checkId: '100',
       observedAt: now,
       readAt: now,
-      validUntil: '2026-10-13T01:00:20Z',
       mediaEvidence: null,
     }
     profile.control = { ...profile.control, freshness: 'CURRENT', observation: fact }
@@ -270,7 +268,6 @@ describe('aggregate camera status page read owner', () => {
       observation: {
         ...fact,
         reasonCode: 'MEDIA_RECEIVING',
-        validUntil: '2026-10-13T01:00:05Z',
         mediaEvidence: {
           windowStartedAt: '2026-10-13T00:59:55Z',
           windowEndedAt: now,
@@ -326,7 +323,7 @@ describe('aggregate camera status page read owner', () => {
     await vi.advanceTimersByTimeAsync(20000)
     expect(api.page).toHaveBeenCalledTimes(5)
     expect(controls.paused.value).toBe(true)
-    expect(controls.rows.value[0]?.cameraId).toBe('1')
+    expect(controls.rows.value[0]?.channelId).toBe('1')
     expect(controls.error.value).toBeInstanceOf(Error)
   })
   it('isolates query epochs, aborts old GETs and retains applied filters for paging', async () => {
@@ -341,7 +338,7 @@ describe('aggregate camera status page read owner', () => {
     expect(api.page.mock.calls.at(-1)![0]).toEqual(query.value)
     old.resolve(page('RUNNING'))
     await reading
-    expect(controls.rows.value[0]?.cameraId).toBe('2')
+    expect(controls.rows.value[0]?.channelId).toBe('2')
     expect(vi.getTimerCount()).toBe(1)
   })
   it('keeps the last known pagination extent during an in-flight query change', async () => {
@@ -353,7 +350,7 @@ describe('aggregate camera status page read owner', () => {
     api.page.mockReturnValueOnce(pending.promise)
     query.value = { page: 2, size: 20, layer: 'CONTROL' }
     expect(controls.result.value?.page).toBe(1)
-    expect(controls.rows.value[0]?.cameraId).toBe('1')
+    expect(controls.rows.value[0]?.channelId).toBe('1')
     expect(controls.total.value).toBe(21)
     expect(controls.loading.value).toBe(true)
     pending.resolve({ ...page(null, '2'), page: 2, total: 21 })
@@ -399,14 +396,13 @@ describe('aggregate camera status page read owner', () => {
       checkId: '100',
       observedAt: now,
       readAt: now,
-      validUntil: '2026-10-13T01:00:05Z',
     }
     response.items[0]!.profiles.push({
       ...profile,
       streamProfileId: '11',
       control: {
         ...profile.control,
-        observation: { ...profile.control.observation!, validUntil: '2026-10-13T01:00:08Z' },
+        observation: { ...profile.control.observation! },
       },
     })
     api.page.mockResolvedValue(response)
@@ -461,7 +457,7 @@ describe('aggregate camera status page read owner', () => {
     expect(signal.aborted).toBe(true)
     pending.resolve(page('RUNNING', '2'))
     await reading
-    expect(controls.rows.value[0]?.cameraId).toBe('1')
+    expect(controls.rows.value[0]?.channelId).toBe('1')
     await controls.refresh()
     expect(api.page).toHaveBeenCalledTimes(2)
     expect(vi.getTimerCount()).toBe(0)

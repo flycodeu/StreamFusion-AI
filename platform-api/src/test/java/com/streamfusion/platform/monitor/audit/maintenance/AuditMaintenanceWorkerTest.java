@@ -4,6 +4,9 @@ import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 import com.streamfusion.platform.camera.status.*;
+import com.streamfusion.platform.camera.status.execution.CameraStatusMaintenance;
+import com.streamfusion.platform.camera.status.execution.CameraStatusService;
+import com.streamfusion.platform.camera.status.plan.CameraStatusPlanService;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.DefaultApplicationArguments;
 import org.springframework.context.support.GenericApplicationContext;

@@ -3,6 +3,7 @@ package com.streamfusion.platform.camera.service;
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
+import com.streamfusion.platform.camera.mapper.CameraChannelMapper;
 import com.streamfusion.platform.camera.mapper.CameraDeviceMapper;
 import com.streamfusion.platform.camera.mapper.CameraProfileMapper;
 import com.streamfusion.platform.camera.pojo.entity.CameraChannelEntity;
@@ -20,7 +21,13 @@ class CameraAssetRelationsTest {
     private final CameraSourceService sources = mock(CameraSourceService.class);
     private final CameraLocatorService locators = mock(CameraLocatorService.class);
     private final CameraAssetRelations relations =
-            new CameraAssetRelations(profiles, devices, sources, locators);
+            new CameraAssetRelations(
+                    profiles,
+                    mock(CameraChannelMapper.class),
+                    mock(CameraAccessService.class),
+                    devices,
+                    sources,
+                    locators);
 
     @Test
     void catalogManagedChannelCannotEnterManualLocatorEditing() {

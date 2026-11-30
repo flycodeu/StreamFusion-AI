@@ -10,13 +10,17 @@ public record ImportSelection(
         String confirmation,
         @com.fasterxml.jackson.annotation.JsonInclude(
                         com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
-                String targetCameraId,
-        @com.fasterxml.jackson.annotation.JsonInclude(
-                        com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
-                String targetCameraVersion) {
+                Target target) {
     public ImportSelection(List<Selection> selections, String groupId, String confirmation) {
-        this(selections, groupId, confirmation, null, null);
+        this(selections, groupId, confirmation, null);
     }
+
+    public ImportSelection withoutConfirmation(List<Selection> normalized) {
+        return new ImportSelection(normalized, groupId, null, target);
+    }
+
+    public record Target(
+            String deviceId, String deviceVersion, String channelId, String channelVersion) {}
 
     public record Selection(String candidateId, List<String> profileIds, String defaultProfileId) {}
 }

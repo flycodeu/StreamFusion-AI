@@ -35,7 +35,8 @@ class DiagnosticCaptureLimitsTest {
         when(access.hasModuleAccess(1, "diagnostics")).thenReturn(true);
         var mappings = new RequestMappingHandlerMapping();
         var handler =
-                new com.streamfusion.platform.camera.status.CameraStatusPlanController(null, null);
+                new com.streamfusion.platform.camera.status.plan.CameraStatusPlanController(
+                        null, null);
         var method = handler.getClass().getMethod("list");
         mappings.registerMapping(
                 RequestMappingInfo.paths("/camera-status/plans")

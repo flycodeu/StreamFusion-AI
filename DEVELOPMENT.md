@@ -16,7 +16,7 @@
 | 部署 API | 使用 `prod` profile，显式设置 `DB_URL`、`DB_USERNAME`、`DB_PASSWORD`、`REDIS_HOST`、`REDIS_DATABASE`、`REDIS_PASSWORD`。默认 Redis 端口为 6379 |
 | 本地 Web | 需要修改代理目标时，将 [环境示例](platform-web/.env.example) 复制为 `platform-web/.env.local`，设置 `API_TARGET` 后重启 Vite |
 
-`SERVER_ADDRESS`、`SERVER_PORT` 默认是 `127.0.0.1:8080`。部署环境应使用已验证的数据库 TLS、最小权限数据库账号和认证 Redis，经 HTTPS 提供 API 与静态页面。prod 默认启用 `SF_AUTH_SECURE_COOKIE` 并关闭 `API_DOCS_ENABLED`。日志工作目录、会话时限和其他参数见 [公共配置](platform-api/src/main/resources/application.yml) 与 [prod 配置](platform-api/src/main/resources/application-prod.yml)。
+`SERVER_ADDRESS`、`SERVER_PORT` 默认是 `127.0.0.1:8070`。部署环境应使用已验证的数据库 TLS、最小权限数据库账号和认证 Redis，经 HTTPS 提供 API 与静态页面。prod 默认启用 `SF_AUTH_SECURE_COOKIE` 并关闭 `API_DOCS_ENABLED`。日志工作目录、会话时限和其他参数见 [公共配置](platform-api/src/main/resources/application.yml) 与 [prod 配置](platform-api/src/main/resources/application-prod.yml)。
 
 新安装执行 [完整 SQL](platform-api/sql/streamfusion-mysql.sql)。开发者修改 [逐表 SQL](platform-api/sql/业务/) 后，从仓库根目录运行 `./scripts/export-sql.ps1`，由脚本重新生成汇总。启动时只读检查必需表和字段。MySQL 业务时间使用 Asia/Shanghai，JDBC 配置保持同一时区。见 [SQL 指南](platform-api/sql/README.md)。
 

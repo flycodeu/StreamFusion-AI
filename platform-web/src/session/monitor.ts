@@ -12,6 +12,7 @@ export function useSessionMonitor(): void {
       let active = true
       let timer: ReturnType<typeof setTimeout> | undefined
       let pending: AbortController | null = null
+      let lastCheckedAt = 0
       const check = async () => {
         if (!active || pending || document.visibilityState === 'hidden') return
         clearTimeout(timer)
@@ -25,6 +26,7 @@ export function useSessionMonitor(): void {
             timeoutMs: 8000,
             signal: pending.signal,
           })
+          lastCheckedAt = Date.now()
         } catch {
           /* Auth failures use the shared redirect; connectivity failures retry quietly. */
         } finally {
@@ -32,7 +34,10 @@ export function useSessionMonitor(): void {
           if (active) timer = setTimeout(() => void check(), 15_000)
         }
       }
-      const resume = () => void check()
+      const resume = () => {
+        if (lastCheckedAt > 0 && Date.now() - lastCheckedAt < 5_000) return
+        void check()
+      }
       document.addEventListener('visibilitychange', resume)
       window.addEventListener('focus', resume)
       timer = setTimeout(resume, 15_000)

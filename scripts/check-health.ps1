@@ -6,7 +6,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $checks = @(
-    @{ Key = 'api'; Name = 'Platform API'; Url = 'http://127.0.0.1:8080/actuator/health' },
+    @{ Key = 'api'; Name = 'Platform API'; Url = 'http://127.0.0.1:8070/actuator/health' },
     @{ Key = 'web'; Name = 'Web -> API'; Url = 'http://127.0.0.1:8090/api/actuator/health' },
     @{ Key = 'agent'; Name = 'Node Agent'; Url = 'http://127.0.0.1:8100/health'; Service = 'node-agent' },
     @{ Key = 'runtime'; Name = 'Runtime'; Url = 'http://127.0.0.1:8101/health'; Service = 'algorithm-runtime' }

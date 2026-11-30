@@ -20,7 +20,7 @@ public class CameraAccessImportItemEntity {
     private Integer pageNumber;
     private Integer itemIndex;
     private String status;
-    private Long cameraId;
+    private Long channelId;
     private String name;
     private String reasonCode;
     private LocalDateTime createdAt;

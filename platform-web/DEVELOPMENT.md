@@ -160,7 +160,7 @@ pnpm install --frozen-lockfile
 pnpm dev
 ```
 
-工具版本以 `package.json` 的 `engines` 和 `packageManager` 为准。开发服务默认使用 `127.0.0.1:8090`，后端代理目标默认 `http://127.0.0.1:8080`，可通过 Vite 环境配置 `API_TARGET` 调整。
+工具版本以 `package.json` 的 `engines` 和 `packageManager` 为准。开发服务默认使用 `127.0.0.1:8090`，后端代理目标默认 `http://127.0.0.1:8070`，可通过 Vite 环境配置 `API_TARGET` 调整。
 
 开发和生产的浏览器请求统一添加 `/api`。开发由 Vite 去前缀并转发给后端；生产由站点网关完成同样的转发。API 函数中始终填写后端原始路径，由传输层添加 `/api`。
 

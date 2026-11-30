@@ -15,6 +15,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 
 class CameraDeviceBrowseIntegrationTest extends CameraTestSupport {
     @Autowired CameraChannelMapper channels;
+    @Autowired com.streamfusion.platform.camera.mapper.CameraDeviceMapper devices;
     @Autowired CameraCryptoService crypto;
 
     @Test
@@ -39,7 +40,7 @@ class CameraDeviceBrowseIntegrationTest extends CameraTestSupport {
         jdbc.update(
                 "INSERT INTO camera_source_endpoint(id,source_id,purpose,scheme,host,port,base_path,auth_mode,credential_id,tls_policy,created_at,updated_at) VALUES(99001,?,'PLATFORM_HTTP','https','platform.example',443,'/artemis','DRIVER_NEGOTIATED',99000,'SYSTEM_CA',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",
                 Long.valueOf(sourceId));
-        var device = read("/cameras/devices/page", auth);
+        var device = read("/camera-devices/page", auth);
         assertThat(device.path("total").asInt()).isOne();
         var address = device.path("items").get(0).path("accessAddress");
         assertThat(address.path("kind").asText()).isEqualTo("RTSP");
@@ -47,13 +48,13 @@ class CameraDeviceBrowseIntegrationTest extends CameraTestSupport {
         assertThat(address.path("port").asInt()).isEqualTo(554);
         assertThat(read("/cameras/" + id, auth).path("accessAddress")).isEqualTo(address);
         assertThat(
-                        read("/cameras/devices/c" + id + "/channels", auth)
+                        read("/camera-devices/" + deviceOfChannel(id) + "/channels", auth)
                                 .path("items")
                                 .get(0)
                                 .path("accessAddress"))
                 .isEqualTo(address);
         assertThat(
-                        read("/camera-status?layer=MEDIA", auth)
+                        read("/camera-status/devices?layer=MEDIA", auth)
                                 .path("items")
                                 .get(0)
                                 .path("accessAddress"))
@@ -62,7 +63,7 @@ class CameraDeviceBrowseIntegrationTest extends CameraTestSupport {
                 "UPDATE camera_source SET connection_category='PLATFORM',adapter_type='HIK_PLATFORM' WHERE id=?",
                 Long.valueOf(sourceId));
         var platform =
-                read("/cameras/devices/page", auth).path("items").get(0).path("accessAddress");
+                read("/camera-devices/page", auth).path("items").get(0).path("accessAddress");
         assertThat(platform.path("kind").asText()).isEqualTo("PLATFORM");
         assertThat(platform.path("host").asText()).isEqualTo("platform.example");
         assertThat(platform.path("port").asInt()).isEqualTo(443);
@@ -73,7 +74,7 @@ class CameraDeviceBrowseIntegrationTest extends CameraTestSupport {
                 "INSERT INTO camera_source_endpoint(id,source_id,purpose,scheme,host,port,base_path,auth_mode,tls_policy,created_at,updated_at) VALUES(99002,?,'ONVIF','http','10.0.2.8',80,'/onvif/device_service','NONE','SYSTEM_CA',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",
                 Long.valueOf(sourceId));
         var deviceAddress =
-                read("/cameras/devices/page", auth).path("items").get(0).path("accessAddress");
+                read("/camera-devices/page", auth).path("items").get(0).path("accessAddress");
         assertThat(deviceAddress.path("host").asText()).isEqualTo("10.0.2.8");
         jdbc.update(
                 "UPDATE camera_source SET connection_category='PLATFORM',adapter_type='HIK_PLATFORM' WHERE id=?",
@@ -82,7 +83,7 @@ class CameraDeviceBrowseIntegrationTest extends CameraTestSupport {
                 "DELETE FROM camera_source_endpoint WHERE source_id=? AND purpose='PLATFORM_HTTP'",
                 Long.valueOf(sourceId));
         assertThat(
-                        read("/cameras/devices/page", auth)
+                        read("/camera-devices/page", auth)
                                 .path("items")
                                 .get(0)
                                 .path("accessAddress")
@@ -91,7 +92,7 @@ class CameraDeviceBrowseIntegrationTest extends CameraTestSupport {
     }
 
     @Test
-    void paginatesDevicesWithoutSplittingChannelsAndKeepsUnidentifiedRecordsSeparate()
+    void paginatesDevicesWithoutSplittingChannelsAndKeepsManualDevicesIndependent()
             throws Exception {
         var auth = admin();
         String source = source(auth).path("sourceId").asText();
@@ -103,29 +104,36 @@ class CameraDeviceBrowseIntegrationTest extends CameraTestSupport {
         device(source, 702, "设备B");
         jdbc.update("UPDATE camera_channel SET device_id=701 WHERE id IN (?,?)", a, b);
         jdbc.update("UPDATE camera_channel SET device_id=702 WHERE id=?", c);
-        var page = read("/cameras/devices/page?size=1", auth);
-        assertThat(page.path("total").asInt()).isEqualTo(3);
+        var page = read("/camera-devices/page?size=1", auth);
+        // Moving a channel preserves its previous device archive.
+        assertThat(page.path("total").asInt()).isEqualTo(6);
         assertThat(page.path("items")).hasSize(1);
-        var children = read("/cameras/devices/d701/channels?size=1", auth);
+        var children = read("/camera-devices/701/channels?size=1", auth);
         assertThat(children.path("total").asInt()).isEqualTo(2);
         assertThat(children.path("items")).hasSize(1);
         assertThat(
-                        read("/cameras/devices/d701/channels?size=1&page=2", auth)
+                        read("/camera-devices/701/channels?size=1&page=2", auth)
                                 .path("items")
                                 .get(0)
-                                .path("cameraId")
+                                .path("channelId")
                                 .asText())
                 .isEqualTo(b);
         assertThat(
-                        read("/cameras/devices/page?name=设备A", auth)
+                        read("/camera-devices/page?name=设备A", auth)
                                 .path("items")
                                 .get(0)
                                 .path("channelCount")
                                 .asInt())
                 .isEqualTo(2);
-        assertThat(read("/cameras/devices/c" + orphan + "/channels", auth).path("total").asInt())
+        assertThat(
+                        read("/camera-devices/" + deviceOfChannel(orphan) + "/channels", auth)
+                                .path("total")
+                                .asInt())
                 .isOne();
-        assertThat(read("/cameras/devices/d999/channels", auth).path("total").asInt()).isZero();
+        mvc.perform(get("/camera-devices/999/channels").session(auth.session()))
+                .andExpect(
+                        org.springframework.test.web.servlet.result.MockMvcResultMatchers.status()
+                                .isNotFound());
 
         long allowedGroup =
                 Long.parseLong(
@@ -137,26 +145,20 @@ class CameraDeviceBrowseIntegrationTest extends CameraTestSupport {
                         write(post("/camera-groups"), auth, Map.of("name", "其他区域"), 201)
                                 .path("groupId")
                                 .asText());
-        jdbc.update(
-                "UPDATE camera_channel SET group_id=?,lifecycle='ENABLED' WHERE id=?",
-                allowedGroup,
-                a);
-        jdbc.update(
-                "UPDATE camera_channel SET group_id=?,lifecycle='ENABLED' WHERE id=?",
-                otherGroup,
-                b);
+        setChannelPlacement(a, allowedGroup, "ENABLED");
+        setChannelPlacement(b, otherGroup, "ENABLED");
         var filter = new CameraChannelMapper.Filter(null, null, null, null, null);
         var visibility = new Visibility(false, 999, List.of(allowedGroup));
-        var visible = channels.pageDeviceGroups(new Page<>(1, 20), filter, visibility);
+        var visible = devices.pageVisibleDevices(new Page<>(1, 20), filter, visibility);
         assertThat(visible.getTotal()).isOne();
         assertThat(visible.getRecords().getFirst().getChannelCount()).isEqualTo(2);
         assertThat(
-                        channels.pageDeviceChannels(new Page<>(1, 20), "d701", filter, visibility)
+                        channels.pageDeviceChannels(new Page<>(1, 20), 701L, filter, visibility)
                                 .getRecords())
                 .extracting(row -> row.getId().toString())
                 .containsExactly(a, b);
         assertThat(
-                        channels.pageDeviceChannels(new Page<>(1, 20), "d702", filter, visibility)
+                        channels.pageDeviceChannels(new Page<>(1, 20), 702L, filter, visibility)
                                 .getTotal())
                 .isZero();
     }
@@ -189,10 +191,13 @@ class CameraDeviceBrowseIntegrationTest extends CameraTestSupport {
 
     private void device(String source, long id, String name) {
         jdbc.update(
-                "INSERT INTO camera_device(id,source_id,external_device_key,source_name,device_type,version,created_at,updated_at) VALUES(?,?,?,?, 'IPC',0,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",
+                "INSERT INTO camera_device(id,source_name,device_type,version,created_at,updated_at) VALUES(?,?,'IPC',0,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",
                 id,
+                name);
+        jdbc.update(
+                "INSERT INTO camera_device_source(source_id,external_device_key,device_id) VALUES(?,?,?)",
                 Long.valueOf(source),
                 "device-" + id,
-                name);
+                id);
     }
 }

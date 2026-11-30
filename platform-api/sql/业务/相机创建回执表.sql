@@ -9,7 +9,7 @@ CREATE TABLE camera_create_request (
     actor_session_digest BINARY(32) NOT NULL COMMENT '已验证会话HMAC摘要',
     session_digest_key_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL COMMENT '会话摘要密钥ID',
     client_request_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL COMMENT '13位Unix毫秒-UUIDv4',
-    operation VARCHAR(24) NOT NULL COMMENT 'CREATE_SOURCE/CREATE_CAMERA/ADD_PROFILE',
+    operation VARCHAR(24) NOT NULL COMMENT '创建来源、设备、通道或码流',
     parent_resource_id BIGINT NULL COMMENT '所属sourceId或cameraId',
     request_fingerprint BINARY(32) NOT NULL COMMENT '规范化请求HMAC摘要',
     fingerprint_key_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL COMMENT '请求摘要密钥ID',
@@ -22,5 +22,5 @@ CREATE TABLE camera_create_request (
     UNIQUE KEY uk_camera_create_request (actor_user_id,actor_session_digest,client_request_id),
     KEY ix_camera_create_expiry (expires_at,id),
     KEY ix_camera_create_actor (actor_user_id,client_request_id),
-    CONSTRAINT ck_camera_create_operation CHECK (operation IN ('CREATE_SOURCE','CREATE_CAMERA','ADD_PROFILE'))
+    CONSTRAINT ck_camera_create_operation CHECK (operation IN ('CREATE_SOURCE','CREATE_CAMERA','CREATE_DEVICE','ADD_CHANNEL','ADD_PROFILE'))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='同步相机资产创建回执';

@@ -1,5 +1,5 @@
-import { boolean, integer, list, object, optionalString, string } from '../parse'
-import type { Page } from '../parse'
+import { boolean, id, integer, list, object, optionalString, page, string } from '../parse'
+import { parseGroup } from '../camera-groups/types'
 
 export type PreviewUsage = 'MAIN' | 'SUB' | 'THIRD' | 'CUSTOM' | 'UNKNOWN'
 export interface PreviewProfile {
@@ -14,14 +14,17 @@ export interface PreviewProfile {
   frameRate: number | null
   bitrateKbps: number | null
 }
-export interface PreviewChannel {
-  cameraId: string
+export interface PreviewDevice {
+  deviceId: string
   name: string
-  deviceGroupKey: string
+  channelCount: number
+  groupIds: string[]
+}
+export interface PreviewChannel {
+  channelId: string
+  name: string
+  deviceId: string | null
   deviceName: string | null
-  groupId: string | null
-  groupPath: string | null
-  lifecycle: string
   defaultPreviewProfileId?: string | null
   profiles: PreviewProfile[]
 }
@@ -103,30 +106,30 @@ function parseProfile(value: unknown): PreviewProfile {
     bitrateKbps: nullableNumber(row.bitrateKbps),
   }
 }
-export function parsePreviewCatalog(value: unknown): Page<PreviewChannel> {
+export function parsePreviewDevices(value: unknown) {
   const row = object(value)
-  const items = list(row.items, (value) => {
-    const item = object(value),
-      lifecycle = string(item.lifecycle)
-    return {
-      cameraId: string(item.cameraId),
-      ...(item.defaultPreviewProfileId !== undefined
-        ? { defaultPreviewProfileId: optionalString(item.defaultPreviewProfileId) }
-        : {}),
-      name: string(item.name),
-      deviceGroupKey: string(item.deviceGroupKey),
-      deviceName: optionalString(item.deviceName),
-      groupId: item.groupId == null ? null : string(item.groupId),
-      groupPath: optionalString(item.groupPath),
-      lifecycle,
-      profiles: list(item.profiles, parseProfile),
-    }
+  const devices = page(row, (entry): PreviewDevice => {
+    const data = object(entry)
+    const channelCount = integer(data.channelCount)
+    const groupIds = list(data.groupIds, id)
+    if (channelCount < 1 || groupIds.length > 200) throw new Error('preview device')
+    return { deviceId: id(data.deviceId), name: string(data.name), channelCount, groupIds }
   })
-  const page = integer(row.page),
-    size = integer(row.size),
-    total = integer(row.total)
-  if (page < 1 || size < 1 || total < 0) throw new Error('page')
-  return { items, page, size, total }
+  if (!Array.isArray(row.groups) || row.groups.length > 10000) throw new Error('preview groups')
+  return { ...devices, groups: row.groups.map(parseGroup) }
+}
+
+export function parsePreviewChannel(value: unknown): PreviewChannel {
+  const row = object(value)
+  return {
+    channelId: id(row.channelId),
+    deviceId: id(row.deviceId),
+    name: string(row.name),
+    deviceName: string(row.deviceName),
+    defaultPreviewProfileId:
+      row.defaultPreviewProfileId == null ? null : id(row.defaultPreviewProfileId),
+    profiles: list(row.profiles, parseProfile),
+  }
 }
 export function parseLease(value: unknown): PreviewLease {
   const row = object(value),

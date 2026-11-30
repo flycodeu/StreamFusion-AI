@@ -88,7 +88,7 @@ export function usePreviewSlots() {
     slot.state = 'ERROR'
     slot.error = previewFailure(cause, {
       code,
-      cameraId: slot.channel?.cameraId,
+      cameraId: slot.channel?.channelId,
       cameraName: slot.channel?.name,
       streamProfileId: slot.profile?.streamProfileId ?? slot.savedProfileId,
       profileName: slot.profile?.label,
@@ -340,7 +340,7 @@ export function usePreviewSlots() {
       releaseStart = await startWhenReady(index, revision)
       if (!releaseStart || !current(index, revision)) return
       const lease = await player.connect({
-        cameraId: slot.channel.cameraId,
+        channelId: slot.channel.channelId,
         profileId: slot.profile.streamProfileId,
         usage: slot.usage,
       })
@@ -399,7 +399,7 @@ export function usePreviewSlots() {
             profile.streamProfileId === profileId && profile.enabled && profile.configured,
         ) || null
       : selectProfile(channel, usage)
-    if (channel.lifecycle !== 'ENABLED') {
+    if (!channel.deviceId) {
       fail(index, revision, 'CAMERA_DISABLED')
       return
     }

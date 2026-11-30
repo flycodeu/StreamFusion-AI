@@ -8,10 +8,61 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.streamfusion.platform.support.CameraTestSupport;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 
 /** Device grants remain independent of stream identities and preserve the pending boundary. */
 class CameraDeviceScopeIntegrationTest extends CameraTestSupport {
+    @Test
+    void concurrentScopeWritesAtTheSameVersionCommitExactlyOneSet() throws Exception {
+        var auth = admin();
+        var fixture = fixture(auth);
+        String user = user(auth, "ConcurrentScopeViewer");
+        var ready = new CountDownLatch(2);
+        var start = new CountDownLatch(1);
+        try (var workers = Executors.newVirtualThreadPerTaskExecutor()) {
+            var left =
+                    workers.submit(() -> saveScopeStatus(auth, user, fixture.left(), ready, start));
+            var right =
+                    workers.submit(
+                            () -> saveScopeStatus(auth, user, fixture.right(), ready, start));
+            assertThat(ready.await(10, TimeUnit.SECONDS)).isTrue();
+            start.countDown();
+            assertThat(List.of(left.get(15, TimeUnit.SECONDS), right.get(15, TimeUnit.SECONDS)))
+                    .containsExactlyInAnyOrder(200, 409);
+        }
+        var scope = read("/camera-scopes/users/" + user, auth);
+        assertThat(scope.path("version").asText()).isEqualTo("1");
+        assertThat(scope.path("groupIds")).hasSize(1);
+        assertThat(count("camera_user_group_grant", user)).isOne();
+    }
+
+    private int saveScopeStatus(
+            Csrf auth, String user, String group, CountDownLatch ready, CountDownLatch start)
+            throws Exception {
+        ready.countDown();
+        assertThat(start.await(10, TimeUnit.SECONDS)).isTrue();
+        return mvc.perform(
+                        put("/camera-scopes/users/" + user)
+                                .session(auth.session())
+                                .header(auth.header(), auth.token())
+                                .contentType("application/json")
+                                .content(
+                                        json.writeValueAsBytes(
+                                                Map.of(
+                                                        "version",
+                                                        "0",
+                                                        "groupIds",
+                                                        List.of(group),
+                                                        "deviceIds",
+                                                        List.of()))))
+                .andReturn()
+                .getResponse()
+                .getStatus();
+    }
+
     @Test
     void sixteenChannelsCountAsOneDeviceAcrossSiblingGroupsAndCandidatePages() throws Exception {
         var auth = admin();
@@ -23,7 +74,6 @@ class CameraDeviceScopeIntegrationTest extends CameraTestSupport {
         for (int index = 0; index < 16; index++)
             channel(auth, source, 7000L, index < 8 ? left : right, "画面 " + index);
         var summary = read("/camera-groups/" + root, auth);
-        assertThat(summary.path("visibleCameraCount").asInt()).isEqualTo(16);
         assertThat(summary.path("visibleDeviceCount").asInt()).isOne();
         assertThat(read("/camera-groups/" + left, auth).path("visibleDeviceCount").asInt()).isOne();
         var candidates = read("/camera-scopes/camera-options/page?size=1", auth);
@@ -47,13 +97,12 @@ class CameraDeviceScopeIntegrationTest extends CameraTestSupport {
         var auth = admin();
         var fixture = fixture(auth);
         String user = user(auth, "DeviceViewer");
-        var saved = save(auth, user, "0", List.of(), List.of(), List.of("7000"));
+        var saved = save(auth, user, "0", List.of(), List.of("7000"));
         assertThat(saved.path("deviceIds").get(0).asText()).isEqualTo("7000");
-        assertThat(saved.path("cameraIds")).isEmpty();
+        assertThat(saved.has("cameraIds")).isFalse();
         assertThat(saved.path("deviceGrants").get(0).path("groupIds").toString())
                 .contains(fixture.left(), fixture.right());
-        assertThat(saved.path("effectiveSummary").path("effectiveCameraCount").asInt())
-                .isEqualTo(2);
+        assertThat(saved.path("effectiveSummary").has("effectiveCameraCount")).isFalse();
         assertThat(saved.path("effectiveSummary").path("effectiveDeviceCount").asInt()).isOne();
         var viewer = viewer(user, "DeviceViewer");
         assertThat(read("/cameras/page", viewer).path("total").asInt()).isEqualTo(2);
@@ -78,7 +127,7 @@ class CameraDeviceScopeIntegrationTest extends CameraTestSupport {
         var auth = admin();
         var fixture = fixture(auth);
         String user = user(auth, "GroupDeviceViewer");
-        save(auth, user, "0", List.of(fixture.left()), List.of(), List.of());
+        save(auth, user, "0", List.of(fixture.left()), List.of());
         var viewer = viewer(user, "GroupDeviceViewer");
         assertThat(read("/cameras/" + fixture.second(), viewer).path("cameraId").asText())
                 .isEqualTo(fixture.second());
@@ -93,9 +142,8 @@ class CameraDeviceScopeIntegrationTest extends CameraTestSupport {
         assertThat(reason.path("direct").asBoolean()).isFalse();
         assertThat(reason.path("groups")).hasSize(1);
         jdbc.update(
-                "UPDATE camera_channel SET group_id=? WHERE id=?",
-                Long.valueOf(fixture.right()),
-                Long.valueOf(fixture.first()));
+                "DELETE FROM camera_device_group WHERE device_id=7000 AND group_id=?",
+                fixture.left());
         hidden(viewer, fixture.second());
         hidden(viewer, fixture.first());
     }
@@ -116,72 +164,54 @@ class CameraDeviceScopeIntegrationTest extends CameraTestSupport {
     }
 
     @Test
-    void legacyChannelGrantsReadAsDevicesWithoutWritesAndNormalizeOnExplicitSave()
-            throws Exception {
+    void rejectsChannelGrantPayloadAndKeepsExistingScope() throws Exception {
         var auth = admin();
         var fixture = fixture(auth);
-        String user = user(auth, "LegacyDeviceViewer");
-        jdbc.update("INSERT INTO camera_user_scope(user_id) VALUES(?)", Long.valueOf(user));
-        jdbc.update(
-                "INSERT INTO camera_user_channel_grant(user_id,channel_id) VALUES(?,?)",
-                Long.valueOf(user),
-                Long.valueOf(fixture.first()));
-        var loaded = read("/camera-scopes/users/" + user, auth);
-        assertThat(loaded.path("deviceIds").get(0).asText()).isEqualTo("7000");
-        assertThat(loaded.path("cameraIds")).isEmpty();
-        assertThat(count("camera_user_device_grant", user)).isZero();
-        var viewer = viewer(user, "LegacyDeviceViewer");
-        assertThat(read("/cameras/" + fixture.second(), viewer).path("cameraId").asText())
-                .isEqualTo(fixture.second());
-        var normalized =
-                write(
-                        put("/camera-scopes/users/" + user),
-                        auth,
-                        Map.of("version", "0", "groupIds", List.of(), "cameraIds", List.of()),
-                        200);
-        assertThat(normalized.path("deviceIds").get(0).asText()).isEqualTo("7000");
+        String user = user(auth, "StrictDeviceViewer");
+        save(auth, user, "0", List.of(), List.of("7000"));
+        write(
+                put("/camera-scopes/users/" + user),
+                auth,
+                Map.of(
+                        "version",
+                        "1",
+                        "groupIds",
+                        List.of(),
+                        "cameraIds",
+                        List.of(fixture.first())),
+                400);
+        write(
+                put("/camera-scopes/users/" + user),
+                auth,
+                Map.of(
+                        "version",
+                        "1",
+                        "groupIds",
+                        List.of(),
+                        "deviceIds",
+                        List.of(),
+                        "cameraIds",
+                        List.of(fixture.first())),
+                400);
+        assertThat(read("/camera-scopes/users/" + user, auth).path("version").asText())
+                .isEqualTo("1");
         assertThat(count("camera_user_device_grant", user)).isOne();
-        assertThat(count("camera_user_channel_grant", user)).isZero();
-        var cleared = save(auth, user, "1", List.of(), List.of(), List.of());
-        assertThat(cleared.path("deviceIds")).isEmpty();
+        var viewer = viewer(user, "StrictDeviceViewer");
+        assertThat(read("/camera-devices/page", viewer).path("total").asInt()).isOne();
+        assertThat(save(auth, user, "1", List.of(), List.of()).path("deviceIds")).isEmpty();
         hidden(viewer, fixture.second());
     }
 
     @Test
-    void fallbackAndDeviceIdsStaySeparateAndNewDisabledDevicesAreRejected() throws Exception {
+    void refusesNewDirectGrantToDisabledDevice() throws Exception {
         var auth = admin();
-        var fixture = fixture(auth);
-        String fallback = channel(auth, fixture.source(), null, fixture.left(), "独立RTSP");
-        String user = user(auth, "MixedDeviceViewer");
-        var saved =
-                save(
-                        auth,
-                        user,
-                        "0",
-                        List.of(),
-                        List.of(fallback, fixture.first(), fixture.second()),
-                        List.of());
-        assertThat(saved.path("cameraIds")).hasSize(1);
-        assertThat(saved.path("cameraIds").get(0).asText()).isEqualTo(fallback);
-        assertThat(saved.path("deviceIds")).hasSize(1);
-        assertThat(saved.path("effectiveSummary").path("effectiveDeviceCount").asInt())
-                .isEqualTo(2);
-        jdbc.update(
-                "UPDATE camera_channel SET lifecycle='DISABLED' WHERE device_id=7000 AND group_id IS NOT NULL");
-        save(auth, user, "1", List.of(), List.of(fallback), List.of("7000"));
-        String otherUser = user(auth, "DisabledDeviceViewer");
+        fixture(auth);
+        jdbc.update("UPDATE camera_device SET lifecycle='DISABLED' WHERE id=7000");
+        String user = user(auth, "DisabledDeviceViewer");
         write(
-                put("/camera-scopes/users/" + otherUser),
+                put("/camera-scopes/users/" + user),
                 auth,
-                Map.of(
-                        "version",
-                        "0",
-                        "groupIds",
-                        List.of(),
-                        "cameraIds",
-                        List.of(),
-                        "deviceIds",
-                        List.of("7000")),
+                Map.of("version", "0", "groupIds", List.of(), "deviceIds", List.of("7000")),
                 400);
     }
 
@@ -192,7 +222,7 @@ class CameraDeviceScopeIntegrationTest extends CameraTestSupport {
         device(source, 7000);
         String channel = channel(auth, source, 7000L, group, "最后画面");
         String user = user(auth, "ReferencedDeviceViewer");
-        save(auth, user, "0", List.of(), List.of(), List.of("7000"));
+        save(auth, user, "0", List.of(), List.of("7000"));
         mvc.perform(
                         delete("/cameras/" + channel)
                                 .session(auth.session())
@@ -221,12 +251,84 @@ class CameraDeviceScopeIntegrationTest extends CameraTestSupport {
     }
 
     @Test
+    void devicePlacementUsesUnionOfGroupsAndRevokesAfterLastVisiblePathIsRemoved()
+            throws Exception {
+        var auth = admin();
+        String left = group(auth, "第一组", null);
+        String right = group(auth, "第二组", null);
+        String outside = group(auth, "其他组", null);
+        String user = user(auth, "MultiGroupViewer");
+        save(auth, user, "0", List.of(left, right), List.of());
+        var viewer = viewer(user, "MultiGroupViewer");
+
+        var device =
+                write(
+                        post("/camera-devices"),
+                        auth,
+                        Map.of(
+                                "clientRequestId",
+                                requestId(),
+                                "localName",
+                                "双组设备",
+                                "deviceType",
+                                "NVR"),
+                        201);
+        String deviceId = device.path("deviceId").asText();
+        String sourceId = source(auth).path("sourceId").asText();
+        var request = new java.util.LinkedHashMap<>(cameraBody(sourceId, "首路", requestId()));
+        request.put("deviceVersion", "0");
+        String channel =
+                write(post("/camera-devices/" + deviceId + "/channels"), auth, request, 201)
+                        .path("channelId")
+                        .asText();
+        hidden(viewer, channel);
+
+        var first = changeGroups(auth, deviceId, "1", List.of(left, right), 0);
+        assertThat(first.path("groupIds")).hasSize(2);
+        assertThat(first.path("lifecycle").asText()).isEqualTo("ENABLED");
+        assertThat(read("/camera-devices/page", viewer).path("total").asInt()).isOne();
+        assertThat(read("/cameras/" + channel, viewer).path("name").asText()).isEqualTo("首路");
+
+        var onlyRight =
+                changeGroups(auth, deviceId, first.path("version").asText(), List.of(right), 0);
+        assertThat(read("/camera-devices/page", viewer).path("total").asInt()).isOne();
+        assertThat(read("/cameras/" + channel, viewer).path("name").asText()).isEqualTo("首路");
+        changeGroups(auth, deviceId, onlyRight.path("version").asText(), List.of(outside), 1);
+        assertThat(read("/camera-devices/page", viewer).path("total").asInt()).isZero();
+        hidden(viewer, channel);
+    }
+
+    private JsonNode changeGroups(
+            Csrf auth, String deviceId, String version, List<String> groups, int lost)
+            throws Exception {
+        String endpoint = "/camera-devices/" + deviceId + "/groups";
+        var preview =
+                write(
+                        post(endpoint + "/preview"),
+                        auth,
+                        Map.of("version", version, "groupIds", groups),
+                        200);
+        assertThat(preview.path("lostUserCount").asInt()).isEqualTo(lost);
+        return write(
+                put(endpoint),
+                auth,
+                Map.of(
+                        "version",
+                        version,
+                        "groupIds",
+                        groups,
+                        "confirmation",
+                        preview.path("confirmation").asText()),
+                200);
+    }
+
+    @Test
     void movingOneGroupDoesNotReportPermissionLossWhenASiblingStillGrantsTheDevice()
             throws Exception {
         var auth = admin();
         var fixture = fixture(auth);
         String destination = group(auth, "另一区域", null), user = user(auth, "DeviceMoveViewer");
-        save(auth, user, "0", List.of(fixture.right()), List.of(), List.of());
+        save(auth, user, "0", List.of(fixture.right()), List.of());
         var preview =
                 write(
                         post("/camera-groups/" + fixture.left() + "/move-preview"),
@@ -238,21 +340,21 @@ class CameraDeviceScopeIntegrationTest extends CameraTestSupport {
     }
 
     @Test
-    void changingASiblingPlacementInvalidatesAPreparedChannelMove() throws Exception {
+    void addingADevicePlacementInvalidatesAPreparedChannelMove() throws Exception {
         var auth = admin();
         var fixture = fixture(auth);
         String destination = group(auth, "新位置", null), user = user(auth, "PreparedDeviceViewer");
-        save(auth, user, "0", List.of(fixture.right()), List.of(), List.of());
+        save(auth, user, "0", List.of(fixture.right()), List.of());
+        jdbc.update(
+                "DELETE FROM camera_device_group WHERE device_id=7000 AND group_id=?",
+                fixture.left());
         var preview =
                 write(
                         post("/cameras/" + fixture.first() + "/move-preview"),
                         auth,
                         Map.of("cameraVersion", "0", "targetGroupId", destination),
                         200);
-        jdbc.update(
-                "UPDATE camera_channel SET group_id=? WHERE id=?",
-                Long.valueOf(fixture.left()),
-                Long.valueOf(fixture.second()));
+        addFixtureGroup(7000L, fixture.left());
         write(
                 put("/cameras/" + fixture.first()),
                 auth,
@@ -292,22 +394,25 @@ class CameraDeviceScopeIntegrationTest extends CameraTestSupport {
 
     private void device(String source, long id) {
         jdbc.update(
-                "INSERT INTO camera_device(id,source_id,external_device_key,device_type,local_name) VALUES(?,?,?,'NVR',?)",
+                "INSERT INTO camera_device(id,device_type,local_name) VALUES(?,'NVR',?)",
                 id,
+                "录像机 " + id);
+        jdbc.update(
+                "INSERT INTO camera_device_source(source_id,external_device_key,device_id) VALUES(?,?,?)",
                 Long.valueOf(source),
                 "recorder-" + id,
-                "录像机 " + id);
+                id);
     }
 
     private String channel(Csrf auth, String source, Long device, String group, String name)
             throws Exception {
         String id = camera(auth, source, name).path("cameraId").asText();
         jdbc.update(
-                "UPDATE camera_channel SET device_id=?,group_id=?,lifecycle=? WHERE id=?",
+                "UPDATE camera_channel SET device_id=?,lifecycle=? WHERE id=?",
                 device,
-                group == null ? null : Long.valueOf(group),
                 group == null ? "PENDING_ASSIGNMENT" : "ENABLED",
                 Long.valueOf(id));
+        if (group != null) addFixtureGroup(device, group);
         return id;
     }
 
@@ -339,25 +444,12 @@ class CameraDeviceScopeIntegrationTest extends CameraTestSupport {
     }
 
     private JsonNode save(
-            Csrf auth,
-            String user,
-            String version,
-            List<String> groups,
-            List<String> cameras,
-            List<String> devices)
+            Csrf auth, String user, String version, List<String> groups, List<String> devices)
             throws Exception {
         return write(
                 put("/camera-scopes/users/" + user),
                 auth,
-                Map.of(
-                        "version",
-                        version,
-                        "groupIds",
-                        groups,
-                        "cameraIds",
-                        cameras,
-                        "deviceIds",
-                        devices),
+                Map.of("version", version, "groupIds", groups, "deviceIds", devices),
                 200);
     }
 

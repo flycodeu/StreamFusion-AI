@@ -1,5 +1,6 @@
 package com.streamfusion.platform.system.user.converter;
 
+import com.streamfusion.platform.common.util.PlatformTime;
 import com.streamfusion.platform.system.access.pojo.vo.RoleVo;
 import com.streamfusion.platform.system.user.pojo.entity.UserEntity;
 import com.streamfusion.platform.system.user.pojo.vo.DepartmentVo;
@@ -8,7 +9,6 @@ import com.streamfusion.platform.system.user.pojo.vo.UserSummaryVo;
 import com.streamfusion.platform.system.user.pojo.vo.UserVo;
 import java.time.Clock;
 import java.time.Instant;
-import java.time.ZoneId;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
@@ -70,7 +70,7 @@ public class UserVoConverter {
     private Instant lockedUntil(UserEntity user) {
         return user.getLockedUntil() == null
                 ? null
-                : user.getLockedUntil().atZone(ZoneId.of("Asia/Shanghai")).toInstant();
+                : user.getLockedUntil().atZone(PlatformTime.ZONE).toInstant();
     }
 
     private boolean restricted(UserEntity user) {

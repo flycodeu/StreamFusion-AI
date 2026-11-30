@@ -1,6 +1,12 @@
 import { request } from '../client'
 import { boolean, empty, id, integer, object, page, string } from '../parse'
-import { parseCamera, parseProfile, parseDeviceGroup, parseDeviceInfo } from './types'
+import {
+  parseCamera,
+  parseProfile,
+  parseDeviceChannel,
+  parseDeviceGroup,
+  parseDeviceInfo,
+} from './types'
 import type {
   Camera,
   ManualCameraCreate,
@@ -68,6 +74,52 @@ export async function createCamera(input: ManualCameraCreate): Promise<{ cameraI
     })
   ).data
 }
+
+export type DeviceCreate = {
+  clientRequestId: string
+  localName: string
+  remark?: string | null
+  deviceType?: 'IPC' | 'NVR' | 'DVR' | 'ENCODER' | 'UNKNOWN'
+  firstChannel?: Omit<ManualCameraCreate, 'clientRequestId'>
+}
+
+export async function createCameraDevice(input: DeviceCreate) {
+  return (
+    await request({
+      path: '/camera-devices',
+      method: 'POST',
+      body: input,
+      successStatus: 201,
+      decode: (value) => {
+        const row = object(value)
+        return {
+          deviceId: id(row.deviceId),
+          version: id(row.version),
+          channelId: row.firstChannel == null ? null : id(object(row.firstChannel).channelId),
+        }
+      },
+    })
+  ).data
+}
+
+export type DeviceChannelDraft = {
+  deviceVersion: string
+  name: string
+  remark?: string | null
+} & ({ connection: ManualCameraCreate['connection'] } | { sourceId: string; sourceVersion: string })
+export type DeviceChannelCreate = DeviceChannelDraft & { clientRequestId: string }
+
+export async function addCameraDeviceChannel(deviceId: string, input: DeviceChannelCreate) {
+  return (
+    await request({
+      path: `/camera-devices/${id(deviceId)}/channels`,
+      method: 'POST',
+      body: input,
+      successStatus: 201,
+      decode: (value) => ({ channelId: id(object(value).channelId) }),
+    })
+  ).data
+}
 export async function updateCamera(cameraId: string, input: CameraUpdate): Promise<Camera> {
   return (
     await request({
@@ -128,10 +180,11 @@ export async function deleteProfile(cameraId: string, streamProfileId: string, v
 }
 
 export type CameraSearch = Parameters<typeof getCameras>[0]
+
 export async function getCameraDevices(query: CameraSearch) {
   return (
     await request({
-      path: '/cameras/devices/page',
+      path: '/camera-devices/page',
       method: 'GET',
       params: query,
       successStatus: 200,
@@ -139,24 +192,22 @@ export async function getCameraDevices(query: CameraSearch) {
     })
   ).data
 }
-export async function getDeviceChannels(groupKey: string, query: CameraSearch) {
-  if (!/^[dc][1-9][0-9]{0,18}$/.test(groupKey)) throw new Error('groupKey')
+export async function getChannelsForDevice(deviceId: string, query: CameraSearch) {
   return (
     await request({
-      path: `/cameras/devices/${groupKey}/channels`,
+      path: `/camera-devices/${id(deviceId)}/channels`,
       method: 'GET',
       params: query,
       successStatus: 200,
-      decode: (v) => page(v, parseCamera),
+      decode: (value) => page(value, parseDeviceChannel),
     })
   ).data
 }
 
-export async function getDeviceDeleteImpact(groupKey: string) {
-  if (!/^[dc][1-9][0-9]{0,18}$/.test(groupKey)) throw new Error('groupKey')
+export async function getDeviceDeleteImpact(deviceId: string) {
   return (
     await request({
-      path: `/cameras/devices/${groupKey}/delete-impact`,
+      path: `/camera-devices/${id(deviceId)}/asset/delete-impact`,
       method: 'GET',
       successStatus: 200,
       decode: (value) => {
@@ -164,27 +215,26 @@ export async function getDeviceDeleteImpact(groupKey: string) {
         const revision = string(row.revision)
         const channelCount = integer(row.channelCount)
         if (
-          row.groupKey !== groupKey ||
+          row.deviceId !== deviceId ||
           !/^[rk]-[a-f0-9]{64}$/.test(revision) ||
           channelCount < 1 ||
           channelCount > 10000
         )
           throw new Error('delete impact')
-        return { groupKey, revision, channelCount, removesSource: boolean(row.removesSource) }
+        return { deviceId, revision, channelCount, removesSource: boolean(row.removesSource) }
       },
     })
   ).data
 }
 
 export async function deleteCameraDeviceAsset(
-  groupKey: string,
+  deviceId: string,
   revision: string,
 ): Promise<boolean> {
-  if (!/^[dc][1-9][0-9]{0,18}$/.test(groupKey) || !/^[rk]-[a-f0-9]{64}$/.test(revision))
-    throw new Error('delete impact')
+  if (!/^[rk]-[a-f0-9]{64}$/.test(revision)) throw new Error('delete impact')
   return (
     await request({
-      path: `/cameras/devices/${groupKey}`,
+      path: `/camera-devices/${id(deviceId)}/asset`,
       method: 'DELETE',
       ifMatch: `"${revision}"`,
       timeoutMs: 30000,

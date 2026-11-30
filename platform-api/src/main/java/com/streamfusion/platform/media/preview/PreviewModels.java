@@ -1,5 +1,9 @@
 package com.streamfusion.platform.media.preview;
 
+import com.fasterxml.jackson.annotation.JsonAnySetter;
+import com.streamfusion.platform.camera.pojo.vo.CameraGroupVo;
+import com.streamfusion.platform.common.exception.BusinessException;
+import com.streamfusion.platform.common.exception.ErrorCode;
 import com.streamfusion.platform.common.pojo.dto.PageQueryDto;
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -15,7 +19,6 @@ public final class PreviewModels {
     @Setter
     public static class CatalogQuery extends PageQueryDto {
         private String name;
-        private String device;
     }
 
     public record Profile(
@@ -30,23 +33,30 @@ public final class PreviewModels {
             BigDecimal frameRate,
             Long bitrateKbps) {}
 
+    public record Device(String deviceId, String name, long channelCount, List<String> groupIds) {}
+
+    public record DevicePage(
+            List<Device> items, int page, int size, long total, List<CameraGroupVo> groups) {}
+
     public record Channel(
-            String cameraId,
+            String channelId,
             String name,
-            String deviceGroupKey,
+            String deviceId,
             String deviceName,
-            String groupId,
-            String groupPath,
-            String lifecycle,
             String defaultPreviewProfileId,
             List<Profile> profiles) {}
 
     public record CreateLease(
             String clientRequestId,
-            String cameraId,
+            String channelId,
             String streamProfileId,
             String usage,
-            List<String> videoCodecs) {}
+            List<String> videoCodecs) {
+        @JsonAnySetter
+        void rejectUnknown(String field, Object value) {
+            throw BusinessException.error(ErrorCode.VALIDATION_ERROR);
+        }
+    }
 
     public record Capacity(
             int maxSessions,

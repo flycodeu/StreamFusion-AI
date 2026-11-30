@@ -1,6 +1,6 @@
 import type { CameraDeviceGroup } from '../../api/camera/types'
 
-export function deviceStatus(device: CameraDeviceGroup) {
+export function deviceStatus(device: Pick<CameraDeviceGroup, 'statusSummary'>) {
   const summary = device.statusSummary
   const state = summary?.state ?? 'NEVER'
   const labels = {

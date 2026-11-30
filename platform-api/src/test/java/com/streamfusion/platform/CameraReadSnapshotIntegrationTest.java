@@ -10,7 +10,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.streamfusion.platform.camera.mapper.CameraGroupMapper;
 import com.streamfusion.platform.camera.mapper.CameraScopeMapper;
 import com.streamfusion.platform.camera.service.CameraGroupService;
-import com.streamfusion.platform.camera.status.CameraStatusWorker;
+import com.streamfusion.platform.camera.status.execution.CameraStatusWorker;
 import com.streamfusion.platform.support.CameraTestSupport;
 import java.util.List;
 import java.util.Map;
@@ -63,12 +63,11 @@ class CameraReadSnapshotIntegrationTest extends CameraTestSupport {
         assertThat(tree).hasSize(5);
         assertCount(tree, f.empty(), 0);
         verify(groupMapper).allBounded();
-        verify(scopeMapper).visibleGroupCounts(any());
-        verify(scopeMapper, never()).visibleGroups(any());
+        verify(scopeMapper).visibleGroupDevices(any());
         verify(scopeMapper, never()).grantedGroups(anyLong());
 
         clearInvocations(groupMapper, scopeMapper);
-        var page = read("/cameras/devices/page", f.ordinary());
+        var page = read("/camera-devices/page", f.ordinary());
         assertThat(page.path("total").asInt()).isEqualTo(3);
         // One scope tree plus one group-path tree, not one scope tree per downstream reader.
         verify(groupMapper, times(2)).allBounded();
@@ -95,8 +94,7 @@ class CameraReadSnapshotIntegrationTest extends CameraTestSupport {
     private void verifyGroupReadOnce() {
         verify(groupMapper).allBounded();
         verify(scopeMapper).grantedGroups(anyLong());
-        verify(scopeMapper).visibleGroupCounts(any());
-        verify(scopeMapper, never()).visibleGroups(any());
+        verify(scopeMapper).visibleGroupDevices(any());
     }
 
     private Fixture fixture() throws Exception {
@@ -131,7 +129,7 @@ class CameraReadSnapshotIntegrationTest extends CameraTestSupport {
                 Map.of(
                         "version", "0",
                         "groupIds", List.of(Long.toString(root), Long.toString(empty)),
-                        "cameraIds", List.of(directCamera)),
+                        "deviceIds", List.of(deviceOfChannel(directCamera))),
                 200);
         return new Fixture(
                 admin, login("ReadSnapshotUser", "Initial1!"), root, child, direct, empty);
@@ -140,11 +138,7 @@ class CameraReadSnapshotIntegrationTest extends CameraTestSupport {
     private String placed(Csrf auth, String source, String name, long group, String lifecycle)
             throws Exception {
         String id = camera(auth, source, name).path("cameraId").asText();
-        jdbc.update(
-                "UPDATE camera_channel SET group_id=?,lifecycle=? WHERE id=?",
-                group,
-                lifecycle,
-                Long.valueOf(id));
+        setChannelPlacement(Long.valueOf(id), group, lifecycle);
         return id;
     }
 
@@ -163,7 +157,7 @@ class CameraReadSnapshotIntegrationTest extends CameraTestSupport {
     }
 
     private static void assertCount(JsonNode rows, long group, long expected) {
-        assertThat(row(rows, group).path("visibleCameraCount").asLong()).isEqualTo(expected);
+        assertThat(row(rows, group).path("visibleDeviceCount").asLong()).isEqualTo(expected);
     }
 
     private record Fixture(

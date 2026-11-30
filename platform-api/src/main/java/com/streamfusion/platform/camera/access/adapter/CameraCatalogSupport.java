@@ -6,20 +6,20 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
 
-final class CameraCatalogSupport {
+public final class CameraCatalogSupport {
     private CameraCatalogSupport() {}
 
-    static Map<String, Object> tokenLocator(CameraAccessCatalog.Locator locator) {
+    public static Map<String, Object> tokenLocator(CameraAccessCatalog.Locator locator) {
         return Map.of("profileToken", opaque(locator.profileToken()));
     }
 
-    static Map<String, Object> streamLocator(CameraAccessCatalog.Locator locator) {
+    public static Map<String, Object> streamLocator(
+            String channelKey, CameraAccessCatalog.Locator locator) {
         if (locator.streamType() == null || locator.streamType() < 0 || locator.streamType() > 255)
             throw com.streamfusion.platform.camera.service.CameraSourceRules.invalid();
         var config = new LinkedHashMap<String, Object>();
         config.put("streamType", locator.streamType());
-        if (locator.profileToken() != null)
-            config.put("resourceToken", opaque(locator.profileToken()));
+        config.put("channelKey", opaque(channelKey));
         return config;
     }
 
@@ -32,7 +32,7 @@ final class CameraCatalogSupport {
         return value;
     }
 
-    static CameraAccessCatalog.Device device(
+    public static CameraAccessCatalog.Device device(
             String name,
             String manufacturer,
             String model,
@@ -52,7 +52,7 @@ final class CameraCatalogSupport {
         return new CameraAccessCatalog.Device(key, name, manufacturer, model, firmware, serial);
     }
 
-    static URI rtsp(CameraAccessContext context, String path, String query) {
+    public static URI rtsp(CameraAccessContext context, String path, String query) {
         try {
             if (context.rtspPort() < 1 || context.rtspPort() > 65535)
                 throw new CameraAdapterException("INVALID_RTSP_PORT");

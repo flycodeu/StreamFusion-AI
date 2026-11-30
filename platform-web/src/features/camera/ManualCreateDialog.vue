@@ -1,15 +1,24 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref } from 'vue'
-import { ElAlert, ElButton, ElDialog, ElForm, ElFormItem, ElInput } from 'element-plus'
-import { createCamera } from '../../api/camera/api'
-import type { ManualCameraCreate } from '../../api/camera/types'
+import {
+  ElAlert,
+  ElButton,
+  ElCheckbox,
+  ElDialog,
+  ElForm,
+  ElFormItem,
+  ElInput,
+  ElOption,
+  ElSelect,
+} from 'element-plus'
+import { createCameraDevice, type DeviceCreate } from '../../api/camera/api'
 import { usePageScope } from '../../composables/usePageScope'
 import RequestError from '../../components/feedback/RequestError.vue'
 import GroupSelect from '../camera-groups/GroupSelect.vue'
 import DeviceConnectionFields from './DeviceConnectionFields.vue'
-import PlacementContent from './PlacementContent.vue'
+import DeviceMoveDialog from './DeviceMoveDialog.vue'
 import { formError, isRequestRejected, useCreateRequest } from './form'
-import { manualCameraError, manualCameraInput, newManualCamera } from './manual'
+import { manualCameraError, manualDeviceInput, newManualCamera } from './manual'
 import { useDeviceAdapters } from '../camera-access/useDeviceAdapters'
 
 const props = withDefaults(
@@ -23,15 +32,24 @@ const captureScope = usePageScope(),
   groupId = ref<string | null>(props.initialGroupId ?? null)
 const error = ref<unknown>(null),
   saving = ref(false),
+  deviceId = ref<string | null>(null),
   cameraId = ref<string | null>(null),
   placing = ref(false),
   assigned = ref(false)
-const creation = useCreateRequest<Omit<ManualCameraCreate, 'clientRequestId'>>()
+const creation = useCreateRequest<Omit<DeviceCreate, 'clientRequestId'>>()
 const frozen = computed(() => !!creation.pending.value)
+const emptyDevice = ref(false)
+const deviceType = ref<NonNullable<DeviceCreate['deviceType']>>('UNKNOWN')
 async function save() {
-  if (saving.value || cameraId.value) return
+  if (saving.value || deviceId.value) return
   error.value = null
-  const message = frozen.value ? '' : manualCameraError(form.value)
+  const message = frozen.value
+    ? ''
+    : emptyDevice.value
+      ? form.value.name.trim()
+        ? ''
+        : '请填写相机名称。'
+      : manualCameraError(form.value)
   if (message) {
     error.value = formError(message)
     return
@@ -43,9 +61,18 @@ async function save() {
   const active = captureScope()
   saving.value = true
   try {
-    const result = await createCamera(creation.capture(manualCameraInput(form.value)))
+    const command = emptyDevice.value
+      ? {
+          localName: form.value.name.trim(),
+          remark: form.value.remark.trim() || null,
+          deviceType: deviceType.value,
+        }
+      : manualDeviceInput(form.value)
+    const result = await createCameraDevice(creation.capture(command))
     if (!active()) return
-    cameraId.value = result.cameraId
+    if (!emptyDevice.value && !result.channelId) throw new Error('设备建档回执缺少首路通道编号')
+    deviceId.value = result.deviceId
+    cameraId.value = result.channelId
     creation.reset()
     form.value.username = ''
     form.value.password = ''
@@ -60,7 +87,7 @@ async function save() {
   }
 }
 function close() {
-  if (cameraId.value) emit('saved', [cameraId.value])
+  if (deviceId.value) emit('saved', cameraId.value ? [cameraId.value] : [])
   else emit('close')
 }
 function placed() {
@@ -74,7 +101,16 @@ onBeforeUnmount(() => {
 })
 </script>
 <template>
+  <DeviceMoveDialog
+    v-if="deviceId && placing"
+    :device-id="deviceId"
+    :name="form.name.trim()"
+    :initial-group-id="groupId ?? undefined"
+    @close="placing = false"
+    @saved="placed"
+  />
   <ElDialog
+    v-else
     class="management-dialog"
     align-center
     :model-value="true"
@@ -85,17 +121,9 @@ onBeforeUnmount(() => {
     :close-on-press-escape="!saving && !placing"
     @update:model-value="close"
   >
-    <PlacementContent
-      v-if="cameraId && placing"
-      :camera-id="cameraId"
-      action="move"
-      :initial-group-id="groupId || undefined"
-      @close="placing = false"
-      @saved="placed"
-    />
-    <template v-else>
+    <template>
       <RequestError :error="error" />
-      <template v-if="cameraId">
+      <template v-if="deviceId">
         <ElAlert
           type="success"
           :closable="false"
@@ -108,8 +136,22 @@ onBeforeUnmount(() => {
           <ElFormItem label="相机名称" required
             ><ElInput v-model="form.name" maxlength="128" placeholder="例如：高炉东侧"
           /></ElFormItem>
-          <DeviceConnectionFields v-model="form" :adapters="adapters" />
-          <ElFormItem label="视频分组"><GroupSelect v-model="groupId" clearable /></ElFormItem>
+          <ElFormItem
+            ><ElCheckbox v-model="emptyDevice">先登记设备，稍后添加通道</ElCheckbox></ElFormItem
+          >
+          <ElFormItem v-if="emptyDevice" label="设备类型">
+            <ElSelect v-model="deviceType">
+              <ElOption label="未知" value="UNKNOWN" />
+              <ElOption label="IPC" value="IPC" />
+              <ElOption label="NVR" value="NVR" />
+              <ElOption label="DVR" value="DVR" />
+              <ElOption label="编码器" value="ENCODER" />
+            </ElSelect>
+          </ElFormItem>
+          <DeviceConnectionFields v-if="!emptyDevice" v-model="form" :adapters="adapters" />
+          <ElFormItem v-if="!emptyDevice" label="视频分组"
+            ><GroupSelect v-model="groupId" clearable
+          /></ElFormItem>
           <ElFormItem label="备注"
             ><ElInput v-model="form.remark" type="textarea" maxlength="500"
           /></ElFormItem>
@@ -121,12 +163,12 @@ onBeforeUnmount(() => {
     </template>
     <template v-if="!placing" #footer>
       <ElButton :disabled="saving || placing" @click="close">{{
-        cameraId ? '完成' : '关闭'
+        deviceId ? '完成' : '关闭'
       }}</ElButton>
-      <ElButton v-if="cameraId && !assigned" type="primary" @click="placing = true"
+      <ElButton v-if="deviceId && !assigned" type="primary" @click="placing = true"
         >选择分组并归档</ElButton
       >
-      <ElButton v-else-if="!cameraId" type="primary" :loading="saving" @click="save">{{
+      <ElButton v-else-if="!deviceId" type="primary" :loading="saving" @click="save">{{
         frozen ? '重试原保存' : '保存相机档案'
       }}</ElButton>
     </template>

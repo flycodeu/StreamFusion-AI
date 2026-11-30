@@ -67,10 +67,10 @@ class CameraBulkImportIntegrationTest extends CameraTestSupport {
                                 "SELECT COUNT(*) FROM camera_channel GROUP BY device_id ORDER BY COUNT(*)",
                                 Integer.class))
                 .containsExactly(1, 2);
-        assertThat(read("/cameras/devices/page", auth).path("total").asInt()).isEqualTo(2);
+        assertThat(read("/camera-devices/page", auth).path("total").asInt()).isEqualTo(2);
         String cameraId =
                 jdbc.queryForObject(
-                        "SELECT id FROM camera_channel WHERE external_channel_key='a-1'",
+                        "SELECT channel_id FROM camera_channel_source WHERE external_channel_key='a-1'",
                         String.class);
         var channel = read("/cameras/" + cameraId, auth);
         assertThat(channel.path("profiles")).hasSize(2);
@@ -413,7 +413,7 @@ class CameraBulkImportIntegrationTest extends CameraTestSupport {
             // Seed retained historical receipts directly: this is a cleanup-volume fixture,
             // not a claim that thirty thousand upstream resources were fetched or imported.
             jdbc.update(
-                    "INSERT INTO camera_access_import_item(id,job_id,external_key,page_number,item_index,status,camera_id,name,created_at) "
+                    "INSERT INTO camera_access_import_item(id,job_id,external_key,page_number,item_index,status,channel_id,name,created_at) "
                             + "SELECT ?+X,?,CONCAT('history-',X),1,0,'EXISTING',?,'history',CURRENT_TIMESTAMP FROM SYSTEM_RANGE(1,9999)",
                     1_000_000L + batch * 10_000L,
                     jobId,
@@ -512,7 +512,12 @@ class CameraBulkImportIntegrationTest extends CameraTestSupport {
     }
 
     private static CameraAccessCatalog.Channel channel(int n) {
-        return new CameraAccessCatalog.Channel("key-" + n, "camera-" + n, List.of(), false);
+        return new CameraAccessCatalog.Channel(
+                "key-" + n,
+                "camera-" + n,
+                List.of(),
+                false,
+                new CameraAccessCatalog.Device("device-" + n, null, null, null, null, null));
     }
 
     private static CameraAccessCatalog page(

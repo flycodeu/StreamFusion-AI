@@ -10,6 +10,9 @@ export interface AccessAdapter {
   inputKind: 'DEVICE_LOGIN' | 'PLATFORM_APPKEY' | 'RTSP_URL' | 'STREAM_URL'
   autoDetect: boolean
   paged: boolean
+  discover: boolean
+  resolve: boolean
+  status: boolean
 }
 export type JobStatus =
   'QUEUED' | 'RUNNING' | 'SUCCEEDED' | 'PARTIAL' | 'FAILED' | 'CANCELLED' | 'EXPIRED'
@@ -69,12 +72,15 @@ export interface ImportResult {
   sourceVersion: string | null
   cameras: {
     candidateId: string
-    cameraId: string
+    deviceId: string
+    channelId: string
     version: string
     status: 'CREATED' | 'EXISTING'
   }[]
   createdCount: number
   existingCount: number
+  createdDeviceCount: number
+  reusedDeviceCount: number
 }
 export interface AccessJob {
   kind: 'SCAN' | 'CATALOG' | 'BULK_IMPORT'
@@ -137,7 +143,8 @@ export interface ImportItem {
   pageNumber: number
   itemIndex: number
   status: 'CREATED' | 'EXISTING' | 'FAILED'
-  cameraId: string | null
+  channelId: string | null
+  deviceId: string | null
   name: string | null
   reasonCode: string | null
   createdAt: string
@@ -165,14 +172,17 @@ export interface ImportInput {
   version: string
   selections: CandidateSelection[]
   groupId?: string
-  targetCameraId?: string
-  targetCameraVersion?: string
+  targetDeviceId?: string
+  targetDeviceVersion?: string
+  targetChannelId?: string
+  targetChannelVersion?: string
 }
 export interface ImportImpact {
   confirmation: string
   groupPath: string | null
   affectedUserCount: number
   cameraCount: number
+  unresolvedCount: number
 }
 function method(value: unknown): AccessMethod {
   return string(value)
@@ -217,6 +227,9 @@ export function parseAccessOptions(value: unknown): AccessOptions {
         inputKind: adapter.inputKind as AccessAdapter['inputKind'],
         autoDetect: boolean(adapter.autoDetect),
         paged: boolean(adapter.paged),
+        discover: boolean(adapter.discover),
+        resolve: boolean(adapter.resolve),
+        status: boolean(adapter.status),
       }
     }),
     diagnostics: list(row.diagnostics, string),
@@ -233,13 +246,16 @@ export function parseImportResult(value: unknown): ImportResult {
     sourceVersion: row.sourceVersion == null ? null : id(row.sourceVersion),
     createdCount: integer(row.createdCount),
     existingCount: integer(row.existingCount),
+    createdDeviceCount: integer(row.createdDeviceCount),
+    reusedDeviceCount: integer(row.reusedDeviceCount),
     cameras: list(row.cameras, (v) => {
       const camera = object(v)
       if (camera.status !== 'CREATED' && camera.status !== 'EXISTING')
         throw new Error('import status')
       return {
         candidateId: string(camera.candidateId),
-        cameraId: id(camera.cameraId),
+        deviceId: id(camera.deviceId),
+        channelId: id(camera.channelId),
         version: id(camera.version),
         status: camera.status,
       }
@@ -379,7 +395,8 @@ export function parseImportItem(value: unknown): ImportItem {
     pageNumber: integer(row.pageNumber),
     itemIndex: integer(row.itemIndex),
     status: row.status as ImportItem['status'],
-    cameraId: row.cameraId == null ? null : id(row.cameraId),
+    channelId: row.channelId == null ? null : id(row.channelId),
+    deviceId: row.deviceId == null ? null : id(row.deviceId),
     name: optionalString(row.name),
     reasonCode: optionalString(row.reasonCode),
     createdAt: string(row.createdAt),
@@ -392,5 +409,6 @@ export function parseImportImpact(value: unknown): ImportImpact {
     groupPath: optionalString(row.groupPath),
     affectedUserCount: integer(row.affectedUserCount),
     cameraCount: integer(row.cameraCount),
+    unresolvedCount: integer(row.unresolvedCount),
   }
 }

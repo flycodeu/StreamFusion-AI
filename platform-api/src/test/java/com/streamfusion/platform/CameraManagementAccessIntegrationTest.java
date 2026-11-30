@@ -96,6 +96,36 @@ class CameraManagementAccessIntegrationTest extends CameraTestSupport {
         var detail = read("/cameras/" + cameraId, auth);
         String sourceId = detail.path("sourceId").asText();
         var source = read("/camera-sources/" + sourceId, auth);
+        var catalog =
+                new CameraAccessCatalog(
+                        "ONVIF",
+                        new CameraAccessCatalog.Device(
+                                "serial:fixture", "设备名称", "Vendor", null, null, "fixture"),
+                        List.of(
+                                new CameraAccessCatalog.Channel(
+                                        "opaque-sensor",
+                                        "设备通道名称",
+                                        List.of(
+                                                new CameraAccessCatalog.Profile(
+                                                        "opaque-profile",
+                                                        "设备档案",
+                                                        "UNKNOWN",
+                                                        null,
+                                                        null,
+                                                        null,
+                                                        null,
+                                                        null,
+                                                        new CameraAccessCatalog.Locator(
+                                                                "ONVIF",
+                                                                null,
+                                                                "opaque-profile",
+                                                                null,
+                                                                "http://www.onvif.org/ver10/media/wsdl",
+                                                                java.net.URI.create(
+                                                                        "http://10.0.1.5/onvif/media_service")))),
+                                        true)),
+                        true,
+                        List.of());
         var discovered =
                 directory(
                         auth,
@@ -106,43 +136,34 @@ class CameraManagementAccessIntegrationTest extends CameraTestSupport {
                                 source.path("version").asText(),
                                 "method",
                                 "ONVIF"),
-                        new CameraAccessCatalog(
-                                "ONVIF",
-                                new CameraAccessCatalog.Device(
-                                        "serial:fixture", "设备名称", "Vendor", null, null, "fixture"),
-                                List.of(
-                                        new CameraAccessCatalog.Channel(
-                                                "opaque-sensor",
-                                                "设备通道名称",
-                                                List.of(
-                                                        new CameraAccessCatalog.Profile(
-                                                                "opaque-profile",
-                                                                "设备档案",
-                                                                "UNKNOWN",
-                                                                null,
-                                                                null,
-                                                                null,
-                                                                null,
-                                                                null,
-                                                                new CameraAccessCatalog.Locator(
-                                                                        "ONVIF",
-                                                                        null,
-                                                                        "opaque-profile",
-                                                                        null,
-                                                                        "http://www.onvif.org/ver10/media/wsdl",
-                                                                        java.net.URI.create(
-                                                                                "http://10.0.1.5/onvif/media_service")))),
-                                                false)),
-                                true,
-                                List.of()));
+                        catalog);
+        assertThat(discovered.path("candidates").get(0).path("mappingRequired").asBoolean())
+                .isTrue();
+        write(
+                post(
+                        "/camera-access/jobs/"
+                                + discovered.path("jobId").asText()
+                                + "/import-preview"),
+                auth,
+                Map.of(
+                        "version", discovered.path("version").asText(),
+                        "targetCameraId", cameraId,
+                        "targetCameraVersion", detail.path("version").asText(),
+                        "selections",
+                                List.of(Map.of("candidateId", "c0", "profileIds", List.of("p0")))),
+                400);
         var result =
                 importOne(
                         auth,
                         discovered,
                         Map.of(
-                                "targetCameraId",
+                                "targetDeviceId",
+                                detail.path("deviceId").asText(),
+                                "targetDeviceVersion",
+                                "0",
+                                "targetChannelId",
                                 cameraId,
-                                "targetCameraVersion",
+                                "targetChannelVersion",
                                 detail.path("version").asText(),
                                 "selections",
                                 List.of(
@@ -163,7 +184,7 @@ class CameraManagementAccessIntegrationTest extends CameraTestSupport {
                 .isEqualTo(after.path("profiles").get(0).path("streamProfileId").asText());
         assertThat(
                         jdbc.queryForObject(
-                                "SELECT external_channel_key FROM camera_channel WHERE id=?",
+                                "SELECT external_channel_key FROM camera_channel_source WHERE channel_id=?",
                                 String.class,
                                 Long.valueOf(cameraId)))
                 .isEqualTo("opaque-sensor");
@@ -173,6 +194,176 @@ class CameraManagementAccessIntegrationTest extends CameraTestSupport {
                                 String.class,
                                 Long.valueOf(sourceId)))
                 .isEqualTo("DEVICE_HTTP");
+
+        var original = catalog.channels().getFirst();
+        var refreshCatalog =
+                new CameraAccessCatalog(
+                        catalog.adapterType(),
+                        catalog.device(),
+                        List.of(
+                                original,
+                                new CameraAccessCatalog.Channel(
+                                        "unbound-sensor", "未绑定通道", List.of(), true)),
+                        true,
+                        List.of());
+        var refresh =
+                directory(
+                        auth,
+                        Map.of(
+                                "sourceId",
+                                sourceId,
+                                "sourceVersion",
+                                result.path("sourceVersion").asText(),
+                                "method",
+                                "ONVIF"),
+                        refreshCatalog);
+        assertThat(refresh.path("candidates").get(0).path("mappingRequired").asBoolean()).isFalse();
+        assertThat(refresh.path("candidates").get(1).path("mappingRequired").asBoolean()).isTrue();
+        var repeated =
+                importOne(
+                        auth,
+                        refresh,
+                        Map.of(
+                                "selections",
+                                List.of(Map.of("candidateId", "c0", "profileIds", List.of("p0")))));
+        assertThat(repeated.path("createdCount").asInt()).isZero();
+        assertThat(repeated.path("cameras").get(0).path("cameraId").asText()).isEqualTo(cameraId);
+        assertThat(read("/cameras/" + cameraId, auth).path("defaultPreviewProfileId"))
+                .isEqualTo(after.path("defaultPreviewProfileId"));
+    }
+
+    @Test
+    void bindsASecondPlatformSourceToTheSameDeviceAndChannel() throws Exception {
+        var auth = admin();
+        var device = new CameraAccessCatalog.Device("encoder-1", "录像机", null, null, null, null);
+        var profile =
+                new CameraAccessCatalog.Profile(
+                        "main",
+                        "主码流",
+                        "MAIN",
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        new CameraAccessCatalog.Locator("HIK_PLATFORM", null, "camera-7", 0));
+        var catalog =
+                new CameraAccessCatalog(
+                        "HIK_PLATFORM",
+                        device,
+                        List.of(
+                                new CameraAccessCatalog.Channel(
+                                        "camera-7", "入口", List.of(profile), false)),
+                        true,
+                        List.of(),
+                        new CameraAccessCatalog.Page(1, 100, 1L, false));
+        var choice =
+                List.of(
+                        Map.of(
+                                "candidateId",
+                                "c0",
+                                "profileIds",
+                                List.of("p0"),
+                                "defaultProfileId",
+                                "p0"));
+        var first =
+                importOne(
+                        auth,
+                        directory(auth, platformConnection("10.0.1.5"), catalog),
+                        Map.of("selections", choice));
+        String channelId = first.path("cameras").get(0).path("cameraId").asText();
+        String deviceId =
+                jdbc.queryForObject(
+                                "SELECT device_id FROM camera_channel WHERE id=?",
+                                Long.class,
+                                channelId)
+                        .toString();
+        String originalDefault =
+                read("/cameras/" + channelId, auth).path("defaultPreviewProfileId").asText();
+        var second =
+                importOne(
+                        auth,
+                        directory(auth, platformConnection("10.0.1.6"), catalog),
+                        Map.of(
+                                "selections",
+                                choice,
+                                "targetDeviceId",
+                                deviceId,
+                                "targetDeviceVersion",
+                                "0",
+                                "targetChannelId",
+                                channelId,
+                                "targetChannelVersion",
+                                "0"));
+        assertThat(second.path("cameras").get(0).path("cameraId").asText()).isEqualTo(channelId);
+        assertThat(second.path("sourceId")).isNotEqualTo(first.path("sourceId"));
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM camera_device", Long.class)).isOne();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM camera_channel", Long.class)).isOne();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM camera_device_source", Long.class))
+                .isEqualTo(2);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM camera_channel_source", Long.class))
+                .isEqualTo(2);
+        assertThat(
+                        jdbc.queryForObject(
+                                "SELECT COUNT(DISTINCT source_id) FROM camera_stream_profile WHERE channel_id=?",
+                                Long.class,
+                                channelId))
+                .isEqualTo(2);
+        assertThat(read("/cameras/" + channelId, auth).path("defaultPreviewProfileId").asText())
+                .isEqualTo(originalDefault);
+
+        var refresh =
+                Map.<String, Object>of(
+                        "sourceId",
+                        second.path("sourceId").asText(),
+                        "sourceVersion",
+                        second.path("sourceVersion").asText(),
+                        "pageNumber",
+                        1,
+                        "pageSize",
+                        100);
+        var repeated =
+                importOne(auth, directory(auth, refresh, catalog), Map.of("selections", choice));
+        assertThat(repeated.path("createdCount").asInt()).isZero();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM camera_stream_profile", Long.class))
+                .isEqualTo(2);
+    }
+
+    @Test
+    void reportsPlatformChannelWithNoDeviceAsUnresolvedWithoutWritingAssets() throws Exception {
+        var auth = admin();
+        var catalog =
+                new CameraAccessCatalog(
+                        "HIK_PLATFORM",
+                        null,
+                        List.of(
+                                new CameraAccessCatalog.Channel(
+                                        "unknown-owner", "未归属", List.of(), false)),
+                        true,
+                        List.of(),
+                        new CameraAccessCatalog.Page(1, 100, 1L, false));
+        var job = directory(auth, platformConnection("10.0.1.5"), catalog);
+        var command = selection(job);
+        String route = "/camera-access/jobs/" + job.path("jobId").asText();
+        var preview = write(post(route + "/import-preview"), auth, command, 200);
+        assertThat(preview.path("unresolvedCount").asInt()).isOne();
+        command.put("confirmation", preview.path("confirmation").asText());
+        command.put("clientRequestId", requestId());
+        write(post(route + "/import"), auth, command, 400);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM camera_device", Long.class)).isZero();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM camera_channel", Long.class)).isZero();
+    }
+
+    private static Map<String, Object> platformConnection(String host) {
+        return Map.of(
+                "method",
+                "HIK_PLATFORM",
+                "host",
+                host,
+                "username",
+                "app-key",
+                "password",
+                "app-secret");
     }
 
     @Test
@@ -324,7 +515,8 @@ class CameraManagementAccessIntegrationTest extends CameraTestSupport {
     private CameraAccessCatalog platform(String key, int page, boolean more) {
         return new CameraAccessCatalog(
                 "HIK_PLATFORM",
-                null,
+                new CameraAccessCatalog.Device(
+                        "platform-recorder", "平台录像机", null, null, null, null),
                 List.of(new CameraAccessCatalog.Channel(key, key, List.of(), false)),
                 true,
                 List.of(),

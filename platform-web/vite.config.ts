@@ -13,7 +13,19 @@ export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '')
   return {
     plugins: [vue()],
-    build: { sourcemap: false },
+    build: {
+      sourcemap: false,
+      rolldownOptions: {
+        output: {
+          codeSplitting: {
+            groups: [
+              { name: 'vue-vendor', test: /node_modules[\\/](?:@?vue|vue-router)[\\/]/ },
+              { name: 'element-icons', test: /node_modules[\\/]@element-plus[\\/]icons-vue[\\/]/ },
+            ],
+          },
+        },
+      },
+    },
     preview: { headers: browserHeaders },
     server: {
       host: '127.0.0.1',
@@ -22,7 +34,7 @@ export default defineConfig(({ mode }) => {
       headers: browserHeaders,
       proxy: {
         '^/api(?:/|$)': {
-          target: env.API_TARGET || 'http://127.0.0.1:8080',
+          target: env.API_TARGET || 'http://127.0.0.1:8070',
           xfwd: true,
           configure(proxy) {
             proxy.on('proxyReq', (outgoing, incoming) => {

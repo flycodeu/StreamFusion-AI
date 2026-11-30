@@ -8,8 +8,7 @@ export interface CameraGroup {
   version: string
   hasChildren: boolean
   // Legacy field counts channels; device counts are independently deduplicated by the server.
-  visibleCameraCount: number
-  visibleDeviceCount?: number | null
+  visibleDeviceCount: number
   countObservedAt: string | null
 }
 export interface Impact {
@@ -19,7 +18,8 @@ export interface Impact {
   toPath: string | null
   targetGroupId: string | null
   targetLifecycle: 'ENABLED' | 'DISABLED' | null
-  affectedCameraCount: number | null
+  affectedDeviceCount: number
+  affectedChannelCount: number | null
   gainedUserCount: number
   lostUserCount: number
 }
@@ -33,8 +33,7 @@ export function parseGroup(value: unknown): CameraGroup {
     remark: optionalString(row.remark),
     version: id(row.version),
     hasChildren: boolean(row.hasChildren),
-    visibleCameraCount: integer(row.visibleCameraCount),
-    visibleDeviceCount: row.visibleDeviceCount == null ? null : integer(row.visibleDeviceCount),
+    visibleDeviceCount: integer(row.visibleDeviceCount),
     countObservedAt: optionalString(row.countObservedAt),
   }
 }
@@ -50,7 +49,9 @@ export function parseImpact(value: unknown): Impact {
     toPath: optionalString(row.toPath),
     targetGroupId: row.targetGroupId == null ? null : id(row.targetGroupId),
     targetLifecycle: target,
-    affectedCameraCount: row.affectedCameraCount == null ? null : integer(row.affectedCameraCount),
+    affectedDeviceCount: integer(row.affectedDeviceCount),
+    affectedChannelCount:
+      row.affectedChannelCount == null ? null : integer(row.affectedChannelCount),
     gainedUserCount: integer(auth.gainedUserCount),
     lostUserCount: integer(auth.lostUserCount),
   }

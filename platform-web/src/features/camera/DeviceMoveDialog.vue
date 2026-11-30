@@ -1,87 +1,89 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { ElButton, ElDialog, vLoading } from 'element-plus'
+import { ElButton, ElDialog, ElTreeSelect } from 'element-plus'
 import {
-  getGroupTree,
   getDevicePlacements,
-  previewDeviceMove,
+  getGroupTree,
   moveDevice,
+  previewDeviceMove,
 } from '../../api/camera-groups/api'
 import type { CameraGroup } from '../../api/camera-groups/types'
-import type { CameraDeviceGroup } from '../../api/camera/types'
-import GroupTree from '../camera-groups/GroupTree.vue'
-import ImpactSummary from '../camera-groups/ImpactSummary.vue'
 import RequestError from '../../components/feedback/RequestError.vue'
 import { usePageScope } from '../../composables/usePageScope'
-import { formError } from './form'
-import { groupTree } from '../camera-groups/tree'
+import { groupTree, type GroupNode } from '../camera-groups/tree'
 
-const props = defineProps<{ device: CameraDeviceGroup }>()
+const props = defineProps<{ deviceId: string; name: string; initialGroupId?: string }>()
 const emit = defineEmits<{ close: []; saved: [] }>()
-const groups = ref<CameraGroup[]>([]),
-  target = ref<string | null>(null),
-  loading = ref(false),
-  saving = ref(false),
-  error = ref<unknown>(null)
+const groups = ref<CameraGroup[]>([])
+const placement = ref<Awaited<ReturnType<typeof getDevicePlacements>> | null>(null)
+const selected = ref<string[]>([])
+const loading = ref(false)
+const saving = ref(false)
+const error = ref<unknown>(null)
 const preview = ref<Awaited<ReturnType<typeof previewDeviceMove>> | null>(null)
-const placements = ref<Awaited<ReturnType<typeof getDevicePlacements>>>([])
-const ready = ref(false)
-const currentPlacements = computed(() => preview.value?.placements ?? placements.value)
-const targetPath = computed(() => {
-  const find = (nodes: ReturnType<typeof groupTree>): string | null => {
-    for (const node of nodes) {
-      if (node.groupId === target.value) return node.path
-      const child = find(node.children)
-      if (child) return child
-    }
-    return null
-  }
-  return find(groupTree(groups.value))
-})
-const unchanged = computed(
-  () => placements.value.length === 1 && placements.value[0]?.groupId === target.value,
-)
 const captureScope = usePageScope()
+const choices = computed(() => groupTree(groups.value))
+const paths = computed(() => {
+  const result = new Map<string, string>()
+  function visit(nodes: GroupNode[]) {
+    for (const node of nodes) {
+      result.set(node.groupId, node.path)
+      visit(node.children)
+    }
+  }
+  visit(choices.value)
+  return result
+})
+const unchanged = computed(() => {
+  const before = placement.value?.groupIds ?? []
+  return (
+    before.length === selected.value.length && before.every((id) => selected.value.includes(id))
+  )
+})
+
 async function load() {
   const active = captureScope()
   loading.value = true
-  ready.value = false
   error.value = null
+  placement.value = null
+  preview.value = null
   try {
-    const [result, origins] = await Promise.all([
-      getGroupTree(),
-      getDevicePlacements(props.device.groupKey),
-    ])
-    if (active()) {
-      groups.value = result
-      placements.value = origins
-      target.value = origins.length === 1 ? origins[0]!.groupId : null
-      preview.value = null
-      ready.value = true
-    }
+    const [tree, current] = await Promise.all([getGroupTree(), getDevicePlacements(props.deviceId)])
+    if (!active()) return
+    groups.value = tree
+    placement.value = current
+    selected.value = [
+      ...new Set([...current.groupIds, ...(props.initialGroupId ? [props.initialGroupId] : [])]),
+    ]
   } catch (cause) {
     if (active()) error.value = cause
   } finally {
     if (active()) loading.value = false
   }
 }
+
 async function save() {
-  if (saving.value || loading.value || !ready.value || unchanged.value) return
-  if (!target.value) {
-    error.value = formError('请选择目标分组。')
-    return
-  }
+  if (!placement.value || !selected.value.length || unchanged.value || saving.value) return
   const active = captureScope()
+  const id = props.deviceId
   saving.value = true
   error.value = null
   try {
-    if (!preview.value) {
-      const result = await previewDeviceMove(props.device.groupKey, target.value)
+    const proposed = preview.value
+    if (proposed) {
+      await moveDevice(id, {
+        version: proposed.current.version,
+        groupIds: proposed.groupIds,
+        confirmation: proposed.confirmation,
+      })
+      if (active()) emit('saved')
+    } else {
+      const result = await previewDeviceMove(id, {
+        version: placement.value.version,
+        groupIds: [...selected.value],
+      })
       if (active()) preview.value = result
-      return
     }
-    await moveDevice(props.device.groupKey, target.value, preview.value.impact.confirmation)
-    if (active()) emit('saved')
   } catch (cause) {
     if (active()) {
       error.value = cause
@@ -91,109 +93,87 @@ async function save() {
     if (active()) saving.value = false
   }
 }
+
 onMounted(load)
 </script>
+
 <template>
   <ElDialog
     :model-value="true"
-    title="移动分组"
+    title="编辑设备分组"
     class="management-dialog"
     align-center
-    width="640px"
-    :close-on-click-modal="!saving"
+    width="min(640px, calc(100vw - 32px))"
+    :close-on-click-modal="false"
     :close-on-press-escape="!saving"
     :show-close="!saving"
     @close="emit('close')"
   >
-    <div class="move-device-name">{{ device.name }}</div>
+    <strong>{{ name }}</strong>
     <RequestError :error="error" />
-    <section v-if="ready" class="move-current">
-      <h3>当前分组</h3>
-      <dl class="move-origins">
-        <div v-for="place in currentPlacements" :key="place.groupId ?? 'pending'">
-          <dt>{{ place.groupPath }}</dt>
-          <dd>{{ place.channelCount }} 个通道</dd>
-        </div>
-      </dl>
-    </section>
-    <div v-if="!preview" v-loading="loading" class="move-target">
-      <h3>选择目标分组</h3>
-      <GroupTree
-        v-if="ready"
-        v-model="target"
-        :groups="groups"
-        :show-all="false"
-        :counts="false"
-        selection
-        :placements="placements"
-        :disabled="saving || loading"
+    <div v-if="placement" class="placement-fields">
+      <div>
+        <h3>当前分组</h3>
+        <ul v-if="placement.groupIds.length">
+          <li v-for="id in placement.groupIds" :key="id">{{ paths.get(id) ?? id }}</li>
+        </ul>
+        <p v-else>待归档</p>
+      </div>
+      <div v-if="preview">
+        <h3>保存后的分组</h3>
+        <ul>
+          <li v-for="id in preview.groupIds" :key="id">{{ paths.get(id) ?? id }}</li>
+        </ul>
+        <p>
+          影响 {{ preview.affectedDeviceCount }} 台设备，新增访问
+          {{ preview.gainedUserCount }} 人，失去访问 {{ preview.lostUserCount }} 人
+        </p>
+      </div>
+      <ElTreeSelect
+        v-else
+        v-model="selected"
+        :data="choices"
+        :props="{ label: 'path', children: 'children' }"
+        node-key="groupId"
+        aria-label="设备分组"
+        multiple
+        show-checkbox
+        check-strictly
+        filterable
+        placeholder="选择设备所属分组"
+        :disabled="saving"
       />
-      <p class="move-target-path">目标：{{ targetPath || '尚未选择' }}</p>
     </div>
-    <ImpactSummary v-else :impact="preview.impact" />
-    <ElButton v-if="error" link :disabled="saving || loading" @click="load"
-      >重新读取分组归属</ElButton
-    >
+    <ElButton v-if="error" link :disabled="saving || loading" @click="load">重新读取分组</ElButton>
     <template #footer>
       <ElButton v-if="preview" :disabled="saving" @click="preview = null">重新选择</ElButton>
       <ElButton :disabled="saving" @click="emit('close')">取消</ElButton>
       <ElButton
         type="primary"
         :loading="saving"
-        :disabled="loading || !ready || !target || unchanged"
+        :disabled="loading || !placement || !selected.length || unchanged"
         @click="save"
-        >{{ preview ? '确认移动全部通道' : '下一步：确认影响' }}</ElButton
+        >{{ preview ? '保存设备分组' : '下一步：确认影响' }}</ElButton
       >
     </template>
   </ElDialog>
 </template>
+
 <style scoped>
-.move-device-name {
-  font-size: 16px;
-  font-weight: 600;
-  overflow-wrap: anywhere;
-}
-.move-current {
-  padding: 14px 16px;
-  margin: 16px 0 20px;
-  border: 1px solid var(--el-border-color-lighter);
-  border-radius: 6px;
-  background: var(--el-fill-color-light);
-}
-.move-current h3,
-.move-target h3 {
-  font-size: 14px;
-  margin: 0 0 12px;
-}
-.move-origins {
-  margin: 0;
-}
-.move-target :deep(.el-tree) {
-  max-height: 34vh;
-  overflow: auto;
-}
-.move-target-path {
-  line-height: 1.6;
-  overflow-wrap: anywhere;
-  color: var(--el-color-primary);
-}
-.move-origins > div {
-  display: flex;
-  justify-content: space-between;
+.placement-fields {
+  display: grid;
   gap: 16px;
-  margin: 10px 0;
+  margin: 12px 0;
 }
-.move-origins dt {
-  overflow-wrap: anywhere;
+.placement-fields h3 {
+  font-size: 14px;
+  margin: 0 0 8px;
 }
-.move-origins dd {
-  flex-shrink: 0;
+.placement-fields ul {
   margin: 0;
+  padding-left: 20px;
 }
-@media (max-width: 480px) {
-  .move-origins > div {
-    flex-wrap: wrap;
-    gap: 4px 12px;
-  }
+.placement-fields li {
+  overflow-wrap: anywhere;
 }
 </style>

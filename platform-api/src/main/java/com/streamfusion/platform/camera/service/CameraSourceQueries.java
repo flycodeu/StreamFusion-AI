@@ -14,8 +14,8 @@ import com.streamfusion.platform.camera.pojo.vo.CameraAddressVo;
 import com.streamfusion.platform.common.exception.BusinessException;
 import com.streamfusion.platform.common.exception.ErrorCode;
 import com.streamfusion.platform.common.pojo.vo.PageResultVo;
+import com.streamfusion.platform.common.util.PlatformTime;
 import com.streamfusion.platform.common.validation.DecimalInput;
-import java.time.ZoneId;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -29,7 +29,6 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 @RequiredArgsConstructor
 public class CameraSourceQueries {
-    private static final ZoneId ZONE = ZoneId.of("Asia/Shanghai");
     private final CameraSourceMapper sources;
     private final CameraEndpointMapper endpoints;
     private final CameraCredentialMapper credentials;
@@ -82,7 +81,7 @@ public class CameraSourceQueries {
         if (name != null && !name.isEmpty())
             filter.apply(
                     "name LIKE {0} ESCAPE '!'",
-                    "%" + name.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%");
+                    com.streamfusion.platform.common.util.SqlPatterns.containsPattern(name));
         filter.eq(
                 query.getAdapterType() != null,
                 CameraSourceEntity::getAdapterType,
@@ -180,8 +179,8 @@ public class CameraSourceQueries {
         result.put("enabled", s.getEnabled());
         result.put("remark", s.getRemark());
         result.put("version", s.getVersion().toString());
-        result.put("createdAt", s.getCreatedAt().atZone(ZONE).toInstant());
-        result.put("updatedAt", s.getUpdatedAt().atZone(ZONE).toInstant());
+        result.put("createdAt", s.getCreatedAt().atZone(PlatformTime.ZONE).toInstant());
+        result.put("updatedAt", s.getUpdatedAt().atZone(PlatformTime.ZONE).toInstant());
         if (e != null) {
             var endpoint = new LinkedHashMap<String, Object>();
             endpoint.put("purpose", e.getPurpose());

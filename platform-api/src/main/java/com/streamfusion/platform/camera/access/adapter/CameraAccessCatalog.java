@@ -54,6 +54,11 @@ public record CameraAccessCatalog(
         return channel.device() == null ? device : channel.device();
     }
 
+    public boolean needsDeviceBinding(Channel channel) {
+        return channel.mappingRequired()
+                || (deviceFor(channel) == null && !CameraStreamProtocol.supports(adapterType));
+    }
+
     public record Device(
             String externalKey,
             String name,

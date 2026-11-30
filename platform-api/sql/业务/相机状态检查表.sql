@@ -30,7 +30,6 @@ CREATE TABLE camera_status_check (
     deadline_at DATETIME(3) NOT NULL COMMENT '检查执行资格截止，独立于探针预算，Asia/Shanghai',
     observed_at DATETIME(3) NULL COMMENT '事实观测时间，非GET时间',
     read_at DATETIME(3) NULL COMMENT '采集器读取事实时间，非GET时间',
-    valid_until DATETIME(3) NULL COMMENT '本次事实有效截止，Asia/Shanghai',
     media_window_started_at DATETIME(3) NULL COMMENT '媒体接收采样窗口开始，Asia/Shanghai',
     media_window_ended_at DATETIME(3) NULL COMMENT '媒体接收采样窗口结束，Asia/Shanghai',
     media_first_frames BIGINT NULL COMMENT '窗口首个视频帧接收累计计数，不代表解码',
@@ -55,7 +54,7 @@ CREATE TABLE camera_status_check (
     CONSTRAINT ck_camera_status_version CHECK (version>=0),
     CONSTRAINT ck_camera_status_applied CHECK (snapshot_applied IN (0,1)),
     CONSTRAINT ck_camera_status_duration CHECK (duration_ms IS NULL OR duration_ms>=0),
-    CONSTRAINT ck_camera_status_observation CHECK ((result_value IS NULL AND observed_at IS NULL AND read_at IS NULL AND valid_until IS NULL) OR (result_value IS NOT NULL AND observed_at IS NOT NULL AND read_at IS NOT NULL AND valid_until IS NOT NULL)),
+    CONSTRAINT ck_camera_status_observation CHECK ((result_value IS NULL AND observed_at IS NULL AND read_at IS NULL) OR (result_value IS NOT NULL AND observed_at IS NOT NULL AND read_at IS NOT NULL)),
     CONSTRAINT ck_camera_status_media_evidence CHECK (
         ((layer IN ('CONTROL','UPSTREAM') OR result_value IS NULL) AND media_window_started_at IS NULL AND media_window_ended_at IS NULL AND media_first_frames IS NULL AND media_last_frames IS NULL AND media_sample_count IS NULL AND media_max_gap_ms IS NULL)
         OR (layer='MEDIA' AND result_value IS NOT NULL AND media_window_started_at IS NOT NULL AND media_window_ended_at IS NOT NULL AND media_first_frames IS NOT NULL AND media_last_frames IS NOT NULL AND media_sample_count IS NOT NULL AND media_max_gap_ms IS NOT NULL AND media_window_ended_at>=media_window_started_at AND media_first_frames>=0 AND media_last_frames>=media_first_frames AND media_sample_count>=3 AND media_max_gap_ms>=0))

@@ -40,14 +40,12 @@ const dialog = ref(false),
   target = ref<ScopeUser | null>(null),
   scope = ref<CameraScope | null>(null)
 const groupIds = ref<string[]>([]),
-  cameraIds = ref<string[]>([]),
   deviceIds = ref<string[]>([])
 const dirty = computed(
   () =>
     scope.value?.mode === 'CUSTOM' &&
     (!sameIds(groupIds.value, scope.value.groupIds) ||
-      !sameIds(cameraIds.value, scope.value.cameraIds) ||
-      !sameIds(deviceIds.value, scope.value.deviceIds ?? [])),
+      !sameIds(deviceIds.value, scope.value.deviceIds)),
 )
 let sequence = 0,
   detailSequence = 0
@@ -88,19 +86,16 @@ function search() {
 function apply(result: CameraScope) {
   scope.value = result
   groupIds.value = [...result.groupIds]
-  cameraIds.value = [...result.cameraIds]
-  deviceIds.value = [...(result.deviceIds ?? [])]
+  deviceIds.value = [...result.deviceIds]
 }
 function resetDraft() {
   if (!scope.value || saving.value) return
   groupIds.value = [...scope.value.groupIds]
-  cameraIds.value = [...scope.value.cameraIds]
-  deviceIds.value = [...(scope.value.deviceIds ?? [])]
+  deviceIds.value = [...scope.value.deviceIds]
 }
 function clearAllSelected() {
   if (saving.value) return
   groupIds.value = []
-  cameraIds.value = []
   deviceIds.value = []
 }
 async function open(user: ScopeUser) {
@@ -156,7 +151,6 @@ async function save() {
     const result = await api.updateCameraScope(userId, {
       version: scope.value.version,
       groupIds: [...groupIds.value],
-      cameraIds: [...cameraIds.value],
       deviceIds: [...deviceIds.value],
     })
     if (!active() || current !== detailSequence || !dialog.value || scope.value?.userId !== userId)
@@ -337,7 +331,7 @@ onMounted(load)
           </span>
           <template v-if="scope.mode === 'CUSTOM'">
             <ElButton
-              v-if="groupIds.length || cameraIds.length || deviceIds.length"
+              v-if="groupIds.length || deviceIds.length"
               link
               type="danger"
               :disabled="saving"
@@ -358,9 +352,8 @@ onMounted(load)
           <GroupGrantTree
             :key="scope.userId"
             v-model="groupIds"
-            v-model:camera-ids="cameraIds"
             v-model:device-ids="deviceIds"
-            :initial-cameras="[...scope.cameraGrants, ...(scope.deviceGrants ?? [])]"
+            :initial-cameras="scope.deviceGrants"
             :all-mode="scope.mode === 'ALL'"
             :disabled="saving || scope.mode === 'ALL'"
           />

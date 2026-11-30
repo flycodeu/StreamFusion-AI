@@ -6,6 +6,7 @@ import com.streamfusion.platform.common.exception.BusinessException;
 import com.streamfusion.platform.common.exception.ErrorCode;
 import com.streamfusion.platform.common.security.ModuleAuthorizationService;
 import com.streamfusion.platform.common.security.ModuleRegistry;
+import com.streamfusion.platform.common.util.PlatformTime;
 import com.streamfusion.platform.monitor.audit.pojo.dto.AuditContextDto;
 import com.streamfusion.platform.monitor.audit.service.AuditService;
 import com.streamfusion.platform.system.access.mapper.AccessMapper;
@@ -22,7 +23,6 @@ import com.streamfusion.platform.system.menu.service.MenuRules;
 import com.streamfusion.platform.system.menu.service.MenuService;
 import java.time.Clock;
 import java.time.LocalDateTime;
-import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -42,7 +42,6 @@ import org.springframework.transaction.annotation.Transactional;
 public class MenuServiceImpl implements MenuService {
     private static final int MAX_NODES = 1000;
     private static final int MAX_DEPTH = 5;
-    private static final ZoneId BUSINESS_ZONE = ZoneId.of("Asia/Shanghai");
 
     private final MenuMapper menus;
     private final MenuRules rules;
@@ -454,6 +453,6 @@ public class MenuServiceImpl implements MenuService {
     }
 
     private LocalDateTime now() {
-        return LocalDateTime.ofInstant(clock.instant(), BUSINESS_ZONE);
+        return PlatformTime.now(clock);
     }
 }

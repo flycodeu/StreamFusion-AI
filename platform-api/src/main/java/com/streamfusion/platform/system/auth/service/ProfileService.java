@@ -2,6 +2,7 @@ package com.streamfusion.platform.system.auth.service;
 
 import com.streamfusion.platform.common.exception.BusinessException;
 import com.streamfusion.platform.common.exception.ErrorCode;
+import com.streamfusion.platform.common.util.PlatformTime;
 import com.streamfusion.platform.monitor.audit.pojo.dto.AuditContextDto;
 import com.streamfusion.platform.monitor.audit.service.AuditService;
 import com.streamfusion.platform.monitor.loginrecord.service.LoginRecordService;
@@ -18,7 +19,6 @@ import com.streamfusion.platform.system.user.service.UserRules;
 import com.streamfusion.platform.system.user.service.UserService;
 import java.time.Clock;
 import java.time.LocalDateTime;
-import java.time.ZoneId;
 import java.util.List;
 import java.util.Objects;
 import org.springframework.stereotype.Service;
@@ -147,6 +147,6 @@ public class ProfileService {
     }
 
     private LocalDateTime now() {
-        return LocalDateTime.now(clock.withZone(ZoneId.of("Asia/Shanghai")));
+        return PlatformTime.now(clock);
     }
 }

@@ -17,7 +17,7 @@ interface Entry {
 }
 
 const props = defineProps<{ targets: CameraDeviceGroup[] }>()
-const emit = defineEmits<{ close: []; changed: [groupKeys: string[]] }>()
+const emit = defineEmits<{ close: []; changed: [deviceIds: string[]] }>()
 const active = usePageScope()()
 const entries = ref<Entry[]>(props.targets.map((target) => ({ target, stage: 'checking' })))
 const busy = ref(true)
@@ -31,7 +31,7 @@ const removedCount = computed(
 onMounted(async () => {
   async function check(entry: Entry) {
     try {
-      const impact = await getDeviceDeleteImpact(entry.target.groupKey)
+      const impact = await getDeviceDeleteImpact(entry.target.deviceId)
       if (!active()) return
       entry.impact = impact
       entry.stage = 'ready'
@@ -53,13 +53,13 @@ async function confirm() {
   const deleted: string[] = []
   for (const entry of entries.value) {
     if (!entry.impact) continue
-    const { groupKey, revision } = entry.impact
+    const { deviceId, revision } = entry.impact
     try {
-      const removedSource = await deleteCameraDeviceAsset(groupKey, revision)
+      const removedSource = await deleteCameraDeviceAsset(deviceId, revision)
       if (!active()) return
       entry.removedSource = removedSource
       entry.stage = 'deleted'
-      deleted.push(groupKey)
+      deleted.push(deviceId)
     } catch (error) {
       if (!active()) return
       entry.error = error
@@ -88,9 +88,9 @@ async function confirm() {
     <p v-if="!submitted">删除会移除相机及其全部通道和码流档案。检查历史按原保留期限清理。</p>
     <p v-else role="status">已确认删除 {{ removedCount }} 台，共 {{ entries.length }} 台。</p>
     <ul class="device-delete-results">
-      <li v-for="entry in entries" :key="entry.target.groupKey">
+      <li v-for="entry in entries" :key="entry.target.deviceId">
         <strong>{{ entry.target.name }}</strong>
-        <small> · {{ entry.target.groupKey }}</small>
+        <small> · {{ entry.target.deviceId }}</small>
         <span v-if="entry.stage === 'checking'">正在核对…</span>
         <span v-else-if="entry.stage === 'ready' && entry.impact">
           {{ entry.impact.channelCount }} 个通道；

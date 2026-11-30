@@ -147,7 +147,6 @@ async function mount(props: Record<string, unknown> = {}) {
   const root = node('root')
   app = renderer.createApp(GroupGrantTree, {
     modelValue: [],
-    cameraIds: [],
     disabled: false,
     ...props,
   })
@@ -164,7 +163,7 @@ beforeEach(() => {
       name: '厂区',
       sortOrder: 0,
       version: '0',
-      visibleCameraCount: 1,
+      visibleDeviceCount: 1,
     },
     {
       groupId: '2',
@@ -172,7 +171,7 @@ beforeEach(() => {
       name: '车间',
       sortOrder: 0,
       version: '0',
-      visibleCameraCount: 1,
+      visibleDeviceCount: 1,
     },
     {
       groupId: '3',
@@ -180,7 +179,7 @@ beforeEach(() => {
       name: '产线',
       sortOrder: 0,
       version: '0',
-      visibleCameraCount: 1,
+      visibleDeviceCount: 1,
     },
   ])
   api.getScopeCameras.mockResolvedValue({ items: [], total: 0 })
@@ -203,11 +202,20 @@ describe('grant tree expansion', () => {
     await settle()
     expect(treeNode(root, '1').props.expanded).toBe(true)
     resolve({
-      items: [{ cameraId: '10', name: '炉前', groupId: '1', path: '厂区', lifecycle: 'ENABLED' }],
+      items: [
+        {
+          deviceId: '10',
+          name: '炉前',
+          groupId: '1',
+          groupIds: ['1'],
+          path: '厂区',
+          lifecycle: 'ENABLED',
+        },
+      ],
       total: 1,
     })
     await settle()
-    expect(treeNode(root, 'camera:10')).toBeDefined()
+    expect(treeNode(root, 'device:1:10')).toBeDefined()
     expect(treeNode(root, '1').props.expanded).toBe(true)
   })
 
@@ -238,90 +246,26 @@ describe('grant tree expansion', () => {
 })
 
 const initialCamera = {
-  cameraId: '10',
+  deviceId: '10',
   name: '炉前',
   groupId: '1',
+  groupIds: ['1'],
   path: '厂区',
   lifecycle: 'ENABLED',
 }
 describe('additive grant editing', () => {
-  it('excludes a deeply nested group without retaining an ancestor that grants it again', async () => {
-    const base = await api.getScopeGroupTree()
-    api.getScopeGroupTree.mockResolvedValue([
-      ...base,
-      { ...base[0], groupId: '4', parentId: '2', name: '另一产线' },
-      { ...base[0], groupId: '5', parentId: '1', name: '另一车间' },
-    ])
-    const groupsChanged = vi.fn(),
-      camerasChanged = vi.fn()
-    const root = await mount({
-      modelValue: ['1'],
-      'onUpdate:modelValue': groupsChanged,
-      'onUpdate:cameraIds': camerasChanged,
-    })
-    api.getScopeCameras.mockResolvedValue({
-      items: [initialCamera, { ...initialCamera, cameraId: '30', groupId: '3' }],
-      total: 2,
-    })
-    fire(treeNode(root, '3'), 'onCheck', false)
-    await settle()
-    expect(groupsChanged).toHaveBeenCalledExactlyOnceWith(['4', '5'])
-    expect(camerasChanged).toHaveBeenCalledExactlyOnceWith(['10'])
-  })
-
-  it('does not restore grants from a delayed inherited removal after the parent is unchecked', async () => {
-    let finish!: (value: unknown) => void
-    const groupsChanged = vi.fn()
-    const root = await mount({ modelValue: ['1'], 'onUpdate:modelValue': groupsChanged })
-    api.getScopeCameras.mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          finish = resolve
-        }),
-    )
-    fire(treeNode(root, '3'), 'onCheck', false)
-    fire(treeNode(root, '1'), 'onCheck', false)
-    await settle()
-    expect(groupsChanged).toHaveBeenCalledExactlyOnceWith([])
-    finish({ items: [initialCamera], total: 1 })
-    await settle()
-    expect(groupsChanged).toHaveBeenCalledExactlyOnceWith([])
-  })
-
-  it.each(['failed', 'oversized'])(
-    'preserves the original grant range when inherited removal is %s',
-    async (outcome) => {
-      const groupsChanged = vi.fn(),
-        camerasChanged = vi.fn(),
-        devicesChanged = vi.fn()
-      const root = await mount({
-        modelValue: ['1'],
-        'onUpdate:modelValue': groupsChanged,
-        'onUpdate:cameraIds': camerasChanged,
-        'onUpdate:deviceIds': devicesChanged,
-      })
-      if (outcome === 'failed')
-        api.getScopeCameras.mockRejectedValueOnce(new Error('network unavailable'))
-      else api.getScopeCameras.mockResolvedValueOnce({ items: [initialCamera], total: 2001 })
-      fire(treeNode(root, '3'), 'onCheck', false)
-      await settle()
-      expect(groupsChanged).not.toHaveBeenCalled()
-      expect(camerasChanged).not.toHaveBeenCalled()
-      expect(devicesChanged).not.toHaveBeenCalled()
-    },
-  )
   it('never changes grants when expanding an already granted group', async () => {
     const groupsChanged = vi.fn(),
       camerasChanged = vi.fn()
     const root = await mount({
       modelValue: ['1'],
       'onUpdate:modelValue': groupsChanged,
-      'onUpdate:cameraIds': camerasChanged,
+      'onUpdate:deviceIds': camerasChanged,
     })
     api.getScopeCameras.mockResolvedValueOnce({ items: [initialCamera], total: 1 })
     fire(treeNode(root, '1'), 'onExpand')
     await settle()
-    expect(treeNode(root, 'camera:10')).toBeDefined()
+    expect(treeNode(root, 'device:1:10')).toBeDefined()
     expect(groupsChanged).not.toHaveBeenCalled()
     expect(camerasChanged).not.toHaveBeenCalled()
   })
@@ -332,7 +276,7 @@ describe('additive grant editing', () => {
     const root = await mount({
       initialCameras: [initialCamera],
       'onUpdate:modelValue': groupsChanged,
-      'onUpdate:cameraIds': camerasChanged,
+      'onUpdate:deviceIds': camerasChanged,
     })
     fire(treeNode(root, '1'), 'onCheck', true)
     await settle()
@@ -340,25 +284,25 @@ describe('additive grant editing', () => {
     expect(camerasChanged).not.toHaveBeenCalled()
   })
 
-  it('allows inherited camera and child-group removal by materializing the remaining scope', async () => {
+  it('keeps inherited device and child-group grants derived from their explicit ancestor', async () => {
     const groupsChanged = vi.fn(),
       camerasChanged = vi.fn()
     const root = await mount({
       modelValue: ['1'],
-      cameraIds: ['999'],
+      deviceIds: ['999'],
       initialCameras: [initialCamera],
       'onUpdate:modelValue': groupsChanged,
-      'onUpdate:cameraIds': camerasChanged,
+      'onUpdate:deviceIds': camerasChanged,
     })
     const checkbox = nodes(root).find(
       (entry) => entry.type === 'ElCheckbox' && entry.props['aria-label'] === '选择 炉前',
     )!
-    expect(checkbox.props.disabled).toBe(false)
+    expect(checkbox.props.disabled).toBe(true)
     fire(checkbox, 'onUpdate:modelValue', false)
     fire(treeNode(root, '2'), 'onCheck', false)
     await settle()
-    expect(groupsChanged).toHaveBeenCalled()
-    expect(camerasChanged).toHaveBeenCalled()
+    expect(groupsChanged).not.toHaveBeenCalled()
+    expect(camerasChanged).not.toHaveBeenCalled()
   })
 
   it('removes only the explicit group, retaining separate direct and subgroup grants', async () => {
@@ -366,10 +310,10 @@ describe('additive grant editing', () => {
       camerasChanged = vi.fn()
     const root = await mount({
       modelValue: ['1', '2'],
-      cameraIds: ['10', '999'],
+      deviceIds: ['10', '999'],
       initialCameras: [initialCamera],
       'onUpdate:modelValue': groupsChanged,
-      'onUpdate:cameraIds': camerasChanged,
+      'onUpdate:deviceIds': camerasChanged,
     })
     fire(treeNode(root, '1'), 'onCheck', false)
     await settle()
@@ -378,7 +322,7 @@ describe('additive grant editing', () => {
   })
 
   it('keeps a group partially checked when all currently loaded cameras have direct grants', async () => {
-    const root = await mount({ cameraIds: ['10'], initialCameras: [initialCamera] })
+    const root = await mount({ deviceIds: ['10'], initialCameras: [initialCamera] })
     expect(treeNode(root, '1').props.checked).toBe(false)
     expect(treeNode(root, '1').props.indeterminate).toBe(true)
   })
@@ -389,7 +333,7 @@ describe('paged group candidates', () => {
     api.getScopeCameras.mockResolvedValueOnce({
       items: Array.from({ length: 100 }, (_, index) => ({
         ...initialCamera,
-        cameraId: String(index + 10),
+        deviceId: String(index + 10),
       })),
       total: 101,
     })
@@ -399,7 +343,6 @@ describe('paged group candidates', () => {
       items: [
         {
           ...initialCamera,
-          cameraId: '300',
           deviceId: '90',
           name: '未分组 NVR',
           groupId: null,
@@ -427,7 +370,7 @@ describe('paged group candidates', () => {
     const root = await mount()
     const firstPage = Array.from({ length: 100 }, (_, index) => ({
       ...initialCamera,
-      cameraId: String(index + 10),
+      deviceId: String(index + 10),
       name: `相机 ${index}`,
     }))
     api.getScopeCameras.mockResolvedValueOnce({ items: firstPage, total: 101 })
@@ -441,15 +384,15 @@ describe('paged group candidates', () => {
     fire(moreButton(), 'onClick', { stopPropagation() {} })
     await settle()
     expect(api.getScopeCameras).toHaveBeenLastCalledWith({ page: 2, size: 100, groupId: '1' })
-    expect(treeNode(root, 'camera:10')).toBeDefined()
+    expect(treeNode(root, 'device:1:10')).toBeDefined()
     api.getScopeCameras.mockResolvedValueOnce({
-      items: [{ ...initialCamera, cameraId: '110' }],
+      items: [{ ...initialCamera, deviceId: '110' }],
       total: 101,
     })
     fire(moreButton(), 'onClick', { stopPropagation() {} })
     await settle()
     expect(api.getScopeCameras).toHaveBeenLastCalledWith({ page: 2, size: 100, groupId: '1' })
-    expect(treeNode(root, 'camera:110')).toBeDefined()
+    expect(treeNode(root, 'device:1:110')).toBeDefined()
     expect(nodes(root).some((entry) => entry.props.groupKey === 'action:1')).toBe(false)
     expect(treeNode(root, '1').props.expanded).toBe(true)
   })
@@ -463,7 +406,7 @@ describe('device-level grants', () => {
     groupIds: ['1', '3'],
   }
 
-  it('removes every inherited path and the direct grant when excluding a cross-group device', async () => {
+  it('removes the direct grant while leaving both inherited paths in place', async () => {
     const base = await api.getScopeGroupTree()
     api.getScopeGroupTree.mockResolvedValue([
       ...base,
@@ -485,17 +428,15 @@ describe('device-level grants', () => {
     )!
     fire(checkbox, 'onUpdate:modelValue', false)
     await settle()
-    expect(groupsChanged).toHaveBeenCalledExactlyOnceWith([])
+    expect(groupsChanged).not.toHaveBeenCalled()
     expect(devicesChanged).toHaveBeenCalledExactlyOnceWith(['99'])
   })
 
   it('merges channels of the same device and selects the stable device identity', async () => {
-    const devicesChanged = vi.fn(),
-      camerasChanged = vi.fn()
+    const devicesChanged = vi.fn()
     const root = await mount({
-      initialCameras: [recorder, { ...recorder, cameraId: '11' }],
+      initialCameras: [recorder, { ...recorder }],
       'onUpdate:deviceIds': devicesChanged,
-      'onUpdate:cameraIds': camerasChanged,
     })
     expect(treeNode(root, 'device:1:90')).toBeDefined()
     expect(treeNode(root, 'device:3:90')).toBeDefined()
@@ -506,10 +447,9 @@ describe('device-level grants', () => {
     fire(checkboxes[0]!, 'onUpdate:modelValue', true)
     await settle()
     expect(devicesChanged).toHaveBeenCalledExactlyOnceWith(['90'])
-    expect(camerasChanged).not.toHaveBeenCalled()
   })
 
-  it('allows removing a device appearance covered by a sibling group', async () => {
+  it('shows inherited coverage consistently across all device appearances', async () => {
     const devicesChanged = vi.fn()
     const root = await mount({
       modelValue: ['2'],
@@ -522,11 +462,11 @@ describe('device-level grants', () => {
     expect(checkboxes).toHaveLength(2)
     for (const checkbox of checkboxes) {
       expect(checkbox.props['model-value']).toBe(true)
-      expect(checkbox.props.disabled).toBe(false)
+      expect(checkbox.props.disabled).toBe(true)
       fire(checkbox, 'onUpdate:modelValue', false)
     }
     await settle()
-    expect(devicesChanged).toHaveBeenCalled()
+    expect(devicesChanged).not.toHaveBeenCalled()
   })
 
   it('keeps device grants independent and groups partially selected', async () => {
@@ -546,10 +486,10 @@ describe('device-level grants', () => {
     expect(devicesChanged).not.toHaveBeenCalled()
   })
 
-  it('enforces the total grant limit across devices and standalone cameras', async () => {
+  it('enforces the total direct device grant limit', async () => {
     const devicesChanged = vi.fn()
     const root = await mount({
-      cameraIds: Array.from({ length: 2000 }, (_, index) => String(1000 + index)),
+      deviceIds: Array.from({ length: 2000 }, (_, index) => String(1000 + index)),
       initialCameras: [recorder],
       'onUpdate:deviceIds': devicesChanged,
     })

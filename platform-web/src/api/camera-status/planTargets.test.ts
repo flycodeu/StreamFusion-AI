@@ -3,10 +3,10 @@ import { request } from '../client'
 import { inspectPlanTargets, parsePlanTargets } from './planTargets'
 
 vi.mock('../client', () => ({ request: vi.fn() }))
-const target = { groupKey: 'd100', name: '模拟设备', reasonCode: null }
+const target = { deviceId: '100', name: '模拟设备', reasonCode: null }
 describe('patrol scope preview', () => {
   it('accepts two thousand distinct targets without the generic list limit', () => {
-    const targets = Array.from({ length: 2000 }, (_, i) => ({ ...target, groupKey: 'd' + (i + 1) }))
+    const targets = Array.from({ length: 2000 }, (_, i) => ({ ...target, deviceId: String(i + 1) }))
     expect(parsePlanTargets({ targets, limitExceeded: false }).targets).toHaveLength(2000)
   })
   it('requests the complete authorized scope once without submitting a check', async () => {
@@ -37,7 +37,7 @@ describe('patrol scope preview', () => {
     const selected = {
       ...target,
       groupIds: ['9007199254740993', '5'],
-      cameraId: '21',
+      channelId: '21',
       channelName: '通道 A',
       streamProfileId: '22',
       profileName: '主码流',
@@ -51,7 +51,7 @@ describe('patrol scope preview', () => {
     ).toThrow()
     expect(() =>
       parsePlanTargets({
-        targets: [{ ...selected, cameraId: 9007199254740992 }],
+        targets: [{ ...selected, channelId: 9007199254740992 }],
         limitExceeded: false,
       }),
     ).toThrow()
@@ -71,11 +71,11 @@ describe('patrol scope preview', () => {
   })
   it.each([
     { targets: [target, target], limitExceeded: false },
-    { targets: [{ ...target, groupKey: 'invalid' }], limitExceeded: false },
+    { targets: [{ ...target, deviceId: 'invalid' }], limitExceeded: false },
     { targets: [target], limitExceeded: true },
     { targets: [], limitExceeded: 'true' },
     {
-      targets: Array.from({ length: 2001 }, (_, i) => ({ ...target, groupKey: 'd' + (i + 1) })),
+      targets: Array.from({ length: 2001 }, (_, i) => ({ ...target, deviceId: String(i + 1) })),
       limitExceeded: false,
     },
   ])('rejects invalid or silently truncated previews', (value) => {

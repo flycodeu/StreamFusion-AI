@@ -50,8 +50,8 @@ async function load() {
   loading.value = true
   error.value = null
   try {
-    const id = props.device.groupKey.slice(1)
-    const value = props.device.identified ? await api.getCameraDevice(id) : await api.getCamera(id)
+    const id = props.device.deviceId
+    const value = await api.getCameraDevice(id)
     if (!active()) return
     initial.value = { name: value.name, remark: value.remark ?? '', version: value.version }
     sourceId.value = value.sourceId
@@ -114,7 +114,7 @@ async function save() {
     return
   }
   const active = captureScope(),
-    id = props.device.groupKey.slice(1)
+    id = props.device.deviceId
   saving.value = true
   error.value = null
   try {
@@ -123,12 +123,10 @@ async function save() {
       version: initial.value.version,
       ...(form.remark !== initial.value.remark ? { remark: form.remark.trim() || null } : {}),
     }
-    const result = props.device.identified
-      ? await api.updateCameraDevice(id, {
-          ...changes,
-          ...(name !== initial.value.name ? { localName: name } : {}),
-        })
-      : await api.updateCamera(id, { ...changes, ...(name !== initial.value.name ? { name } : {}) })
+    const result = await api.updateCameraDevice(id, {
+      ...changes,
+      ...(name !== initial.value.name ? { localName: name } : {}),
+    })
     if (active()) {
       ElMessage.success('相机资料已保存')
       emit('saved', result.name)

@@ -118,26 +118,7 @@ public class CameraStreamLocator {
                                 authorization.run();
                             },
                             deadlineNanos.getAsLong());
-            boolean rtsp = "RTSP".equals(kind);
-            JsonNode config =
-                    crypto.decrypt(
-                            "camera_profile_locator/"
-                                    + locator.getSourceId()
-                                    + "/"
-                                    + locator.getProfileId()
-                                    + "/"
-                                    + kind,
-                            rtsp
-                                    ? new CameraCryptoService.Envelope(
-                                            locator.getRtspEncryptionKeyId(),
-                                            locator.getRtspSecretNonce(),
-                                            locator.getRtspSecretCiphertext(),
-                                            locator.getRtspSecretTag())
-                                    : new CameraCryptoService.Envelope(
-                                            locator.getProtocolEncryptionKeyId(),
-                                            locator.getProtocolSecretNonce(),
-                                            locator.getProtocolSecretCiphertext(),
-                                            locator.getProtocolSecretTag()));
+            JsonNode config = CameraLocatorConfiguration.read(crypto, locator);
             URI uri = adapter.resolve(locator, config, context);
             deadlineNanos.getAsLong();
             if (uri == null
@@ -150,7 +131,7 @@ public class CameraStreamLocator {
                     || uri.toString().length() > 8192)
                 throw new CameraAdapterException("LOCATOR_INVALID");
             String userInfo = "";
-            if (!"HIK_PLATFORM".equals(kind)
+            if (adapter.forwardSourceCredentials()
                     && !CameraStreamProtocol.ingress(kind)
                     && username != null
                     && !username.isEmpty()) {
@@ -170,7 +151,10 @@ public class CameraStreamLocator {
         var source = sources.selectById(profile.getSourceId());
         if (locator == null || source == null || !Boolean.TRUE.equals(source.getEnabled()))
             throw new CameraAdapterException("LOCATOR_NOT_CONFIGURED");
-        if (!profile.getSourceId().equals(locator.getSourceId()))
+        var driver = adapters.required(locator.getLocatorKind());
+        if (!driver.acceptsEndpoint(locator.getEndpointPurpose())
+                || !source.getAdapterType().equals(locator.getLocatorKind())
+                || !profile.getSourceId().equals(locator.getSourceId()))
             throw new CameraAdapterException("LOCATOR_INVALID");
         var endpoint = endpoint(profile.getSourceId(), locator);
         return new ConnectionConfiguration(locator, source, endpoint, credential(source, endpoint));

@@ -223,7 +223,7 @@ class CameraSourceIntegrationTest extends CameraTestSupport {
                 profileId = created.path("profiles").get(0).path("streamProfileId").asText();
         byte[] original =
                 jdbc.queryForObject(
-                        "SELECT rtsp_secret_ciphertext FROM camera_profile_locator WHERE profile_id=?",
+                        "SELECT config_ciphertext FROM camera_profile_locator WHERE profile_id=?",
                         byte[].class,
                         Long.parseLong(profileId));
         write(
@@ -233,7 +233,7 @@ class CameraSourceIntegrationTest extends CameraTestSupport {
                 200);
         assertThat(
                         jdbc.queryForObject(
-                                "SELECT rtsp_secret_ciphertext FROM camera_profile_locator WHERE profile_id=?",
+                                "SELECT config_ciphertext FROM camera_profile_locator WHERE profile_id=?",
                                 byte[].class,
                                 Long.parseLong(profileId)))
                 .isEqualTo(original);

@@ -10,12 +10,40 @@ import org.junit.jupiter.api.Test;
 
 class CameraDeviceEditIntegrationTest extends CameraTestSupport {
     @Test
+    void failedAuditRollsBackDeviceWriteAndVersion() throws Exception {
+        var auth = admin();
+        jdbc.update("INSERT INTO camera_device(id,local_name,version) VALUES(701,'原名称',7)");
+        jdbc.execute(
+                "ALTER TABLE sys_operation_log ADD CONSTRAINT test_reject_device_audit "
+                        + "CHECK(action <> 'CAMERA_DEVICE_UPDATE')");
+        try {
+            write(
+                    put("/camera-devices/701"),
+                    auth,
+                    Map.of("version", "7", "localName", "新名称"),
+                    500);
+            var device = read("/camera-devices/701", auth);
+            assertThat(device.path("name").asText()).isEqualTo("原名称");
+            assertThat(device.path("version").asText()).isEqualTo("7");
+            assertThat(
+                            jdbc.queryForObject(
+                                    "SELECT COUNT(*) FROM sys_operation_log WHERE action='CAMERA_DEVICE_UPDATE'",
+                                    Integer.class))
+                    .isZero();
+        } finally {
+            jdbc.execute("ALTER TABLE sys_operation_log DROP CONSTRAINT test_reject_device_audit");
+        }
+    }
+
+    @Test
     void editsLocalDeviceInfoWithoutRenamingSharedSourceOrChannels() throws Exception {
         var auth = admin();
         String source = source(auth).path("sourceId").asText();
         String channel = camera(auth, source, "通道一").path("cameraId").asText();
         jdbc.update(
-                "INSERT INTO camera_device(id,source_id,external_device_key,source_name,device_type) VALUES(701,?,'a','上游设备A','IPC'),(702,?,'b','上游设备B','IPC')",
+                "INSERT INTO camera_device(id,source_name,device_type) VALUES(701,'上游设备A','IPC'),(702,'上游设备B','IPC')");
+        jdbc.update(
+                "INSERT INTO camera_device_source(source_id,external_device_key,device_id) VALUES(?,'a',701),(?,'b',702)",
                 source,
                 source);
         jdbc.update("UPDATE camera_channel SET device_id=701 WHERE id=?", channel);
@@ -31,7 +59,7 @@ class CameraDeviceEditIntegrationTest extends CameraTestSupport {
         assertThat(updated.path("remark").asText()).isEqualTo("北门");
         assertThat(updated.path("version").asText()).isEqualTo("1");
         assertThat(
-                        read("/cameras/devices/page?name=入口", auth)
+                        read("/camera-devices/page?name=入口", auth)
                                 .path("items")
                                 .get(0)
                                 .path("name")
@@ -84,7 +112,9 @@ class CameraDeviceEditIntegrationTest extends CameraTestSupport {
         String source = source(auth).path("sourceId").asText();
         String channel = camera(auth, source, "通道").path("cameraId").asText();
         jdbc.update(
-                "INSERT INTO camera_device(id,source_id,external_device_key,source_name,device_type) VALUES(701,?,'a','上游设备','IPC')",
+                "INSERT INTO camera_device(id,source_name,device_type) VALUES(701,'上游设备','IPC')");
+        jdbc.update(
+                "INSERT INTO camera_device_source(source_id,external_device_key,device_id) VALUES(?,'a',701)",
                 source);
         jdbc.update("UPDATE camera_channel SET device_id=701 WHERE id=?", channel);
         jdbc.update("UPDATE camera_source SET connection_category='DEVICE' WHERE id=?", source);
@@ -96,7 +126,7 @@ class CameraDeviceEditIntegrationTest extends CameraTestSupport {
                     "UPDATE camera_source SET connection_category=? WHERE id=?", category, source);
             assertThat(read("/camera-devices/701", auth).path("name").asText()).isEqualTo("本地相机");
             assertThat(
-                            read("/cameras/devices/page", auth)
+                            read("/camera-devices/page", auth)
                                     .path("items")
                                     .get(0)
                                     .path("name")

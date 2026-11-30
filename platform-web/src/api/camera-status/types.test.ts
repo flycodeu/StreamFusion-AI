@@ -59,7 +59,6 @@ describe('camera status response contracts', () => {
       reasonCode: 'MEDIA_RECEIVING',
       observedAt: instant,
       readAt: instant,
-      validUntil: instant,
       checkId: '5',
       mediaEvidence: evidence,
     }
@@ -94,7 +93,6 @@ describe('camera status response contracts', () => {
       reasonCode: 'RTSP_TIMEOUT',
       observedAt: instant,
       readAt: instant,
-      validUntil: instant,
       checkId: '5',
       mediaEvidence: null,
     }
@@ -185,7 +183,6 @@ describe('camera status response contracts', () => {
           reasonCode: 'RTSP_ACCESSIBLE',
           observedAt: instant,
           readAt: instant,
-          validUntil: instant,
           checkId: '4',
           mediaEvidence: null,
         },

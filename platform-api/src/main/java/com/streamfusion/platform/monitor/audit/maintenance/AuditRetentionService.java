@@ -3,6 +3,7 @@ package com.streamfusion.platform.monitor.audit.maintenance;
 import static com.streamfusion.platform.common.exception.BusinessException.error;
 
 import com.streamfusion.platform.common.exception.ErrorCode;
+import com.streamfusion.platform.common.util.PlatformTime;
 import com.streamfusion.platform.common.validation.DecimalInput;
 import com.streamfusion.platform.monitor.audit.mapper.AuditExportMapper;
 import com.streamfusion.platform.monitor.audit.mapper.AuditRetentionMapper;
@@ -268,12 +269,11 @@ public class AuditRetentionService {
     }
 
     private LocalDateTime now() {
-        return LocalDateTime.ofInstant(clock.instant(), ZoneId.of("Asia/Shanghai"))
-                .truncatedTo(java.time.temporal.ChronoUnit.MICROS);
+        return PlatformTime.now(clock).truncatedTo(java.time.temporal.ChronoUnit.MICROS);
     }
 
     private static Instant instant(LocalDateTime time) {
-        return time == null ? null : time.atZone(ZoneId.of("Asia/Shanghai")).toInstant();
+        return PlatformTime.toInstant(time);
     }
 
     private static LocalDateTime next(AuditRetentionEntity row, LocalDateTime at) {

@@ -80,11 +80,11 @@ class CameraAccessIntegrationTest extends CameraTestSupport {
                         200);
         String cameraId = imported.path("cameras").get(0).path("cameraId").asText();
         var camera = read("/cameras/" + cameraId, auth);
-        var byAddress = read("/cameras/devices/page?name=10.0.1.5", auth);
+        var byAddress = read("/camera-devices/page?name=10.0.1.5", auth);
         assertThat(byAddress.path("total").asInt()).isEqualTo(1);
         assertThat(byAddress.path("items").get(0).path("accessAddress").path("kind").asText())
                 .isEqualTo("STREAM");
-        assertThat(read("/cameras/devices/page?name=10.0.1.99", auth).path("total").asInt())
+        assertThat(read("/camera-devices/page?name=10.0.1.99", auth).path("total").asInt())
                 .isZero();
         var profile = camera.path("profiles").get(0);
         assertThat(profile.path("locatorSummary").path("locatorKind").asText()).isEqualTo(kind);
@@ -96,7 +96,7 @@ class CameraAccessIntegrationTest extends CameraTestSupport {
                 .isEqualTo("STREAM");
         assertThat(
                         jdbc.queryForObject(
-                                "SELECT protocol_secret_ciphertext FROM camera_profile_locator",
+                                "SELECT config_ciphertext FROM camera_profile_locator",
                                 byte[].class))
                 .isNotEmpty();
         write(

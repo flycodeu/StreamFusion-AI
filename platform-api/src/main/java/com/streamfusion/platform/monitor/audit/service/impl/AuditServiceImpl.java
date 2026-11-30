@@ -1,6 +1,7 @@
 package com.streamfusion.platform.monitor.audit.service.impl;
 
 import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
+import com.streamfusion.platform.common.util.PlatformTime;
 import com.streamfusion.platform.monitor.audit.mapper.OperationLogMapper;
 import com.streamfusion.platform.monitor.audit.pojo.dto.AuditContextDto;
 import com.streamfusion.platform.monitor.audit.pojo.entity.OperationLogEntity;
@@ -8,8 +9,6 @@ import com.streamfusion.platform.monitor.audit.service.AuditChanges;
 import com.streamfusion.platform.monitor.audit.service.AuditReferences;
 import com.streamfusion.platform.monitor.audit.service.AuditService;
 import java.time.Clock;
-import java.time.LocalDateTime;
-import java.time.ZoneId;
 import java.util.Map;
 import org.slf4j.MDC;
 import org.springframework.stereotype.Service;
@@ -17,7 +16,6 @@ import org.springframework.stereotype.Service;
 @Service
 public class AuditServiceImpl extends ServiceImpl<OperationLogMapper, OperationLogEntity>
         implements AuditService {
-    private static final ZoneId BUSINESS_ZONE = ZoneId.of("Asia/Shanghai");
     private final Clock clock;
     private final AuditChanges changes;
     private final AuditReferences references;
@@ -69,7 +67,7 @@ public class AuditServiceImpl extends ServiceImpl<OperationLogMapper, OperationL
         entry.setReasonCode(reasonCode);
         entry.setChanges(references.capture(actorId, targetType, targetId, changes, this.changes));
         entry.setTraceId(MDC.get("traceId"));
-        entry.setCreatedAt(LocalDateTime.now(clock.withZone(BUSINESS_ZONE)));
+        entry.setCreatedAt(PlatformTime.now(clock));
         if (context != null) {
             entry.setSourceIp(context.getSourceIp());
             entry.setClientSummary(context.getClientSummary());

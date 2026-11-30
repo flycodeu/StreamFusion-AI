@@ -5,6 +5,14 @@ platform:
   auth:
     secure-cookie: ${SF_AUTH_SECURE_COOKIE:false}
     initial-password: ${SF_AUTH_INITIAL_PASSWORD:StreamFusion@123}
+  logging:
+    sql:
+      enabled: ${SF_SQL_LOG_INTERCEPTOR_ENABLED:true}
+logging:
+  level:
+    sql.safe: ${SF_SQL_LOG_LEVEL:DEBUG}
+    sql.guard: ${SF_SQL_GUARD_LOG_LEVEL:INFO}
+    sql.bg: ${SF_SQL_BG_LOG_LEVEL:INFO}
 # Required on purpose: a missing local file must not silently use other defaults.
 spring:
   config:

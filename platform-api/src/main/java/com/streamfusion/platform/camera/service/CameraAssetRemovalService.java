@@ -1,6 +1,7 @@
 package com.streamfusion.platform.camera.service;
 
 import static com.streamfusion.platform.camera.service.CameraAssetRules.invalid;
+import static com.streamfusion.platform.camera.service.CameraAssetRules.requireWrite;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
@@ -19,13 +20,11 @@ import com.streamfusion.platform.common.exception.ErrorCode;
 import com.streamfusion.platform.common.exception.details.CameraReferenceDetails;
 import com.streamfusion.platform.common.validation.DecimalInput;
 import com.streamfusion.platform.monitor.audit.pojo.dto.AuditContextDto;
-import com.streamfusion.platform.monitor.audit.service.AuditService;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.HexFormat;
-import java.util.LinkedHashMap;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -44,27 +43,27 @@ public class CameraAssetRemovalService {
     private final CameraLocatorService locators;
     private final CameraSourceService sources;
     private final CameraSourceQueries sourceQueries;
-    private final AuditService audit;
+    private final CameraAssetAudit assetAudit;
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
-    public CameraDeviceDeleteVo previewDeviceDelete(String groupKey) {
+    public CameraDeviceDeleteVo previewDeviceDelete(String deviceId) {
         access.requireSuper(access.readActor());
-        var snapshot = snapshot(groupKey, false);
+        var snapshot = snapshot(deviceId, false);
         return new CameraDeviceDeleteVo(
-                groupKey,
+                deviceId,
                 snapshot.channels().size(),
                 snapshot.removesSource(),
                 snapshot.revision());
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
-    public boolean deleteDeviceAsset(String groupKey, String header, AuditContextDto context) {
+    public boolean deleteDeviceAsset(String deviceId, String header, AuditContextDto context) {
         var actor = access.lockActor();
         access.requireSuper(actor);
         if (header == null) throw BusinessException.error(ErrorCode.PRECONDITION_REQUIRED);
         if (!header.matches("\"[rk]-[a-f0-9]{64}\"")) throw invalid("revision");
 
-        var snapshot = snapshot(groupKey, true);
+        var snapshot = snapshot(deviceId, true);
         boolean removeSource = header.charAt(1) == 'r';
         if (!header.substring(3, header.length() - 1).equals(snapshot.fingerprint())
                 || (removeSource && !snapshot.removesSource()))
@@ -78,19 +77,11 @@ public class CameraAssetRemovalService {
         }
         for (var camera : snapshot.channels()) {
             requireWrite(channels.deleteById(camera.getId()));
-            record(actor, "CAMERA", camera.getId(), "CAMERA_DELETE", camera.getName(), context);
+            assetAudit.channelDeleted(actor, camera, context);
         }
-        if (snapshot.device() != null) {
-            var device = snapshot.device();
-            requireWrite(devices.deleteById(device.getId()));
-            record(
-                    actor,
-                    "CAMERA_DEVICE",
-                    device.getId(),
-                    "CAMERA_DEVICE_DELETE",
-                    device.getSourceName(),
-                    context);
-        }
+        var device = snapshot.device();
+        requireWrite(devices.deleteById(device.getId()));
+        assetAudit.deviceDeleted(actor, device, context);
         if (removeSource) {
             sources.deleteSource(snapshot.source(), actor, context);
         }
@@ -99,8 +90,6 @@ public class CameraAssetRemovalService {
 
     void deleteChannel(CameraChannelEntity camera, Actor actor, AuditContextDto context) {
         long id = camera.getId();
-        long grantCount = channels.directGrantCount(id);
-        if (grantCount > 0) throw referenced("DIRECT_CAMERA_GRANT", grantCount);
         if (camera.getDeviceId() != null
                 && channels.selectCount(
                                 new LambdaQueryWrapper<CameraChannelEntity>()
@@ -115,33 +104,23 @@ public class CameraAssetRemovalService {
             requireWrite(profiles.deleteById(profile.getId()));
         }
         requireWrite(channels.deleteById(id));
-        record(actor, "CAMERA", id, "CAMERA_DELETE", camera.getName(), context);
+        assetAudit.channelDeleted(actor, camera, context);
     }
 
-    private Snapshot snapshot(String groupKey, boolean lock) {
-        if (groupKey == null || !groupKey.matches("[dc][1-9][0-9]{0,18}"))
-            throw invalid("groupKey");
-        long key = DecimalInput.id(groupKey.substring(1), "groupKey");
-        var device = groupKey.charAt(0) == 'd' ? relations.device(key, lock) : null;
-        var query = new LambdaQueryWrapper<CameraChannelEntity>();
-        if (device != null) query.eq(CameraChannelEntity::getDeviceId, key);
-        else query.eq(CameraChannelEntity::getId, key).isNull(CameraChannelEntity::getDeviceId);
+    private Snapshot snapshot(String deviceId, boolean lock) {
+        long key = DecimalInput.id(deviceId, "deviceId");
+        var device = relations.device(key, lock);
+        var query =
+                new LambdaQueryWrapper<CameraChannelEntity>()
+                        .eq(CameraChannelEntity::getDeviceId, key);
         var rows =
                 channels.selectList(
                         query.orderByAsc(CameraChannelEntity::getId)
                                 .last(lock ? "LIMIT 10001 FOR UPDATE" : "LIMIT 10001"));
         CameraGroupRules.bounded(rows.size());
         if (rows.isEmpty()) throw BusinessException.error(ErrorCode.NOT_FOUND);
-        if (device != null) {
-            long grants = scopes.deviceGrantCount(device.getId());
-            if (grants > 0) throw referenced("DIRECT_DEVICE_GRANT", grants);
-        }
-        long channelGrants =
-                device == null
-                        ? channels.directGrantCount(key)
-                        : channels.directDeviceChannelGrantCount(key);
-        if (channelGrants > 0) throw referenced("DIRECT_CAMERA_GRANT", channelGrants);
-
+        long grants = scopes.deviceGrantCount(device.getId());
+        if (grants > 0) throw referenced("DIRECT_DEVICE_GRANT", grants);
         long sourceId = rows.getFirst().getSourceId();
         var source =
                 lock ? sources.lockForAssetDelete(sourceId) : sourceQueries.requireSource(sourceId);
@@ -149,7 +128,8 @@ public class CameraAssetRemovalService {
         // remaining imported assets.
         boolean exclusive =
                 !"PLATFORM".equals(source.getConnectionCategory())
-                        && sources.isExclusiveToAsset(sourceId, rows.size(), device != null);
+                        && rows.stream().allMatch(row -> row.getSourceId() == sourceId)
+                        && sources.isExclusiveToAsset(sourceId, rows.size(), true);
         List<Long> ids = rows.stream().map(CameraChannelEntity::getId).toList();
         List<CameraProfileEntity> members = new ArrayList<>();
         for (int offset = 0; offset < ids.size(); offset += 500) {
@@ -162,7 +142,7 @@ public class CameraAssetRemovalService {
                                     .orderByAsc(CameraProfileEntity::getId)));
         }
         var digest = digest();
-        hash(digest, groupKey + ":" + (device == null ? "-" : device.getVersion()));
+        hash(digest, deviceId + ":" + device.getVersion());
         hash(digest, source.getId() + ":" + source.getVersion());
         rows.forEach(row -> hash(digest, "c:" + row.getId() + ":" + row.getVersion()));
         members.forEach(row -> hash(digest, "p:" + row.getId() + ":" + row.getVersion()));
@@ -185,18 +165,6 @@ public class CameraAssetRemovalService {
                                     .set(CameraChannelEntity::getDefaultPreviewProfileId, null)));
     }
 
-    private void record(
-            Actor actor,
-            String type,
-            long id,
-            String action,
-            String name,
-            AuditContextDto context) {
-        var summary = new LinkedHashMap<String, Object>();
-        summary.put("name", name);
-        audit.record(actor.userId(), type, id, action, "SUCCESS", null, context, summary);
-    }
-
     private static MessageDigest digest() {
         try {
             return MessageDigest.getInstance("SHA-256");
@@ -208,10 +176,6 @@ public class CameraAssetRemovalService {
     private static void hash(MessageDigest digest, String field) {
         digest.update(field.getBytes(StandardCharsets.US_ASCII));
         digest.update((byte) '\n');
-    }
-
-    private static void requireWrite(int count) {
-        if (count != 1) throw BusinessException.error(ErrorCode.INTERNAL_ERROR);
     }
 
     private static BusinessException referenced(String type, long count) {

@@ -42,6 +42,20 @@ public final class CameraAssetRules {
         if (!"RTSP".equals(kind)) throw invalid("locatorKind");
     }
 
+    static void requireVersion(long actual, long expected, boolean delete) {
+        if (actual != expected)
+            throw BusinessException.error(
+                    delete ? ErrorCode.PRECONDITION_FAILED : ErrorCode.VERSION_CONFLICT);
+    }
+
+    static void requireVersionWrite(int count) {
+        if (count != 1) throw BusinessException.error(ErrorCode.VERSION_CONFLICT);
+    }
+
+    static void requireWrite(int count) {
+        if (count != 1) throw BusinessException.error(ErrorCode.INTERNAL_ERROR);
+    }
+
     public static BusinessException invalid(String field) {
         return BusinessException.error(
                 ErrorCode.VALIDATION_ERROR,

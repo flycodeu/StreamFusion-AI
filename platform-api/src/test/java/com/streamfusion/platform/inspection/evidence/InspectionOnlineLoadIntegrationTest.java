@@ -4,7 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 
-import com.streamfusion.platform.camera.status.CameraStatusWorker;
+import com.streamfusion.platform.camera.status.execution.CameraStatusWorker;
 import com.streamfusion.platform.support.CameraTestSupport;
 import com.zaxxer.hikari.HikariDataSource;
 import java.nio.file.Files;
@@ -64,7 +64,8 @@ class InspectionOnlineLoadIntegrationTest extends CameraTestSupport {
     }
 
     private int probe(Csrf auth) throws Exception {
-        return mvc.perform(get("/camera-status?layer=CONTROL&size=20").session(auth.session()))
+        return mvc.perform(
+                        get("/camera-status/devices?layer=CONTROL&size=20").session(auth.session()))
                 .andReturn()
                 .getResponse()
                 .getStatus();

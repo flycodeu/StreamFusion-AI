@@ -6,6 +6,7 @@ import com.streamfusion.platform.common.exception.BusinessException;
 import com.streamfusion.platform.common.exception.ErrorCode;
 import com.streamfusion.platform.common.pojo.vo.PageResultVo;
 import com.streamfusion.platform.common.security.ModuleAuthorizationService;
+import com.streamfusion.platform.common.util.PlatformTime;
 import com.streamfusion.platform.monitor.audit.pojo.dto.AuditContextDto;
 import com.streamfusion.platform.monitor.audit.service.AuditService;
 import com.streamfusion.platform.system.access.mapper.AccessMapper;
@@ -27,7 +28,6 @@ import com.streamfusion.platform.system.role.service.RoleRules;
 import com.streamfusion.platform.system.role.service.RoleService;
 import java.time.Clock;
 import java.time.LocalDateTime;
-import java.time.ZoneId;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -42,7 +42,6 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 @RequiredArgsConstructor
 public class RoleServiceImpl implements RoleService {
-    private static final ZoneId BUSINESS_ZONE = ZoneId.of("Asia/Shanghai");
 
     private final RoleMapper roles;
     private final RoleRules rules;
@@ -70,7 +69,8 @@ public class RoleServiceImpl implements RoleService {
         if (query.getStatus() != null) filter.eq(RoleEntity::getStatus, query.getStatus());
         if (query.getKeyword() != null) {
             String search =
-                    query.getKeyword().replace("!", "!!").replace("%", "!%").replace("_", "!_");
+                    com.streamfusion.platform.common.util.SqlPatterns.escapeLike(
+                            query.getKeyword());
             filter.apply(
                     "(LOWER(code) LIKE CONCAT('%', LOWER({0}), '%') ESCAPE '!'"
                             + " OR LOWER(name) LIKE CONCAT('%', LOWER({0}), '%') ESCAPE '!')",
@@ -371,6 +371,6 @@ public class RoleServiceImpl implements RoleService {
     }
 
     private LocalDateTime now() {
-        return LocalDateTime.ofInstant(clock.instant(), BUSINESS_ZONE);
+        return PlatformTime.now(clock);
     }
 }

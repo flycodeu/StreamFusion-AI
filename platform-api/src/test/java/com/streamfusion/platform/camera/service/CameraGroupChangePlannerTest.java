@@ -21,13 +21,14 @@ import org.springframework.web.context.request.ServletRequestAttributes;
 
 class CameraGroupChangePlannerTest {
     private final CameraScopeMapper scopes = mock(CameraScopeMapper.class);
+    private final CameraDeviceGroupMapper memberships = mock(CameraDeviceGroupMapper.class);
     private final CameraAccessService access = mock(CameraAccessService.class);
     private final Instant now = Instant.parse("2026-10-17T02:00:00Z");
     private final Clock clock = Clock.fixed(now, ZoneOffset.UTC);
     private final CameraAccessService.Actor actor = new CameraAccessService.Actor(7L, true);
     private final CameraCryptoService crypto = crypto();
     private final CameraGroupChangePlanner changes =
-            new CameraGroupChangePlanner(scopes, access, crypto, clock);
+            new CameraGroupChangePlanner(scopes, memberships, access, crypto, clock);
     private final CameraGroupTree tree =
             new CameraGroupTree(List.of(group(1, null, 8), group(2, 1L, 4), group(3, 1L, 5)));
     private final CameraUserScopeEntity scope = new CameraUserScopeEntity();
@@ -70,6 +71,8 @@ class CameraGroupChangePlannerTest {
                         List.of(List.of(1L, "", 8L), List.of(2L, "1", 4L), List.of(3L, "1", 5L)),
                         List.of(List.of(20L, 6L)),
                         List.of("authorization:20:0"),
+                        List.of(),
+                        List.of(),
                         List.of(List.of(10L, 9L, "2", "ENABLED")));
         String token = changes.confirmation("GROUP_MOVE", actor, 2, 4, 3L, "", tree);
         assertThat(token).isEqualTo(expires + "." + crypto.sign("camera-impact", payload));
@@ -105,7 +108,11 @@ class CameraGroupChangePlannerTest {
         String token = changes.confirmation("GROUP_MOVE", actor, 2, 4, 3L, "", tree);
         var expired =
                 new CameraGroupChangePlanner(
-                        scopes, access, crypto, Clock.offset(clock, Duration.ofSeconds(300)));
+                        scopes,
+                        memberships,
+                        access,
+                        crypto,
+                        Clock.offset(clock, Duration.ofSeconds(300)));
         assertThatThrownBy(() -> expired.verify("GROUP_MOVE", actor, 2, 4, 3L, "", token, tree))
                 .isInstanceOf(BusinessException.class);
         RequestContextHolder.resetRequestAttributes();
@@ -128,22 +135,6 @@ class CameraGroupChangePlannerTest {
         verify(scopes, never()).channelsInGroups(anyList());
     }
 
-    @Test
-    void deviceImpactRetainsDirectGrantsSkipsDisabledMembersAndExcludesSuperAdmins() {
-        when(scopes.groupGrantsForImpact(anyList()))
-                .thenReturn(List.of(grant(100, 1), grant(200, 2), grant(300, 3), grant(900, 3)));
-        when(scopes.directGrantsForImpact(anyList())).thenReturn(List.of(grant(200, 10)));
-        when(access.superAdminIds(anyCollection())).thenReturn(Set.of(900L));
-        var impact =
-                changes.deviceImpact(
-                        List.of(member(10, "ENABLED"), member(11, "DISABLED")), tree, 3);
-        assertThat(impact)
-                .containsEntry("gainedUserCount", 1)
-                .containsEntry("lostUserCount", 0)
-                .containsEntry("computedAt", now);
-        verify(scopes).directGrantsForImpact(List.of(10L, 11L));
-    }
-
     private void verifyToken(String token, CameraAccessService.Actor current) {
         changes.verify("GROUP_MOVE", current, 2, 4, 3L, "", token, tree);
     }
@@ -161,21 +152,6 @@ class CameraGroupChangePlannerTest {
         row.setParentId(parent);
         row.setName("Group " + id);
         row.setVersion(version);
-        return row;
-    }
-
-    private static CameraChannelEntity member(long id, String state) {
-        var row = new CameraChannelEntity();
-        row.setId(id);
-        row.setGroupId(2L);
-        row.setLifecycle(state);
-        return row;
-    }
-
-    private static CameraGrantRow grant(long user, long target) {
-        var row = new CameraGrantRow();
-        row.setUserId(user);
-        row.setTargetId(target);
         return row;
     }
 

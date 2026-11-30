@@ -6,7 +6,9 @@ import lombok.Setter;
 @Getter
 @Setter
 public class CameraDeviceGroupRow {
-    private String groupKey;
+    private Long deviceId;
+    private Long version;
+    private String lifecycle;
     private String name;
     private boolean identified;
     private String manufacturer;

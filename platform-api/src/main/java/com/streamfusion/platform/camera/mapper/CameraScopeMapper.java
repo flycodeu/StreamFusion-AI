@@ -12,8 +12,6 @@ import org.apache.ibatis.annotations.*;
 public interface CameraScopeMapper extends BaseMapper<CameraUserScopeEntity> {
     List<Long> grantedGroups(@Param("userId") long userId);
 
-    List<Long> grantedCameras(@Param("userId") long userId);
-
     List<Long> grantedDevices(@Param("userId") long userId);
 
     List<CameraChannelScopeRow> devices(@Param("ids") List<Long> ids);
@@ -41,16 +39,10 @@ public interface CameraScopeMapper extends BaseMapper<CameraUserScopeEntity> {
 
     long visibleCamera(@Param("id") long id, @Param("visibility") Visibility visibility);
 
-    List<Long> visibleGroups(@Param("visibility") Visibility visibility);
-
-    List<CameraGroupCountRow> visibleGroupCounts(@Param("visibility") Visibility visibility);
+    long enabledOwner(@Param("id") long channelId);
 
     long visibleCount(
             @Param("groupIds") List<Long> groups, @Param("visibility") Visibility visibility);
-
-    long enabledCount(@Param("visibility") Visibility visibility);
-
-    List<CameraChannelScopeRow> channels(@Param("ids") List<Long> ids);
 
     List<UserEntity> userOptions(
             @Param("name") String name, @Param("offset") long offset, @Param("size") int size);
@@ -71,13 +63,13 @@ public interface CameraScopeMapper extends BaseMapper<CameraUserScopeEntity> {
 
     List<Long> usersForGroups(@Param("groups") List<Long> groups);
 
-    List<Long> usersForCamera(@Param("cameraId") long cameraId);
-
     List<CameraChannelScopeRow> channelsInGroups(@Param("groups") List<Long> groups);
 
-    List<CameraGrantRow> groupGrantsForImpact(@Param("groups") List<Long> groups);
+    List<Long> deviceIdsInGroups(@Param("groups") List<Long> groups);
 
-    List<CameraGrantRow> directGrantsForImpact(@Param("cameras") List<Long> cameras);
+    List<CameraGrantRow> deviceGrantsForImpact(@Param("devices") List<Long> devices);
+
+    List<CameraGrantRow> groupGrantsForImpact(@Param("groups") List<Long> groups);
 
     int addGroup(
             @Param("userId") long userId,
@@ -86,12 +78,4 @@ public interface CameraScopeMapper extends BaseMapper<CameraUserScopeEntity> {
             @Param("now") LocalDateTime now);
 
     int removeGroup(@Param("userId") long userId, @Param("groupId") long groupId);
-
-    int addCamera(
-            @Param("userId") long userId,
-            @Param("cameraId") long cameraId,
-            @Param("actorId") long actorId,
-            @Param("now") LocalDateTime now);
-
-    int removeCamera(@Param("userId") long userId, @Param("cameraId") long cameraId);
 }

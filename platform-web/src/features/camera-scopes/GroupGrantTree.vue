@@ -5,22 +5,20 @@ import type { CameraGroup } from '../../api/camera-groups/types'
 import { getScopeCameras, getScopeGroupTree } from '../../api/camera-scopes/api'
 import type { ScopeCamera } from '../../api/camera-scopes/types'
 import RequestError from '../../components/feedback/RequestError.vue'
-import { usePageScope } from '../../composables/usePageScope'
-import { groupTree, type GroupNode } from '../camera-groups/tree'
+import { useAsyncLoader } from '../../composables/useAsyncLoader'
+import { groupTree } from '../camera-groups/tree'
+import {
+  buildScopeTreeNodes,
+  computeGroupCheckState,
+  groupDevicesByGroup,
+  indexGroupMaps,
+  isGroupCoveredBy,
+  mergeDeviceEntries,
+  type GroupPageState,
+  type ScopeTreeNode,
+} from './grantTreeModel'
 
-export interface ScopeTreeNode {
-  key: string
-  groupId: string
-  cameraId?: string
-  deviceId?: string | null
-  groupIds?: string[]
-  kind: 'group' | 'camera' | 'action'
-  name: string
-  path: string
-  cameraCount: number | null
-  lifecycle?: string
-  children: ScopeTreeNode[]
-}
+export type { ScopeTreeNode } from './grantTreeModel'
 
 const props = withDefaults(
   defineProps<{
@@ -34,282 +32,88 @@ const props = withDefaults(
   },
 )
 const selectedGroups = defineModel<string[]>({ required: true })
-// Standalone cameras have no device record; identified cameras use stable device grants.
-const selectedCameras = defineModel<string[]>('cameraIds', { default: () => [] })
 const selectedDevices = defineModel<string[]>('deviceIds', { default: () => [] })
 
-const groups = ref<CameraGroup[]>([]),
-  cameraMap = ref<Map<string, ScopeCamera>>(new Map()),
-  groupPages = ref<
-    Record<string, { page: number; total: number; loading: boolean; error: unknown }>
-  >({}),
-  loading = ref(false),
-  error = ref<unknown>(null),
-  term = ref(''),
-  expandedKeys = ref<string[]>([]),
-  tree = ref<InstanceType<typeof ElTree>>()
-const captureScope = usePageScope()
-const selectionError = ref<unknown>(null)
-const selectionIssue = ref('')
-let selectionRevision = 0
-watch(
-  [selectedGroups, selectedCameras, selectedDevices, () => props.disabled, () => props.allMode],
-  () => {
-    ++selectionRevision
-  },
-  { flush: 'sync' },
-)
+const groups = ref<CameraGroup[]>([])
+const deviceMap = ref<Map<string, ScopeCamera>>(new Map())
+const groupPages = ref<Record<string, GroupPageState>>({})
+const term = ref('')
+const expandedKeys = ref<string[]>([])
+const tree = ref<InstanceType<typeof ElTree>>()
+const { run, loading, error, captureScope, revision } = useAsyncLoader()
 
 const rawGroupTree = computed(() => groupTree(groups.value))
+const groupMaps = computed(() => indexGroupMaps(rawGroupTree.value))
+const groupById = computed(() => groupMaps.value.groupById)
 
-const groupById = computed(() => {
-  const map = new Map<string, GroupNode>()
-  const visit = (items: GroupNode[]) => {
-    for (const item of items) {
-      map.set(item.groupId, item)
-      visit(item.children)
-    }
-  }
-  visit(rawGroupTree.value)
-  return map
-})
-
-const groupByPath = computed(() => {
-  const map = new Map<string, GroupNode>()
-  for (const node of groupById.value.values()) {
-    map.set(node.path, node)
-  }
-  return map
-})
-
-function resolveCameraGroupId(camera: ScopeCamera): string | null {
-  if (camera.groupId && groupById.value.has(camera.groupId)) return camera.groupId
-  if (camera.path) {
-    const matched = groupByPath.value.get(camera.path)
-    if (matched) return matched.groupId
-  }
-  return camera.groupId ?? null
-}
-
-function cameraKey(camera: ScopeCamera) {
-  return camera.deviceId ? `device:${camera.deviceId}` : `camera:${camera.cameraId}`
-}
-
-function mergeCameras(items: ScopeCamera[]) {
-  const next = new Map(cameraMap.value)
-  for (const item of items) {
-    const key = cameraKey(item)
-    const existing = next.get(key)
-    next.set(key, {
-      ...existing,
-      ...item,
-      groupId: item.groupId ?? existing?.groupId ?? null,
-      path: item.path ?? existing?.path ?? null,
-    })
-  }
-  cameraMap.value = next
+function mergeDevices(items: ScopeCamera[]) {
+  deviceMap.value = mergeDeviceEntries(deviceMap.value, items)
 }
 
 watch(
   () => props.initialCameras,
   (items) => {
-    if (items?.length) mergeCameras(items)
+    if (items?.length) mergeDevices(items)
   },
   { immediate: true },
 )
 
-const camerasByGroup = computed(() => {
-  const byGroup = new Map<string, ScopeCamera[]>()
-  const ungrouped: ScopeCamera[] = []
-  for (const cam of cameraMap.value.values()) {
-    const groupIds = cam.deviceId && cam.groupIds ? cam.groupIds : [resolveCameraGroupId(cam)]
-    const knownGroups = [...new Set(groupIds)].filter(
-      (gid): gid is string => !!gid && groupById.value.has(gid),
-    )
-    for (const gid of knownGroups) {
-      const list = byGroup.get(gid) ?? []
-      list.push(cam)
-      byGroup.set(gid, list)
-    }
-    if (!knownGroups.length) {
-      ungrouped.push(cam)
-    }
-  }
-  return { byGroup, ungrouped }
-})
-
-function pageActions(groupId: string, path: string): ScopeTreeNode[] {
-  const page = groupPages.value[groupId]
-  if (page && !page.loading && !page.error && page.page * 100 >= page.total) return []
-  return [
-    {
-      key: `action:${groupId}`,
-      groupId,
-      kind: 'action',
-      path,
-      name: page?.error
-        ? '读取失败，重试'
-        : page?.loading
-          ? '加载中…'
-          : page
-            ? '加载更多相机'
-            : '加载相机',
-      cameraCount: 0,
-      children: [],
-    },
-  ]
-}
-
-const nodes = computed<ScopeTreeNode[]>(() => {
-  const build = (items: GroupNode[]): ScopeTreeNode[] =>
-    items.map((node) => {
-      const childGroups = build(node.children)
-      const directCameras = (camerasByGroup.value.byGroup.get(node.groupId) ?? []).map(
-        (cam): ScopeTreeNode => ({
-          key: cam.deviceId ? `device:${node.groupId}:${cam.deviceId}` : `camera:${cam.cameraId}`,
-          groupId: node.groupId,
-          cameraId: cam.cameraId,
-          deviceId: cam.deviceId,
-          groupIds: cam.groupIds,
-          kind: 'camera',
-          name: cam.name,
-          path: `${node.path} / ${cam.name}`,
-          cameraCount: 0,
-          lifecycle: cam.lifecycle,
-          children: [],
-        }),
-      )
-      return {
-        key: node.groupId,
-        groupId: node.groupId,
-        kind: 'group',
-        name: node.name,
-        path: node.path,
-        cameraCount: node.visibleDeviceCount ?? null,
-        children: [...childGroups, ...directCameras, ...pageActions(node.groupId, node.path)],
-      }
-    })
-  const result = build(rawGroupTree.value)
-  for (const cam of camerasByGroup.value.ungrouped) {
-    result.push({
-      key: cameraKey(cam),
-      groupId: cam.groupId ?? '',
-      cameraId: cam.cameraId,
-      deviceId: cam.deviceId,
-      groupIds: cam.groupIds,
-      kind: 'camera',
-      name: cam.name,
-      path: cam.path ? `${cam.path} / ${cam.name}` : cam.name,
-      cameraCount: 0,
-      lifecycle: cam.lifecycle,
-      children: [],
-    })
-  }
-  if (groupPages.value['']) result.push(...pageActions('', ''))
-  return result
-})
+const devicesByGroup = computed(() =>
+  groupDevicesByGroup(deviceMap.value.values(), groupById.value),
+)
+const nodes = computed<ScopeTreeNode[]>(() =>
+  buildScopeTreeNodes(rawGroupTree.value, devicesByGroup.value, groupPages.value),
+)
 
 const selectedGroupSet = computed(() => new Set(selectedGroups.value))
-const selectedCameraSet = computed(() => new Set(selectedCameras.value))
 const selectedDeviceSet = computed(() => new Set(selectedDevices.value))
 
 function isGroupCovered(groupId: string | null | undefined): boolean {
-  if (props.allMode) return true
-  if (!groupId) return false
-  let current = groupById.value.get(groupId)
-  for (let depth = 0; current && depth < 16; depth++) {
-    if (selectedGroupSet.value.has(current.groupId)) return true
-    current = current.parentId ? groupById.value.get(current.parentId) : undefined
-  }
-  return false
+  return isGroupCoveredBy(groupId, selectedGroupSet.value, groupById.value, props.allMode)
 }
 
-function contains(parentId: string, childId: string | null | undefined) {
-  let current = childId ? groupById.value.get(childId) : undefined
-  for (let depth = 0; current && depth < 16; depth++) {
-    if (current.groupId === parentId) return true
-    current = current.parentId ? groupById.value.get(current.parentId) : undefined
-  }
-  return false
+function isCameraCovered(node: ScopeTreeNode): boolean {
+  return node.groupIds?.some(isGroupCovered) ?? false
 }
 
 function isCameraChecked(node: ScopeTreeNode): boolean {
   if (props.allMode) return true
-  if (node.deviceId && selectedDeviceSet.value.has(node.deviceId)) return true
-  if (node.cameraId && selectedCameraSet.value.has(node.cameraId)) return true
+  if (isDirectDevice(node)) return true
   return isCameraCovered(node)
 }
 
-function isCameraCovered(node: ScopeTreeNode): boolean {
-  return (node.groupIds?.length ? node.groupIds : [node.groupId]).some(isGroupCovered)
+function isDirectDevice(node: ScopeTreeNode): boolean {
+  return !!node.deviceId && selectedDeviceSet.value.has(node.deviceId)
 }
 
-function coveringGroups(groupId: string) {
-  return selectedGroups.value.filter((id) => id === groupId || contains(id, groupId))
-}
-
-function collectDescendantGroupIds(groupId: string): string[] {
-  const result: string[] = []
-  const visit = (node: GroupNode | undefined) => {
-    if (!node) return
-    result.push(node.groupId)
-    for (const child of node.children) visit(child)
-  }
-  visit(groupById.value.get(groupId))
-  return result
-}
-
-function collectGroupCameras(groupId: string): ScopeCamera[] {
-  const gids = collectDescendantGroupIds(groupId)
-  const list = new Map<string, ScopeCamera>()
-  for (const gid of gids) {
-    const cams = camerasByGroup.value.byGroup.get(gid)
-    for (const cam of cams ?? []) list.set(cameraKey(cam), cam)
-  }
-  return [...list.values()]
+function isInheritedDevice(node: ScopeTreeNode): boolean {
+  return !isDirectDevice(node) && isCameraCovered(node)
 }
 
 function groupCheckState(node: ScopeTreeNode): { checked: boolean; indeterminate: boolean } {
-  if (props.allMode || isGroupCovered(node.groupId)) {
-    return { checked: true, indeterminate: false }
-  }
-  const gids = collectDescendantGroupIds(node.groupId)
-  const cams = collectGroupCameras(node.groupId)
-  const checkedCamCount = cams.filter((cam) =>
-    cam.deviceId
-      ? selectedDeviceSet.value.has(cam.deviceId)
-      : selectedCameraSet.value.has(cam.cameraId),
-  ).length
-  const anySubgroupSelected = gids.some((gid) => selectedGroupSet.value.has(gid))
-  return {
-    checked: false,
-    indeterminate: anySubgroupSelected || checkedCamCount > 0,
-  }
+  return computeGroupCheckState(node.groupId, {
+    allMode: props.allMode,
+    selectedGroupSet: selectedGroupSet.value,
+    selectedDeviceSet: selectedDeviceSet.value,
+    groupById: groupById.value,
+    byGroup: devicesByGroup.value.byGroup,
+  })
 }
 
-let sequence = 0
 async function load() {
-  const current = ++sequence,
-    active = captureScope()
-  loading.value = true
-  error.value = null
-  try {
-    const [groupResult, cameraResult] = await Promise.all([
-      getScopeGroupTree(),
-      getScopeCameras({ page: 1, size: 100 }),
-    ])
-    if (!active() || current !== sequence) return
-    groups.value = groupResult
-    mergeCameras([...props.initialCameras, ...cameraResult.items])
-    groupPages.value = {
-      ...groupPages.value,
-      '': { page: 1, total: cameraResult.total, loading: false, error: null },
-    }
-  } catch (cause) {
-    if (active() && current === sequence) error.value = cause
-  } finally {
-    if (active() && current === sequence) loading.value = false
-  }
+  groupPages.value = {}
+  deviceMap.value = mergeDeviceEntries(new Map(), props.initialCameras)
+  await run(
+    () => Promise.all([getScopeGroupTree(), getScopeCameras({ page: 1, size: 100 })]),
+    ([groupResult, cameraResult]) => {
+      groups.value = groupResult
+      mergeDevices(cameraResult.items)
+      groupPages.value = {
+        ...groupPages.value,
+        '': { page: 1, total: cameraResult.total, loading: false, error: null },
+      }
+    },
+  )
 }
 
 async function loadGroupPage(groupId: string, more = false) {
@@ -327,16 +131,18 @@ async function loadGroupPage(groupId: string, more = false) {
     },
   }
   const active = captureScope()
+  const generation = revision()
+  const current = () => active() && revision() === generation
   try {
     const result = await getScopeCameras({ page, size: 100, ...(groupId ? { groupId } : {}) })
-    if (!active()) return
-    mergeCameras(result.items)
+    if (!current()) return
+    mergeDevices(result.items)
     groupPages.value = {
       ...groupPages.value,
       [groupId]: { page, total: result.total, loading: false, error: null },
     }
   } catch (cause) {
-    if (!active()) return
+    if (!current()) return
     groupPages.value = {
       ...groupPages.value,
       [groupId]: {
@@ -362,169 +168,41 @@ function handleNodeCollapse(data: ScopeTreeNode) {
   expandedKeys.value = expandedKeys.value.filter((key) => key !== data.key)
 }
 
-async function loadAllGroupCameras(groupId: string, current: () => boolean) {
-  const all: ScopeCamera[] = []
-  let page = 1
-  let total = 0
-  while (page <= 20) {
-    const result = await getScopeCameras({ page, size: 100, groupId, includeDescendants: true })
-    if (!current()) return []
-    if (result.total > 2000) {
-      selectionIssue.value = '该分组超过 2000 台相机，请先取消上级分组，再按较小分组选择。'
-      return null
-    }
-    total = result.total
-    all.push(...result.items)
-    if (all.length >= result.total || !result.items.length) break
-    page += 1
-  }
-  if (all.length < total) {
-    selectionIssue.value = '分组相机列表未完整读取，授权选择保持不变，请重新操作。'
-    return null
-  }
-  return [...new Map(all.map((camera) => [cameraKey(camera), camera])).values()]
-}
-
-async function materializeInheritedSelection(
-  groupIds: string[],
-  excludedGroupId?: string,
-  excludedCameraKey?: string,
-) {
-  const ancestors = [...new Set(groupIds.flatMap(coveringGroups))]
-  if (!ancestors.length) return false
-  const revision = selectionRevision,
-    active = captureScope()
-  const current = () =>
-    active() && revision === selectionRevision && !props.disabled && !props.allMode
-  const loaded = new Map<string, ScopeCamera>()
-  try {
-    for (const ancestor of ancestors) {
-      const cameras = await loadAllGroupCameras(ancestor, current)
-      if (!current() || !cameras) return false
-      for (const camera of cameras) loaded.set(cameraKey(camera), camera)
-    }
-  } catch (cause) {
-    if (current()) selectionError.value = cause
-    return false
-  }
-  const excluded = (camera: ScopeCamera) => {
-    if (excludedCameraKey && cameraKey(camera) === excludedCameraKey) return true
-    if (!excludedGroupId) return false
-    const memberships = camera.groupIds?.length ? camera.groupIds : [camera.groupId]
-    return (
-      memberships.length > 0 &&
-      memberships.every((id) => id === excludedGroupId || contains(excludedGroupId, id))
-    )
-  }
-  const remainingGroups = new Set(selectedGroups.value.filter((id) => !ancestors.includes(id)))
-  if (excludedGroupId) {
-    // Keep siblings at every level of the excluded branch; preserving its parent
-    // would silently grant the excluded descendants again.
-    const keepSiblings = (node: GroupNode | undefined) => {
-      for (const child of node?.children ?? []) {
-        if (contains(excludedGroupId, child.groupId)) continue
-        if (contains(child.groupId, excludedGroupId)) keepSiblings(child)
-        else remainingGroups.add(child.groupId)
-      }
-    }
-    for (const ancestor of ancestors) {
-      keepSiblings(groupById.value.get(ancestor))
-    }
-  }
-  const explicitDevices = new Set(selectedDevices.value)
-  const explicitCameras = new Set(selectedCameras.value)
-  if (excludedCameraKey?.startsWith('device:')) explicitDevices.delete(excludedCameraKey.slice(7))
-  if (excludedCameraKey?.startsWith('camera:')) explicitCameras.delete(excludedCameraKey.slice(7))
-  for (const camera of loaded.values()) {
-    if (excluded(camera)) continue
-    const memberships = camera.groupIds?.length ? camera.groupIds : [camera.groupId]
-    const covered = memberships.some(
-      (id) => id && [...remainingGroups].some((grant) => contains(grant, id) || grant === id),
-    )
-    if (covered) continue
-    if (camera.deviceId) explicitDevices.add(camera.deviceId)
-    else explicitCameras.add(camera.cameraId)
-  }
-  if (remainingGroups.size > 200 || explicitDevices.size + explicitCameras.size > 2000) {
-    selectionIssue.value = '调整后的范围超过 200 个分组或 2000 台直接授权相机，请先缩小选择范围。'
-    return false
-  }
-  mergeCameras([...loaded.values()])
-  selectedGroups.value = [...remainingGroups]
-  selectedDevices.value = [...explicitDevices]
-  selectedCameras.value = [...explicitCameras]
-  return true
-}
-
-async function applyGroupToggle(groupId: string, shouldCheck: boolean) {
+function applyGroupToggle(groupId: string) {
   if (props.disabled || props.allMode || loading.value) return
-  ++selectionRevision
-  selectionError.value = null
-  selectionIssue.value = ''
-  if (!shouldCheck && isGroupCovered(groupById.value.get(groupId)?.parentId)) {
-    await materializeInheritedSelection([groupId], groupId)
-    return
-  }
-  if (shouldCheck && isGroupCovered(groupId)) return
-  const gids = new Set(selectedGroups.value)
-
-  if (shouldCheck) {
-    if (gids.size >= 200 && !gids.has(groupId)) {
-      tree.value?.setCheckedKeys(selectedGroups.value)
-      return
-    }
-    gids.add(groupId)
+  const ids = new Set(selectedGroups.value)
+  if (ids.has(groupId)) {
+    ids.delete(groupId)
   } else {
-    gids.delete(groupId)
+    if (ids.size >= 200 || isGroupCovered(groupId)) return
+    ids.add(groupId)
   }
-
-  selectedGroups.value = [...gids]
+  selectedGroups.value = [...ids]
 }
 
-async function toggle(data: ScopeTreeNode, state?: { checkedKeys?: (string | number)[] }) {
+async function toggle(data: ScopeTreeNode) {
   if (props.disabled || props.allMode || loading.value) return
   if (data.kind === 'action') return
   if (data.kind === 'camera') {
-    await toggleCamera(data, !isCameraChecked(data))
+    toggleCamera(data, !isDirectDevice(data))
     return
   }
-  const currentChecked = groupCheckState(data).checked
-  const checkedByState =
-    state?.checkedKeys && !currentChecked
-      ? state.checkedKeys.map(String).includes(data.groupId)
-      : !currentChecked
-  await applyGroupToggle(data.groupId, checkedByState)
+  applyGroupToggle(data.groupId)
   await nextTick()
   syncTreeCheckStates()
 }
 
-async function toggleCamera(node: ScopeTreeNode, checked: unknown) {
-  if (props.disabled || props.allMode || loading.value || !node.cameraId) return
-  ++selectionRevision
-  selectionError.value = null
-  selectionIssue.value = ''
-  if (!checked && isCameraCovered(node)) {
-    const memberships = node.groupIds?.length ? node.groupIds : [node.groupId]
-    await materializeInheritedSelection(
-      memberships,
-      undefined,
-      node.deviceId ? `device:${node.deviceId}` : `camera:${node.cameraId}`,
-    )
-    await nextTick()
-    syncTreeCheckStates()
-    return
-  }
-  const selection = node.deviceId ? selectedDevices : selectedCameras
-  const id = node.deviceId ?? node.cameraId
-  const ids = new Set(selection.value)
-
+function toggleCamera(node: ScopeTreeNode, checked: unknown) {
+  const id = node.deviceId
+  if (props.disabled || props.allMode || loading.value || !id || isInheritedDevice(node)) return
+  const ids = new Set(selectedDevices.value)
   if (checked) {
-    if (selectedDevices.value.length + selectedCameras.value.length >= 2000 && !ids.has(id)) return
+    if (ids.size >= 2000 && !ids.has(id)) return
     ids.add(id)
   } else {
     ids.delete(id)
   }
-  selection.value = [...ids]
+  selectedDevices.value = [...ids]
 }
 
 function setAllExpanded(open: boolean) {
@@ -561,7 +239,7 @@ watch([selectedGroups, nodes], async () => {
   syncTreeCheckStates()
   tree.value?.filter(term.value.trim())
 })
-watch([selectedCameras, selectedDevices], async () => {
+watch(selectedDevices, async () => {
   await nextTick()
   syncTreeCheckStates(false)
 })
@@ -597,8 +275,6 @@ onMounted(load)
       </div>
     </div>
     <RequestError :error="error" />
-    <RequestError :error="selectionError" advice="授权选择保持不变，请重试刚才的取消操作。" />
-    <p v-if="selectionIssue" class="selection-issue" role="alert">{{ selectionIssue }}</p>
     <ElButton v-if="error" link :loading="loading" @click="load">重新读取分组</ElButton>
     <div v-loading="loading" class="group-grant-tree__body">
       <ElTree
@@ -619,10 +295,9 @@ onMounted(load)
             disabled ||
             allMode ||
             loading ||
-            data.kind === 'action' ||
-            (data.kind === 'group' &&
-              selectedGroups.length >= 200 &&
-              !selectedGroupSet.has(String(data.groupId))),
+            data.kind !== 'group' ||
+            (!selectedGroupSet.has(String(data.groupId)) &&
+              (selectedGroups.length >= 200 || isGroupCovered(data.groupId))),
         }"
         :filter-node-method="
           (value: string, data) =>
@@ -656,7 +331,7 @@ onMounted(load)
             v-else
             class="camera-grant-node"
             :title="data.path"
-            @click.stop="toggleCamera(data, !isCameraChecked(data))"
+            @click.stop="toggleCamera(data, !isDirectDevice(data))"
           >
             <ElCheckbox
               :model-value="isCameraChecked(data)"
@@ -664,7 +339,8 @@ onMounted(load)
                 disabled ||
                 allMode ||
                 loading ||
-                (!isCameraChecked(data) && selectedDevices.length + selectedCameras.length >= 2000)
+                isInheritedDevice(data) ||
+                (!isDirectDevice(data) && selectedDevices.length >= 2000)
               "
               :aria-label="`选择 ${data.name}`"
               @click.stop
@@ -673,6 +349,7 @@ onMounted(load)
             <span class="camera-grant-node__name">
               {{ data.name }}{{ data.lifecycle === 'DISABLED' ? '（已停用，保留授权）' : '' }}
             </span>
+            <small v-if="isInheritedDevice(data)">由分组授权</small>
           </span>
         </template>
       </ElTree>
@@ -681,11 +358,6 @@ onMounted(load)
 </template>
 
 <style scoped>
-.selection-issue {
-  color: var(--el-color-danger);
-  font-size: 13px;
-  margin: 8px 0;
-}
 .group-grant-tree__toolbar {
   display: flex;
   align-items: center;

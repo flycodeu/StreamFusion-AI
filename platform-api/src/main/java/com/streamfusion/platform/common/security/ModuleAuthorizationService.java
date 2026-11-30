@@ -2,6 +2,8 @@ package com.streamfusion.platform.common.security;
 
 import com.streamfusion.platform.common.exception.BusinessException;
 import com.streamfusion.platform.common.exception.ErrorCode;
+import com.streamfusion.platform.common.logging.SqlLogContext;
+import com.streamfusion.platform.system.auth.pojo.dto.SessionPrincipalDto;
 import com.streamfusion.platform.system.auth.service.CurrentUserService;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
@@ -28,12 +30,41 @@ public class ModuleAuthorizationService {
 
     /** Checks and records the module selected by the MVC interceptor. */
     public void authorize(HttpServletRequest request, String module) {
-        var user = currentUser.requireNormal();
-        if (!currentUser.hasModuleAccess(user.getId(), module)) {
-            throw BusinessException.error(ErrorCode.FORBIDDEN);
+        try (var ignored = SqlLogContext.enterGuardScope()) {
+            var user = currentUser.requireNormal();
+            if (!currentUser.hasModuleAccess(user.getId(), module)) {
+                throw BusinessException.error(ErrorCode.FORBIDDEN);
+            }
+            request.setAttribute(MODULE_ATTRIBUTE, module);
+            request.setAttribute(USER_ATTRIBUTE, user.getId());
         }
-        request.setAttribute(MODULE_ATTRIBUTE, module);
-        request.setAttribute(USER_ATTRIBUTE, user.getId());
+    }
+
+    /**
+     * Returns the actor ID already verified at MVC interceptor entry on the current request when it
+     * matches the active session principal, or {@code null} when outside an interceptor-bound
+     * request. Write workflows must still call {@link #recheckCurrentRequest(long)} after locking.
+     */
+    public Long verifiedRequestUserIdOrNull() {
+        if (!(RequestContextHolder.getRequestAttributes()
+                instanceof ServletRequestAttributes servlet)) {
+            return null;
+        }
+        HttpServletRequest request = servlet.getRequest();
+        if (!(request.getAttribute(USER_ATTRIBUTE) instanceof Long authorizedUserId)
+                || !(request.getAttribute(MODULE_ATTRIBUTE) instanceof String module)
+                || module.isBlank()) {
+            return null;
+        }
+        SessionPrincipalDto principal;
+        try {
+            principal = currentUser.principal();
+        } catch (BusinessException ex) {
+            return null;
+        }
+        return principal != null && principal.getUserId() == authorizedUserId
+                ? authorizedUserId
+                : null;
     }
 
     /**
@@ -45,12 +76,14 @@ public class ModuleAuthorizationService {
         HttpServletRequest request = currentRequest();
         Object recordedUser = request.getAttribute(USER_ATTRIBUTE);
         Object recordedModule = request.getAttribute(MODULE_ATTRIBUTE);
-        if (!(recordedUser instanceof Long authorizedUserId)
-                || authorizedUserId != userId
-                || !(recordedModule instanceof String module)
-                || module.isBlank()
-                || !currentUser.hasModuleAccess(userId, module)) {
-            throw BusinessException.error(ErrorCode.FORBIDDEN);
+        try (var ignored = SqlLogContext.enterGuardScope()) {
+            if (!(recordedUser instanceof Long authorizedUserId)
+                    || authorizedUserId != userId
+                    || !(recordedModule instanceof String module)
+                    || module.isBlank()
+                    || !currentUser.hasModuleAccess(userId, module)) {
+                throw BusinessException.error(ErrorCode.FORBIDDEN);
+            }
         }
     }
 

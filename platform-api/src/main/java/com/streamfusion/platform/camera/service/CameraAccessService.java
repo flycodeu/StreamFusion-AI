@@ -1,18 +1,30 @@
 package com.streamfusion.platform.camera.service;
 
-import com.streamfusion.platform.camera.mapper.*;
-import com.streamfusion.platform.common.exception.*;
+import com.streamfusion.platform.camera.mapper.CameraGroupMapper;
+import com.streamfusion.platform.camera.mapper.CameraScopeMapper;
+import com.streamfusion.platform.common.exception.BusinessException;
+import com.streamfusion.platform.common.exception.ErrorCode;
+import com.streamfusion.platform.common.logging.SqlLogContext;
 import com.streamfusion.platform.common.security.ModuleAuthorizationService;
 import com.streamfusion.platform.system.access.mapper.AccessMapper;
 import com.streamfusion.platform.system.access.service.AccessService;
 import com.streamfusion.platform.system.auth.service.CurrentUserService;
-import java.util.*;
+import jakarta.servlet.http.HttpServletRequest;
+import java.util.Collection;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
 
 @Service
 @RequiredArgsConstructor
 public class CameraAccessService {
+    private static final String READ_ACTOR_ATTRIBUTE =
+            CameraAccessService.class.getName() + ".readActor";
+
     public record Actor(long userId, boolean superAdmin) {}
 
     public record Visibility(boolean superAdmin, long userId, List<Long> groupIds) {}
@@ -24,15 +36,54 @@ public class CameraAccessService {
     private final CameraGroupMapper groups;
     private final CameraScopeMapper scopes;
 
+    /**
+     * Resolves the non-locking read actor for the current request, reusing the module entry
+     * authorization verified milliseconds earlier by {@code ModuleAuthorizationInterceptor}. All
+     * mutating workflows must use {@link #lockActor()} instead so module/account state is rechecked
+     * after acquiring the coordination lock.
+     */
     public Actor readActor() {
-        var user = current.requireNormal();
-        authorization.recheckCurrentRequest(user.getId());
-        return new Actor(user.getId(), access.isSuperAdmin(user.getId()));
+        HttpServletRequest request = currentRequestOrNull();
+        if (request != null && request.getAttribute(READ_ACTOR_ATTRIBUTE) instanceof Actor cached) {
+            return cached;
+        }
+        try (var ignored = SqlLogContext.enterGuardScope()) {
+            Long verifiedUserId = authorization.verifiedRequestUserIdOrNull();
+            long userId;
+            if (verifiedUserId != null) {
+                userId = verifiedUserId;
+            } else {
+                var user = current.requireNormal();
+                authorization.recheckCurrentRequest(user.getId());
+                userId = user.getId();
+            }
+            Actor actor = new Actor(userId, access.isSuperAdmin(userId));
+            if (request != null) {
+                request.setAttribute(READ_ACTOR_ATTRIBUTE, actor);
+            }
+            return actor;
+        }
     }
 
     public Actor lockActor() {
-        coordination.lockSuperAdminRole();
-        return readActor();
+        try (var ignored = SqlLogContext.enterGuardScope()) {
+            coordination.lockSuperAdminRole();
+            var user = current.requireNormal();
+            authorization.recheckCurrentRequest(user.getId());
+            Actor actor = new Actor(user.getId(), access.isSuperAdmin(user.getId()));
+            HttpServletRequest request = currentRequestOrNull();
+            if (request != null) {
+                request.setAttribute(READ_ACTOR_ATTRIBUTE, actor);
+            }
+            return actor;
+        }
+    }
+
+    private static HttpServletRequest currentRequestOrNull() {
+        return RequestContextHolder.getRequestAttributes()
+                        instanceof ServletRequestAttributes servlet
+                ? servlet.getRequest()
+                : null;
     }
 
     public void requireSuper(Actor actor) {
@@ -59,6 +110,11 @@ public class CameraAccessService {
     public void requireVisible(long cameraId, Actor actor) {
         if (scopes.visibleCamera(cameraId, visibility(actor)) != 1)
             throw BusinessException.error(ErrorCode.NOT_FOUND);
+    }
+
+    public void requireEnabledOwner(long channelId) {
+        if (scopes.enabledOwner(channelId) != 1)
+            throw BusinessException.error(ErrorCode.CONFLICT).diagnosed("DEVICE_DISABLED");
     }
 
     /** Reuses the identity domain's role predicate in bounded batches, never one query per user. */

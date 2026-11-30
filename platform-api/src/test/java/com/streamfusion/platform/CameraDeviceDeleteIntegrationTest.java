@@ -3,6 +3,7 @@ package com.streamfusion.platform;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -12,20 +13,27 @@ import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 class CameraDeviceDeleteIntegrationTest extends CameraTestSupport {
-    private static final String DEVICE = "/cameras/devices/d701";
+    private static final String DEVICE = "/camera-devices/701/asset";
 
     private String device(Csrf auth, int count) throws Exception {
         String sourceId = source(auth).path("sourceId").asText();
         jdbc.update(
-                "INSERT INTO camera_device(id,source_id,external_device_key,source_name,device_type,version,created_at,updated_at) VALUES(701,?,'device-701','测试设备','IPC',0,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",
+                "INSERT INTO camera_device(id,source_name,device_type,version,created_at,updated_at) VALUES(701,'测试设备','IPC',0,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)");
+        jdbc.update(
+                "INSERT INTO camera_device_source(source_id,external_device_key,device_id) VALUES(?,'device-701',701)",
                 sourceId);
-        for (int i = 1; i <= count; i++)
+        for (int i = 1; i <= count; i++) {
             jdbc.update(
-                    "INSERT INTO camera_channel(id,source_id,device_id,external_channel_key,name,lifecycle,mapping_origin,version,created_at,updated_at) VALUES(?,?,701,?,?,'PENDING_ASSIGNMENT','MANUAL',0,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",
+                    "INSERT INTO camera_channel(id,source_id,device_id,name,lifecycle,mapping_origin,version,created_at,updated_at) VALUES(?,?,701,?,'PENDING_ASSIGNMENT','MANUAL',0,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",
                     800 + i,
                     sourceId,
-                    "channel-" + i,
                     "通道" + i);
+            jdbc.update(
+                    "INSERT INTO camera_channel_source(source_id,external_channel_key,channel_id) VALUES(?,?,?)",
+                    sourceId,
+                    "channel-" + i,
+                    800 + i);
+        }
         return sourceId;
     }
 
@@ -49,8 +57,9 @@ class CameraDeviceDeleteIntegrationTest extends CameraTestSupport {
     void deletesEveryChannelAndExclusiveSourceIncludingConfiguredStreams() throws Exception {
         var auth = admin();
         String sourceId = device(auth, 100);
-        String registered = camera(auth, sourceId, "有默认码流的通道").path("cameraId").asText();
-        jdbc.update("UPDATE camera_channel SET device_id=701 WHERE id=?", registered);
+        var channel = new java.util.LinkedHashMap<>(cameraBody(sourceId, "有默认码流的通道", requestId()));
+        channel.put("deviceVersion", "0");
+        write(post("/camera-devices/701/channels"), auth, channel, 201);
         var impact = impact(auth);
         assertThat(impact.path("channelCount").asInt()).isEqualTo(101);
         assertThat(impact.path("removesSource").asBoolean()).isTrue();
@@ -124,11 +133,6 @@ class CameraDeviceDeleteIntegrationTest extends CameraTestSupport {
                         .path("id")
                         .asText();
         jdbc.update("INSERT INTO camera_user_scope(user_id) VALUES(?)", user);
-        jdbc.update(
-                "INSERT INTO camera_user_channel_grant(user_id,channel_id) VALUES(?,802)", user);
-        assertBlocked(auth);
-        deleteDevice(auth, original, 409);
-        jdbc.update("DELETE FROM camera_user_channel_grant WHERE user_id=?", user);
         jdbc.update("INSERT INTO camera_user_device_grant(user_id,device_id) VALUES(?,701)", user);
         assertBlocked(auth);
         deleteDevice(auth, original, 409);

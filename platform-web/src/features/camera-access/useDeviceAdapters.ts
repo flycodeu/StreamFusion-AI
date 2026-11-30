@@ -47,5 +47,7 @@ export function useAccessAdapters() {
 /** Local registration remains usable when optional capability metadata cannot be loaded. */
 export function useDeviceAdapters() {
   const adapters = useAccessAdapters()
-  return computed(() => adapters.value.filter((adapter) => adapter.category === 'DEVICE'))
+  return computed(() =>
+    adapters.value.filter((adapter) => adapter.inputKind === 'DEVICE_LOGIN' && adapter.discover),
+  )
 }

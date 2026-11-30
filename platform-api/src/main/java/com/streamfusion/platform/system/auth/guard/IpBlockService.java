@@ -7,6 +7,7 @@ import com.streamfusion.platform.common.exception.BusinessException;
 import com.streamfusion.platform.common.exception.ErrorCode;
 import com.streamfusion.platform.common.pojo.vo.PageResultVo;
 import com.streamfusion.platform.common.security.ModuleAuthorizationService;
+import com.streamfusion.platform.common.util.PlatformTime;
 import com.streamfusion.platform.common.validation.DecimalInput;
 import com.streamfusion.platform.monitor.audit.mapper.AuditReadMapper;
 import com.streamfusion.platform.monitor.audit.pojo.dto.AuditContextDto;
@@ -22,8 +23,6 @@ import com.streamfusion.platform.system.auth.guard.pojo.entity.IpBlockEntity;
 import com.streamfusion.platform.system.auth.guard.pojo.vo.IpBlockVo;
 import com.streamfusion.platform.system.auth.service.CurrentUserService;
 import java.time.Clock;
-import java.time.LocalDateTime;
-import java.time.ZoneId;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -36,7 +35,6 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 @RequiredArgsConstructor
 public class IpBlockService {
-    private static final ZoneId ZONE = ZoneId.of("Asia/Shanghai");
     private final IpBlockMapper mapper;
     private final IdentifierGenerator ids;
     private final IpGuardProperties properties;
@@ -63,7 +61,7 @@ public class IpBlockService {
         initial.setId(ids.nextId(initial).longValue());
         initial.setSourceIp(ip);
         initial.setWindowSeconds(Math.toIntExact(properties.failureWindow().toSeconds()));
-        initial.setBlockedAt(LocalDateTime.now(clock.withZone(ZONE)));
+        initial.setBlockedAt(PlatformTime.now(clock));
         mapper.ensure(initial);
         IpBlockEntity row = mapper.lock(ip);
         if (row == null) throw BusinessException.error(ErrorCode.DEPENDENCY_UNAVAILABLE);
@@ -135,7 +133,7 @@ public class IpBlockService {
         IpBlockEntity row = mapper.lock(observed.getSourceIp());
         if (row.getVersion() != expected) throw BusinessException.error(ErrorCode.VERSION_CONFLICT);
         if (!"BLOCKED".equals(row.getStatus())) throw BusinessException.error(ErrorCode.CONFLICT);
-        var now = LocalDateTime.now(clock.withZone(ZONE));
+        var now = PlatformTime.now(clock);
         if (mapper.update(
                         null,
                         new LambdaUpdateWrapper<IpBlockEntity>()
@@ -204,8 +202,10 @@ public class IpBlockService {
                 row.getReasonCode(),
                 row.getFailedAttempts(),
                 row.getWindowSeconds(),
-                row.getBlockedAt().atZone(ZONE).toInstant(),
-                row.getUnblockedAt() == null ? null : row.getUnblockedAt().atZone(ZONE).toInstant(),
+                row.getBlockedAt().atZone(PlatformTime.ZONE).toInstant(),
+                row.getUnblockedAt() == null
+                        ? null
+                        : row.getUnblockedAt().atZone(PlatformTime.ZONE).toInstant(),
                 row.getUnblockedBy() == null ? null : row.getUnblockedBy().toString(),
                 unblockedByReference,
                 row.getVersion().toString());

@@ -77,8 +77,6 @@ class PreviewConnectionKeyTest {
         locator.setSourceId(30L);
         locator.setLocatorKind("RTSP");
         locator.setEndpointPurpose("RTSP");
-        locator.setRtspHostMode("SOURCE");
-        locator.setRtspTransport("TCP");
         locator.setIdentityDigest(new byte[32]);
         setLocatorSecret("/private-camera-path");
         credential.setId(40L);
@@ -90,6 +88,8 @@ class PreviewConnectionKeyTest {
         when(endpoints.selectOne(any())).thenReturn(endpoint);
         when(credentials.selectById(40L)).thenReturn(credential);
         when(adapter.type()).thenReturn("RTSP");
+        when(adapter.acceptsEndpoint("RTSP")).thenReturn(true);
+        when(adapter.forwardSourceCredentials()).thenReturn(true);
         service =
                 new PreviewLocatorService(
                         new CameraStreamLocator(
@@ -106,9 +106,10 @@ class PreviewConnectionKeyTest {
     }
 
     @AfterEach
-    void closeWithoutAnyAdapterOrDestinationRuleCalls() {
+    void closeWithoutResolvingOrConsultingDestinationRules() {
         service.close();
-        verifyNoInteractions(adapter, rules);
+        verify(adapter, never()).resolve(any(), any(), any());
+        verifyNoInteractions(rules);
     }
 
     @Test
@@ -167,11 +168,25 @@ class PreviewConnectionKeyTest {
     @Test
     void locatorSecretsAndRoutingChangesInvalidateTheKey() {
         assertChanges(() -> setLocatorSecret("/replacement-path"));
-        assertChanges(() -> locator.setRtspSecretCiphertext(new byte[] {4, 5, 6}));
-        assertChanges(() -> locator.setRtspHostMode("EXPLICIT"));
-        assertChanges(() -> locator.setRtspHost("different.invalid"));
-        assertChanges(() -> locator.setRtspPort(9554));
-        assertChanges(() -> locator.setRtspTransport("UDP"));
+        assertChanges(
+                () ->
+                        com.streamfusion.platform.camera.locator.CameraLocatorConfiguration.write(
+                                crypto,
+                                locator,
+                                Map.of(
+                                        "hostMode",
+                                        "EXPLICIT",
+                                        "host",
+                                        "different.invalid",
+                                        "port",
+                                        9554,
+                                        "transport",
+                                        "TCP",
+                                        "encodedPath",
+                                        "/replacement-path",
+                                        "rawQuery",
+                                        "")));
+        assertChanges(() -> locator.setConfigCiphertext(new byte[] {4, 5, 6}));
     }
 
     @Test
@@ -243,11 +258,19 @@ class PreviewConnectionKeyTest {
         var secret =
                 crypto.encrypt(
                         "camera_profile_locator/30/20/RTSP",
-                        Map.of("encodedPath", path, "rawQuery", ""),
+                        Map.of(
+                                "hostMode",
+                                "SOURCE",
+                                "transport",
+                                "TCP",
+                                "encodedPath",
+                                path,
+                                "rawQuery",
+                                ""),
                         16000);
-        locator.setRtspSecretCiphertext(secret.ciphertext());
-        locator.setRtspSecretNonce(secret.nonce());
-        locator.setRtspSecretTag(secret.tag());
-        locator.setRtspEncryptionKeyId(secret.keyId());
+        locator.setConfigCiphertext(secret.ciphertext());
+        locator.setConfigNonce(secret.nonce());
+        locator.setConfigTag(secret.tag());
+        locator.setConfigKeyId(secret.keyId());
     }
 }

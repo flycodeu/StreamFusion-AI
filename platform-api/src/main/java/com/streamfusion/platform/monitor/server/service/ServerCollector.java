@@ -25,7 +25,7 @@ public class ServerCollector {
     private final JvmMetricsSampler jvmMetrics;
     private final NvidiaGpuAdapter gpuMetrics;
     private final ProjectServiceProbe serviceProbe;
-    private volatile int apiPort;
+    private volatile Integer apiPort;
 
     public ServerCollector(
             ServerMonitorProperties properties,
@@ -42,7 +42,7 @@ public class ServerCollector {
         this.jvmMetrics = jvmMetrics;
         this.gpuMetrics = gpuMetrics;
         this.serviceProbe = serviceProbe;
-        this.apiPort = environment.getProperty("server.port", Integer.class, 8080);
+        this.apiPort = environment.getProperty("server.port", Integer.class);
     }
 
     @EventListener

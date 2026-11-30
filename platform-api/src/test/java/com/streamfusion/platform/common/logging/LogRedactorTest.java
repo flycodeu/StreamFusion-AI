@@ -71,6 +71,79 @@ class LogRedactorTest {
     }
 
     @Test
+    void hidesBcryptAndArgon2PasswordHashes() {
+        String bcrypt = "$2b$12$" + "A".repeat(53);
+        String argon2 = "$argon2id$v=19$m=65536,t=3,p=1$c2FsdHNhbHQ$aGFzaGhhc2g";
+        String value = "hash=" + bcrypt + " other=" + argon2 + " status=ok";
+        assertThat(LogRedactor.redact(value))
+                .isEqualTo("hash=[REDACTED] other=[REDACTED] status=ok")
+                .doesNotContain(bcrypt, argon2);
+        assertThat(LogRedactor.redact("==> Parameters: " + argon2 + "(String), ok(String)"))
+                .isEqualTo("==> Parameters: [REDACTED](String), ok(String)");
+    }
+
+    @Test
+    void preservesBareSqlBindPlaceholdersWhileRedactingRealSecrets() {
+        assertThat(
+                        LogRedactor.redact(
+                                "UPDATE sys_user SET password = ?, updated_at = ? WHERE (id = ? AND password = ?)"))
+                .isEqualTo(
+                        "UPDATE sys_user SET password = ?, updated_at = ? WHERE (id = ? AND password = ?)");
+        assertThat(LogRedactor.redact("SET password=?")).isEqualTo("SET password=?");
+        assertThat(LogRedactor.redact("password=?secret")).isEqualTo("password=[REDACTED]");
+        assertThat(LogRedactor.redact("password=?&next=1")).isEqualTo("password=[REDACTED]&next=1");
+        assertThat(LogRedactor.redact("{\"password\": \"?\", \"ok\": true}"))
+                .isEqualTo("{\"password\": [REDACTED], \"ok\": true}");
+        assertThat(LogRedactor.isSensitiveKey("id")).isFalse();
+        assertThat(LogRedactor.isSensitiveKey("sourceIds")).isFalse();
+        assertThat(LogRedactor.isSensitiveKey("encryptionKeyId")).isFalse();
+        assertThat(LogRedactor.isSensitiveKey("newHash")).isTrue();
+        assertThat(LogRedactor.isSensitiveKey("apiToken")).isTrue();
+        assertThat(LogRedactor.redactQuery("page=1&size=20&apiKey=secret123"))
+                .isEqualTo("{page=1, size=20, apiKey=[REDACTED]}");
+    }
+
+    @Test
+    void masksWholeDecodedQueryComponentsBeforeApplyingDisplayLimits() {
+        String credentials = "fixture-user:" + "private".repeat(20);
+        String key = "x".repeat(50);
+        String raw =
+                "source=rtsp%3A%2F%2F"
+                        + credentials
+                        + "%40camera%2Flive"
+                        + "&"
+                        + key
+                        + "Token=fixture-token"
+                        + "&name="
+                        + "n".repeat(90);
+
+        assertThat(LogRedactor.redactQuery(raw))
+                .isEqualTo(
+                        "{source=rtsp://[REDACTED]@camera/live, "
+                                + "x".repeat(48)
+                                + "...=[REDACTED], name="
+                                + "n".repeat(80)
+                                + "...}");
+    }
+
+    @Test
+    void hidesSqlDoubledSingleQuotesAndSuffixedSecretColumnsWithoutMaskingIdsOrCounts() {
+        String sqlQuotes =
+                "UPDATE sys_user SET password = 'head''middle''tail-secret', nickname = 'O''Reilly' WHERE id = 7";
+        assertThat(LogRedactor.redact(sqlQuotes))
+                .isEqualTo(
+                        "UPDATE sys_user SET password = [REDACTED], nickname = 'O''Reilly' WHERE id = 7")
+                .doesNotContain("middle", "tail-secret");
+        assertThat(LogRedactor.redact("SET password = '''', status = 1"))
+                .isEqualTo("SET password = [REDACTED], status = 1");
+        assertThat(
+                        LogRedactor.redact(
+                                "UPDATE t SET token_hash = 'digest-secret', secret_tag = 'gcm-tag', password_hash = ?, token_count = 3, token_id = 9"))
+                .isEqualTo(
+                        "UPDATE t SET token_hash = [REDACTED], secret_tag = [REDACTED], password_hash = ?, token_count = 3, token_id = 9");
+    }
+
+    @Test
     void exceptionAndMessageConvertersUseTheSameQuotedValueBoundary() {
         var context = new LoggerContext();
         try {

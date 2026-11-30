@@ -6,11 +6,11 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.streamfusion.platform.camera.mapper.*;
 import com.streamfusion.platform.camera.pojo.dto.CameraGroupWriteDto;
-import com.streamfusion.platform.camera.pojo.entity.CameraChannelEntity;
 import com.streamfusion.platform.camera.pojo.entity.CameraGroupEntity;
 import com.streamfusion.platform.camera.pojo.vo.*;
 import com.streamfusion.platform.common.exception.*;
 import com.streamfusion.platform.common.pojo.vo.PageResultVo;
+import com.streamfusion.platform.common.util.PlatformTime;
 import com.streamfusion.platform.common.validation.*;
 import com.streamfusion.platform.monitor.audit.pojo.dto.AuditContextDto;
 import com.streamfusion.platform.monitor.audit.service.AuditService;
@@ -26,7 +26,8 @@ public class CameraGroupService {
     public record CameraPlacement(long cameraId, long version, Long groupId, String lifecycle) {}
 
     private final CameraGroupMapper groups;
-    private final CameraChannelMapper channels;
+    private final CameraDeviceGroupMapper memberships;
+    private final CameraDevicePlacementService placements;
     private final CameraAccessService access;
     private final CameraGroupQuery queries;
     private final CameraGroupChangePlanner changes;
@@ -254,105 +255,6 @@ public class CameraGroupService {
         return changes.groupMovePreview(actor, group, target, tree);
     }
 
-    @Transactional(readOnly = true)
-    public List<CameraDeviceMovePreviewVo.Placement> devicePlacements(String groupKey) {
-        return queries.devicePlacements(groupKey);
-    }
-
-    @Transactional(isolation = Isolation.READ_COMMITTED)
-    public CameraDeviceMovePreviewVo deviceMovePreview(String groupKey, String targetGroupId) {
-        var actor = access.lockActor();
-        access.requireSuper(actor);
-        var members = queries.deviceMembers(groupKey);
-        long target = id(targetGroupId);
-        var tree = queries.snapshot();
-        tree.require(target);
-        for (var row : members) {
-            changes.validateTransition(
-                    row.getGroupId(),
-                    row.getLifecycle(),
-                    target,
-                    CameraGroupChangePlanner.movedLifecycle(row));
-        }
-        var origins = queries.devicePlacements(members, tree);
-        String token =
-                changes.confirmation(
-                        "DEVICE_MOVE",
-                        actor,
-                        id(groupKey.substring(1)),
-                        0,
-                        target,
-                        changes.membershipProof(groupKey, members),
-                        tree);
-        return new CameraDeviceMovePreviewVo(
-                groupKey,
-                origins,
-                changes.impact(
-                        null,
-                        null,
-                        target,
-                        "",
-                        origins.size() == 1 ? origins.getFirst().groupPath() : "多个分组",
-                        tree.path(target),
-                        members.size(),
-                        changes.deviceImpact(members, tree, target),
-                        token));
-    }
-
-    @Transactional(isolation = Isolation.READ_COMMITTED)
-    public void moveDevice(
-            String groupKey, String targetGroupId, String token, AuditContextDto context) {
-        var actor = access.lockActor();
-        access.requireSuper(actor);
-        var members = queries.deviceMembers(groupKey);
-        long target = id(targetGroupId);
-        var tree = queries.snapshot();
-        tree.require(target);
-        changes.verify(
-                "DEVICE_MOVE",
-                actor,
-                id(groupKey.substring(1)),
-                0,
-                target,
-                changes.membershipProof(groupKey, members),
-                token,
-                tree);
-        for (var row : members) {
-            String state = CameraGroupChangePlanner.movedLifecycle(row);
-            changes.validateTransition(row.getGroupId(), row.getLifecycle(), target, state);
-            if (Objects.equals(row.getGroupId(), target) && row.getLifecycle().equals(state))
-                continue;
-            VersionCounter.requireIncrementable(row.getVersion());
-            int changed =
-                    channels.update(
-                            null,
-                            new LambdaUpdateWrapper<CameraChannelEntity>()
-                                    .eq(CameraChannelEntity::getId, row.getId())
-                                    .eq(CameraChannelEntity::getVersion, row.getVersion())
-                                    .set(CameraChannelEntity::getGroupId, target)
-                                    .set(CameraChannelEntity::getLifecycle, state)
-                                    .set(CameraChannelEntity::getVersion, row.getVersion() + 1)
-                                    .set(CameraChannelEntity::getUpdatedAt, now())
-                                    .set(CameraChannelEntity::getUpdatedBy, actor.userId()));
-            if (changed != 1) throw BusinessException.error(ErrorCode.VERSION_CONFLICT);
-        }
-        audit.record(
-                actor.userId(),
-                groupKey.startsWith("d") ? "CAMERA_DEVICE" : "CAMERA",
-                id(groupKey.substring(1)),
-                "CAMERA_DEVICE_MOVE",
-                "SUCCESS",
-                null,
-                context,
-                Map.of(
-                        "code",
-                        groupKey,
-                        "afterGroupId",
-                        str(target),
-                        "cameraIdsSummary",
-                        members.size() + " 个通道"));
-    }
-
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public CameraImpactVo cameraMovePreview(
             String cameraId, String cameraVersion, String targetGroupId) {
@@ -363,6 +265,8 @@ public class CameraGroupService {
         if (row.getVersion() != version(cameraVersion))
             throw BusinessException.error(ErrorCode.VERSION_CONFLICT);
         Long target = id(targetGroupId);
+        var before = memberships.groupsOf(row.getDeviceId());
+        if (before.size() > 1 && !Objects.equals(row.getGroupId(), target)) throw invalid();
         var tree = queries.snapshot();
         tree.require(target);
         String state =
@@ -378,6 +282,7 @@ public class CameraGroupService {
         var row = queries.requireChannel(id(cameraId));
         if (row.getVersion() != version(cameraVersion))
             throw BusinessException.error(ErrorCode.VERSION_CONFLICT);
+        if (row.getGroupId() == null) throw invalid();
         changes.validateTransition(
                 row.getGroupId(), row.getLifecycle(), row.getGroupId(), targetLifecycle);
         return changes.cameraImpact(
@@ -390,12 +295,16 @@ public class CameraGroupService {
             CameraPlacement current,
             Long targetGroupId,
             String targetLifecycle,
-            String confirmation) {
+            String confirmation,
+            AuditContextDto context) {
         access.requireSuper(actor);
         var tree = queries.snapshot();
         changes.validateTransition(
                 current.groupId(), current.lifecycle(), targetGroupId, targetLifecycle);
+        if (targetGroupId == null) throw invalid();
         tree.require(targetGroupId);
+        var channel = queries.requireChannel(current.cameraId());
+        var before = memberships.groupsOf(channel.getDeviceId());
         if (Objects.equals(current.groupId(), targetGroupId)
                 && current.lifecycle().equals(targetLifecycle)) return;
         changes.verify(
@@ -404,9 +313,18 @@ public class CameraGroupService {
                 current.cameraId(),
                 current.version(),
                 targetGroupId,
-                targetLifecycle,
+                changes.cameraStateProof(targetLifecycle, before),
                 confirmation,
                 tree);
+        if (!Objects.equals(current.groupId(), targetGroupId)) {
+            if (before.size() > 1) throw invalid();
+            placements.replaceGroups(
+                    actor,
+                    channel.getDeviceId(),
+                    List.of(targetGroupId),
+                    current.cameraId(),
+                    context);
+        }
     }
 
     private void unique(Long parent, String name, Long exclude) {
@@ -414,6 +332,6 @@ public class CameraGroupService {
     }
 
     private LocalDateTime now() {
-        return LocalDateTime.ofInstant(clock.instant(), ZoneId.of("Asia/Shanghai"));
+        return PlatformTime.now(clock);
     }
 }

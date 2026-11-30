@@ -20,7 +20,6 @@ const profile: LayerStatus = {
     mediaEvidence: null,
     observedAt: '2026-10-13T01:00:00Z',
     readAt: '2026-10-13T01:00:01Z',
-    validUntil: '2026-10-13T01:01:00Z',
   },
 }
 afterEach(() => {

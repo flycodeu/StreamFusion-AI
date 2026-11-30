@@ -58,25 +58,18 @@ public class AuditChanges {
                     "rowCount",
                     "fileBytes");
     private static final Map<String, String> RELATIONS =
-            Map.of(
-                    "roleIds",
-                    "ROLE",
-                    "beforeRoleIds",
-                    "ROLE",
-                    "afterRoleIds",
-                    "ROLE",
-                    "menuIds",
-                    "MENU",
-                    "beforeMenuIds",
-                    "MENU",
-                    "afterMenuIds",
-                    "MENU",
-                    "departmentIds",
-                    "DEPT",
-                    "beforeDepartmentIds",
-                    "DEPT",
-                    "afterDepartmentIds",
-                    "DEPT");
+            Map.ofEntries(
+                    Map.entry("roleIds", "ROLE"),
+                    Map.entry("beforeRoleIds", "ROLE"),
+                    Map.entry("afterRoleIds", "ROLE"),
+                    Map.entry("menuIds", "MENU"),
+                    Map.entry("beforeMenuIds", "MENU"),
+                    Map.entry("afterMenuIds", "MENU"),
+                    Map.entry("departmentIds", "DEPT"),
+                    Map.entry("beforeDepartmentIds", "DEPT"),
+                    Map.entry("afterDepartmentIds", "DEPT"),
+                    Map.entry("beforeGroupIds", "CAMERA_GROUP"),
+                    Map.entry("afterGroupIds", "CAMERA_GROUP"));
     private final ObjectMapper json;
 
     public Map<String, Object> select(Map<String, ?> input) {

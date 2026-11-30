@@ -1,20 +1,24 @@
 package com.streamfusion.platform.camera.service;
 
-import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.streamfusion.platform.camera.access.adapter.CameraAccessAdapterRegistry;
 import com.streamfusion.platform.camera.access.adapter.CameraAccessCatalog;
+import com.streamfusion.platform.camera.access.adapter.CameraAccessContext;
+import com.streamfusion.platform.camera.access.adapter.CameraAdapterException;
 import com.streamfusion.platform.camera.access.adapter.CameraStreamProtocol;
+import com.streamfusion.platform.camera.locator.CameraLocatorConfiguration;
+import com.streamfusion.platform.camera.locator.RtspStreamLocatorAdapter;
+import com.streamfusion.platform.camera.locator.StreamLocatorAdapterRegistry;
 import com.streamfusion.platform.camera.mapper.CameraLocatorMapper;
 import com.streamfusion.platform.camera.pojo.dto.CameraLocatorDto;
 import com.streamfusion.platform.camera.pojo.dto.SecretWrite;
 import com.streamfusion.platform.camera.pojo.entity.CameraLocatorEntity;
 import com.streamfusion.platform.common.exception.BusinessException;
 import com.streamfusion.platform.common.exception.ErrorCode;
+import com.streamfusion.platform.common.util.PlatformTime;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Clock;
 import java.time.LocalDateTime;
-import java.time.ZoneId;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import lombok.RequiredArgsConstructor;
@@ -34,6 +38,7 @@ public class CameraLocatorService {
     private final CameraCryptoService crypto;
     private final Clock clock;
     private final CameraAccessAdapterRegistry adapters;
+    private final StreamLocatorAdapterRegistry drivers;
 
     @Transactional(propagation = Propagation.MANDATORY)
     public void create(long sourceId, long profileId, String externalKey, CameraLocatorDto input) {
@@ -57,34 +62,53 @@ public class CameraLocatorService {
     public boolean valid(long profileId) {
         var locator = locators.selectById(profileId);
         if (locator == null) return false;
-        byte[] ciphertext =
-                "RTSP".equals(locator.getLocatorKind())
-                        ? locator.getRtspSecretCiphertext()
-                        : locator.getProtocolSecretCiphertext();
-        if (!adapters.supportsSource(locator.getLocatorKind())
-                || ciphertext == null
-                || ciphertext.length == 0) return false;
+        if (!CameraLocatorConfiguration.stored(locator)
+                || !drivers.supports(locator.getLocatorKind())) return false;
         var source = sourceRows.selectById(locator.getSourceId());
         return source != null && Boolean.TRUE.equals(source.getEnabled());
     }
 
     public Map<String, Object> summary(long profileId, boolean admin) {
-        var locator = locators.selectById(profileId);
-        if (locator == null) return Map.of("configured", false);
+        return formatSummary(locators.selectById(profileId), admin);
+    }
+
+    public Map<Long, Map<String, Object>> summaries(
+            java.util.Collection<Long> profileIds, boolean admin) {
+        if (profileIds == null || profileIds.isEmpty()) return Map.of();
+        var ids = profileIds.stream().distinct().toList();
+        var byProfile = new java.util.HashMap<Long, CameraLocatorEntity>();
+        for (var row : locators.selectBatchIds(ids)) {
+            byProfile.put(row.getProfileId(), row);
+        }
+        var result = new LinkedHashMap<Long, Map<String, Object>>(ids.size());
+        for (Long id : ids) {
+            result.put(id, formatSummary(byProfile.get(id), admin));
+        }
+        return result;
+    }
+
+    private Map<String, Object> formatSummary(CameraLocatorEntity locator, boolean admin) {
+        if (!CameraLocatorConfiguration.stored(locator)
+                || !drivers.supports(locator.getLocatorKind())) return Map.of("configured", false);
         var summary = new LinkedHashMap<String, Object>();
         summary.put("locatorKind", locator.getLocatorKind());
         summary.put("configured", true);
         summary.put("editable", CameraStreamProtocol.supports(locator.getLocatorKind()));
         if (!"RTSP".equals(locator.getLocatorKind())) return summary;
-        summary.put("hostMode", locator.getRtspHostMode());
-        summary.put("transport", locator.getRtspTransport());
-        summary.put("host", locator.getRtspHost());
-        summary.put("port", locator.getRtspPort());
-        if (admin) {
-            summary.put("pathConfigured", true);
-            // A secret stays write-only. No query-value or comparable hash is returned.
-            var plain = crypto.decrypt(aad(locator), envelope(locator));
-            summary.put("queryConfigured", !plain.path("rawQuery").asText().isEmpty());
+        try {
+            var c =
+                    RtspStreamLocatorAdapter.configuration(
+                            CameraLocatorConfiguration.read(crypto, locator));
+            summary.put("hostMode", c.hostMode());
+            summary.put("transport", c.transport());
+            summary.put("host", c.host());
+            summary.put("port", c.port());
+            if (admin) {
+                summary.put("pathConfigured", true);
+                summary.put("queryConfigured", !c.rawQuery().isEmpty());
+            }
+        } catch (CameraAdapterException ex) {
+            summary.put("configured", false);
         }
         return summary;
     }
@@ -138,35 +162,43 @@ public class CameraLocatorService {
             throw BusinessException.error(ErrorCode.CONFLICT);
         CameraSourceRules.port(rtspPort);
         Map<String, Object> config = new LinkedHashMap<>();
-        config.put("channelKey", channelKey);
-        config.put("profileKey", profileKey);
         if (CameraStreamProtocol.stream(locator.kind())) {
             var uri =
                     CameraStreamProtocol.valueOf(locator.kind())
                             .parse(locator.uri().toASCIIString());
             if (uri.getRawUserInfo() != null) throw CameraSourceRules.invalid();
             config.put("uri", uri.toASCIIString());
-        } else config.putAll(adapters.locatorConfiguration(locator));
+        } else config.putAll(adapters.locatorConfiguration(channelKey, locator));
         var row = new CameraLocatorEntity();
         row.setProfileId(profileId);
         row.setSourceId(sourceId);
         row.setLocatorKind(locator.kind());
         row.setEndpointPurpose(sources.endpointPurpose(sourceId));
         row.setIdentityDigest(identityDigest(sourceId, identity));
-        var encrypted =
-                crypto.encrypt(
-                        "camera_profile_locator/"
-                                + sourceId
-                                + "/"
-                                + profileId
-                                + "/"
-                                + locator.kind(),
-                        config,
-                        16000);
-        row.setProtocolSecretCiphertext(encrypted.ciphertext());
-        row.setProtocolSecretNonce(encrypted.nonce());
-        row.setProtocolSecretTag(encrypted.tag());
-        row.setProtocolEncryptionKeyId(encrypted.keyId());
+        var endpoint = sourceQueries.endpoint(sourceId);
+        try {
+            var driver = drivers.required(row.getLocatorKind());
+            if (!driver.acceptsEndpoint(endpoint.getPurpose())) throw CameraSourceRules.invalid();
+            driver.validateConfiguration(
+                    crypto.toNode(config),
+                    new CameraAccessContext(
+                            new java.net.URI(
+                                    endpoint.getScheme(),
+                                    null,
+                                    endpoint.getHost(),
+                                    endpoint.getPort(),
+                                    endpoint.getBasePath(),
+                                    null,
+                                    null),
+                            source.getNetworkPolicyKey(),
+                            null,
+                            null,
+                            rtspPort,
+                            () -> {}));
+        } catch (CameraAdapterException | java.net.URISyntaxException ex) {
+            throw CameraSourceRules.invalid();
+        }
+        CameraLocatorConfiguration.write(crypto, row, config);
         row.setCreatedAt(now());
         row.setUpdatedAt(row.getCreatedAt());
         locators.insert(row);
@@ -203,19 +235,7 @@ public class CameraLocatorService {
         var uri = protocol.parse(input.fullUrl());
         if (!current.getLocatorKind().equals(source.getAdapterType())
                 || uri.getRawUserInfo() != null) throw CameraSourceRules.invalid();
-        var old =
-                crypto.decrypt(
-                        "camera_profile_locator/"
-                                + sourceId
-                                + "/"
-                                + current.getProfileId()
-                                + "/"
-                                + current.getLocatorKind(),
-                        new CameraCryptoService.Envelope(
-                                current.getProtocolEncryptionKeyId(),
-                                current.getProtocolSecretNonce(),
-                                current.getProtocolSecretCiphertext(),
-                                current.getProtocolSecretTag()));
+        var old = readForUpdate(current);
         var previous = protocol.parse(old.path("uri").asText());
         if (!uri.getHost().equalsIgnoreCase(previous.getHost())
                 || protocol.port(uri) != protocol.port(previous)
@@ -224,20 +244,7 @@ public class CameraLocatorService {
         var config = new LinkedHashMap<String, Object>();
         old.fields().forEachRemaining(e -> config.put(e.getKey(), e.getValue()));
         config.put("uri", uri.toASCIIString());
-        var encrypted =
-                crypto.encrypt(
-                        "camera_profile_locator/"
-                                + sourceId
-                                + "/"
-                                + current.getProfileId()
-                                + "/"
-                                + current.getLocatorKind(),
-                        config,
-                        16000);
-        current.setProtocolSecretCiphertext(encrypted.ciphertext());
-        current.setProtocolSecretNonce(encrypted.nonce());
-        current.setProtocolSecretTag(encrypted.tag());
-        current.setProtocolEncryptionKeyId(encrypted.keyId());
+        CameraLocatorConfiguration.write(crypto, current, config);
         current.setUpdatedAt(now());
         locators.updateById(current);
     }
@@ -280,28 +287,34 @@ public class CameraLocatorService {
         } else throw CameraSourceRules.invalid();
         String oldPath = null, oldQuery = null;
         if (current != null) {
-            var plain = crypto.decrypt(aad(current), envelope(current));
+            var plain = readForUpdate(current);
             oldPath = plain.path("encodedPath").asText();
             oldQuery = plain.path("rawQuery").asText();
         }
         String path = CameraSourceRules.secret(input.pathSecret(), oldPath, 2048, false);
         String query = CameraSourceRules.secret(input.querySecret(), oldQuery, 4096, true);
-        // Validate URI structure without decoding/re-encoding; preserve escapes byte for byte.
-        if (!path.startsWith("/")
-                || path.contains("?")
-                || path.contains("#")
-                || query.startsWith("?")
-                || query.contains("#")) throw CameraSourceRules.invalid();
+        var config = new LinkedHashMap<String, Object>();
+        config.put("hostMode", input.hostMode());
+        config.put("transport", input.transport());
+        config.put("encodedPath", path);
+        config.put("rawQuery", query);
+        if (host != null) {
+            config.put("host", host);
+            config.put("port", port);
+        }
         try {
-            var uri =
-                    new java.net.URI(
-                            "rtsp://validation.invalid"
-                                    + path
-                                    + (query.isEmpty() ? "" : "?" + query));
-            if (!path.equals(uri.getRawPath())
-                    || !java.util.Objects.equals(query.isEmpty() ? null : query, uri.getRawQuery()))
-                throw CameraSourceRules.invalid();
-        } catch (java.net.URISyntaxException ex) {
+            drivers.required("RTSP")
+                    .resolve(
+                            null,
+                            crypto.toNode(config),
+                            new CameraAccessContext(
+                                    java.net.URI.create("rtsp://validation.invalid:554"),
+                                    source.getNetworkPolicyKey(),
+                                    null,
+                                    null,
+                                    554,
+                                    () -> {}));
+        } catch (CameraAdapterException ex) {
             throw CameraSourceRules.invalid();
         }
         boolean fresh = current == null;
@@ -314,48 +327,21 @@ public class CameraLocatorService {
             current.setCreatedAt(now());
             current.setIdentityDigest(identityDigest(sourceId, externalKey));
         }
-        var encrypted =
-                crypto.encrypt(aad(current), Map.of("encodedPath", path, "rawQuery", query), 16000);
-        current.setRtspHostMode(input.hostMode());
-        current.setRtspHost(host);
-        current.setRtspPort(port);
-        current.setRtspTransport("TCP");
-        current.setRtspSecretCiphertext(encrypted.ciphertext());
-        current.setRtspSecretNonce(encrypted.nonce());
-        current.setRtspSecretTag(encrypted.tag());
-        current.setRtspEncryptionKeyId(encrypted.keyId());
+        CameraLocatorConfiguration.write(crypto, current, config);
         current.setUpdatedAt(now());
         if (fresh) locators.insert(current);
-        else
-            locators.update(
-                    null,
-                    new LambdaUpdateWrapper<CameraLocatorEntity>()
-                            .eq(CameraLocatorEntity::getProfileId, profileId)
-                            .set(CameraLocatorEntity::getRtspHostMode, input.hostMode())
-                            .set(CameraLocatorEntity::getRtspHost, host)
-                            .set(CameraLocatorEntity::getRtspPort, port)
-                            .set(
-                                    CameraLocatorEntity::getRtspSecretCiphertext,
-                                    encrypted.ciphertext())
-                            .set(CameraLocatorEntity::getRtspSecretNonce, encrypted.nonce())
-                            .set(CameraLocatorEntity::getRtspSecretTag, encrypted.tag())
-                            .set(CameraLocatorEntity::getRtspEncryptionKeyId, encrypted.keyId())
-                            .set(CameraLocatorEntity::getUpdatedAt, current.getUpdatedAt()));
+        else locators.updateById(current);
     }
 
-    private static String aad(CameraLocatorEntity l) {
-        return "camera_profile_locator/" + l.getSourceId() + "/" + l.getProfileId() + "/RTSP";
-    }
-
-    private static CameraCryptoService.Envelope envelope(CameraLocatorEntity l) {
-        return new CameraCryptoService.Envelope(
-                l.getRtspEncryptionKeyId(),
-                l.getRtspSecretNonce(),
-                l.getRtspSecretCiphertext(),
-                l.getRtspSecretTag());
+    private com.fasterxml.jackson.databind.JsonNode readForUpdate(CameraLocatorEntity current) {
+        try {
+            return CameraLocatorConfiguration.read(crypto, current);
+        } catch (CameraAdapterException ex) {
+            throw BusinessException.error(ErrorCode.CONFLICT);
+        }
     }
 
     private LocalDateTime now() {
-        return LocalDateTime.ofInstant(clock.instant(), ZoneId.of("Asia/Shanghai"));
+        return PlatformTime.now(clock);
     }
 }

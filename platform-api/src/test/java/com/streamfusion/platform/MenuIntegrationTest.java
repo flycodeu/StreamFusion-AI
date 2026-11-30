@@ -332,13 +332,13 @@ class MenuIntegrationTest extends SecureLoginSupport {
     void statusPageKeepsCameraModuleGrantAndDisabledAncestorRevokesIt() throws Exception {
         Csrf auth = admin();
         jdbc.update("DELETE FROM sys_role_menu WHERE menu_id IN (1101,1103,1105)");
-        mvc.perform(get("/camera-status").param("layer", "MEDIA").session(auth.session()))
+        mvc.perform(get("/camera-status/devices").param("layer", "MEDIA").session(auth.session()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.total").value(0));
         mvc.perform(get("/camera-sources/options").session(auth.session()))
                 .andExpect(status().isOk());
         jdbc.update("UPDATE sys_menu SET enabled=FALSE WHERE id=1100");
-        mvc.perform(get("/camera-status").param("layer", "MEDIA").session(auth.session()))
+        mvc.perform(get("/camera-status/devices").param("layer", "MEDIA").session(auth.session()))
                 .andExpect(status().isForbidden());
         mvc.perform(get("/camera-sources/options").session(auth.session()))
                 .andExpect(status().isForbidden());

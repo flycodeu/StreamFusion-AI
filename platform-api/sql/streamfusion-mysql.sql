@@ -34,7 +34,6 @@ DROP TABLE IF EXISTS preview_node;
 DROP TABLE IF EXISTS `camera_access_import_item`;
 DROP TABLE IF EXISTS `camera_access_job`;
 DROP TABLE IF EXISTS `camera_user_device_grant`;
-DROP TABLE IF EXISTS `camera_user_channel_grant`;
 DROP TABLE IF EXISTS `camera_user_group_grant`;
 DROP TABLE IF EXISTS `camera_user_scope`;
 DROP TABLE IF EXISTS `camera_status_plan_target`;
@@ -44,7 +43,10 @@ DROP TABLE IF EXISTS `camera_status_check`;
 DROP TABLE IF EXISTS `camera_create_request`;
 DROP TABLE IF EXISTS `camera_profile_locator`;
 DROP TABLE IF EXISTS `camera_stream_profile`;
+DROP TABLE IF EXISTS `camera_channel_source`;
+DROP TABLE IF EXISTS `camera_device_source`;
 DROP TABLE IF EXISTS `camera_channel`;
+DROP TABLE IF EXISTS `camera_device_group`;
 DROP TABLE IF EXISTS `camera_device`;
 DROP TABLE IF EXISTS `camera_group`;
 DROP TABLE IF EXISTS `camera_source_endpoint`;
@@ -462,10 +464,8 @@ CREATE INDEX ix_camera_group_name ON camera_group(parent_id,name);
 -- 相机设备表.sql
 CREATE TABLE camera_device (
     id BIGINT NOT NULL COMMENT '本地设备雪花ID',
-    source_id BIGINT NOT NULL COMMENT '接入源ID',
-    external_device_key VARCHAR(512) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin NOT NULL COMMENT '来源内稳定设备键',
-    external_device_ref VARCHAR(512) NULL COMMENT '上游原始设备标识，不含秘密',
     device_type VARCHAR(16) NOT NULL DEFAULT 'UNKNOWN' COMMENT 'IPC/NVR/DVR/ENCODER/UNKNOWN',
+    lifecycle VARCHAR(24) NOT NULL DEFAULT 'PENDING_ASSIGNMENT' COMMENT '设备归档与启停状态',
     source_name VARCHAR(128) NULL COMMENT '上游设备名称',
     local_name VARCHAR(128) NULL COMMENT '本地显示名称，空时沿用来源名称',
     remark VARCHAR(500) NULL COMMENT '本地设备备注',
@@ -480,21 +480,26 @@ CREATE TABLE camera_device (
     created_by BIGINT NULL COMMENT '创建人ID',
     updated_by BIGINT NULL COMMENT '身份配置修改人ID',
     PRIMARY KEY (id),
-    UNIQUE KEY uk_camera_device_external (source_id,external_device_key),
-    UNIQUE KEY uk_camera_device_source (source_id,id),
-    CONSTRAINT fk_camera_device_source FOREIGN KEY (source_id) REFERENCES camera_source(id),
     CONSTRAINT ck_camera_device_version CHECK (version>=0),
+    CONSTRAINT ck_camera_device_lifecycle CHECK (lifecycle IN ('PENDING_ASSIGNMENT','ENABLED','DISABLED')),
     CONSTRAINT ck_camera_device_type CHECK (device_type IN ('IPC','NVR','DVR','ENCODER','UNKNOWN'))
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='来源内设备档案';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='本地物理设备档案';
+
+-- 相机设备分组表.sql
+CREATE TABLE camera_device_group (
+    device_id BIGINT NOT NULL COMMENT '相机设备',
+    group_id BIGINT NOT NULL COMMENT '视频分组',
+    PRIMARY KEY (device_id,group_id),
+    KEY ix_camera_device_group_group (group_id,device_id),
+    CONSTRAINT fk_camera_device_group_device FOREIGN KEY (device_id) REFERENCES camera_device(id) ON DELETE CASCADE,
+    CONSTRAINT fk_camera_device_group_group FOREIGN KEY (group_id) REFERENCES camera_group(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='相机设备与视频分组的关系';
 
 -- 相机通道表.sql
 CREATE TABLE camera_channel (
-    id BIGINT NOT NULL COMMENT '独立授权画面雪花ID，即cameraId',
-    source_id BIGINT NOT NULL COMMENT '接入源ID',
-    device_id BIGINT NULL COMMENT '来源内设备ID，手工可空',
-    external_channel_key VARCHAR(512) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin NOT NULL COMMENT '来源内稳定通道键',
-    external_channel_ref VARCHAR(512) NULL COMMENT '上游通道原始标识',
-    group_id BIGINT NULL COMMENT '视频分组ID，待归档为空',
+    id BIGINT NOT NULL COMMENT '稳定通道ID',
+    source_id BIGINT NOT NULL COMMENT '默认登记接入源ID',
+    device_id BIGINT NOT NULL COMMENT '通道所属本地设备',
     default_preview_profile_id BIGINT NULL COMMENT '明确选定的本通道默认码流',
     name VARCHAR(128) NOT NULL COMMENT '本地相机名称',
     source_name VARCHAR(128) NULL COMMENT '来源通道名称',
@@ -508,24 +513,43 @@ CREATE TABLE camera_channel (
     created_by BIGINT NULL COMMENT '创建人ID',
     updated_by BIGINT NULL COMMENT '编辑人ID',
     PRIMARY KEY (id),
-    UNIQUE KEY uk_camera_channel_external (source_id,external_channel_key),
-    UNIQUE KEY uk_camera_channel_source (source_id,id),
-    KEY ix_camera_channel_group (group_id,lifecycle,id),
     KEY ix_camera_channel_device (device_id,id),
     KEY ix_camera_channel_lifecycle (lifecycle,id),
     KEY ix_camera_channel_created (created_at,id),
     CONSTRAINT fk_camera_channel_source FOREIGN KEY (source_id) REFERENCES camera_source(id),
-    CONSTRAINT fk_camera_channel_device FOREIGN KEY (source_id,device_id) REFERENCES camera_device(source_id,id),
-    CONSTRAINT fk_camera_channel_group FOREIGN KEY (group_id) REFERENCES camera_group(id),
+    CONSTRAINT fk_camera_channel_device FOREIGN KEY (device_id) REFERENCES camera_device(id),
     CONSTRAINT ck_camera_channel_version CHECK (version>=0),
     CONSTRAINT ck_camera_channel_mapping CHECK (mapping_origin IN ('MANUAL','ADAPTER')),
-    CONSTRAINT ck_camera_channel_lifecycle CHECK ((lifecycle='PENDING_ASSIGNMENT' AND group_id IS NULL) OR (lifecycle IN ('ENABLED','DISABLED') AND group_id IS NOT NULL))
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='独立授权相机画面';
+    CONSTRAINT ck_camera_channel_lifecycle CHECK (lifecycle IN ('PENDING_ASSIGNMENT','ENABLED','DISABLED'))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='设备视频通道';
+
+-- 相机设备来源映射表.sql
+CREATE TABLE camera_device_source (
+    source_id BIGINT NOT NULL,
+    external_device_key VARCHAR(512) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin NOT NULL,
+    device_id BIGINT NOT NULL,
+    PRIMARY KEY (source_id,external_device_key),
+    KEY ix_camera_device_source_device (device_id,source_id),
+    CONSTRAINT fk_camera_device_binding_source FOREIGN KEY (source_id) REFERENCES camera_source(id),
+    CONSTRAINT fk_camera_device_binding_device FOREIGN KEY (device_id) REFERENCES camera_device(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='来源中的设备身份与本地设备映射';
+
+-- 相机通道来源映射表.sql
+CREATE TABLE camera_channel_source (
+    source_id BIGINT NOT NULL,
+    external_channel_key VARCHAR(512) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin NOT NULL,
+    channel_id BIGINT NOT NULL,
+    PRIMARY KEY (source_id,external_channel_key),
+    UNIQUE KEY uk_camera_channel_binding_source_channel (source_id,channel_id),
+    KEY ix_camera_channel_source_channel (channel_id,source_id),
+    CONSTRAINT fk_camera_channel_binding_source FOREIGN KEY (source_id) REFERENCES camera_source(id),
+    CONSTRAINT fk_camera_channel_binding_channel FOREIGN KEY (channel_id) REFERENCES camera_channel(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='来源中的通道身份与本地通道映射';
 
 -- 相机码流表.sql
 CREATE TABLE camera_stream_profile (
     id BIGINT NOT NULL COMMENT '码流档案雪花ID',
-    source_id BIGINT NOT NULL COMMENT '与通道同源的受约束来源ID',
+    source_id BIGINT NOT NULL COMMENT '此码流使用的接入来源ID',
     channel_id BIGINT NOT NULL COMMENT '相机通道ID',
     external_profile_key VARCHAR(512) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin NOT NULL COMMENT '通道内稳定码流键',
     label VARCHAR(64) NOT NULL COMMENT '本地码流标签',
@@ -548,11 +572,11 @@ CREATE TABLE camera_stream_profile (
     created_by BIGINT NULL COMMENT '创建人ID',
     updated_by BIGINT NULL COMMENT '编辑人ID',
     PRIMARY KEY (id),
-    UNIQUE KEY uk_camera_profile_external (channel_id,external_profile_key),
+    UNIQUE KEY uk_camera_profile_external (source_id,channel_id,external_profile_key),
     UNIQUE KEY uk_camera_profile_channel (channel_id,id),
     UNIQUE KEY uk_camera_profile_source (source_id,id),
     KEY ix_camera_profile_enabled (channel_id,enabled,id),
-    CONSTRAINT fk_camera_profile_channel FOREIGN KEY (source_id,channel_id) REFERENCES camera_channel(source_id,id),
+    CONSTRAINT fk_camera_profile_channel_source FOREIGN KEY (source_id,channel_id) REFERENCES camera_channel_source(source_id,channel_id),
     CONSTRAINT ck_camera_profile_version CHECK (version>=0),
     CONSTRAINT ck_camera_profile_enabled CHECK (enabled IN (0,1)),
     CONSTRAINT ck_camera_profile_usage CHECK (usage_hint IN ('MAIN','SUB','THIRD','CUSTOM','UNKNOWN')),
@@ -564,21 +588,17 @@ CREATE TABLE camera_stream_profile (
 -- 相机码流定位表.sql
 CREATE TABLE camera_profile_locator (
  profile_id BIGINT NOT NULL, source_id BIGINT NOT NULL,
- locator_kind VARCHAR(12) NOT NULL, endpoint_purpose VARCHAR(16) NOT NULL,
- rtsp_host_mode VARCHAR(8) NULL, rtsp_host VARCHAR(253) NULL, rtsp_port INT NULL,
- rtsp_secret_ciphertext VARBINARY(16384) NULL, rtsp_secret_nonce BINARY(12) NULL,
- rtsp_secret_tag BINARY(16) NULL, rtsp_encryption_key_id VARCHAR(64) NULL,
- rtsp_transport VARCHAR(8) NULL, identity_digest BINARY(32) NOT NULL,
- protocol_secret_ciphertext VARBINARY(16384) NULL, protocol_secret_nonce BINARY(12) NULL,
- protocol_secret_tag BINARY(16) NULL, protocol_encryption_key_id VARCHAR(64) NULL,
+ locator_kind VARCHAR(64) NOT NULL, endpoint_purpose VARCHAR(16) NOT NULL,
+ config_ciphertext VARBINARY(16384) NOT NULL, config_nonce BINARY(12) NOT NULL,
+ config_tag BINARY(16) NOT NULL, config_key_id VARCHAR(64) NOT NULL,
+ identity_digest BINARY(32) NOT NULL,
  created_at DATETIME(6) NOT NULL, updated_at DATETIME(6) NOT NULL,
  PRIMARY KEY(profile_id), UNIQUE(source_id,identity_digest),
  CONSTRAINT fk_camera_locator_source FOREIGN KEY(source_id) REFERENCES camera_source(id),
  CONSTRAINT fk_camera_locator_profile FOREIGN KEY(source_id,profile_id) REFERENCES camera_stream_profile(source_id,id),
  CONSTRAINT fk_camera_locator_endpoint FOREIGN KEY(source_id,endpoint_purpose) REFERENCES camera_source_endpoint(source_id,purpose),
- CONSTRAINT ck_camera_locator_kind CHECK((locator_kind='RTSP' AND endpoint_purpose='RTSP' AND rtsp_transport IS NOT NULL AND rtsp_transport='TCP' AND rtsp_host_mode IS NOT NULL AND rtsp_secret_ciphertext IS NOT NULL AND rtsp_secret_nonce IS NOT NULL AND rtsp_secret_tag IS NOT NULL AND rtsp_encryption_key_id IS NOT NULL AND protocol_secret_ciphertext IS NULL AND protocol_secret_nonce IS NULL AND protocol_secret_tag IS NULL AND protocol_encryption_key_id IS NULL) OR (((locator_kind='ONVIF' AND endpoint_purpose IN ('ONVIF','DEVICE_HTTP')) OR (locator_kind IN ('HIKVISION','DAHUA') AND endpoint_purpose IN ('VENDOR_HTTP','DEVICE_HTTP')) OR (locator_kind='HIK_PLATFORM' AND endpoint_purpose='PLATFORM_HTTP') OR (locator_kind IN ('RTMP','FLV','HLS','CRTSP','GB28181') AND endpoint_purpose='STREAM')) AND rtsp_host_mode IS NULL AND rtsp_host IS NULL AND rtsp_port IS NULL AND rtsp_secret_ciphertext IS NULL AND rtsp_secret_nonce IS NULL AND rtsp_secret_tag IS NULL AND rtsp_encryption_key_id IS NULL AND rtsp_transport IS NULL AND protocol_secret_ciphertext IS NOT NULL AND protocol_secret_nonce IS NOT NULL AND protocol_secret_tag IS NOT NULL AND protocol_encryption_key_id IS NOT NULL)),
- CONSTRAINT ck_camera_locator_host CHECK(locator_kind<>'RTSP' OR ((rtsp_host_mode='SOURCE' AND rtsp_host IS NULL AND rtsp_port IS NULL) OR (rtsp_host_mode='EXPLICIT' AND rtsp_host IS NOT NULL AND rtsp_port IS NOT NULL AND rtsp_port BETWEEN 1 AND 65535)))
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='Profile持久定位：RTSP秘密或协议身份，不保存平台临时播放地址';
+ CONSTRAINT ck_camera_locator_configuration CHECK(OCTET_LENGTH(config_ciphertext)>0 AND CHAR_LENGTH(config_key_id)>0)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='Profile持久定位：加密驱动配置，不保存平台临时播放地址';
 
 -- 相机创建回执表.sql
 CREATE TABLE camera_create_request (
@@ -587,7 +607,7 @@ CREATE TABLE camera_create_request (
     actor_session_digest BINARY(32) NOT NULL COMMENT '已验证会话HMAC摘要',
     session_digest_key_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL COMMENT '会话摘要密钥ID',
     client_request_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL COMMENT '13位Unix毫秒-UUIDv4',
-    operation VARCHAR(24) NOT NULL COMMENT 'CREATE_SOURCE/CREATE_CAMERA/ADD_PROFILE',
+    operation VARCHAR(24) NOT NULL COMMENT '创建来源、设备、通道或码流',
     parent_resource_id BIGINT NULL COMMENT '所属sourceId或cameraId',
     request_fingerprint BINARY(32) NOT NULL COMMENT '规范化请求HMAC摘要',
     fingerprint_key_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL COMMENT '请求摘要密钥ID',
@@ -600,7 +620,7 @@ CREATE TABLE camera_create_request (
     UNIQUE KEY uk_camera_create_request (actor_user_id,actor_session_digest,client_request_id),
     KEY ix_camera_create_expiry (expires_at,id),
     KEY ix_camera_create_actor (actor_user_id,client_request_id),
-    CONSTRAINT ck_camera_create_operation CHECK (operation IN ('CREATE_SOURCE','CREATE_CAMERA','ADD_PROFILE'))
+    CONSTRAINT ck_camera_create_operation CHECK (operation IN ('CREATE_SOURCE','CREATE_CAMERA','CREATE_DEVICE','ADD_CHANNEL','ADD_PROFILE'))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='同步相机资产创建回执';
 
 -- 相机状态检查表.sql
@@ -631,7 +651,6 @@ CREATE TABLE camera_status_check (
     deadline_at DATETIME(3) NOT NULL COMMENT '检查执行资格截止，独立于探针预算，Asia/Shanghai',
     observed_at DATETIME(3) NULL COMMENT '事实观测时间，非GET时间',
     read_at DATETIME(3) NULL COMMENT '采集器读取事实时间，非GET时间',
-    valid_until DATETIME(3) NULL COMMENT '本次事实有效截止，Asia/Shanghai',
     media_window_started_at DATETIME(3) NULL COMMENT '媒体接收采样窗口开始，Asia/Shanghai',
     media_window_ended_at DATETIME(3) NULL COMMENT '媒体接收采样窗口结束，Asia/Shanghai',
     media_first_frames BIGINT NULL COMMENT '窗口首个视频帧接收累计计数，不代表解码',
@@ -656,7 +675,7 @@ CREATE TABLE camera_status_check (
     CONSTRAINT ck_camera_status_version CHECK (version>=0),
     CONSTRAINT ck_camera_status_applied CHECK (snapshot_applied IN (0,1)),
     CONSTRAINT ck_camera_status_duration CHECK (duration_ms IS NULL OR duration_ms>=0),
-    CONSTRAINT ck_camera_status_observation CHECK ((result_value IS NULL AND observed_at IS NULL AND read_at IS NULL AND valid_until IS NULL) OR (result_value IS NOT NULL AND observed_at IS NOT NULL AND read_at IS NOT NULL AND valid_until IS NOT NULL)),
+    CONSTRAINT ck_camera_status_observation CHECK ((result_value IS NULL AND observed_at IS NULL AND read_at IS NULL) OR (result_value IS NOT NULL AND observed_at IS NOT NULL AND read_at IS NOT NULL)),
     CONSTRAINT ck_camera_status_media_evidence CHECK (
         ((layer IN ('CONTROL','UPSTREAM') OR result_value IS NULL) AND media_window_started_at IS NULL AND media_window_ended_at IS NULL AND media_first_frames IS NULL AND media_last_frames IS NULL AND media_sample_count IS NULL AND media_max_gap_ms IS NULL)
         OR (layer='MEDIA' AND result_value IS NOT NULL AND media_window_started_at IS NOT NULL AND media_window_ended_at IS NOT NULL AND media_first_frames IS NOT NULL AND media_last_frames IS NOT NULL AND media_sample_count IS NOT NULL AND media_max_gap_ms IS NOT NULL AND media_window_ended_at>=media_window_started_at AND media_first_frames>=0 AND media_last_frames>=media_first_frames AND media_sample_count>=3 AND media_max_gap_ms>=0))
@@ -675,7 +694,6 @@ CREATE TABLE camera_status_snapshot (
     last_accessible_at DATETIME(3) NULL COMMENT '同一连接配置最近成功时间，未知为空',
     last_failed_at DATETIME(3) NULL COMMENT '同一连接配置最近失败时间，未知为空',
     read_at DATETIME(3) NOT NULL COMMENT '采集器读取事实时间，GET不更新',
-    valid_until DATETIME(3) NOT NULL COMMENT '事实有效截止，过期不改写成离线',
     media_window_started_at DATETIME(3) NULL COMMENT '媒体接收采样窗口开始，Asia/Shanghai',
     media_window_ended_at DATETIME(3) NULL COMMENT '媒体接收采样窗口结束，Asia/Shanghai',
     media_first_frames BIGINT NULL COMMENT '窗口首个视频帧接收累计计数，不代表解码',
@@ -739,7 +757,8 @@ CREATE TABLE camera_status_plan (
 CREATE TABLE camera_status_plan_target (
     id BIGINT NOT NULL,
     plan_id BIGINT NOT NULL,
-    camera_id BIGINT NOT NULL,
+    device_id BIGINT NOT NULL,
+    channel_id BIGINT NOT NULL,
     profile_id BIGINT NOT NULL,
     connection_key_id VARCHAR(64) NOT NULL,
     connection_digest BINARY(32) NOT NULL,
@@ -748,7 +767,7 @@ CREATE TABLE camera_status_plan_target (
     blocked TINYINT(1) NOT NULL DEFAULT 0,
     last_check_id BIGINT NULL,
     PRIMARY KEY (id),
-    UNIQUE KEY uk_camera_plan_target (plan_id,camera_id),
+    UNIQUE KEY uk_camera_plan_target (plan_id,device_id),
     KEY ix_camera_plan_due (blocked,next_at,id),
     CONSTRAINT fk_camera_plan_target FOREIGN KEY (plan_id) REFERENCES camera_status_plan(id),
     CONSTRAINT ck_camera_plan_target_blocked CHECK (blocked IN (0,1))
@@ -778,18 +797,6 @@ CREATE TABLE camera_user_group_grant (
  CONSTRAINT fk_camera_group_grant_group FOREIGN KEY(group_id) REFERENCES camera_group(id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='账户视频组授权';
 CREATE INDEX ix_camera_group_grant_group ON camera_user_group_grant(group_id,user_id);
-
--- 账户相机授权表.sql
-CREATE TABLE camera_user_channel_grant (
- user_id BIGINT NOT NULL COMMENT '授权所属用户ID',
- channel_id BIGINT NOT NULL COMMENT '授予的业务相机通道ID',
- created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) COMMENT '授予时间',
- created_by BIGINT NULL COMMENT '授予人ID快照',
- PRIMARY KEY(user_id,channel_id),
- CONSTRAINT fk_camera_channel_grant_scope FOREIGN KEY(user_id) REFERENCES camera_user_scope(user_id) ON DELETE CASCADE,
- CONSTRAINT fk_camera_channel_grant_channel FOREIGN KEY(channel_id) REFERENCES camera_channel(id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='账户直接相机授权';
-CREATE INDEX ix_camera_channel_grant_channel ON camera_user_channel_grant(channel_id,user_id);
 
 -- 账户设备授权表.sql
 CREATE TABLE camera_user_device_grant (
@@ -857,7 +864,7 @@ CREATE TABLE camera_access_import_item (
     page_number INT NOT NULL COMMENT '上游页号',
     item_index INT NOT NULL COMMENT '页内序号，0开始',
     status VARCHAR(16) NOT NULL COMMENT 'CREATED/EXISTING/FAILED',
-    camera_id BIGINT NULL COMMENT '保存后的相机ID，历史引用',
+    channel_id BIGINT NULL COMMENT '保存后的通道ID，历史引用',
     name VARCHAR(128) NULL COMMENT '点位名称快照',
     reason_code VARCHAR(64) NULL COMMENT '固定安全错误码',
     created_at DATETIME(6) NOT NULL COMMENT '处理时间',
@@ -865,7 +872,7 @@ CREATE TABLE camera_access_import_item (
     UNIQUE KEY uk_access_import_identity (job_id,external_key),
     KEY idx_access_import_page (job_id,status,id),
     CONSTRAINT fk_access_import_job FOREIGN KEY (job_id) REFERENCES camera_access_job(id) ON DELETE CASCADE,
-    CONSTRAINT ck_access_import_item CHECK (page_number BETWEEN 1 AND 100 AND item_index BETWEEN 0 AND 99 AND status IN ('CREATED','EXISTING','FAILED') AND ((status = 'FAILED' AND camera_id IS NULL) OR (status <> 'FAILED' AND camera_id IS NOT NULL)))
+    CONSTRAINT ck_access_import_item CHECK (page_number BETWEEN 1 AND 100 AND item_index BETWEEN 0 AND 99 AND status IN ('CREATED','EXISTING','FAILED') AND ((status = 'FAILED' AND channel_id IS NULL) OR (status <> 'FAILED' AND channel_id IS NOT NULL)))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='整批导入逐项结果及分页去重';
 
 -- 预览节点表.sql

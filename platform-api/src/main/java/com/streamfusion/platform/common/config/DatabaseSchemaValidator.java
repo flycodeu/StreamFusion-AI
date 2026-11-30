@@ -60,11 +60,13 @@ public class DatabaseSchemaValidator implements ApplicationRunner {
                 "camera_user_group_grant",
                 Set.of("user_id", "group_id", "created_at", "created_by"));
         required.put(
-                "camera_user_channel_grant",
-                Set.of("user_id", "channel_id", "created_at", "created_by"));
-        required.put(
                 "camera_user_device_grant",
                 Set.of("user_id", "device_id", "created_at", "created_by"));
+        required.put(
+                "camera_device_source", Set.of("source_id", "external_device_key", "device_id"));
+        required.put(
+                "camera_channel_source", Set.of("source_id", "external_channel_key", "channel_id"));
+        required.put("camera_device_group", Set.of("device_id", "group_id"));
         // Layer snapshots have a composite key and use explicit mapper statements.
         required.put(
                 "camera_status_snapshot",
@@ -80,7 +82,6 @@ public class DatabaseSchemaValidator implements ApplicationRunner {
                         "last_accessible_at",
                         "last_failed_at",
                         "read_at",
-                        "valid_until",
                         "media_window_started_at",
                         "media_window_ended_at",
                         "media_first_frames",

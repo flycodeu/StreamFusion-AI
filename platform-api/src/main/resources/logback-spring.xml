@@ -4,10 +4,18 @@
     <springProperty scope="context" name="WORK_DIR" source="streamfusion.work-dir" defaultValue=".run"/>
     <conversionRule conversionWord="safeMessage" class="com.streamfusion.platform.common.logging.SafeMessageConverter"/>
     <conversionRule conversionWord="safeException" class="com.streamfusion.platform.common.logging.SafeExceptionConverter"/>
-    <property name="PATTERN" value="%d{yyyy-MM-dd'T'HH:mm:ss.SSSXXX,Asia/Shanghai} level=%level service=platform-api traceId=%X{traceId:--} logger=%logger{40} %safeMessage%n%safeException"/>
-    <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
-        <encoder><pattern>${PATTERN}</pattern><charset>UTF-8</charset></encoder>
-    </appender>
+    <property name="FILE_PATTERN" value="%d{yyyy-MM-dd'T'HH:mm:ss.SSSXXX,Asia/Shanghai} level=%level service=platform-api traceId=%X{traceId:--} logger=%logger{40} %safeMessage%n%safeException"/>
+    <property name="DEV_CONSOLE_PATTERN" value="%clr(%d{yyyy-MM-dd HH:mm:ss.SSS,Asia/Shanghai}){faint} %clr(%-5level) %clr([%X{traceId:--}]){cyan} %clr(%-38logger{38}){blue} %clr(|){faint} %safeMessage%n%safeException"/>
+    <springProfile name="dev | local | local-dev">
+        <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
+            <encoder><pattern>${DEV_CONSOLE_PATTERN}</pattern><charset>UTF-8</charset></encoder>
+        </appender>
+    </springProfile>
+    <springProfile name="!dev &amp; !local &amp; !local-dev">
+        <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
+            <encoder><pattern>${FILE_PATTERN}</pattern><charset>UTF-8</charset></encoder>
+        </appender>
+    </springProfile>
     <appender name="FILE" class="ch.qos.logback.core.rolling.RollingFileAppender">
         <file>${WORK_DIR}/logs/platform-api.log</file>
         <rollingPolicy class="ch.qos.logback.core.rolling.SizeAndTimeBasedRollingPolicy">
@@ -16,7 +24,7 @@
             <maxHistory>7</maxHistory>
             <totalSizeCap>100MB</totalSizeCap>
         </rollingPolicy>
-        <encoder><pattern>${PATTERN}</pattern><charset>UTF-8</charset></encoder>
+        <encoder><pattern>${FILE_PATTERN}</pattern><charset>UTF-8</charset></encoder>
     </appender>
     <appender name="DIAGNOSTICS" class="ch.qos.logback.core.rolling.RollingFileAppender">
         <file>${WORK_DIR}/logs/diagnostics.jsonl</file>

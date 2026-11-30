@@ -32,8 +32,8 @@ const profile = {
   },
 }
 const channel = {
-  cameraId: '1',
-  groupKey: 'c1',
+  channelId: '1',
+  deviceId: '1',
   defaultPreviewProfileId: null,
   name: '通道一',
   deviceName: null,
@@ -78,7 +78,7 @@ describe('camera status page response and read API', () => {
     { summary: { ...summary, total: 23 } },
     { summary: { ...summary, unknown: -1 } },
     { summary: { ...summary, failed: 1 } },
-    { items: [{ ...channel, groupKey: 'd0' }] },
+    { items: [{ ...channel, deviceId: '0' }] },
     { items: [{ ...channel, defaultPreviewProfileId: 10 }] },
   ])('rejects invalid metadata or status-page contracts %j', (invalid) => {
     expect(() => parseStatusPage({ ...data, ...invalid })).toThrow()

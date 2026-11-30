@@ -19,9 +19,11 @@ import type { SourceCreate } from '../../api/camera-sources/types'
 
 export type AccessMode = 'device' | 'platform' | 'rtsp'
 export interface ExistingCameraTarget {
-  cameraId: string
-  version: string
+  cameraId?: string
+  version?: string
   name: string
+  deviceId: string
+  deviceVersion: string
 }
 export function useAccessWizard(
   close: () => void,
@@ -82,7 +84,7 @@ export function useAccessWizard(
     impact.value = null
     confirmedInput.value = null
     accumulatedIds.value = [
-      ...new Set([...accumulatedIds.value, ...value.cameras.map((camera) => camera.cameraId)]),
+      ...new Set([...accumulatedIds.value, ...value.cameras.map((camera) => camera.channelId)]),
     ]
     if (value.sourceId && value.sourceVersion)
       savedConnection = {
@@ -104,7 +106,8 @@ export function useAccessWizard(
       const allowed = value.adapters
         .filter(
           (adapter) =>
-            adapter.category === category || (mode === 'rtsp' && adapter.category === 'STREAM'),
+            (adapter.category === category || (mode === 'rtsp' && adapter.category === 'STREAM')) &&
+            (mode === 'rtsp' ? adapter.resolve : adapter.discover),
         )
         .map((adapter) => adapter.type)
       if (mode === 'device' && value.methods.includes('AUTO')) allowed.unshift('AUTO')
@@ -264,7 +267,15 @@ export function useAccessWizard(
         })),
       ),
       ...(!target && groupId.value ? { groupId: groupId.value } : {}),
-      ...(target ? { targetCameraId: target.cameraId, targetCameraVersion: target.version } : {}),
+      ...(target
+        ? {
+            targetDeviceId: target.deviceId,
+            targetDeviceVersion: target.deviceVersion,
+            ...(target.cameraId
+              ? { targetChannelId: target.cameraId, targetChannelVersion: target.version }
+              : {}),
+          }
+        : {}),
     }
   }
   async function preview() {
@@ -293,6 +304,12 @@ export function useAccessWizard(
       const command = input()
       const value = await api.previewImport(jobId.value, command)
       if (active()) {
+        if (value.unresolvedCount > 0) {
+          error.value = formError(
+            `有 ${value.unresolvedCount} 路通道缺少设备归属，请绑定到已有设备后重新确认。`,
+          )
+          return
+        }
         impact.value = value
         confirmedInput.value = command
       }

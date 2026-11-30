@@ -36,8 +36,9 @@ public class HikPlatformCameraAccessAdapter implements CameraPlatformAccessAdapt
     }
 
     @Override
-    public Map<String, Object> locatorConfiguration(CameraAccessCatalog.Locator locator) {
-        return CameraCatalogSupport.streamLocator(locator);
+    public Map<String, Object> locatorConfiguration(
+            String channelKey, CameraAccessCatalog.Locator locator) {
+        return CameraCatalogSupport.streamLocator(channelKey, locator);
     }
 
     @Override

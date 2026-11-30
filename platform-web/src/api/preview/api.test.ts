@@ -10,14 +10,14 @@ import { clearIdentity, sessionState } from '../../session/state'
 
 const input = {
   clientRequestId: 'baeea598-5662-453c-9ccc-19aa8ad80baa',
-  cameraId: '9007199254740993',
+  channelId: '9007199254740993',
   streamProfileId: '2',
   usage: 'MAIN' as const,
   videoCodecs: ['H264'],
 }
 const lease = {
   leaseId: 'lease-1',
-  cameraId: input.cameraId,
+  cameraId: input.channelId,
   streamProfileId: '2',
   state: 'READY',
   reasonCode: null,

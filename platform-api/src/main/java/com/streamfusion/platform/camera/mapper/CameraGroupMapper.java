@@ -17,7 +17,10 @@ public interface CameraGroupMapper extends BaseMapper<CameraGroupEntity> {
             @Param("name") String name,
             @Param("excludeId") Long excludeId);
 
-    @Select("SELECT COUNT(*) FROM camera_channel WHERE group_id=#{id}")
+    @Select(
+            """
+            SELECT COUNT(*) FROM camera_device_group WHERE group_id=#{id}
+            """)
     long cameras(@Param("id") long id);
 
     @Select("SELECT COUNT(*) FROM camera_user_group_grant WHERE group_id=#{id}")

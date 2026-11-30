@@ -2,6 +2,7 @@ package com.streamfusion.platform.system.auth.guard;
 
 import com.streamfusion.platform.common.exception.BusinessException;
 import com.streamfusion.platform.common.exception.ErrorCode;
+import com.streamfusion.platform.common.logging.SqlLogContext;
 import com.streamfusion.platform.common.web.ApiErrorWriter;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
@@ -74,7 +75,7 @@ public class IpGuardFilter extends OncePerRequestFilter {
             chain.doFilter(request, response);
             return;
         }
-        try {
+        try (var ignored = SqlLogContext.enterGuardScope()) {
             String ip = addresses.resolve(request);
             if (!route.equals("GET /auth/csrf"))
                 request.setAttribute(LoginProtection.GENERATION, blocks.requireAllowed(ip));

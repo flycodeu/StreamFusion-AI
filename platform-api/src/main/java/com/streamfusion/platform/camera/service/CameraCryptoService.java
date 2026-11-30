@@ -113,6 +113,10 @@ public class CameraCryptoService {
         }
     }
 
+    public JsonNode toNode(Object value) {
+        return json.valueToTree(value);
+    }
+
     public JsonNode decrypt(String aad, Envelope envelope) {
         byte[] plain = null;
         try {

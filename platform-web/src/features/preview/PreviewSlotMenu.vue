@@ -98,10 +98,9 @@ function keydown(event: globalThis.KeyboardEvent) {
       >
         <ElOption
           v-for="channel in channels"
-          :key="channel.cameraId"
-          :value="channel.cameraId"
+          :key="channel.channelId"
+          :value="channel.channelId"
           :label="channel.name"
-          :disabled="channel.lifecycle !== 'ENABLED'"
         />
       </ElSelect>
     </div>

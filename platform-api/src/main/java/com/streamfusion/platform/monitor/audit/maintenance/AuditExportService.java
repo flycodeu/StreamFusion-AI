@@ -7,6 +7,7 @@ import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.incrementer.DefaultIdentifierGenerator;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.streamfusion.platform.common.exception.ErrorCode;
+import com.streamfusion.platform.common.util.PlatformTime;
 import com.streamfusion.platform.common.validation.DecimalInput;
 import com.streamfusion.platform.monitor.audit.mapper.AuditExportMapper;
 import com.streamfusion.platform.monitor.audit.mapper.AuditReadMapper;
@@ -484,12 +485,11 @@ public class AuditExportService {
     }
 
     private LocalDateTime now() {
-        return LocalDateTime.ofInstant(clock.instant(), ZoneId.of("Asia/Shanghai"))
-                .truncatedTo(java.time.temporal.ChronoUnit.MICROS);
+        return PlatformTime.now(clock).truncatedTo(java.time.temporal.ChronoUnit.MICROS);
     }
 
     private static Instant instant(LocalDateTime time) {
-        return time == null ? null : time.atZone(ZoneId.of("Asia/Shanghai")).toInstant();
+        return PlatformTime.toInstant(time);
     }
 
     private static class ExportFailure extends RuntimeException {

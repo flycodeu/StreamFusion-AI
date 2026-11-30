@@ -2,6 +2,7 @@ package com.streamfusion.platform.camera.locator;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.streamfusion.platform.camera.access.adapter.CameraAccessContext;
+import com.streamfusion.platform.camera.access.adapter.CameraAdapterDescriptor;
 import com.streamfusion.platform.camera.access.adapter.CameraStreamProtocol;
 import com.streamfusion.platform.camera.pojo.entity.CameraLocatorEntity;
 import java.net.URI;
@@ -16,7 +17,19 @@ public final class UrlStreamLocatorAdapter implements StreamLocatorAdapter {
     }
 
     public List<String> types() {
-        return List.of("RTMP", "FLV", "HLS", "CRTSP", "GB28181");
+        return CameraStreamProtocol.streamKinds();
+    }
+
+    @Override
+    public CameraAdapterDescriptor descriptor(String kind) {
+        var protocol = CameraStreamProtocol.valueOf(kind);
+        return new CameraAdapterDescriptor(
+                kind, protocol.label(), "STREAM", "STREAM_URL", false, 100, false, "", "STREAM");
+    }
+
+    @Override
+    public boolean acceptsEndpoint(String purpose) {
+        return "STREAM".equals(purpose);
     }
 
     public URI resolve(CameraLocatorEntity locator, JsonNode config, CameraAccessContext context) {

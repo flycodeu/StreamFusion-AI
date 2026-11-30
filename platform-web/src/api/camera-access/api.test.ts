@@ -210,16 +210,22 @@ describe('camera access HTTP and bounded safe view', () => {
     expect(catalog.page).toEqual({ pageNumber: 2, pageSize: 100, total: 101, hasMore: false })
   })
   it('sends existing-camera binding at the request level, not inside candidate selections', async () => {
-    const fetch = vi
-      .fn()
-      .mockResolvedValue(
-        response({ confirmation: 'proof', groupPath: null, cameraCount: 1, affectedUserCount: 0 }),
-      )
+    const fetch = vi.fn().mockResolvedValue(
+      response({
+        confirmation: 'proof',
+        groupPath: null,
+        cameraCount: 1,
+        unresolvedCount: 0,
+        affectedUserCount: 0,
+      }),
+    )
     vi.stubGlobal('fetch', fetch)
     const command = {
       version: '2',
-      targetCameraId: '3',
-      targetCameraVersion: '4',
+      targetDeviceId: '100',
+      targetDeviceVersion: '1',
+      targetChannelId: '3',
+      targetChannelVersion: '4',
       selections: [{ candidateId: 'zero', profileIds: [] }],
     }
     await previewImport(job.jobId, command)
@@ -298,6 +304,9 @@ describe('camera access HTTP and bounded safe view', () => {
             inputKind: 'DEVICE_LOGIN',
             autoDetect: true,
             paged: false,
+            discover: true,
+            resolve: true,
+            status: true,
           },
         ],
         networkPolicies: [],
@@ -316,6 +325,9 @@ describe('camera access HTTP and bounded safe view', () => {
             inputKind: 'DEVICE_LOGIN',
             autoDetect: true,
             paged: false,
+            discover: true,
+            resolve: true,
+            status: true,
           },
         ],
         networkPolicies: [],
@@ -341,6 +353,7 @@ describe('camera access HTTP and bounded safe view', () => {
           confirmation: 'signed-proof',
           groupPath: null,
           cameraCount: 1,
+          unresolvedCount: 0,
           affectedUserCount: 0,
         }),
       )
@@ -348,10 +361,18 @@ describe('camera access HTTP and bounded safe view', () => {
         response({
           sourceId: '3',
           cameras: [
-            { candidateId: 'local-channel-id', cameraId: '4', version: '0', status: 'EXISTING' },
+            {
+              candidateId: 'local-channel-id',
+              channelId: '4',
+              deviceId: '100',
+              version: '0',
+              status: 'EXISTING',
+            },
           ],
           createdCount: 0,
           existingCount: 1,
+          createdDeviceCount: 0,
+          reusedDeviceCount: 1,
         }),
       )
     vi.stubGlobal('fetch', fetch)
@@ -371,7 +392,7 @@ describe('camera access HTTP and bounded safe view', () => {
       confirmation: impact.confirmation,
       clientRequestId: '1791244800000-import',
     })
-    expect(result.cameras[0]!.cameraId).toBe('4')
+    expect(result.cameras[0]!.channelId).toBe('4')
     expect(JSON.parse(fetch.mock.calls[1]![1].body)).toEqual({
       ...command,
       confirmation: 'signed-proof',

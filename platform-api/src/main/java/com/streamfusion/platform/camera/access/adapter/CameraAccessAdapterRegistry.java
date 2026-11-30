@@ -1,5 +1,6 @@
 package com.streamfusion.platform.camera.access.adapter;
 
+import com.streamfusion.platform.camera.locator.StreamLocatorAdapterRegistry;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
@@ -76,8 +77,9 @@ public class CameraAccessAdapterRegistry {
                                         });
     }
 
-    public Map<String, Object> locatorConfiguration(CameraAccessCatalog.Locator locator) {
-        return required(locator.kind()).locatorConfiguration(locator);
+    public Map<String, Object> locatorConfiguration(
+            String channelKey, CameraAccessCatalog.Locator locator) {
+        return required(locator.kind()).locatorConfiguration(channelKey, locator);
     }
 
     public void validateCredentials(String type, String username, String password) {
@@ -90,7 +92,8 @@ public class CameraAccessAdapterRegistry {
         return platform;
     }
 
-    public CameraAccessAdapterRegistry(List<CameraAccessAdapter> implementations) {
+    public CameraAccessAdapterRegistry(
+            List<CameraAccessAdapter> implementations, StreamLocatorAdapterRegistry locators) {
         var entries = new LinkedHashMap<String, CameraAccessAdapter>();
         var metadata = new ArrayList<CameraAdapterDescriptor>();
         for (var adapter : implementations) {
@@ -98,34 +101,21 @@ public class CameraAccessAdapterRegistry {
             validateDescriptor(adapter, descriptor);
             if (entries.put(adapter.type(), adapter) != null)
                 throw new IllegalStateException("Duplicate camera adapter");
-            metadata.add(descriptor);
+            metadata.add(descriptor.withCapabilities(true, locators.supports(descriptor.type())));
         }
         adapters = Map.copyOf(entries);
-        var registered =
-                new ArrayList<>(
-                        metadata.stream()
-                                .sorted(
-                                        Comparator.comparingInt(CameraAdapterDescriptor::autoOrder)
-                                                .thenComparing(CameraAdapterDescriptor::type))
-                                .toList());
-        registered.add(
-                new CameraAdapterDescriptor(
-                        "RTSP", "已知 RTSP 地址", "RTSP", "RTSP_URL", false, 100, false));
-        for (var protocol : CameraStreamProtocol.values()) {
-            if (protocol != CameraStreamProtocol.RTSP)
-                registered.add(
-                        new CameraAdapterDescriptor(
-                                protocol.name(),
-                                protocol.label(),
-                                "STREAM",
-                                "STREAM_URL",
-                                false,
-                                100,
-                                false,
-                                "",
-                                "STREAM"));
+        for (String type : locators.supportedKinds()) {
+            if (entries.containsKey(type)) continue;
+            var descriptor = locators.required(type).descriptor(type);
+            validateLocatorDescriptor(type, descriptor);
+            metadata.add(descriptor.withCapabilities(false, true));
         }
-        descriptors = List.copyOf(registered);
+        descriptors =
+                metadata.stream()
+                        .sorted(
+                                Comparator.comparingInt(CameraAdapterDescriptor::autoOrder)
+                                        .thenComparing(CameraAdapterDescriptor::type))
+                        .toList();
         var available = new ArrayList<String>();
         available.add("AUTO");
         descriptors.forEach(d -> available.add(d.type()));
@@ -138,7 +128,7 @@ public class CameraAccessAdapterRegistry {
                 || descriptor.type() == null
                 || !descriptor.type().equals(adapter.type())
                 || !descriptor.type().matches("[A-Z][A-Z0-9_]{0,63}")
-                || List.of("AUTO", "SCAN", "RTSP").contains(descriptor.type())
+                || List.of("AUTO", "SCAN").contains(descriptor.type())
                 || descriptor.label() == null
                 || descriptor.label().isBlank())
             throw new IllegalStateException("Invalid camera adapter descriptor");
@@ -159,6 +149,24 @@ public class CameraAccessAdapterRegistry {
                 || descriptor.endpointPurpose() == null
                 || !purposes.contains(descriptor.endpointPurpose()))
             throw new IllegalStateException("Invalid camera adapter descriptor");
+    }
+
+    private static void validateLocatorDescriptor(String type, CameraAdapterDescriptor descriptor) {
+        if (descriptor == null
+                || !type.equals(descriptor.type())
+                || descriptor.label() == null
+                || descriptor.label().isBlank()
+                || descriptor.autoDetect()
+                || descriptor.paged())
+            throw new IllegalStateException("Invalid resolve-only camera adapter descriptor");
+        boolean valid =
+                ("RTSP".equals(descriptor.category())
+                                && "RTSP_URL".equals(descriptor.inputKind())
+                                && "RTSP".equals(descriptor.endpointPurpose()))
+                        || ("STREAM".equals(descriptor.category())
+                                && "STREAM_URL".equals(descriptor.inputKind())
+                                && "STREAM".equals(descriptor.endpointPurpose()));
+        if (!valid) throw new IllegalStateException("Invalid resolve-only camera adapter input");
     }
 
     public CameraAccessCatalog discover(String type, CameraAccessContext context) {

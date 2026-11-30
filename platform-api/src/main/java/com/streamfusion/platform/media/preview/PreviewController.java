@@ -32,11 +32,23 @@ public class PreviewController {
         return R.success(leases.capacity());
     }
 
-    @GetMapping("/catalog")
-    @Operation(summary = "读取当前账户可见的预览目录")
-    public R<PageResultVo<PreviewModels.Channel>> catalog(
-            @ModelAttribute PreviewModels.CatalogQuery query) {
-        return R.success(catalog.catalog(query));
+    @GetMapping("/devices")
+    @Operation(summary = "按设备分页读取预览目录")
+    public R<PreviewModels.DevicePage> devices(@ModelAttribute PreviewModels.CatalogQuery query) {
+        return R.success(catalog.devices(query));
+    }
+
+    @GetMapping("/devices/{deviceId}/channels")
+    @Operation(summary = "读取一台设备的可预览通道")
+    public R<PageResultVo<PreviewModels.Channel>> channels(
+            @PathVariable String deviceId, @ModelAttribute PreviewModels.CatalogQuery query) {
+        return R.success(catalog.channels(deviceId, query));
+    }
+
+    @GetMapping("/channels/{channelId}")
+    @Operation(summary = "复核指定通道的预览资料")
+    public R<PreviewModels.Channel> channel(@PathVariable String channelId) {
+        return R.success(catalog.channel(channelId));
     }
 
     @PostMapping("/leases")

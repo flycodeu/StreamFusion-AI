@@ -5,6 +5,7 @@ import com.streamfusion.platform.common.exception.BusinessException;
 import com.streamfusion.platform.common.exception.ErrorCode;
 import com.streamfusion.platform.common.pojo.vo.PageResultVo;
 import com.streamfusion.platform.common.security.ModuleAuthorizationService;
+import com.streamfusion.platform.common.util.PlatformTime;
 import com.streamfusion.platform.monitor.audit.pojo.dto.AuditContextDto;
 import com.streamfusion.platform.monitor.audit.service.AuditService;
 import com.streamfusion.platform.monitor.loginrecord.service.LoginRecordService;
@@ -31,7 +32,6 @@ import com.streamfusion.platform.system.user.service.UserRules;
 import com.streamfusion.platform.system.user.service.UserService;
 import java.time.Clock;
 import java.time.LocalDateTime;
-import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -47,7 +47,6 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 @RequiredArgsConstructor
 public class UserManagementServiceImpl implements UserManagementService {
-    private static final ZoneId BUSINESS_ZONE = ZoneId.of("Asia/Shanghai");
 
     private final UserService users;
     private final UserRules rules;
@@ -83,7 +82,7 @@ public class UserManagementServiceImpl implements UserManagementService {
                                 UserEntity::getLockedUntil,
                                 UserEntity::getVersion);
         if (search != null) {
-            search = search.replace("!", "!!").replace("%", "!%").replace("_", "!_");
+            search = com.streamfusion.platform.common.util.SqlPatterns.escapeLike(search);
             filter.apply(
                     "(LOWER(username) LIKE CONCAT('%', LOWER({0}), '%') ESCAPE '!'"
                             + " OR LOWER(nickname) LIKE CONCAT('%', LOWER({0}), '%') ESCAPE '!')",
@@ -411,6 +410,6 @@ public class UserManagementServiceImpl implements UserManagementService {
     }
 
     private LocalDateTime now() {
-        return LocalDateTime.ofInstant(clock.instant(), BUSINESS_ZONE);
+        return PlatformTime.now(clock);
     }
 }

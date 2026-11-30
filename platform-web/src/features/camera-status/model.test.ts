@@ -18,7 +18,6 @@ const profile: LayerStatus = {
     mediaEvidence: null,
     observedAt: '2026-10-13T01:00:00Z',
     readAt: '2026-10-13T01:00:00Z',
-    validUntil: '2026-10-13T01:01:00Z',
   },
 }
 describe('CONTROL fact presentation', () => {
@@ -31,6 +30,7 @@ describe('CONTROL fact presentation', () => {
     expect(reasonLabel('STREAM_URI_AUTH_REJECTED')).toBe('获取 RTSP 地址时认证未通过')
     expect(reasonLabel('STREAM_URI_TIMEOUT')).toBe('获取 RTSP 地址超时')
     expect(reasonLabel('SOURCE_PROTOCOL_NOT_SUPPORTED')).toBe('此接入方式的连接检测尚未适配')
+    expect(reasonLabel('STATUS_LAYER_NOT_APPLICABLE')).toBe('此来源不支持当前检测方式')
     expect(reasonLabel('ACTOR_REVOKED')).toBe('检查资格已失效')
     expect(reasonLabel('SERVICE_RESTARTED')).toBe('服务重启，检查已中断')
   })

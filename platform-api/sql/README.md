@@ -1,6 +1,6 @@
 # 数据库初始化
 
-平台使用 MySQL 8.0.17+。新部署只需导入 [streamfusion-mysql.sql](streamfusion-mysql.sql)，一次创建 51 张表及必要的索引、约束和初始数据。
+平台使用 MySQL 8.0.17+。新部署只需导入 [streamfusion-mysql.sql](streamfusion-mysql.sql)，一次创建 53 张表及必要的索引、约束和初始数据。
 
 **初始化脚本包含 `DROP TABLE`，只可在专用空库执行。** 已有库请先备份数据和加密密钥，按实际结构制定并验证迁移方案。应用启动时只读校验数据库结构。
 
@@ -19,6 +19,8 @@ SOURCE platform-api/sql/streamfusion-mysql.sql;
 ```
 
 如果已创建专用空库，从 `USE` 开始。自定义库名时同步配置 [JDBC URL](../config/README.md)。初始化预置 `SUPER_ADMIN`、三个菜单目录、十六个页面和示例部门。首个管理员按[快速开始](../../README.md#快速开始)创建。
+
+旧实验库的数据可以通过 [设备模型升级 SQL](upgrade/README.md) 转入新库，保留原库供回退。
 
 ## 维护
 

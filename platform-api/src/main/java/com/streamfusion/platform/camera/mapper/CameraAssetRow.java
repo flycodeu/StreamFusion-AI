@@ -8,6 +8,8 @@ import lombok.Setter;
 @Getter
 @Setter
 public class CameraAssetRow extends CameraChannelEntity {
+    private Long groupId;
+    private String externalChannelKey;
     private String sourceType;
     private String connectionCategory;
     private String vendorHint;

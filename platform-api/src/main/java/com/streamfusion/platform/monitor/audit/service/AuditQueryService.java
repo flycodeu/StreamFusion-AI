@@ -4,6 +4,7 @@ import com.streamfusion.platform.common.exception.BusinessException;
 import com.streamfusion.platform.common.exception.ErrorCode;
 import com.streamfusion.platform.common.exception.details.ValidationDetails;
 import com.streamfusion.platform.common.pojo.vo.PageResultVo;
+import com.streamfusion.platform.common.util.PlatformTime;
 import com.streamfusion.platform.common.validation.DecimalInput;
 import com.streamfusion.platform.monitor.audit.mapper.AuditReadMapper;
 import com.streamfusion.platform.monitor.audit.pojo.dto.AuditCriteria;
@@ -14,7 +15,6 @@ import com.streamfusion.platform.monitor.audit.pojo.vo.AuditEntryVo;
 import com.streamfusion.platform.monitor.audit.pojo.vo.AuditReferenceVo;
 import java.time.Instant;
 import java.time.LocalDateTime;
-import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -28,7 +28,6 @@ import org.springframework.stereotype.Service;
 @Service
 @RequiredArgsConstructor
 public class AuditQueryService {
-    private static final ZoneId ZONE = ZoneId.of("Asia/Shanghai");
     private final AuditReadMapper mapper;
     private final AuditChanges changes;
     private final AuditReferences references;
@@ -61,10 +60,7 @@ public class AuditQueryService {
         LocalDateTime start = time(query.getStartTime(), "startTime");
         LocalDateTime end = time(query.getEndTime(), "endTime");
         if (start != null && end != null && start.isAfter(end)) throw invalid("endTime");
-        String pattern =
-                user == null
-                        ? null
-                        : "%" + user.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%";
+        String pattern = com.streamfusion.platform.common.util.SqlPatterns.containsPattern(user);
         return new AuditCriteria(
                 pattern,
                 actor,
@@ -141,7 +137,7 @@ public class AuditQueryService {
                 row.getResult(),
                 row.getReasonCode(),
                 row.getTraceId(),
-                row.getCreatedAt().atZone(ZONE).toInstant(),
+                row.getCreatedAt().atZone(PlatformTime.ZONE).toInstant(),
                 references.resolve(
                         "USER",
                         asId(row.getActorId()),
@@ -179,7 +175,7 @@ public class AuditQueryService {
     private static LocalDateTime time(String value, String field) {
         if (value == null || value.isBlank()) return null;
         try {
-            return LocalDateTime.ofInstant(Instant.parse(value), ZONE);
+            return LocalDateTime.ofInstant(Instant.parse(value), PlatformTime.ZONE);
         } catch (RuntimeException ignored) {
             throw invalid(field);
         }

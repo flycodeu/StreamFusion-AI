@@ -259,10 +259,10 @@ class CameraAccessPersistenceIntegrationTest extends CameraTestSupport {
                                 + profileId
                                 + "/ONVIF",
                         new CameraCryptoService.Envelope(
-                                (String) row.get("protocol_encryption_key_id"),
-                                (byte[]) row.get("protocol_secret_nonce"),
-                                (byte[]) row.get("protocol_secret_ciphertext"),
-                                (byte[]) row.get("protocol_secret_tag")));
+                                (String) row.get("config_key_id"),
+                                (byte[]) row.get("config_nonce"),
+                                (byte[]) row.get("config_ciphertext"),
+                                (byte[]) row.get("config_tag")));
         assertThat(plain.path("profileToken").asText()).isEqualTo("secret-token-main");
         assertThat(plain.path("serviceNamespace").asText())
                 .isEqualTo("http://www.onvif.org/ver20/media/wsdl");
@@ -381,10 +381,10 @@ class CameraAccessPersistenceIntegrationTest extends CameraTestSupport {
                                 + pid
                                 + "/RTSP",
                         new CameraCryptoService.Envelope(
-                                (String) row.get("rtsp_encryption_key_id"),
-                                (byte[]) row.get("rtsp_secret_nonce"),
-                                (byte[]) row.get("rtsp_secret_ciphertext"),
-                                (byte[]) row.get("rtsp_secret_tag")));
+                                (String) row.get("config_key_id"),
+                                (byte[]) row.get("config_nonce"),
+                                (byte[]) row.get("config_ciphertext"),
+                                (byte[]) row.get("config_tag")));
         assertThat(plain.path("encodedPath").asText()).isEqualTo("/a%2Fb");
         assertThat(plain.path("rawQuery").asText()).isEqualTo("sig=A%2Bb");
         for (String url :

@@ -24,7 +24,7 @@ describe('camera API response boundaries', () => {
       ).toEqual(accessAddress)
       expect(
         parseDeviceGroup({
-          groupKey: 'c9007199254740993',
+          deviceId: '1',
           name: '模拟视频',
           identified: false,
           sourceDisplayName: '模拟源',
@@ -108,7 +108,8 @@ describe('camera API response boundaries', () => {
         confirmation: 'signature',
         expiresAt: '2026-10-06T00:05:00Z',
         targetLifecycle: '',
-        affectedCameraCount: 2,
+        affectedDeviceCount: 2,
+        affectedChannelCount: null,
         authorizationImpact: { gainedUserCount: 1, lostUserCount: 2 },
       }).targetLifecycle,
     ).toBeNull()
@@ -120,17 +121,22 @@ describe('camera API response boundaries', () => {
       version: '2',
       mode: 'CUSTOM',
       groupIds: [],
-      cameraIds: ids,
+      deviceIds: ids,
       groupGrants: [],
-      cameraGrants: ids.map((cameraId) => ({ cameraId, name: cameraId, lifecycle: 'DISABLED' })),
+      deviceGrants: ids.map((deviceId) => ({
+        deviceId,
+        groupIds: [],
+        name: deviceId,
+        lifecycle: 'DISABLED',
+      })),
       effectiveSummary: {
-        effectiveCameraCount: 2000,
-        enabledCameraCount: 0,
+        effectiveDeviceCount: 2000,
+        enabledDeviceCount: 0,
         computedAt: '2026-10-06T00:00:00Z',
       },
     }
-    expect(parseCameraScope(data).cameraIds).toHaveLength(2000)
-    expect(() => parseCameraScope({ ...data, cameraIds: [...ids, '2001'] })).toThrow()
+    expect(parseCameraScope(data).deviceIds).toHaveLength(2000)
+    expect(() => parseCameraScope({ ...data, deviceIds: [...ids, '2001'] })).toThrow()
   })
 
   it('keeps stable device grants and separate device counts instead of inferring them from channels', () => {
@@ -139,10 +145,8 @@ describe('camera API response boundaries', () => {
       version: '2',
       mode: 'CUSTOM',
       groupIds: [],
-      cameraIds: [],
       deviceIds: ['90'],
       groupGrants: [],
-      cameraGrants: [],
       deviceGrants: [
         {
           cameraId: '10',
@@ -155,8 +159,6 @@ describe('camera API response boundaries', () => {
         },
       ],
       effectiveSummary: {
-        effectiveCameraCount: 16,
-        enabledCameraCount: 16,
         effectiveDeviceCount: 1,
         enabledDeviceCount: 1,
         computedAt: '2026-10-24T00:00:00Z',
@@ -165,6 +167,6 @@ describe('camera API response boundaries', () => {
     expect(parsed.deviceIds).toEqual(['90'])
     expect(parsed.deviceGrants[0]?.groupIds).toEqual(['2', '3'])
     expect(parsed.effectiveSummary.effectiveDeviceCount).toBe(1)
-    expect(parsed.effectiveSummary.effectiveCameraCount).toBe(16)
+    expect(parsed.effectiveSummary).not.toHaveProperty('effectiveCameraCount')
   })
 })

@@ -10,9 +10,9 @@ import org.springframework.core.env.Profiles;
 @EnableConfigurationProperties({PlatformProperties.class, ServerProperties.class})
 public class FoundationConfiguration {
     public FoundationConfiguration(ServerProperties server, Environment environment) {
-        int port = server.getPort() == null ? 8080 : server.getPort();
+        Integer port = server.getPort();
         boolean integrationTest = environment.acceptsProfiles(Profiles.of("it"));
-        if (port < (integrationTest ? 0 : 1) || port > 65535) {
+        if (port != null && (port < (integrationTest ? 0 : 1) || port > 65535)) {
             throw new IllegalArgumentException(
                     "server.port must be 1..65535 (0 allowed for integration tests)");
         }

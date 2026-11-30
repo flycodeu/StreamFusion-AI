@@ -5,7 +5,7 @@ SET FOREIGN_KEY_CHECKS = 1;
 DROP TABLE IF EXISTS `camera_stream_profile`;
 CREATE TABLE camera_stream_profile (
     id BIGINT NOT NULL COMMENT '码流档案雪花ID',
-    source_id BIGINT NOT NULL COMMENT '与通道同源的受约束来源ID',
+    source_id BIGINT NOT NULL COMMENT '此码流使用的接入来源ID',
     channel_id BIGINT NOT NULL COMMENT '相机通道ID',
     external_profile_key VARCHAR(512) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin NOT NULL COMMENT '通道内稳定码流键',
     label VARCHAR(64) NOT NULL COMMENT '本地码流标签',
@@ -28,11 +28,11 @@ CREATE TABLE camera_stream_profile (
     created_by BIGINT NULL COMMENT '创建人ID',
     updated_by BIGINT NULL COMMENT '编辑人ID',
     PRIMARY KEY (id),
-    UNIQUE KEY uk_camera_profile_external (channel_id,external_profile_key),
+    UNIQUE KEY uk_camera_profile_external (source_id,channel_id,external_profile_key),
     UNIQUE KEY uk_camera_profile_channel (channel_id,id),
     UNIQUE KEY uk_camera_profile_source (source_id,id),
     KEY ix_camera_profile_enabled (channel_id,enabled,id),
-    CONSTRAINT fk_camera_profile_channel FOREIGN KEY (source_id,channel_id) REFERENCES camera_channel(source_id,id),
+    CONSTRAINT fk_camera_profile_channel_source FOREIGN KEY (source_id,channel_id) REFERENCES camera_channel_source(source_id,channel_id),
     CONSTRAINT ck_camera_profile_version CHECK (version>=0),
     CONSTRAINT ck_camera_profile_enabled CHECK (enabled IN (0,1)),
     CONSTRAINT ck_camera_profile_usage CHECK (usage_hint IN ('MAIN','SUB','THIRD','CUSTOM','UNKNOWN')),

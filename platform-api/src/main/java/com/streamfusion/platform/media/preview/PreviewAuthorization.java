@@ -25,6 +25,7 @@ public class PreviewAuthorization {
     public SessionPrincipalDto principal(long cameraId) {
         var actor = cameras.readActor();
         cameras.requireVisible(cameraId, actor);
+        cameras.requireEnabledOwner(cameraId);
         return current.principal();
     }
 
@@ -40,6 +41,7 @@ public class PreviewAuthorization {
         if (actor.userId() != owner.getUserId()) throw new PreviewFailure("LEASE_NOT_FOUND");
         current.validate(owner, users.getById(owner.getUserId()));
         cameras.requireVisible(cameraId, actor);
+        cameras.requireEnabledOwner(cameraId);
     }
 
     public boolean stillAllowed(SessionPrincipalDto owner, long cameraId) {
@@ -52,6 +54,7 @@ public class PreviewAuthorization {
                     cameraId,
                     new CameraAccessService.Actor(
                             owner.getUserId(), access.isSuperAdmin(owner.getUserId())));
+            cameras.requireEnabledOwner(cameraId);
             return true;
         } catch (com.streamfusion.platform.common.exception.BusinessException ex) {
             return false;

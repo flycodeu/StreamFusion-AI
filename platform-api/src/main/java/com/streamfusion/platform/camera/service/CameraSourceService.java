@@ -3,46 +3,59 @@ package com.streamfusion.platform.camera.service;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.streamfusion.platform.camera.access.adapter.CameraAccessAdapterRegistry;
+import com.streamfusion.platform.camera.access.adapter.CameraAdapterException;
 import com.streamfusion.platform.camera.access.adapter.CameraStreamProtocol;
 import com.streamfusion.platform.camera.access.pojo.CameraConnection;
 import com.streamfusion.platform.camera.config.CameraProperties;
-import com.streamfusion.platform.camera.mapper.*;
-import com.streamfusion.platform.camera.pojo.dto.*;
-import com.streamfusion.platform.camera.pojo.entity.*;
+import com.streamfusion.platform.camera.locator.CameraLocatorConfiguration;
+import com.streamfusion.platform.camera.locator.RtspStreamLocatorAdapter;
+import com.streamfusion.platform.camera.mapper.CameraLocatorMapper;
+import com.streamfusion.platform.camera.mapper.CameraSourceMapper;
+import com.streamfusion.platform.camera.pojo.dto.CameraManualConnectionDto;
+import com.streamfusion.platform.camera.pojo.dto.CameraSourceUpdateDto;
+import com.streamfusion.platform.camera.pojo.dto.CameraSourceWriteDto;
+import com.streamfusion.platform.camera.pojo.dto.SecretWrite;
+import com.streamfusion.platform.camera.pojo.entity.CameraCredentialEntity;
+import com.streamfusion.platform.camera.pojo.entity.CameraEndpointEntity;
+import com.streamfusion.platform.camera.pojo.entity.CameraLocatorEntity;
+import com.streamfusion.platform.camera.pojo.entity.CameraSourceEntity;
 import com.streamfusion.platform.camera.service.CameraAccessService.Actor;
 import com.streamfusion.platform.common.exception.BusinessException;
 import com.streamfusion.platform.common.exception.ErrorCode;
+import com.streamfusion.platform.common.util.PlatformTime;
 import com.streamfusion.platform.common.validation.DecimalInput;
 import com.streamfusion.platform.common.validation.VersionCounter;
 import com.streamfusion.platform.monitor.audit.pojo.dto.AuditContextDto;
 import com.streamfusion.platform.monitor.audit.service.AuditService;
 import java.time.Clock;
 import java.time.LocalDateTime;
-import java.time.ZoneId;
-import java.util.*;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
 @RequiredArgsConstructor
 public class CameraSourceService {
-    private static final ZoneId ZONE = ZoneId.of("Asia/Shanghai");
     private final CameraSourceMapper sources;
-    private final CameraEndpointMapper endpoints;
-    private final CameraCredentialMapper credentials;
     private final CameraLocatorMapper locators;
+    private final CameraCryptoService crypto;
     private final CameraAccessService access;
     private final CameraSourceRules rules;
     private final CameraSourceQueries queries;
     private final CameraProperties properties;
-    private final CameraCryptoService crypto;
     private final CameraAccessAdapterRegistry adapters;
     private final CameraCreateService creates;
-    private final com.baomidou.mybatisplus.core.incrementer.IdentifierGenerator ids;
+    private final CameraSourceEndpointStore endpointStore;
     private final AuditService audit;
     private final Clock clock;
+
+    private record CredentialChange(CameraCredentialEntity credential, boolean remove) {}
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public Map<String, Object> create(CameraSourceWriteDto input, AuditContextDto context) {
@@ -84,13 +97,13 @@ public class CameraSourceService {
         source.setCreatedBy(actor.userId());
         source.setUpdatedBy(actor.userId());
         sources.insert(source);
-        String purpose = endpointPurpose(source, input.endpoints().getFirst());
+        String purpose = endpointStore.endpointPurpose(source, input.endpoints().getFirst());
         CameraCredentialEntity credential = null;
         if (input.credentials() != null && !input.credentials().isEmpty())
             credential =
-                    saveCredential(
+                    endpointStore.saveCredential(
                             source.getId(), null, input.credentials().getFirst(), false, purpose);
-        saveEndpoint(source, null, input.endpoints().getFirst(), credential);
+        endpointStore.saveEndpoint(source, null, input.endpoints().getFirst(), credential);
         audit.record(
                 actor.userId(),
                 "CAMERA_SOURCE",
@@ -121,85 +134,17 @@ public class CameraSourceService {
                         endpoint,
                         sources.channelCount(sourceId) > 0,
                         sources.boundChannelCount(sourceId) > 0);
-        if (input.hasAdapterType()) {
-            if (!"DEVICE_HTTP".equals(purpose) || !editable)
-                throw BusinessException.error(ErrorCode.CONFLICT);
-            category("DEVICE", input.getAdapterType());
-            source.setAdapterType(input.getAdapterType());
-        }
-        if (input.hasVendorHint())
-            source.setVendorHint(CameraSourceRules.text(input.getVendorHint(), 128, false));
-        var credential = credential(sourceId);
-        if (input.getRtspPort() != null) {
-            if (CameraStreamProtocol.supports(source.getAdapterType()))
-                throw CameraSourceRules.invalid();
-            CameraSourceRules.port(input.getRtspPort());
-            source.setRtspPort(input.getRtspPort());
-        }
-        boolean enabling =
-                Boolean.TRUE.equals(input.getEnabled())
-                        && !Boolean.TRUE.equals(source.getEnabled());
-        if (input.getName() != null)
-            source.setName(CameraSourceRules.text(input.getName(), 100, true));
-        if (input.hasRemark())
-            source.setRemark(CameraSourceRules.text(input.getRemark(), 500, false));
-        if (input.getEnabled() != null) source.setEnabled(input.getEnabled());
-        if (input.getNetworkPolicyKey() != null) {
-            rules.policy(input.getNetworkPolicyKey());
-            source.setNetworkPolicyKey(input.getNetworkPolicyKey());
-            var explicit =
-                    locators.selectList(
-                            new LambdaQueryWrapper<CameraLocatorEntity>()
-                                    .select(CameraLocatorEntity::getRtspHost)
-                                    .eq(CameraLocatorEntity::getSourceId, sourceId)
-                                    .eq(CameraLocatorEntity::getRtspHostMode, "EXPLICIT"));
-            explicit.forEach(l -> rules.host(l.getRtspHost(), source.getNetworkPolicyKey()));
-        }
-        var upserts = input.getCredentialsUpsert();
-        var removes = input.getCredentialsRemove();
-        if (upserts != null && upserts.size() > 1
-                || removes != null
-                        && (removes.size() > 1
-                                || removes.stream().anyMatch(p -> !purpose.equals(p))))
-            throw CameraSourceRules.invalid();
-        boolean remove = removes != null && !removes.isEmpty();
-        if (upserts != null && !upserts.isEmpty()) {
-            if (remove) throw CameraSourceRules.invalid();
-            var command = upserts.getFirst();
-            if (command == null) throw CameraSourceRules.invalid();
-            boolean clear =
-                    command.username() != null && "CLEAR".equals(command.username().action());
-            if (clear) {
-                if (!purpose.equals(command.purpose())
-                        || command.username().value() != null
-                        || command.password() == null
-                        || !"CLEAR".equals(command.password().action())
-                        || command.password().value() != null) throw CameraSourceRules.invalid();
-                remove = true;
-            } else credential = saveCredential(sourceId, credential, command, true, purpose);
-        }
-        if (input.getEndpointsRemove() != null && !input.getEndpointsRemove().isEmpty())
-            throw CameraSourceRules.invalid();
-        var endpointCommands = input.getEndpointsUpsert();
-        if (endpointCommands != null && endpointCommands.size() > 1)
-            throw CameraSourceRules.invalid();
-        if (!editable && endpointCommands != null && !endpointCommands.isEmpty()) {
-            var next = endpointCommands.getFirst();
-            if (next == null) throw CameraSourceRules.invalid();
-            if (!Objects.equals(next.host(), endpoint.getHost())
-                    || !Objects.equals(next.port(), endpoint.getPort())
-                    || !Objects.equals(next.scheme(), endpoint.getScheme())
-                    || !Objects.equals(next.basePath(), endpoint.getBasePath()))
-                throw BusinessException.error(ErrorCode.CONFLICT);
-        }
-        if (endpointCommands != null && !endpointCommands.isEmpty())
-            saveEndpoint(source, endpoint, endpointCommands.getFirst(), remove ? null : credential);
-        else {
-            if (remove && endpoint.getCredentialId() != null) throw CameraSourceRules.invalid();
-            if (input.getNetworkPolicyKey() != null || enabling)
-                storedEndpointHost(source, endpoint.getPurpose(), endpoint.getHost());
-        }
-        if (remove && credential != null) credentials.deleteById(credential.getId());
+        boolean enabling = applySourceFieldUpdates(sourceId, source, input, purpose, editable);
+        var credChange = applyCredentialChanges(sourceId, input, purpose);
+        applyEndpointChanges(
+                source,
+                endpoint,
+                input,
+                editable,
+                enabling,
+                credChange.credential(),
+                credChange.remove());
+        if (credChange.remove()) endpointStore.deleteCredential(credChange.credential());
         source.setVersion(VersionCounter.next(version));
         source.setUpdatedAt(now());
         source.setUpdatedBy(actor.userId());
@@ -235,8 +180,123 @@ public class CameraSourceService {
         return queries.view(source);
     }
 
+    private boolean applySourceFieldUpdates(
+            long sourceId,
+            CameraSourceEntity source,
+            CameraSourceUpdateDto input,
+            String purpose,
+            boolean editable) {
+        if (input.hasAdapterType()) {
+            if (!"DEVICE_HTTP".equals(purpose) || !editable)
+                throw BusinessException.error(ErrorCode.CONFLICT);
+            category("DEVICE", input.getAdapterType());
+            source.setAdapterType(input.getAdapterType());
+        }
+        if (input.hasVendorHint())
+            source.setVendorHint(CameraSourceRules.text(input.getVendorHint(), 128, false));
+        if (input.getRtspPort() != null) {
+            if (CameraStreamProtocol.supports(source.getAdapterType()))
+                throw CameraSourceRules.invalid();
+            CameraSourceRules.port(input.getRtspPort());
+            source.setRtspPort(input.getRtspPort());
+        }
+        boolean enabling =
+                Boolean.TRUE.equals(input.getEnabled())
+                        && !Boolean.TRUE.equals(source.getEnabled());
+        if (input.getName() != null)
+            source.setName(CameraSourceRules.text(input.getName(), 100, true));
+        if (input.hasRemark())
+            source.setRemark(CameraSourceRules.text(input.getRemark(), 500, false));
+        if (input.getEnabled() != null) source.setEnabled(input.getEnabled());
+        if (input.getNetworkPolicyKey() != null) {
+            rules.policy(input.getNetworkPolicyKey());
+            source.setNetworkPolicyKey(input.getNetworkPolicyKey());
+            var explicit =
+                    locators.selectList(
+                            new LambdaQueryWrapper<CameraLocatorEntity>()
+                                    .eq(CameraLocatorEntity::getSourceId, sourceId)
+                                    .eq(CameraLocatorEntity::getLocatorKind, "RTSP"));
+            for (var locator : explicit) {
+                try {
+                    var c =
+                            RtspStreamLocatorAdapter.configuration(
+                                    CameraLocatorConfiguration.read(crypto, locator));
+                    if ("EXPLICIT".equals(c.hostMode()))
+                        rules.host(c.host(), source.getNetworkPolicyKey());
+                } catch (CameraAdapterException ex) {
+                    throw BusinessException.error(ErrorCode.CONFLICT);
+                }
+            }
+        }
+        return enabling;
+    }
+
+    private CredentialChange applyCredentialChanges(
+            long sourceId, CameraSourceUpdateDto input, String purpose) {
+        var credential = endpointStore.credential(sourceId);
+        var upserts = input.getCredentialsUpsert();
+        var removes = input.getCredentialsRemove();
+        if (upserts != null && upserts.size() > 1
+                || removes != null
+                        && (removes.size() > 1
+                                || removes.stream().anyMatch(p -> !purpose.equals(p))))
+            throw CameraSourceRules.invalid();
+        boolean remove = removes != null && !removes.isEmpty();
+        if (upserts != null && !upserts.isEmpty()) {
+            if (remove) throw CameraSourceRules.invalid();
+            var command = upserts.getFirst();
+            if (command == null) throw CameraSourceRules.invalid();
+            boolean clear =
+                    command.username() != null && "CLEAR".equals(command.username().action());
+            if (clear) {
+                if (!purpose.equals(command.purpose())
+                        || command.username().value() != null
+                        || command.password() == null
+                        || !"CLEAR".equals(command.password().action())
+                        || command.password().value() != null) throw CameraSourceRules.invalid();
+                remove = true;
+            } else {
+                credential =
+                        endpointStore.saveCredential(sourceId, credential, command, true, purpose);
+            }
+        }
+        return new CredentialChange(credential, remove);
+    }
+
+    private void applyEndpointChanges(
+            CameraSourceEntity source,
+            CameraEndpointEntity endpoint,
+            CameraSourceUpdateDto input,
+            boolean editable,
+            boolean enabling,
+            CameraCredentialEntity credential,
+            boolean remove) {
+        if (input.getEndpointsRemove() != null && !input.getEndpointsRemove().isEmpty())
+            throw CameraSourceRules.invalid();
+        var endpointCommands = input.getEndpointsUpsert();
+        if (endpointCommands != null && endpointCommands.size() > 1)
+            throw CameraSourceRules.invalid();
+        if (!editable && endpointCommands != null && !endpointCommands.isEmpty()) {
+            var next = endpointCommands.getFirst();
+            if (next == null) throw CameraSourceRules.invalid();
+            if (!Objects.equals(next.host(), endpoint.getHost())
+                    || !Objects.equals(next.port(), endpoint.getPort())
+                    || !Objects.equals(next.scheme(), endpoint.getScheme())
+                    || !Objects.equals(next.basePath(), endpoint.getBasePath()))
+                throw BusinessException.error(ErrorCode.CONFLICT);
+        }
+        if (endpointCommands != null && !endpointCommands.isEmpty()) {
+            endpointStore.saveEndpoint(
+                    source, endpoint, endpointCommands.getFirst(), remove ? null : credential);
+        } else {
+            if (remove && endpoint.getCredentialId() != null) throw CameraSourceRules.invalid();
+            if (input.getNetworkPolicyKey() != null || enabling)
+                endpointStore.storedEndpointHost(source, endpoint.getPurpose(), endpoint.getHost());
+        }
+    }
+
     /** Creates an internal connection aggregate in the caller's asset transaction, without IO. */
-    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
+    @Transactional(propagation = Propagation.MANDATORY)
     public CameraSourceEntity createManualDevice(
             CameraManualConnectionDto connection,
             String name,
@@ -307,14 +367,6 @@ public class CameraSourceService {
         return supplied;
     }
 
-    private String endpointPurpose(
-            CameraSourceEntity source, CameraSourceWriteDto.Endpoint endpoint) {
-        if (endpoint == null) throw CameraSourceRules.invalid();
-        if ("DEVICE".equals(source.getConnectionCategory())
-                && "DEVICE_HTTP".equals(endpoint.purpose())) return "DEVICE_HTTP";
-        return purpose(source.getAdapterType());
-    }
-
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public void delete(String id, String version, AuditContextDto context) {
         var actor = access.lockActor();
@@ -344,12 +396,7 @@ public class CameraSourceService {
 
     void deleteSource(CameraSourceEntity source, Actor actor, AuditContextDto context) {
         long sourceId = source.getId();
-        endpoints.delete(
-                new LambdaQueryWrapper<CameraEndpointEntity>()
-                        .eq(CameraEndpointEntity::getSourceId, sourceId));
-        credentials.delete(
-                new LambdaQueryWrapper<CameraCredentialEntity>()
-                        .eq(CameraCredentialEntity::getSourceId, sourceId));
+        endpointStore.deleteForSource(sourceId);
         if (sources.deleteById(sourceId) != 1)
             throw BusinessException.error(ErrorCode.VERSION_CONFLICT);
         audit.record(
@@ -379,16 +426,6 @@ public class CameraSourceService {
         return source;
     }
 
-    private String purpose(String type) {
-        if (!adapters.supportsSource(type)) throw CameraSourceRules.invalid();
-        return adapters.descriptor(type).endpointPurpose();
-    }
-
-    private String basePath(String type) {
-        if (!adapters.supportsSource(type)) throw CameraSourceRules.invalid();
-        return adapters.descriptor(type).endpointPath();
-    }
-
     /** An explicit source ID is the only reuse operation; discovery never edits its credentials. */
     public CameraConnection resolveConnection(CameraConnection input) {
         if (input == null) throw CameraSourceRules.invalid();
@@ -402,18 +439,7 @@ public class CameraSourceService {
             throw BusinessException.error(ErrorCode.CONFLICT);
         var endpoint = queries.endpoint(source.getId());
         if (endpoint == null) throw BusinessException.error(ErrorCode.CONFLICT);
-        var credential = credential(source.getId());
-        String username = null, password = null;
-        if (credential != null && endpoint.getCredentialId() != null) {
-            var plain =
-                    crypto.decrypt(
-                            credentialAad(credential),
-                            new CameraCryptoService.Envelope(
-                                    credential.getEncryptionKeyId(), credential.getSecretNonce(),
-                                    credential.getSecretCiphertext(), credential.getSecretTag()));
-            username = plain.path("username").asText();
-            password = plain.path("password").asText();
-        }
+        var decrypted = endpointStore.decryptForEndpoint(source.getId(), endpoint);
         boolean manualUnbound =
                 "DEVICE_HTTP".equals(endpoint.getPurpose())
                         && sources.boundChannelCount(source.getId()) == 0;
@@ -429,8 +455,8 @@ public class CameraSourceService {
         sameOptional(input.host(), endpoint.getHost());
         sameOptional(input.port(), endpoint.getPort());
         sameOptional(input.scheme(), endpoint.getScheme());
-        sameOptional(input.username(), username);
-        sameOptional(input.password(), password);
+        sameOptional(input.username(), decrypted.username());
+        sameOptional(input.password(), decrypted.password());
         String policy = source.getNetworkPolicyKey();
         if (policy == null) policy = input.networkPolicyKey();
         else sameOptional(input.networkPolicyKey(), policy);
@@ -457,8 +483,8 @@ public class CameraSourceService {
                 endpoint.getHost(),
                 endpoint.getPort(),
                 endpoint.getScheme(),
-                username,
-                password,
+                decrypted.username(),
+                decrypted.password(),
                 mediaPort,
                 policy,
                 input.sourceId(),
@@ -475,7 +501,7 @@ public class CameraSourceService {
         if (input != null && !Objects.equals(input, saved)) throw CameraSourceRules.invalid();
     }
 
-    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
+    @Transactional(propagation = Propagation.MANDATORY)
     public CameraSourceEntity createImported(
             CameraConnection connection,
             String adapterType,
@@ -499,7 +525,7 @@ public class CameraSourceService {
             if (!adapterType.equals(resolved.method())) throw CameraSourceRules.invalid();
             return queries.requireSource(sourceId);
         }
-        String purpose = purpose(adapterType);
+        String purpose = endpointStore.purpose(adapterType);
         boolean anonymous =
                 !adapters.supportsCategory(adapterType, "PLATFORM")
                         && connection.username() == null;
@@ -517,7 +543,7 @@ public class CameraSourceService {
                         connection.scheme(),
                         connection.host(),
                         connection.port(),
-                        basePath(adapterType),
+                        endpointStore.basePath(adapterType),
                         anonymous ? "NONE" : "DRIVER_NEGOTIATED",
                         anonymous ? null : purpose,
                         "SYSTEM_CA");
@@ -539,7 +565,7 @@ public class CameraSourceService {
     }
 
     /** Explicit import binds a registered device driver, retaining credential purpose and AAD. */
-    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
+    @Transactional(propagation = Propagation.MANDATORY)
     public CameraSourceEntity bindImportedAdapter(
             long sourceId,
             String observedType,
@@ -604,137 +630,7 @@ public class CameraSourceService {
                     deletion ? ErrorCode.PRECONDITION_FAILED : ErrorCode.VERSION_CONFLICT);
     }
 
-    private CameraCredentialEntity credential(long sourceId) {
-        return credentials.selectOne(
-                new LambdaQueryWrapper<CameraCredentialEntity>()
-                        .eq(CameraCredentialEntity::getSourceId, sourceId));
-    }
-
-    private CameraCredentialEntity saveCredential(
-            long sourceId,
-            CameraCredentialEntity current,
-            CameraSourceWriteDto.Credential command,
-            boolean update,
-            String purpose) {
-        if (command == null
-                || !purpose.equals(command.purpose())
-                || command.username() == null
-                || command.password() == null) throw CameraSourceRules.invalid();
-        String oldUsername = null, oldPassword = null;
-        if (current != null) {
-            var plain =
-                    crypto.decrypt(
-                            credentialAad(current),
-                            new CameraCryptoService.Envelope(
-                                    current.getEncryptionKeyId(),
-                                    current.getSecretNonce(),
-                                    current.getSecretCiphertext(),
-                                    current.getSecretTag()));
-            oldUsername = plain.path("username").asText();
-            oldPassword = plain.path("password").asText();
-        }
-        if (!update
-                && (!"REPLACE".equals(command.username().action())
-                        || !"REPLACE".equals(command.password().action())))
-            throw CameraSourceRules.invalid();
-        String username = CameraSourceRules.secret(command.username(), oldUsername, 128, false);
-        String password = CameraSourceRules.secret(command.password(), oldPassword, 512, false);
-        boolean fresh = current == null;
-        if (fresh) {
-            current = new CameraCredentialEntity();
-            current.setId(ids.nextId(current).longValue());
-            current.setSourceId(sourceId);
-            current.setPurpose(purpose);
-            current.setCreatedAt(now());
-        }
-        var secret =
-                crypto.encrypt(
-                        credentialAad(current),
-                        Map.of("username", username, "password", password),
-                        8192);
-        current.setEncryptionKeyId(secret.keyId());
-        current.setSecretNonce(secret.nonce());
-        current.setSecretCiphertext(secret.ciphertext());
-        current.setSecretTag(secret.tag());
-        current.setUpdatedAt(now());
-        if (fresh) credentials.insert(current);
-        else credentials.updateById(current);
-        return current;
-    }
-
-    private void saveEndpoint(
-            CameraSourceEntity source,
-            CameraEndpointEntity current,
-            CameraSourceWriteDto.Endpoint command,
-            CameraCredentialEntity credential) {
-        String purpose = current == null ? endpointPurpose(source, command) : current.getPurpose();
-        boolean rtsp = CameraStreamProtocol.supports(source.getAdapterType());
-        if (command == null
-                || !purpose.equals(command.purpose())
-                || !(rtsp
-                        ? CameraStreamProtocol.valueOf(source.getAdapterType())
-                                .accepts(command.scheme())
-                        : "http".equals(command.scheme()) || "https".equals(command.scheme()))
-                || !("DEVICE_HTTP".equals(purpose) ? "" : basePath(source.getAdapterType()))
-                        .equals(command.basePath())
-                || !"SYSTEM_CA".equals(command.tlsPolicy())) throw CameraSourceRules.invalid();
-        boolean anonymous = "NONE".equals(command.authMode());
-        if (CameraStreamProtocol.ingress(source.getAdapterType()) && !anonymous)
-            throw CameraSourceRules.invalid();
-        if (anonymous
-                ? "PLATFORM".equals(source.getConnectionCategory())
-                        || command.credentialPurpose() != null
-                : !"DRIVER_NEGOTIATED".equals(command.authMode())
-                        || !purpose.equals(command.credentialPurpose())
-                        || credential == null) throw CameraSourceRules.invalid();
-        CameraSourceRules.port(command.port());
-        String host = storedEndpointHost(source, purpose, command.host());
-        boolean fresh = current == null;
-        if (fresh) {
-            current = new CameraEndpointEntity();
-            current.setSourceId(source.getId());
-            current.setPurpose(purpose);
-            current.setCreatedAt(now());
-        }
-        current.setScheme(command.scheme());
-        current.setHost(host);
-        current.setPort(command.port());
-        current.setBasePath(command.basePath());
-        current.setAuthMode(command.authMode());
-        current.setCredentialId(anonymous ? null : credential.getId());
-        current.setTlsPolicy("SYSTEM_CA");
-        current.setUpdatedAt(now());
-        if (fresh) endpoints.insert(current);
-        else
-            endpoints.update(
-                    null,
-                    new LambdaUpdateWrapper<CameraEndpointEntity>()
-                            .eq(CameraEndpointEntity::getId, current.getId())
-                            .set(CameraEndpointEntity::getHost, host)
-                            .set(CameraEndpointEntity::getPort, command.port())
-                            .set(CameraEndpointEntity::getScheme, command.scheme())
-                            .set(CameraEndpointEntity::getBasePath, command.basePath())
-                            .set(CameraEndpointEntity::getAuthMode, command.authMode())
-                            .set(CameraEndpointEntity::getCredentialId, current.getCredentialId())
-                            .set(CameraEndpointEntity::getUpdatedAt, current.getUpdatedAt()));
-    }
-
-    private static String credentialAad(CameraCredentialEntity c) {
-        return "camera_source_credential/"
-                + c.getSourceId()
-                + "/"
-                + c.getId()
-                + "/"
-                + c.getPurpose();
-    }
-
-    private String storedEndpointHost(CameraSourceEntity source, String purpose, String host) {
-        return "DEVICE_HTTP".equals(purpose) || source.getNetworkPolicyKey() == null
-                ? rules.storedHost(host)
-                : rules.host(host, source.getNetworkPolicyKey());
-    }
-
     private LocalDateTime now() {
-        return LocalDateTime.ofInstant(clock.instant(), ZONE);
+        return PlatformTime.now(clock);
     }
 }

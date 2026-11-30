@@ -15,6 +15,9 @@ const device: AccessAdapter = {
   inputKind: 'DEVICE_LOGIN',
   autoDetect: true,
   paged: false,
+  discover: true,
+  resolve: true,
+  status: true,
 }
 const platform: AccessAdapter = {
   ...device,

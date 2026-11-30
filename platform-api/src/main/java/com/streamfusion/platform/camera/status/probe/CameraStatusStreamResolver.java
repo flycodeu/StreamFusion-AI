@@ -1,0 +1,118 @@
+package com.streamfusion.platform.camera.status.probe;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.streamfusion.platform.camera.access.adapter.CameraAccessContext;
+import com.streamfusion.platform.camera.access.adapter.CameraAdapterException;
+import com.streamfusion.platform.camera.access.adapter.CameraCatalogSupport;
+import com.streamfusion.platform.camera.locator.PlatformStatusAdapter;
+import com.streamfusion.platform.camera.locator.StreamLocatorAdapterRegistry;
+import com.streamfusion.platform.camera.pojo.entity.CameraLocatorEntity;
+import com.streamfusion.platform.camera.status.execution.CameraStatusWorker;
+import java.net.URI;
+import java.util.List;
+import org.springframework.stereotype.Component;
+
+/** Uses stored protocol locators; only the worker resolves ONVIF over the network. */
+@Component
+public class CameraStatusStreamResolver {
+    private final StreamLocatorAdapterRegistry adapters;
+
+    public CameraStatusStreamResolver(StreamLocatorAdapterRegistry adapters) {
+        this.adapters = adapters;
+    }
+
+    public boolean supports(String kind) {
+        return adapters.supports(kind);
+    }
+
+    public boolean acceptsEndpoint(String kind, String purpose) {
+        return adapters.supports(kind) && adapters.required(kind).acceptsEndpoint(purpose);
+    }
+
+    public boolean reportsUpstream(String kind) {
+        return adapters.supports(kind) && adapters.required(kind) instanceof PlatformStatusAdapter;
+    }
+
+    public List<String> upstreamKinds() {
+        return adapters.supportedKinds().stream().filter(this::reportsUpstream).toList();
+    }
+
+    public void validateConfiguration(
+            CameraLocatorEntity locator, JsonNode config, CameraAccessContext context) {
+        adapters.required(locator.getLocatorKind()).validateConfiguration(config, context);
+    }
+
+    public URI configuredUri(
+            CameraLocatorEntity locator, JsonNode config, CameraAccessContext context) {
+        var adapter = adapters.required(locator.getLocatorKind());
+        if (adapter.requiresLiveResolution()) {
+            adapter.validateConfiguration(config, context);
+            return CameraCatalogSupport.rtsp(context, "/", null);
+        }
+        return adapter.resolve(locator, config, context);
+    }
+
+    public CameraStatusWorker.TargetResolver deferred(
+            CameraLocatorEntity locator, JsonNode config, CameraAccessContext context) {
+        var adapter = adapters.required(locator.getLocatorKind());
+        if (!adapter.requiresLiveResolution()) return null;
+        return (deadline, checkActive) -> {
+            checkActive.run();
+            var execution =
+                    new CameraAccessContext(
+                            context.endpoint(),
+                            context.networkPolicyKey(),
+                            context.username(),
+                            context.password(),
+                            context.rtspPort(),
+                            checkActive,
+                            deadline);
+            URI uri;
+            try {
+                uri = adapter.resolve(locator, config, execution);
+                validateRtsp(uri);
+            } catch (CameraAdapterException ex) {
+                throw new CameraAdapterException(resolutionReason(ex.reasonCode()));
+            }
+            checkActive.run();
+            return new RtspDescribeProbe.Target(
+                    uri,
+                    context.networkPolicyKey(),
+                    context.username(),
+                    context.password(),
+                    context.checkAuthorization());
+        };
+    }
+
+    public static void validateRtsp(URI uri) {
+        if (uri == null
+                || !"rtsp".equalsIgnoreCase(uri.getScheme())
+                || uri.getHost() == null
+                || uri.getRawUserInfo() != null
+                || uri.getRawFragment() != null
+                || uri.toASCIIString().length() > 8192
+                || uri.getPort() == 0
+                || uri.getPort() > 65535) throw new CameraAdapterException("LOCATOR_INVALID");
+    }
+
+    private static String resolutionReason(String reason) {
+        return switch (reason == null ? "" : reason) {
+            case "AUTHENTICATION_FAILED" -> "STREAM_URI_AUTH_REJECTED";
+            case "CONNECTION_TIMEOUT", "DISCOVERY_TIMEOUT" -> "STREAM_URI_TIMEOUT";
+            case "DESTINATION_REJECTED", "CREDENTIAL_ORIGIN_REJECTED" -> "NETWORK_BLOCKED";
+            case "INVALID_STREAM_URI", "LOCATOR_INVALID" -> "STREAM_URI_INVALID";
+            case "ACTOR_REVOKED",
+                    "CONFIGURATION_CHANGED",
+                    "CONFIGURATION_UNAVAILABLE",
+                    "TARGET_DELETED",
+                    "CHECK_INTERRUPTED",
+                    "CHECK_NO_LONGER_ACTIVE",
+                    "CHECK_EXPIRED",
+                    "SESSION_STORE_UNAVAILABLE",
+                    "CANCELLED",
+                    "STREAM_URI_TIMEOUT" ->
+                    reason;
+            default -> "STREAM_URI_UNAVAILABLE";
+        };
+    }
+}

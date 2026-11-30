@@ -43,11 +43,8 @@ class CameraStatusPropertiesTest {
     }
 
     @Test
-    void freshnessAndReceiptRetentionCannotBeUnlimited() {
+    void receiptRetentionCannotBeUnlimited() {
         var properties = new CameraStatusProperties();
-        properties.setFreshnessMs(Long.MAX_VALUE);
-        assertThatThrownBy(properties::validate).isInstanceOf(IllegalArgumentException.class);
-        properties.setFreshnessMs(300_000);
         properties.setRetentionDays(0);
         assertThatThrownBy(properties::validate).isInstanceOf(IllegalArgumentException.class);
         properties.setRetentionDays(31);

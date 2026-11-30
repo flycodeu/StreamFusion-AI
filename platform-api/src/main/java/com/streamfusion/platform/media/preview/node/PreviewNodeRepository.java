@@ -1,5 +1,6 @@
 package com.streamfusion.platform.media.preview.node;
 
+import com.streamfusion.platform.common.util.PlatformTime;
 import com.streamfusion.platform.media.preview.PreviewFailure;
 import com.streamfusion.platform.media.preview.control.PreviewBudget;
 import com.streamfusion.platform.media.preview.control.PreviewControl.Command;
@@ -150,7 +151,7 @@ public class PreviewNodeRepository {
                 row.getString("ops_release_id"),
                 row.getTimestamp("ops_synced_at")
                         .toLocalDateTime()
-                        .atZone(java.time.ZoneId.of("Asia/Shanghai"))
+                        .atZone(PlatformTime.ZONE)
                         .toInstant());
     }
 
@@ -167,7 +168,7 @@ public class PreviewNodeRepository {
                         source.instanceId(),
                         source.releaseId(),
                         java.time.LocalDateTime.ofInstant(
-                                java.time.Instant.now(), java.time.ZoneId.of("Asia/Shanghai")),
+                                java.time.Instant.now(), PlatformTime.ZONE),
                         id,
                         version)
                 != 1) throw new PreviewFailure("NODE_CONFIGURATION_CHANGED");

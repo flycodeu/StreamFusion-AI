@@ -5,10 +5,8 @@ SET FOREIGN_KEY_CHECKS = 1;
 DROP TABLE IF EXISTS `camera_device`;
 CREATE TABLE camera_device (
     id BIGINT NOT NULL COMMENT '本地设备雪花ID',
-    source_id BIGINT NOT NULL COMMENT '接入源ID',
-    external_device_key VARCHAR(512) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin NOT NULL COMMENT '来源内稳定设备键',
-    external_device_ref VARCHAR(512) NULL COMMENT '上游原始设备标识，不含秘密',
     device_type VARCHAR(16) NOT NULL DEFAULT 'UNKNOWN' COMMENT 'IPC/NVR/DVR/ENCODER/UNKNOWN',
+    lifecycle VARCHAR(24) NOT NULL DEFAULT 'PENDING_ASSIGNMENT' COMMENT '设备归档与启停状态',
     source_name VARCHAR(128) NULL COMMENT '上游设备名称',
     local_name VARCHAR(128) NULL COMMENT '本地显示名称，空时沿用来源名称',
     remark VARCHAR(500) NULL COMMENT '本地设备备注',
@@ -23,9 +21,7 @@ CREATE TABLE camera_device (
     created_by BIGINT NULL COMMENT '创建人ID',
     updated_by BIGINT NULL COMMENT '身份配置修改人ID',
     PRIMARY KEY (id),
-    UNIQUE KEY uk_camera_device_external (source_id,external_device_key),
-    UNIQUE KEY uk_camera_device_source (source_id,id),
-    CONSTRAINT fk_camera_device_source FOREIGN KEY (source_id) REFERENCES camera_source(id),
     CONSTRAINT ck_camera_device_version CHECK (version>=0),
+    CONSTRAINT ck_camera_device_lifecycle CHECK (lifecycle IN ('PENDING_ASSIGNMENT','ENABLED','DISABLED')),
     CONSTRAINT ck_camera_device_type CHECK (device_type IN ('IPC','NVR','DVR','ENCODER','UNKNOWN'))
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='来源内设备档案';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='本地物理设备档案';

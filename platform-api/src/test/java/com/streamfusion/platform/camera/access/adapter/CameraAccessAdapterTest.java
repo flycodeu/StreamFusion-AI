@@ -6,11 +6,15 @@ import static org.mockito.Mockito.*;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.streamfusion.platform.camera.config.CameraProperties;
-import com.streamfusion.platform.camera.locator.OnvifStreamLocatorAdapter;
+import com.streamfusion.platform.camera.driver.dahua.DahuaCameraAccessAdapter;
+import com.streamfusion.platform.camera.driver.hikvision.HikvisionCameraAccessAdapter;
+import com.streamfusion.platform.camera.driver.onvif.OnvifCameraAccessAdapter;
+import com.streamfusion.platform.camera.driver.onvif.OnvifStreamLocatorAdapter;
 import com.streamfusion.platform.camera.locator.StreamLocatorAdapterRegistry;
 import com.streamfusion.platform.camera.pojo.entity.CameraLocatorEntity;
 import com.streamfusion.platform.camera.service.CameraSourceRules;
-import com.streamfusion.platform.camera.status.CameraStatusStreamResolver;
+import com.streamfusion.platform.camera.status.probe.CameraStatusStreamResolver;
+import com.streamfusion.platform.support.AccessDriverFixtures;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
@@ -689,7 +693,7 @@ class CameraAccessAdapterTest {
                         return new CameraAccessCatalog(type(), null, List.of(), true, List.of());
                     }
                 };
-        var registry = new CameraAccessAdapterRegistry(List.of(custom));
+        var registry = AccessDriverFixtures.registry(List.of(custom));
         assertThat(registry.methods()).contains("EXAMPLE_DEVICE", "AUTO", "RTSP");
         assertThat(registry.supportsCategory("EXAMPLE_DEVICE", "DEVICE")).isTrue();
         assertThat(registry.descriptor("EXAMPLE_DEVICE").endpointPath()).isEqualTo("/control");
@@ -714,7 +718,7 @@ class CameraAccessAdapterTest {
             var driver = mock(CameraAccessAdapter.class);
             when(driver.type()).thenReturn("EXAMPLE");
             when(driver.descriptor()).thenReturn(descriptor);
-            assertThatThrownBy(() -> new CameraAccessAdapterRegistry(List.of(driver)))
+            assertThatThrownBy(() -> AccessDriverFixtures.registry(List.of(driver)))
                     .isInstanceOf(IllegalStateException.class)
                     .hasMessage("Invalid camera adapter descriptor");
             verify(driver, never()).discover(any());
@@ -746,7 +750,7 @@ class CameraAccessAdapterTest {
                 .thenThrow(new CameraAdapterException("AUTHENTICATION_FAILED"));
         when(onvif.discover(context))
                 .thenThrow(new CameraAdapterException("PROTOCOL_NOT_SUPPORTED"));
-        var registry = new CameraAccessAdapterRegistry(List.of(hik, dahua, onvif));
+        var registry = AccessDriverFixtures.registry(List.of(hik, dahua, onvif));
         assertThatThrownBy(() -> registry.discover("AUTO", context))
                 .hasMessage("AUTHENTICATION_FAILED");
         verify(onvif).discover(context);
@@ -802,7 +806,7 @@ class CameraAccessAdapterTest {
                                 "<GetStreamUriResponse><Uri>rtsp://127.0.0.1/live</Uri></GetStreamUriResponse>");
                 });
         var registry =
-                new CameraAccessAdapterRegistry(
+                AccessDriverFixtures.registry(
                         List.of(
                                 new HikvisionCameraAccessAdapter(transport),
                                 new DahuaCameraAccessAdapter(transport),
@@ -845,7 +849,7 @@ class CameraAccessAdapterTest {
                     reply(exchange, 404, "ONVIF unavailable");
                 });
         var registry =
-                new CameraAccessAdapterRegistry(
+                AccessDriverFixtures.registry(
                         List.of(
                                 new HikvisionCameraAccessAdapter(transport),
                                 new DahuaCameraAccessAdapter(transport),

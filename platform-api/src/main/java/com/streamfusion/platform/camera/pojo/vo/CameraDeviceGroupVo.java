@@ -1,11 +1,10 @@
 package com.streamfusion.platform.camera.pojo.vo;
 
-import com.streamfusion.platform.camera.status.CameraDeviceStatusVo;
+import com.streamfusion.platform.camera.status.query.CameraDeviceStatusVo;
 import io.swagger.v3.oas.annotations.media.Schema;
 
 @Schema(description = "设备列表的授权投影；计数仅含当前筛选和授权范围内的通道")
 public record CameraDeviceGroupVo(
-        @Schema(description = "设备集合标识；d前缀表示已关联设备，c前缀表示尚未关联设备的独立通道") String groupKey,
         @Schema(description = "设备显示名称；未关联设备时显示通道名称") String name,
         @Schema(description = "是否已有可靠的设备归属，不表示设备在线状态") boolean identified,
         @Schema(description = "设备报告的制造商", nullable = true) String manufacturer,
@@ -21,5 +20,8 @@ public record CameraDeviceGroupVo(
         @Schema(description = "当前筛选及授权范围内已启用的通道数") long enabledCount,
         @Schema(description = "当前筛选及授权范围内已停用的通道数") long disabledCount,
         @Schema(description = "当前筛选及授权范围内待归档的通道数") long pendingCount,
-        @Schema(description = "当前可见通道的归属数量，待归档也计为一种归属") long groupCount,
-        @Schema(description = "仅有一个已归档分组时的完整路径，其余为空", nullable = true) String groupPath) {}
+        @Schema(description = "设备已加入的视频组数量") long groupCount,
+        @Schema(description = "仅有一个已归档分组时的完整路径，其余为空", nullable = true) String groupPath,
+        @Schema(description = "本地物理设备编号") String deviceId,
+        @Schema(description = "设备归档和启停状态") String lifecycle,
+        @Schema(description = "设备资料当前编辑版本") String version) {}

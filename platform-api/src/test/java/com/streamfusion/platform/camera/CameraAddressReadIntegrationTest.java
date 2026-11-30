@@ -7,7 +7,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.streamfusion.platform.camera.mapper.CameraEndpointMapper;
-import com.streamfusion.platform.camera.status.CameraStatusWorker;
+import com.streamfusion.platform.camera.status.execution.CameraStatusWorker;
 import com.streamfusion.platform.support.CameraTestSupport;
 import java.util.List;
 import java.util.Map;
@@ -34,7 +34,10 @@ class CameraAddressReadIntegrationTest extends CameraTestSupport {
                 "UPDATE camera_channel SET created_at='2026-02-01 00:00:00' WHERE id=?",
                 last.path("cameraId").asLong());
         for (String path :
-                List.of("/cameras/page", "/cameras/devices/page", "/camera-status?layer=CONTROL")) {
+                List.of(
+                        "/cameras/page",
+                        "/camera-devices/page",
+                        "/camera-status/devices?layer=CONTROL")) {
             clearInvocations(endpoints);
             var page = read(path + (path.contains("?") ? "&" : "?") + "size=1", auth);
             assertThat(page.path("total").asInt()).isEqualTo(2);
@@ -61,12 +64,13 @@ class CameraAddressReadIntegrationTest extends CameraTestSupport {
                 write(post("/camera-groups"), auth, Map.of("name", "Picker group"), 201)
                         .path("groupId")
                         .asLong();
-        jdbc.update("UPDATE camera_channel SET group_id=?,lifecycle='ENABLED'", group);
+        for (long channelId : jdbc.queryForList("SELECT id FROM camera_channel", Long.class))
+            setChannelPlacement(channelId, group, "ENABLED");
         jdbc.update(
                 "UPDATE camera_source_endpoint SET host='10.0.1.66' WHERE source_id=?",
                 hiddenSource);
         for (String keyword : List.of("North", "10.0.1.5", "10.0.1.")) {
-            var page = read("/cameras/devices/page?name=" + keyword + "&size=1", auth);
+            var page = read("/camera-devices/page?name=" + keyword + "&size=1", auth);
             assertThat(page.path("total").asInt()).isEqualTo(keyword.equals("10.0.1.") ? 2 : 1);
             assertThat(page.path("items")).hasSize(1);
         }
@@ -88,16 +92,16 @@ class CameraAddressReadIntegrationTest extends CameraTestSupport {
                         "0",
                         "groupIds",
                         List.of(),
-                        "cameraIds",
-                        List.of(visible.path("cameraId").asText())),
+                        "deviceIds",
+                        List.of(deviceOfChannel(visible.path("cameraId").asText()))),
                 200);
         var viewer = login("PickerViewer", "Initial1!");
-        var visiblePage = read("/cameras/devices/page?name=10.0.1.5", viewer);
+        var visiblePage = read("/camera-devices/page?name=10.0.1.5", viewer);
         assertThat(visiblePage.path("total").asInt()).isOne();
         assertAddress(visiblePage.path("items").get(0), "RTSP", "10.0.1.5", 554);
-        assertThat(read("/cameras/devices/page?name=10.0.1.66", viewer).path("total").asInt())
+        assertThat(read("/camera-devices/page?name=10.0.1.66", viewer).path("total").asInt())
                 .isZero();
-        assertThat(read("/cameras/devices/page?name=%25", auth).path("total").asInt()).isZero();
+        assertThat(read("/camera-devices/page?name=%25", auth).path("total").asInt()).isZero();
         verifyNoInteractions(worker);
     }
 
@@ -118,7 +122,10 @@ class CameraAddressReadIntegrationTest extends CameraTestSupport {
                 80);
         endpoint(903, source, "DEVICE_HTTP", "10.0.1.13");
         for (String path :
-                List.of("/cameras/page", "/cameras/devices/page", "/camera-status?layer=CONTROL")) {
+                List.of(
+                        "/cameras/page",
+                        "/camera-devices/page",
+                        "/camera-status/devices?layer=CONTROL")) {
             var page = read(path, auth);
             assertThat(page.path("total").asInt()).isEqualTo(1);
             assertAddress(page.path("items").get(0), "DEVICE", "10.0.1.13", 80);

@@ -39,6 +39,10 @@ describe('session monitor', () => {
     page.dispatchEvent(new Event('visibilitychange'))
     await nextTick()
     expect(request).toHaveBeenCalledTimes(2)
+    // Immediate duplicate focus right after visibilitychange check is coalesced within 5s window
+    win.dispatchEvent(new Event('focus'))
+    await nextTick()
+    expect(request).toHaveBeenCalledTimes(2)
     sessionState.me = null
     await nextTick()
     win.dispatchEvent(new Event('focus'))

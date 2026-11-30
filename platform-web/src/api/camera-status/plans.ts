@@ -32,7 +32,7 @@ export interface PlanProgress {
 export interface StatusPlanInput {
   clientRequestId: string
   name?: string
-  groupKeys: string[]
+  deviceIds: string[]
   intervalMinutes: number
   durationHours: number
   layer?: 'CONTROL' | 'MEDIA'

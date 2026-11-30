@@ -11,10 +11,10 @@ import org.w3c.dom.Node;
 import org.xml.sax.SAXParseException;
 import org.xml.sax.helpers.DefaultHandler;
 
-final class CameraXml {
+public final class CameraXml {
     private CameraXml() {}
 
-    static Document parse(byte[] bytes) {
+    public static Document parse(byte[] bytes) {
         try {
             var factory = DocumentBuilderFactory.newInstance();
             factory.setNamespaceAware(true);
@@ -46,7 +46,7 @@ final class CameraXml {
         }
     }
 
-    static List<Element> all(Node node, String name) {
+    public static List<Element> all(Node node, String name) {
         var found =
                 node instanceof Document doc
                         ? doc.getElementsByTagNameNS("*", name)
@@ -56,18 +56,18 @@ final class CameraXml {
         return result;
     }
 
-    static Element first(Node node, String name) {
+    public static Element first(Node node, String name) {
         var found = all(node, name);
         return found.isEmpty() ? null : found.getFirst();
     }
 
-    static String text(Node node, String name) {
+    public static String text(Node node, String name) {
         if (node == null) return null;
         Element element = first(node, name);
         return element == null ? null : clean(element.getTextContent());
     }
 
-    static String child(Element node, String name) {
+    public static String child(Element node, String name) {
         if (node == null) return null;
         for (Node child = node.getFirstChild(); child != null; child = child.getNextSibling()) {
             if (child instanceof Element el && name.equals(el.getLocalName()))
@@ -76,7 +76,7 @@ final class CameraXml {
         return null;
     }
 
-    static String clean(String value) {
+    public static String clean(String value) {
         if (value == null || value.isBlank()) return null;
         String text = value.strip();
         if (text.length() > 2048 || text.codePoints().anyMatch(Character::isISOControl))
@@ -84,7 +84,7 @@ final class CameraXml {
         return text;
     }
 
-    static Integer integer(String value) {
+    public static Integer integer(String value) {
         if (value == null) return null;
         try {
             int parsed = Integer.parseInt(value);
@@ -94,7 +94,7 @@ final class CameraXml {
         }
     }
 
-    static Double decimal(String value) {
+    public static Double decimal(String value) {
         if (value == null) return null;
         try {
             double parsed = Double.parseDouble(value);
@@ -104,7 +104,7 @@ final class CameraXml {
         }
     }
 
-    static String escape(String value) {
+    public static String escape(String value) {
         if (value == null) return "";
         return value.replace("&", "&amp;")
                 .replace("<", "&lt;")
@@ -113,7 +113,7 @@ final class CameraXml {
                 .replace("'", "&apos;");
     }
 
-    static void checkSoapFault(Document document) {
+    public static void checkSoapFault(Document document) {
         Element fault = first(document, "Fault");
         if (fault == null) return;
         var codes =

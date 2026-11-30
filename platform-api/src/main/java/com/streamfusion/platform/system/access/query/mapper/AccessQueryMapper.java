@@ -35,6 +35,8 @@ public interface AccessQueryMapper {
 
     List<Long> rolePageIds(@Param("roleId") long roleId);
 
+    List<AccessQueryRows.RolePageRow> rolePageAssignments(@Param("roleIds") List<Long> roleIds);
+
     List<AccessQueryRows.PageCountsRow> pageCounts(@Param("menuIds") List<Long> menuIds);
 
     List<AccessQueryRows.ExportAssignmentRow> exportAssignments(

@@ -47,7 +47,6 @@ const group: CameraGroup = {
   remark: null,
   version: '0',
   hasChildren: false,
-  visibleCameraCount: 16,
   visibleDeviceCount: 1,
   countObservedAt: null,
 }

@@ -5,7 +5,7 @@ import type { CameraDeviceGroup } from '../../api/camera/types'
 describe('device CONTROL summary', () => {
   it('retains the last result and distinguishes configuration changes from missing evidence', () => {
     const device = {
-      statusSummary: { state: 'ACCESSIBLE', validUntil: '2026-10-13T01:00:00Z' },
+      statusSummary: { state: 'ACCESSIBLE' },
     } as CameraDeviceGroup
     expect(deviceStatus(device).label).toBe('在线')
     expect(

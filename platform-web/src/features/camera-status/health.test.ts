@@ -22,7 +22,6 @@ const profile: StatusProfile = {
       mediaEvidence: null,
       observedAt: '2026-10-13T01:00:00Z',
       readAt: '2026-10-13T01:00:00Z',
-      validUntil: '2026-10-13T01:05:00Z',
     },
     timeline: null,
   },
@@ -39,7 +38,8 @@ const profile: StatusProfile = {
   },
 }
 const channel: StatusChannel = {
-  cameraId: '1',
+  channelId: '1',
+  deviceId: '1',
   name: '相机',
   deviceName: null,
   lifecycle: 'ENABLED',
@@ -50,7 +50,8 @@ describe('channel connection summary', () => {
   it('counts current successful and failed facts, not an online rate or profile count', () => {
     const failed = {
       ...channel,
-      cameraId: '2',
+      channelId: '2',
+      deviceId: '2',
       profiles: [
         {
           ...profile,
@@ -62,7 +63,7 @@ describe('channel connection summary', () => {
       ],
     }
     const result = pageCoverage(
-      [channel, failed, { ...channel, cameraId: '3', lifecycle: 'DISABLED' }],
+      [channel, failed, { ...channel, channelId: '3', deviceId: '3', lifecycle: 'DISABLED' }],
       'CONTROL',
     )
     expect(result).toEqual({ enabled: 2, current: 2, percent: 100 })

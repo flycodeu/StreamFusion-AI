@@ -3,13 +3,13 @@ package com.streamfusion.platform.camera.access.service;
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
-import com.streamfusion.platform.camera.access.adapter.CameraAccessAdapterRegistry;
 import com.streamfusion.platform.camera.access.adapter.CameraAccessContext;
 import com.streamfusion.platform.camera.access.adapter.CameraAdapterDescriptor;
 import com.streamfusion.platform.camera.access.adapter.CameraPlatformAccessAdapter;
 import com.streamfusion.platform.camera.access.pojo.CameraConnection;
 import com.streamfusion.platform.camera.service.CameraAccessService;
 import com.streamfusion.platform.camera.service.CameraSourceService;
+import com.streamfusion.platform.support.AccessDriverFixtures;
 import java.net.URI;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
@@ -121,6 +121,6 @@ class CameraPlatformDirectoryServiceTest {
         when(connections.normalize(connection)).thenReturn(connection);
         when(connections.endpoint(connection)).thenReturn(URI.create("https://192.0.2.10/fixture"));
         return new CameraPlatformDirectoryService(
-                access, sources, connections, new CameraAccessAdapterRegistry(List.of(adapter)));
+                access, sources, connections, AccessDriverFixtures.registry(List.of(adapter)));
     }
 }

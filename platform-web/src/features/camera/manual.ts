@@ -1,4 +1,5 @@
 import type { ManualCameraCreate } from '../../api/camera/types'
+import type { DeviceCreate } from '../../api/camera/api'
 
 export function newManualCamera() {
   return {
@@ -39,4 +40,9 @@ export function manualCameraInput(
         : {}),
     },
   }
+}
+
+export function manualDeviceInput(form: ManualCameraDraft): Omit<DeviceCreate, 'clientRequestId'> {
+  const firstChannel = manualCameraInput(form)
+  return { localName: firstChannel.name, remark: firstChannel.remark, firstChannel }
 }

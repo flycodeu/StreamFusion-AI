@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import type { Camera } from '../../api/camera/types'
+import type { PreviewChannel } from '../../api/preview/types'
 import {
   captureView,
   readSavedViews,
@@ -10,7 +10,7 @@ import {
   type SavedView,
 } from './saved-views'
 
-vi.mock('../../api/camera/api', () => ({ getCamera: vi.fn() }))
+vi.mock('../../api/preview/api', () => ({ getPreviewChannel: vi.fn() }))
 const view = (extra: Partial<SavedView> = {}): SavedView => ({
   id: 'view-1',
   name: '日常巡看',
@@ -30,21 +30,19 @@ function storage() {
     setItem: vi.fn((key: string, value: string) => values.set(key, value)),
   } as unknown as Storage & { values: Map<string, string> }
 }
-const camera = (cameraId: string): Camera =>
+const camera = (cameraId: string): PreviewChannel =>
   ({
-    cameraId,
+    channelId: cameraId,
     name: `相机${cameraId}`,
     deviceId: '5',
-    lifecycle: 'ENABLED',
-    groupId: null,
-    groupPath: null,
+    deviceName: '相机',
     profiles: [
       {
         streamProfileId: `${cameraId}1`,
         label: '主码流',
-        usageHint: 'MAIN',
+        usage: 'MAIN',
         enabled: true,
-        locatorSummary: { configured: true, host: 'private-host', port: 554 },
+        configured: true,
         videoCodec: 'H264',
         width: 1920,
         height: 1080,
@@ -52,8 +50,7 @@ const camera = (cameraId: string): Camera =>
         bitrateKbps: 1024,
       },
     ],
-    accessAddress: { kind: 'RTSP', host: 'private-host', port: 554 },
-  }) as Camera
+  }) as PreviewChannel
 
 describe('bounded account-local preview views', () => {
   it('keeps 6×6 positions, empty slots and exact profile IDs without storing playback state', () => {
@@ -61,8 +58,8 @@ describe('bounded account-local preview views', () => {
       channel: null,
       profile: null,
     })) as Parameters<typeof captureView>[1][number][]
-    slots[0] = { channel: { cameraId: '1' }, profile: { streamProfileId: '11' } }
-    slots[35] = { channel: { cameraId: '2' }, profile: { streamProfileId: '22' } }
+    slots[0] = { channel: { channelId: '1' }, profile: { streamProfileId: '11' } }
+    slots[35] = { channel: { channelId: '2' }, profile: { streamProfileId: '22' } }
     expect(captureView('36', slots)).toEqual({ layout: '36', slots: view().slots })
     const local = storage()
     const unsafe = {
@@ -166,7 +163,8 @@ describe('explicit saved-view resolution', () => {
   it('does not start a request after cancellation or return late account data', async () => {
     const pending: (() => void)[] = []
     const lookup = vi.fn(
-      (id: string) => new Promise<Camera>((resolve) => pending.push(() => resolve(camera(id)))),
+      (id: string) =>
+        new Promise<PreviewChannel>((resolve) => pending.push(() => resolve(camera(id)))),
     )
     const controller = new AbortController()
     const resolving = resolveSavedView(

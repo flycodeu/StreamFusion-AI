@@ -18,13 +18,19 @@ public class StreamLocatorAdapterRegistry {
             types.add(adapter.type());
             types.addAll(adapter.types());
             for (String type : types) {
-                if (type == null || !type.matches("[A-Z][A-Z0-9_]{0,63}"))
+                if (type == null
+                        || !type.matches("[A-Z][A-Z0-9_]{0,63}")
+                        || List.of("AUTO", "SCAN").contains(type))
                     throw new IllegalStateException("Invalid stream locator adapter");
                 if (registered.put(type, adapter) != null)
                     throw new IllegalStateException("Duplicate stream locator adapter");
             }
         }
         adapters = Map.copyOf(registered);
+    }
+
+    public List<String> supportedKinds() {
+        return adapters.keySet().stream().sorted().toList();
     }
 
     public boolean supports(String kind) {

@@ -6,9 +6,7 @@ import java.time.Instant;
 @Schema(description = "本地设备观测档案，仅超级管理员可查询")
 public record CameraDeviceVo(
         @Schema(description = "本地设备稳定ID") String deviceId,
-        @Schema(description = "所属接入来源ID") String sourceId,
-        @Schema(description = "来源内稳定设备键") String externalDeviceKey,
-        @Schema(description = "上游原始设备标识，不含秘密", nullable = true) String externalDeviceRef,
+        @Schema(description = "设备当前展示的接入来源ID", nullable = true) String sourceId,
         @Schema(description = "设备类型：IPC/NVR/DVR/ENCODER/UNKNOWN") String deviceType,
         @Schema(description = "上游设备名称", nullable = true) String sourceName,
         @Schema(description = "当前显示名称") String name,

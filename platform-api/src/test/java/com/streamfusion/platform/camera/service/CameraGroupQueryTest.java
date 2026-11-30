@@ -4,7 +4,6 @@ import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 import com.streamfusion.platform.camera.mapper.*;
-import com.streamfusion.platform.camera.pojo.entity.CameraChannelEntity;
 import com.streamfusion.platform.camera.pojo.entity.CameraGroupEntity;
 import com.streamfusion.platform.common.exception.BusinessException;
 import java.time.Clock;
@@ -16,26 +15,22 @@ import org.junit.jupiter.api.Test;
 
 class CameraGroupQueryTest {
     private final CameraGroupMapper groups = mock(CameraGroupMapper.class);
-    private final CameraChannelMapper channels = mock(CameraChannelMapper.class);
     private final CameraScopeMapper scopes = mock(CameraScopeMapper.class);
     private final CameraAccessService access = mock(CameraAccessService.class);
     private final Instant observedAt = Instant.parse("2026-10-17T02:00:00Z");
     private final CameraGroupQuery queries =
-            new CameraGroupQuery(
-                    groups, channels, scopes, access, Clock.fixed(observedAt, ZoneOffset.UTC));
+            new CameraGroupQuery(groups, scopes, access, Clock.fixed(observedAt, ZoneOffset.UTC));
 
     @Test
     void ordinaryProjectionReusesOneSnapshotAndShowsOnlyAncestorsOfVisibleCounts() {
         ordinary();
         var rows = queries.visibleTree();
         assertThat(rows).extracting(row -> row.groupId()).containsExactly("1", "2", "3");
-        assertThat(rows).extracting(row -> row.visibleCameraCount()).containsExactly(3L, 3L, 1L);
+        assertThat(rows).extracting(row -> row.visibleDeviceCount()).containsExactly(3L, 3L, 1L);
         assertThat(rows).extracting(row -> row.hasChildren()).containsExactly(true, true, false);
         assertThat(rows).allSatisfy(row -> assertThat(row.countObservedAt()).isEqualTo(observedAt));
         verify(groups).allBounded();
-        verify(scopes).visibleGroupCounts(any());
-        verify(scopes, never()).visibleGroups(any());
-        verifyNoInteractions(channels);
+        verify(scopes).visibleGroupDevices(any());
     }
 
     @Test
@@ -48,11 +43,11 @@ class CameraGroupQueryTest {
                 .satisfies(
                         row -> {
                             assertThat(row.groupId()).isEqualTo("3");
-                            assertThat(row.visibleCameraCount()).isEqualTo(1);
+                            assertThat(row.visibleDeviceCount()).isEqualTo(1);
                             assertThat(row.hasChildren()).isFalse();
                         });
         verify(groups).allBounded();
-        verify(scopes).visibleGroupCounts(any());
+        verify(scopes).visibleGroupDevices(any());
     }
 
     @Test
@@ -66,29 +61,10 @@ class CameraGroupQueryTest {
     }
 
     @Test
-    void placementProjectionUsesTheSuppliedTreeAndRetainsDisabledAndPendingMembers() {
-        var pending = member(12, null);
-        pending.setLifecycle("PENDING_ASSIGNMENT");
-        var disabled = member(11, 2L);
-        disabled.setLifecycle("DISABLED");
-        var rows =
-                queries.devicePlacements(
-                        List.of(member(10, 2L), disabled, pending),
-                        new CameraGroupTree(treeRows()));
-        assertThat(rows)
-                .containsExactly(
-                        new com.streamfusion.platform.camera.pojo.vo.CameraDeviceMovePreviewVo
-                                .Placement("2", "Root / Child", 2),
-                        new com.streamfusion.platform.camera.pojo.vo.CameraDeviceMovePreviewVo
-                                .Placement(null, "待归档", 1));
-        verifyNoInteractions(groups, channels, scopes, access);
-    }
-
-    @Test
     void invalidPagingStopsBeforeActorOrSnapshotReadsAndPathsKeepNullOptional() {
         assertThatThrownBy(() -> queries.page(null, null, 0, 100))
                 .isInstanceOf(BusinessException.class);
-        verifyNoInteractions(groups, channels, scopes, access);
+        verifyNoInteractions(groups, scopes, access);
         when(groups.allBounded()).thenReturn(treeRows());
         assertThat(queries.paths(Arrays.asList(2L, null, 3L)))
                 .containsEntry(2L, "Root / Child")
@@ -103,7 +79,9 @@ class CameraGroupQueryTest {
         when(access.readActor()).thenReturn(actor);
         when(access.visibility(eq(actor), any(CameraGroupTree.class))).thenReturn(visibility);
         when(groups.allBounded()).thenReturn(treeRows());
-        when(scopes.visibleGroupCounts(visibility)).thenReturn(List.of(count(2, 2), count(3, 1)));
+        when(scopes.visibleGroupDevices(visibility))
+                .thenReturn(
+                        List.of(placement(2, "d101"), placement(2, "d102"), placement(3, "d103")));
     }
 
     private static List<CameraGroupEntity> treeRows() {
@@ -125,18 +103,10 @@ class CameraGroupQueryTest {
         return row;
     }
 
-    private static CameraGroupCountRow count(long group, long count) {
-        var row = new CameraGroupCountRow();
+    private static CameraGroupDeviceRow placement(long group, String deviceKey) {
+        var row = new CameraGroupDeviceRow();
         row.setGroupId(group);
-        row.setCameraCount(count);
-        return row;
-    }
-
-    private static CameraChannelEntity member(long id, Long group) {
-        var row = new CameraChannelEntity();
-        row.setId(id);
-        row.setGroupId(group);
-        row.setLifecycle("ENABLED");
+        row.setDeviceKey(deviceKey);
         return row;
     }
 }

@@ -2,6 +2,7 @@ package com.streamfusion.platform.system.auth.service;
 
 import com.streamfusion.platform.common.exception.BusinessException;
 import com.streamfusion.platform.common.exception.ErrorCode;
+import com.streamfusion.platform.common.util.PlatformTime;
 import com.streamfusion.platform.monitor.audit.service.AuditService;
 import com.streamfusion.platform.system.access.mapper.AccessMapper;
 import com.streamfusion.platform.system.access.service.AccessService;
@@ -13,7 +14,6 @@ import com.streamfusion.platform.system.user.service.UserRules;
 import com.streamfusion.platform.system.user.service.UserService;
 import java.time.Clock;
 import java.time.LocalDateTime;
-import java.time.ZoneId;
 import java.util.List;
 import java.util.Map;
 import org.springframework.stereotype.Service;
@@ -87,8 +87,7 @@ public class BootstrapService {
                                     || departments.selectById(departmentId) == null)) {
                         throw BusinessException.error(ErrorCode.VALIDATION_ERROR);
                     }
-                    LocalDateTime now =
-                            LocalDateTime.now(clock.withZone(ZoneId.of("Asia/Shanghai")));
+                    LocalDateTime now = PlatformTime.now(clock);
                     UserEntity user = new UserEntity();
                     user.setUsername(account);
                     user.setNickname(displayName);

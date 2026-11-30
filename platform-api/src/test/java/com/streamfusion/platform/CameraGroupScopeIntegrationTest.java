@@ -95,16 +95,32 @@ class CameraGroupScopeIntegrationTest extends CameraTestSupport {
                 write(
                         put("/camera-scopes/users/" + user),
                         auth,
-                        Map.of("version", "0", "groupIds", List.of(), "cameraIds", List.of(first)),
+                        Map.of(
+                                "version",
+                                "0",
+                                "groupIds",
+                                List.of(),
+                                "deviceIds",
+                                List.of(deviceOfChannel(first))),
                         200);
         assertThat(saved.path("version").asText()).isEqualTo("1");
         assertThat(saved.path("updatedBy").asText()).isNotBlank();
         disable(auth, first);
         disable(auth, second);
+        jdbc.update(
+                "UPDATE camera_device SET lifecycle='DISABLED' WHERE id IN (?,?)",
+                deviceOfChannel(first),
+                deviceOfChannel(second));
         write(
                 put("/camera-scopes/users/" + user),
                 auth,
-                Map.of("version", "1", "groupIds", List.of(), "cameraIds", List.of(first, second)),
+                Map.of(
+                        "version",
+                        "1",
+                        "groupIds",
+                        List.of(),
+                        "deviceIds",
+                        List.of(deviceOfChannel(first), deviceOfChannel(second))),
                 400);
         JsonNode retained =
                 write(
@@ -115,25 +131,25 @@ class CameraGroupScopeIntegrationTest extends CameraTestSupport {
                                 "1",
                                 "groupIds",
                                 List.of(group),
-                                "cameraIds",
-                                List.of(first)),
+                                "deviceIds",
+                                List.of(deviceOfChannel(first))),
                         200);
-        assertThat(retained.path("cameraGrants").get(0).path("lifecycle").asText())
+        assertThat(retained.path("deviceGrants").get(0).path("lifecycle").asText())
                 .isEqualTo("DISABLED");
-        assertThat(retained.path("effectiveSummary").path("enabledCameraCount").asLong()).isZero();
+        assertThat(retained.path("effectiveSummary").path("enabledDeviceCount").asLong()).isZero();
         write(
                 put("/camera-scopes/users/" + user),
                 auth,
-                Map.of("version", "1", "groupIds", List.of(), "cameraIds", List.of()),
+                Map.of("version", "1", "groupIds", List.of(), "deviceIds", List.of()),
                 409);
         write(
                 put("/camera-scopes/users/" + user),
                 auth,
-                Map.of("version", "2", "groupIds", List.of(group), "cameraIds", List.of()),
+                Map.of("version", "2", "groupIds", List.of(group), "deviceIds", List.of()),
                 200);
         assertThat(
                         jdbc.queryForObject(
-                                "SELECT COUNT(*) FROM camera_user_channel_grant WHERE user_id=?",
+                                "SELECT COUNT(*) FROM camera_user_device_grant WHERE user_id=?",
                                 Integer.class,
                                 Long.valueOf(user)))
                 .isZero();
@@ -164,7 +180,7 @@ class CameraGroupScopeIntegrationTest extends CameraTestSupport {
         write(
                 put("/camera-scopes/users/" + user),
                 auth,
-                Map.of("version", "0", "groupIds", List.of(group), "cameraIds", List.of()),
+                Map.of("version", "0", "groupIds", List.of(group), "deviceIds", List.of()),
                 200);
         write(
                 put("/cameras/" + camera),
@@ -239,13 +255,13 @@ class CameraGroupScopeIntegrationTest extends CameraTestSupport {
                                         auth)
                                 .path("items"))
                 .hasSize(1);
-        assertThat(read("/camera-groups/" + root, auth).path("visibleCameraCount").asLong())
+        assertThat(read("/camera-groups/" + root, auth).path("visibleDeviceCount").asLong())
                 .isOne();
         assertThat(
                         read("/camera-groups?parentId=" + root, auth)
                                 .path("items")
                                 .get(0)
-                                .path("visibleCameraCount")
+                                .path("visibleDeviceCount")
                                 .asLong())
                 .isOne();
         JsonNode users = read("/camera-scopes/user-options", auth);

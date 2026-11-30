@@ -8,9 +8,9 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import com.fasterxml.jackson.databind.JsonNode;
 import com.streamfusion.platform.camera.mapper.CameraProfileMapper;
 import com.streamfusion.platform.camera.service.CameraCryptoService;
-import com.streamfusion.platform.camera.status.CameraStatusCheckMapper;
-import com.streamfusion.platform.camera.status.CameraStatusSnapshotMapper;
-import com.streamfusion.platform.camera.status.CameraStatusWorker;
+import com.streamfusion.platform.camera.status.execution.CameraStatusCheckMapper;
+import com.streamfusion.platform.camera.status.execution.CameraStatusSnapshotMapper;
+import com.streamfusion.platform.camera.status.execution.CameraStatusWorker;
 import com.streamfusion.platform.support.CameraTestSupport;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
@@ -53,21 +53,29 @@ class CameraScaleIntegrationTest extends CameraTestSupport {
                                 "SELECT COUNT(*) FROM camera_status_snapshot", Integer.class))
                 .isEqualTo(CHANNELS);
 
-        var catalog = timed("admin catalog tail", "/preview/catalog?page=50&size=100", auth);
+        var catalog = timed("admin catalog tail", "/preview/devices?page=50&size=100", auth);
         assertPage(catalog, CHANNELS, 100);
-        assertThat(catalog.path("items").get(0).path("cameraId").asText())
+        assertThat(catalog.path("items").get(0).path("deviceId").asText())
                 .isEqualTo(Long.toString(cameraId(99)));
-        assertThat(catalog.path("items").get(99).path("cameraId").asText())
+        assertThat(catalog.path("items").get(99).path("deviceId").asText())
                 .isEqualTo(Long.toString(cameraId(0)));
         for (var item : catalog.path("items")) {
-            assertThat(item.path("profiles")).hasSize(2);
-            assertThat(item.path("profiles").get(0).path("configured").asBoolean()).isTrue();
+            assertThat(item.path("channelCount").asInt()).isOne();
+            assertThat(item.has("profiles")).isFalse();
         }
-        assertPage(read("/preview/catalog?page=51&size=100", auth), CHANNELS, 0);
+        var channel = read("/preview/channels/" + cameraId(99), auth);
+        assertThat(channel.path("profiles")).hasSize(2);
+        assertThat(channel.path("profiles").get(0).path("configured").asBoolean()).isTrue();
+        assertPage(read("/preview/devices?page=51&size=100", auth), CHANNELS, 0);
         assertPage(
-                status("/camera-status?layer=CONTROL&page=50&size=100", auth, 100), CHANNELS, 100);
+                status("/camera-status/devices?layer=CONTROL&page=50&size=100", auth, 100),
+                CHANNELS,
+                100);
         var filtered =
-                status("/camera-status?layer=CONTROL&observation=FAILED&size=100", auth, 100);
+                status(
+                        "/camera-status/devices?layer=CONTROL&observation=FAILED&size=100",
+                        auth,
+                        100);
         assertPage(filtered, 2500, 100);
         // These are synthetic historical facts: an old fact is not renewed by viewing the page.
         assertThat(filtered.path("summary").path("stale").asInt()).isEqualTo(100);
@@ -91,33 +99,42 @@ class CameraScaleIntegrationTest extends CameraTestSupport {
                         "0",
                         "groupIds",
                         List.of(Long.toString(VISIBLE)),
-                        "cameraIds",
+                        "deviceIds",
                         List.of(Long.toString(cameraId(DIRECT)))),
                 200);
         var viewer = login("ScaleViewer", "Initial1!");
-        var scoped = timed("scoped catalog tail", "/preview/catalog?page=26&size=100", viewer);
+        var scoped = timed("scoped catalog tail", "/preview/devices?page=26&size=100", viewer);
         assertPage(scoped, 2501, 1);
-        for (var item : read("/preview/catalog?size=100", viewer).path("items"))
-            assertVisible(item);
-        var scopedStatus = status("/camera-status?layer=CONTROL&size=100", viewer, 100);
+        for (var item : read("/preview/devices?size=100", viewer).path("items")) {
+            long id = item.path("deviceId").asLong();
+            assertThat(id < cameraId(2500) || id == cameraId(DIRECT)).isTrue();
+        }
+        var scopedStatus = status("/camera-status/devices?layer=CONTROL&size=100", viewer, 100);
         assertPage(scopedStatus, 2501, 100);
         for (var item : scopedStatus.path("items")) assertVisible(item);
         assertPage(
-                status("/camera-status?layer=CONTROL&observation=FAILED&size=100", viewer, 1),
+                status(
+                        "/camera-status/devices?layer=CONTROL&observation=FAILED&size=100",
+                        viewer,
+                        1),
                 1,
                 1);
-        assertPage(read("/preview/catalog?name=scale-hidden-4000", viewer), 0, 0);
-        assertPage(status("/camera-status?layer=CONTROL&name=scale-hidden-4000", viewer, 0), 0, 0);
+        assertPage(read("/preview/devices?name=scale-hidden-4000", viewer), 0, 0);
+        assertPage(
+                status("/camera-status/devices?layer=CONTROL&name=scale-hidden-4000", viewer, 0),
+                0,
+                0);
         assertGroupCounts(read("/camera-groups/tree", viewer), 2501, 2500, 1);
 
-        var oversized = IntStream.range(0, 2001).mapToObj(index -> "c" + cameraId(index)).toList();
+        var oversized =
+                IntStream.range(0, 2001).mapToObj(index -> Long.toString(cameraId(index))).toList();
         write(
                 post("/camera-status/plans"),
                 auth,
                 Map.of(
                         "clientRequestId",
                         requestId(),
-                        "groupKeys",
+                        "deviceIds",
                         oversized,
                         "intervalMinutes",
                         1440,
@@ -133,10 +150,10 @@ class CameraScaleIntegrationTest extends CameraTestSupport {
         write(
                 put("/camera-scopes/users/" + user),
                 auth,
-                Map.of("version", "1", "groupIds", List.of(), "cameraIds", List.of()),
+                Map.of("version", "1", "groupIds", List.of(), "deviceIds", List.of()),
                 200);
-        assertPage(read("/preview/catalog?size=100", viewer), 0, 0);
-        assertPage(status("/camera-status?layer=CONTROL&size=100", viewer, 0), 0, 0);
+        assertPage(read("/preview/devices?size=100", viewer), 0, 0);
+        assertPage(status("/camera-status/devices?layer=CONTROL&size=100", viewer, 0), 0, 0);
         assertThat(read("/camera-groups/tree", viewer)).isEmpty();
         verifyNoInteractions(worker);
         System.out.printf(
@@ -175,7 +192,7 @@ class CameraScaleIntegrationTest extends CameraTestSupport {
     }
 
     private static void assertVisible(JsonNode item) {
-        long id = item.path("cameraId").asLong();
+        long id = item.path("channelId").asLong();
         assertThat(id >= cameraId(0) && id < cameraId(2500) || id == cameraId(DIRECT)).isTrue();
     }
 
@@ -183,7 +200,7 @@ class CameraScaleIntegrationTest extends CameraTestSupport {
         assertThat(tree).hasSize(3);
         var expected = Map.of(ROOT, root, VISIBLE, visible, HIDDEN, hidden);
         for (var group : tree)
-            assertThat(group.path("visibleCameraCount").asInt())
+            assertThat(group.path("visibleDeviceCount").asInt())
                     .isEqualTo(expected.get(group.path("groupId").asLong()));
     }
 
@@ -212,6 +229,7 @@ class CameraScaleIntegrationTest extends CameraTestSupport {
                     new Object[] {
                         camera,
                         sourceId,
+                        camera,
                         "scale-" + index,
                         visible ? VISIBLE : HIDDEN,
                         name,
@@ -251,7 +269,6 @@ class CameraScaleIntegrationTest extends CameraTestSupport {
                         visible ? "RTSP_DESCRIBE_OK" : "RTSP_CONNECT_FAILED",
                         historical,
                         historical,
-                        historical.plusMinutes(5),
                         historical,
                         historical,
                         detectionProfile,
@@ -260,16 +277,27 @@ class CameraScaleIntegrationTest extends CameraTestSupport {
                     });
         }
         jdbc.batchUpdate(
-                "INSERT INTO camera_channel(id,source_id,external_channel_key,group_id,name,created_at,lifecycle,mapping_origin,version) VALUES(?,?,?,?,?,?,'ENABLED','MANUAL',0)",
-                channelRows);
+                "INSERT INTO camera_device(id,lifecycle) VALUES(?,'ENABLED')",
+                channelRows.stream().map(row -> new Object[] {row[0]}).toList());
+        jdbc.batchUpdate(
+                "INSERT INTO camera_channel(id,source_id,device_id,name,created_at,lifecycle,mapping_origin,version) VALUES(?,?,?,?,?,'ENABLED','MANUAL',0)",
+                channelRows.stream()
+                        .map(row -> new Object[] {row[0], row[1], row[2], row[5], row[6]})
+                        .toList());
+        jdbc.batchUpdate(
+                "INSERT INTO camera_device_group(device_id,group_id) VALUES(?,?)",
+                channelRows.stream().map(row -> new Object[] {row[2], row[4]}).toList());
+        jdbc.batchUpdate(
+                "INSERT INTO camera_channel_source(source_id,external_channel_key,channel_id) VALUES(?,?,?)",
+                channelRows.stream().map(row -> new Object[] {row[1], row[3], row[0]}).toList());
         jdbc.batchUpdate(
                 "INSERT INTO camera_stream_profile(id,source_id,channel_id,external_profile_key,label,usage_hint,usage_origin,enabled,version) VALUES(?,?,?,?,?,?,'MANUAL',TRUE,0)",
                 profileRows);
         jdbc.batchUpdate(
-                "INSERT INTO camera_profile_locator(profile_id,source_id,locator_kind,endpoint_purpose,rtsp_host_mode,rtsp_transport,rtsp_secret_ciphertext,rtsp_secret_nonce,rtsp_secret_tag,rtsp_encryption_key_id,identity_digest,created_at,updated_at) VALUES(?,?,'RTSP','RTSP','SOURCE','TCP',?,?,?,?,?,?,?)",
+                "INSERT INTO camera_profile_locator(profile_id,source_id,locator_kind,endpoint_purpose,config_ciphertext,config_nonce,config_tag,config_key_id,identity_digest,created_at,updated_at) VALUES(?,?,'RTSP','RTSP',?,?,?,?,?,?,?)",
                 locatorRows);
         jdbc.batchUpdate(
-                "INSERT INTO camera_status_snapshot(profile_id,camera_id,layer,probe_kind,observation_value,reason_code,observed_at,read_at,valid_until,check_requested_at,updated_at,check_id,connection_key_id,connection_digest) VALUES(?,?,'CONTROL','RTSP_DESCRIBE',?,?,?,?,?,?,?,?,?,?)",
+                "INSERT INTO camera_status_snapshot(profile_id,camera_id,layer,probe_kind,observation_value,reason_code,observed_at,read_at,check_requested_at,updated_at,check_id,connection_key_id,connection_digest) VALUES(?,?,'CONTROL','RTSP_DESCRIBE',?,?,?,?,?,?,?,?,?)",
                 factRows);
     }
 

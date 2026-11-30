@@ -1,6 +1,5 @@
-import type { Camera } from '../../api/camera/types'
 import type { PreviewChannel } from '../../api/preview/types'
-import { getCamera } from '../../api/camera/api'
+import { getPreviewChannel } from '../../api/preview/api'
 import { getPreviewLayout, layoutCount, previewLayouts, type PreviewLayout } from './layouts'
 
 export const MAX_SAVED_VIEWS = 20
@@ -97,7 +96,7 @@ export function writeSavedViews(
 export function captureView(
   layout: PreviewLayout,
   slots: readonly {
-    channel: { cameraId: string } | null
+    channel: { channelId: string } | null
     profile: { streamProfileId: string } | null
   }[],
 ): Pick<SavedView, 'layout' | 'slots'> {
@@ -108,41 +107,16 @@ export function captureView(
       .slice(0, layoutCount(layout))
       .flatMap((slot, index) =>
         slot.channel && slot.profile
-          ? [{ index, cameraId: slot.channel.cameraId, profileId: slot.profile.streamProfileId }]
+          ? [{ index, cameraId: slot.channel.channelId, profileId: slot.profile.streamProfileId }]
           : [],
       ),
-  }
-}
-function previewChannel(camera: Camera): PreviewChannel {
-  return {
-    cameraId: camera.cameraId,
-    name: camera.name,
-    deviceGroupKey: camera.deviceId ? `d${camera.deviceId}` : `c${camera.cameraId}`,
-    deviceName: null,
-    groupId: camera.groupId,
-    groupPath: camera.groupPath,
-    lifecycle: camera.lifecycle,
-    profiles: camera.profiles.map((profile) => ({
-      streamProfileId: profile.streamProfileId,
-      label: profile.label,
-      usage: ['MAIN', 'SUB', 'THIRD', 'CUSTOM'].includes(profile.usageHint)
-        ? (profile.usageHint as 'MAIN' | 'SUB' | 'THIRD' | 'CUSTOM')
-        : 'UNKNOWN',
-      enabled: profile.enabled,
-      configured: profile.locatorSummary.configured,
-      videoCodec: profile.videoCodec,
-      width: profile.width,
-      height: profile.height,
-      frameRate: profile.frameRate,
-      bitrateKbps: profile.bitrateKbps,
-    })),
   }
 }
 export type ResolvedSavedSlot = SavedSlot & { channel: PreviewChannel | null; failure: unknown }
 export async function resolveSavedView(
   view: SavedView,
   signal: AbortSignal,
-  lookup = getCamera,
+  lookup = getPreviewChannel,
 ): Promise<ResolvedSavedSlot[]> {
   const ids = [...new Set(view.slots.map((slot) => slot.cameraId))]
   const found = new Map<string, { channel: PreviewChannel | null; failure: unknown }>()
@@ -152,9 +126,8 @@ export async function resolveSavedView(
       while (!signal.aborted && cursor < ids.length) {
         const cameraId = ids[cursor++]!
         try {
-          const camera = await lookup(cameraId, signal)
-          if (!signal.aborted)
-            found.set(cameraId, { channel: previewChannel(camera), failure: null })
+          const channel = await lookup(cameraId, signal)
+          if (!signal.aborted) found.set(cameraId, { channel, failure: null })
         } catch (failure) {
           if (!signal.aborted) found.set(cameraId, { channel: null, failure })
         }

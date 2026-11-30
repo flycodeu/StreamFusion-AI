@@ -57,8 +57,8 @@ export function parseClassification(value: unknown): StreamClassification | unde
   }
 }
 export interface CameraDeviceGroup {
+  deviceId: string
   statusSummary?: DeviceStatusSummary | null
-  groupKey: string
   name: string
   identified: boolean
   manufacturer: string | null
@@ -78,7 +78,6 @@ export interface CameraDeviceGroup {
 export interface DeviceStatusSummary {
   state: 'ACCESSIBLE' | 'FAILED' | 'PARTIAL' | 'CHECKING' | 'STALE' | 'NEVER'
   checkedAt: string | null
-  validUntil: string | null
   reachableCount: number
   failedCount: number
   unknownCount: number
@@ -89,19 +88,13 @@ export function parseDeviceStatus(value: unknown): DeviceStatusSummary | null {
     state = string(row.state)
   if (!['ACCESSIBLE', 'FAILED', 'PARTIAL', 'CHECKING', 'STALE', 'NEVER'].includes(state))
     throw new Error('device status')
-  const checkedAt = optionalString(row.checkedAt),
-    validUntil = optionalString(row.validUntil)
-  if (
-    (checkedAt !== null && !Number.isFinite(Date.parse(checkedAt))) ||
-    (validUntil !== null && !Number.isFinite(Date.parse(validUntil)))
-  )
-    throw new Error('status time')
+  const checkedAt = optionalString(row.checkedAt)
+  if (checkedAt !== null && !Number.isFinite(Date.parse(checkedAt))) throw new Error('status time')
   const counts = [row.reachableCount, row.failedCount, row.unknownCount].map(integer)
   if (counts.some((count) => count < 0)) throw new Error('status counts')
   return {
     state: state as DeviceStatusSummary['state'],
     checkedAt,
-    validUntil,
     reachableCount: counts[0]!,
     failedCount: counts[1]!,
     unknownCount: counts[2]!,
@@ -109,7 +102,7 @@ export function parseDeviceStatus(value: unknown): DeviceStatusSummary | null {
 }
 export interface CameraDeviceInfo {
   deviceId: string
-  sourceId: string
+  sourceId: string | null
   name: string
   localName: string | null
   sourceName: string | null
@@ -121,7 +114,7 @@ export function parseDeviceInfo(value: unknown): CameraDeviceInfo {
   const row = object(value)
   return {
     deviceId: id(row.deviceId),
-    sourceId: id(row.sourceId),
+    sourceId: nullableId(row.sourceId),
     name: string(row.name),
     localName: optionalString(row.localName),
     sourceName: optionalString(row.sourceName),
@@ -131,11 +124,9 @@ export function parseDeviceInfo(value: unknown): CameraDeviceInfo {
   }
 }
 export function parseDeviceGroup(value: unknown): CameraDeviceGroup {
-  const row = object(value),
-    groupKey = string(row.groupKey)
-  if (!/^[dc][1-9][0-9]{0,18}$/.test(groupKey)) throw new Error('groupKey')
+  const row = object(value)
   return {
-    groupKey,
+    deviceId: id(row.deviceId),
     name: string(row.name),
     identified: boolean(row.identified),
     manufacturer: optionalString(row.manufacturer),
@@ -153,6 +144,29 @@ export function parseDeviceGroup(value: unknown): CameraDeviceGroup {
     groupCount: row.groupCount == null ? null : integer(row.groupCount),
     groupPath: optionalString(row.groupPath),
   }
+}
+export interface DeviceChannel {
+  channelId: string
+  name: string
+  lifecycle: Lifecycle
+  vendorHint: string | null
+}
+
+export function parseDeviceChannel(value: unknown): DeviceChannel {
+  const row = object(value)
+  return {
+    channelId: id(row.channelId),
+    name: string(row.name),
+    lifecycle: parseLifecycle(row.lifecycle),
+    vendorHint: optionalString(row.vendorHint),
+  }
+}
+
+function parseLifecycle(value: unknown): Lifecycle {
+  const lifecycle = string(value)
+  if (lifecycle === 'PENDING_ASSIGNMENT' || lifecycle === 'ENABLED' || lifecycle === 'DISABLED')
+    return lifecycle
+  throw new Error('lifecycle')
 }
 export interface CameraProfile {
   classification?: StreamClassification
@@ -281,10 +295,7 @@ export function parseProfile(value: unknown): CameraProfile {
   }
 }
 export function parseCamera(value: unknown): Camera {
-  const row = object(value),
-    lifecycle = string(row.lifecycle)
-  if (!['PENDING_ASSIGNMENT', 'ENABLED', 'DISABLED'].includes(lifecycle))
-    throw new Error('lifecycle')
+  const row = object(value)
   return {
     cameraId: id(row.cameraId),
     name: string(row.name),
@@ -297,7 +308,7 @@ export function parseCamera(value: unknown): Camera {
     vendorHint: optionalString(row.vendorHint),
     groupId: nullableId(row.groupId),
     groupPath: optionalString(row.groupPath),
-    lifecycle: lifecycle as Lifecycle,
+    lifecycle: parseLifecycle(row.lifecycle),
     defaultPreviewProfileId: nullableId(row.defaultPreviewProfileId),
     version: id(row.version),
     createdAt: string(row.createdAt),

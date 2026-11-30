@@ -1,40 +1,31 @@
 <script setup lang="ts">
-import { menuTypeLabels, menuTypeLabel } from '../../features/menu/presentation'
-import { computed, onMounted, reactive, ref } from 'vue'
+import { onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   ElButton,
-  ElDialog,
-  ElForm,
   ElFormItem,
   ElInput,
-  ElInputNumber,
-  ElMessageBox,
   ElOption,
   ElSelect,
-  ElSwitch,
   ElTable,
   ElTableColumn,
   ElTag,
-  ElTreeSelect,
   vLoading,
 } from 'element-plus'
 import * as api from '../../api/menus/api'
 import type { MenuNode } from '../../api/menus/types'
 import RequestError from '../../components/feedback/RequestError.vue'
 import ColumnPicker from '../../components/table/ColumnPicker.vue'
-import TablePanel from '../../components/table/TablePanel.vue'
 import TableActions from '../../components/table/TableActions.vue'
+import TablePanel from '../../components/table/TablePanel.vue'
 import FilterBar from '../../components/ui/FilterBar.vue'
 import { useColumns } from '../../composables/table/useColumns'
 import { useTableSelection } from '../../composables/table/useTableSelection'
-import { editMenuForm, menuParentOptions, menuWrite, newMenuForm } from '../../features/menu/form'
-import IconPicker from '../../components/icons/IconPicker.vue'
-import { availablePagePaths, normalizeViewPath, resolvePage } from '../../router/dynamic/views'
-import { isSecurityAlertsPage, validMenuPath } from '../../router/dynamic/routes'
+import { useAsyncLoader } from '../../composables/useAsyncLoader'
+import MenuEditorDialog from '../../features/menu/MenuEditorDialog.vue'
+import { menuTypeLabel, menuTypeLabels } from '../../features/menu/presentation'
 import { refreshIdentity } from '../../session/session'
-import { flattenTree } from '../../utils/tree'
-import { usePageScope } from '../../composables/usePageScope'
+import { confirmDanger } from '../../utils/confirm'
 
 defineOptions({ name: 'SystemMenu' })
 
@@ -51,72 +42,18 @@ const columns = useColumns('menus', [
 ])
 const { singleSelected, setSelection, clearSelection } = useTableSelection<MenuNode>()
 const rows = ref<MenuNode[]>([])
-const parentRows = ref<MenuNode[]>([])
 const tableRevision = ref(0)
 const appliedQuery = ref<Parameters<typeof api.getMenus>[0]>({})
 const name = ref('')
 const type = ref('')
 const enabled = ref<boolean | null>(null)
-const loading = ref(false)
-const saving = ref(false)
 const deleting = ref(false)
-const captureScope = usePageScope()
-const error = ref<unknown>(null)
-const dialog = ref(false)
-const editing = ref<MenuNode | null>(null)
-const submitted = ref(false)
-const form = reactive(newMenuForm())
-const asMenu = (row: unknown): MenuNode => row as MenuNode
-const parentOptions = computed(() =>
-  menuParentOptions(
-    parentRows.value,
-    editing.value
-      ? (flattenTree(parentRows.value).find((node) => node.id === editing.value?.id) ??
-          editing.value)
-      : null,
-  ),
-)
-const pathError = computed(() => {
-  if (form.type !== 'PAGE') return ''
-  const payload = menuWrite(form, editing.value)
-  if (!validMenuPath(payload.path || '')) return '请输入以 / 开头的页面路径，不能占用系统固定路径'
-  const component = payload.componentKey || payload.path || ''
-  const normalized = normalizeViewPath(component)
-  if (isSecurityAlertsPage(payload.path, normalized)) return '安全告警入口由操作记录提供'
-  if (!normalized || normalized.length > 64) return '页面文件路径最多 64 个字符，省略 .vue'
-  if (!resolvePage(component)) return '未找到页面文件，请核对 views 下的路径'
-  return ''
-})
-const keyError = computed(() =>
-  form.type === 'PAGE' && !/^[A-Za-z][A-Za-z0-9_:-]{0,63}$/.test(form.routeName?.trim() || '')
-    ? '以字母开头，支持字母、数字、下划线、冒号和短横线'
-    : '',
-)
-let sequence = 0
-let editorSequence = 0
-let failedChild: { id: string; cause: unknown } | null = null
 const editorLoading = ref(false)
+const { loading, error, captureScope, revision, run: runLoad } = useAsyncLoader()
+const editorRef = ref<InstanceType<typeof MenuEditorDialog> | null>(null)
+const asMenu = (row: unknown): MenuNode => row as MenuNode
+let failedChild: { id: string; cause: unknown } | null = null
 
-async function load(): Promise<void> {
-  const current = ++sequence
-  const inScope = captureScope()
-  loading.value = true
-  error.value = null
-  failedChild = null
-  clearSelection()
-  try {
-    const requested = query()
-    const result = await api.getMenus({ ...requested, lazy: true })
-    if (current !== sequence || !inScope()) return
-    rows.value = result
-    appliedQuery.value = requested
-    tableRevision.value++
-  } catch (cause) {
-    if (current === sequence && inScope()) error.value = cause
-  } finally {
-    if (current === sequence && inScope()) loading.value = false
-  }
-}
 function query() {
   return {
     name: name.value.trim() || undefined,
@@ -124,16 +61,31 @@ function query() {
     enabled: typeof enabled.value === 'boolean' ? enabled.value : undefined,
   }
 }
+
+async function load(): Promise<void> {
+  failedChild = null
+  clearSelection()
+  const requested = query()
+  await runLoad(
+    () => api.getMenus({ ...requested, lazy: true }),
+    (result) => {
+      rows.value = result
+      appliedQuery.value = requested
+      tableRevision.value++
+    },
+  )
+}
+
 async function loadChildren(
   row: MenuNode,
   treeNode: { loading?: boolean },
   resolve: (data: MenuNode[]) => void,
 ): Promise<void> {
-  const current = sequence
+  const current = revision()
   const inScope = captureScope()
   try {
     const children = await api.getMenus({ ...appliedQuery.value, lazy: true, parentId: row.id })
-    if (current === sequence && inScope()) {
+    if (current === revision() && inScope()) {
       resolve(children)
       if (failedChild?.id === row.id && error.value === failedChild.cause) {
         error.value = null
@@ -141,7 +93,7 @@ async function loadChildren(
       }
     }
   } catch (cause) {
-    if (current === sequence && inScope()) {
+    if (current === revision() && inScope()) {
       failedChild = { id: row.id, cause }
       error.value = cause
     }
@@ -150,81 +102,47 @@ async function loadChildren(
     treeNode.loading = false
   }
 }
+
 function reset(): void {
   name.value = ''
   type.value = ''
   enabled.value = null
   void load()
 }
-async function openEditor(node: MenuNode | null, parent: MenuNode | null = null): Promise<void> {
-  if (parent?.type === 'PAGE' || saving.value) return
-  const current = ++editorSequence
-  const inScope = captureScope()
-  editorLoading.value = true
-  error.value = null
-  try {
-    const directories = await api.getMenus({ type: 'DIRECTORY' })
-    if (current !== editorSequence || !inScope()) return
-    parentRows.value = directories
-    editing.value = node
-    submitted.value = false
-    Object.assign(form, node ? editMenuForm(node) : newMenuForm(parent?.id ?? null))
-    dialog.value = true
-  } catch (cause) {
-    if (current === editorSequence && inScope()) error.value = cause
-  } finally {
-    if (current === editorSequence && inScope()) editorLoading.value = false
-  }
-}
-const blank = (parent: MenuNode | null = null) => openEditor(null, parent)
-const openEdit = (node: MenuNode) => openEditor(node)
+
+const blank = (parent: MenuNode | null = null): Promise<void> =>
+  editorRef.value!.openEditor(null, parent)
+const openEdit = (node: MenuNode): Promise<void> => editorRef.value!.openEditor(node)
+
 async function refreshNavigation(): Promise<void> {
   await refreshIdentity()
   // Re-enter the guard so a renamed, disabled or removed current menu cannot remain mounted.
   await router.replace({ path: route.path, query: route.query, hash: route.hash, force: true })
 }
-async function save(): Promise<void> {
-  submitted.value = true
-  if (!form.name.trim() || pathError.value || keyError.value || saving.value) return
-  saving.value = true
+
+async function onSaved(): Promise<void> {
   const inScope = captureScope()
-  error.value = null
-  try {
-    const payload = menuWrite(form, editing.value)
-    if (editing.value) await api.updateMenu(editing.value.id, editing.value.version, payload)
-    else await api.createMenu(payload)
-    if (!inScope()) return
-    dialog.value = false
-    await load()
-    if (inScope()) await refreshNavigation()
-  } catch (cause) {
-    if (inScope()) error.value = cause
-  } finally {
-    saving.value = false
-  }
+  await load()
+  if (inScope()) await refreshNavigation()
 }
+
 async function remove(node: MenuNode): Promise<void> {
   if (deleting.value) return
   const inScope = captureScope()
   deleting.value = true
   try {
-    await ElMessageBox.confirm(`删除菜单“${node.name}”？`, '确认删除', {
-      type: 'warning',
-      confirmButtonClass: 'el-button--danger',
-      confirmButtonText: '确认删除',
-      cancelButtonText: '取消',
-    })
-    if (!inScope()) return
+    if (!(await confirmDanger(`删除菜单“${node.name}”？`, '确认删除')) || !inScope()) return
     await api.deleteMenu(node)
     if (!inScope()) return
     await load()
     if (inScope()) await refreshNavigation()
   } catch (cause) {
-    if (inScope() && cause !== 'cancel' && cause !== 'close') error.value = cause
+    if (inScope()) error.value = cause
   } finally {
     deleting.value = false
   }
 }
+
 onMounted(load)
 </script>
 
@@ -357,75 +275,11 @@ onMounted(load)
         >
       </ElTable>
     </TablePanel>
-    <ElDialog
-      v-model="dialog"
-      :title="editing ? '编辑菜单' : '新建菜单'"
-      width="640px"
-      class="management-dialog"
-      align-center
-      destroy-on-close
-      :close-on-click-modal="!saving"
-      :close-on-press-escape="!saving"
-      :show-close="!saving"
-    >
-      <RequestError :error="error" />
-      <ElForm class="sf-form-grid" label-position="top" :disabled="saving" @submit.prevent="save">
-        <ElFormItem
-          label="菜单名称"
-          required
-          :error="submitted && !form.name.trim() ? '请输入菜单名称' : ''"
-          ><ElInput v-model="form.name" maxlength="64"
-        /></ElFormItem>
-        <ElFormItem label="菜单类型"
-          ><ElSelect v-model="form.type" :disabled="!!editing"
-            ><ElOption
-              v-for="(label, value) in menuTypeLabels"
-              :key="value"
-              :label="label"
-              :value="value" /></ElSelect
-        ></ElFormItem>
-        <ElFormItem class="sf-form-full" label="上级目录">
-          <ElTreeSelect
-            v-model="form.parentId"
-            :data="parentOptions"
-            :props="{ label: 'name', children: 'children' }"
-            node-key="id"
-            check-strictly
-            default-expand-all
-            clearable
-            filterable
-            placeholder="根目录"
-          />
-        </ElFormItem>
-        <template v-if="form.type === 'PAGE'">
-          <ElFormItem label="唯一标识" required :error="submitted ? keyError : ''"
-            ><ElInput v-model="form.routeName" placeholder="例如 camera" maxlength="64"
-          /></ElFormItem>
-          <ElFormItem label="页面路径" required :error="submitted ? pathError : ''"
-            ><ElSelect
-              v-model="form.path"
-              filterable
-              allow-create
-              default-first-option
-              placeholder="例如 /camera/manage"
-              ><ElOption
-                v-for="path in availablePagePaths"
-                :key="path"
-                :label="path"
-                :value="path" /></ElSelect
-          ></ElFormItem>
-        </template>
-        <ElFormItem label="图标"><IconPicker v-model="form.icon" /></ElFormItem>
-        <ElFormItem label="排序"
-          ><ElInputNumber v-model="form.sortOrder" :min="0" :max="10000" :precision="0"
-        /></ElFormItem>
-        <ElFormItem label="导航显示"><ElSwitch v-model="form.visible" /></ElFormItem>
-        <ElFormItem label="启用"><ElSwitch v-model="form.enabled" /></ElFormItem>
-      </ElForm>
-      <template #footer
-        ><ElButton :disabled="saving" @click="dialog = false">取消</ElButton
-        ><ElButton type="primary" :loading="saving" @click="save">保存</ElButton></template
-      >
-    </ElDialog>
+    <MenuEditorDialog
+      ref="editorRef"
+      v-model:loading="editorLoading"
+      @saved="onSaved"
+      @load-error="error = $event"
+    />
   </div>
 </template>

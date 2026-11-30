@@ -7,12 +7,12 @@ import com.streamfusion.platform.camera.mapper.CameraCreateRequestMapper;
 import com.streamfusion.platform.camera.pojo.entity.CameraCreateRequestEntity;
 import com.streamfusion.platform.common.exception.BusinessException;
 import com.streamfusion.platform.common.exception.ErrorCode;
+import com.streamfusion.platform.common.util.PlatformTime;
 import com.streamfusion.platform.system.auth.service.CurrentUserService;
 import java.security.MessageDigest;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDateTime;
-import java.time.ZoneId;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Consumer;
@@ -24,13 +24,10 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 
-/**
- * Durable receipts for exactly three synchronous camera create operations. Caller owns the lock.
- */
+/** Durable receipts for synchronous camera asset creation. Caller owns the lock. */
 @Service
 @RequiredArgsConstructor
 public class CameraCreateService {
-    private static final ZoneId ZONE = ZoneId.of("Asia/Shanghai");
     private final CameraCreateRequestMapper receipts;
     private final CameraCryptoService crypto;
     private final CurrentUserService currentUser;
@@ -45,8 +42,8 @@ public class CameraCreateService {
             Object canonicalRequest,
             Supplier<Map<String, Object>> create,
             Consumer<Map<String, Object>> recheckReplay) {
-        if (!Set.of("CREATE_SOURCE", "CREATE_CAMERA", "ADD_PROFILE").contains(operation))
-            throw CameraSourceRules.invalid();
+        if (!Set.of("CREATE_SOURCE", "CREATE_CAMERA", "CREATE_DEVICE", "ADD_CHANNEL", "ADD_PROFILE")
+                .contains(operation)) throw CameraSourceRules.invalid();
         Instant requested = CameraRequestKey.timestamp(clientRequestId);
         long actorId = currentUser.requireNormal().getId();
         if (!(RequestContextHolder.getRequestAttributes()
@@ -70,7 +67,7 @@ public class CameraCreateService {
         for (var receipt : candidates) {
             byte[] digest = crypto.digest(receipt.getSessionDigestKeyId(), "session", sessionId);
             if (!MessageDigest.isEqual(digest, receipt.getActorSessionDigest())) continue;
-            if (!now.isBefore(receipt.getExpiresAt().atZone(ZONE).toInstant()))
+            if (!now.isBefore(receipt.getExpiresAt().atZone(PlatformTime.ZONE).toInstant()))
                 throw BusinessException.error(ErrorCode.CONFLICT);
             if (!operation.equals(receipt.getOperation())
                     || !java.util.Objects.equals(parentId, receipt.getParentResourceId())
@@ -94,7 +91,8 @@ public class CameraCreateService {
                                 .eq(CameraCreateRequestEntity::getActorUserId, actorId)
                                 .ge(
                                         CameraCreateRequestEntity::getCreatedAt,
-                                        LocalDateTime.ofInstant(now.minusSeconds(60), ZONE)));
+                                        LocalDateTime.ofInstant(
+                                                now.minusSeconds(60), PlatformTime.ZONE)));
         if (recent >= 30) throw BusinessException.error(ErrorCode.RATE_LIMITED);
         String keyId = crypto.activeKeyId();
         // Resolve keys before creating resources; failures still roll back with the caller.
@@ -108,6 +106,8 @@ public class CameraCreateService {
                 switch (operation) {
                     case "CREATE_SOURCE" -> "sourceId";
                     case "CREATE_CAMERA" -> "cameraId";
+                    case "CREATE_DEVICE" -> "deviceId";
+                    case "ADD_CHANNEL" -> "channelId";
                     default -> "streamProfileId";
                 };
         var receipt = new CameraCreateRequestEntity();
@@ -121,9 +121,9 @@ public class CameraCreateService {
         receipt.setFingerprintKeyId(keyId);
         receipt.setResourceId(Long.valueOf(result.get(resourceKey).toString()));
         receipt.setResultSummary(summary);
-        receipt.setRequestedAt(LocalDateTime.ofInstant(requested, ZONE));
-        receipt.setCreatedAt(LocalDateTime.ofInstant(now, ZONE));
-        receipt.setExpiresAt(LocalDateTime.ofInstant(now.plusSeconds(86400), ZONE));
+        receipt.setRequestedAt(LocalDateTime.ofInstant(requested, PlatformTime.ZONE));
+        receipt.setCreatedAt(LocalDateTime.ofInstant(now, PlatformTime.ZONE));
+        receipt.setExpiresAt(LocalDateTime.ofInstant(now.plusSeconds(86400), PlatformTime.ZONE));
         receipts.insert(receipt);
         var expired =
                 receipts.selectList(

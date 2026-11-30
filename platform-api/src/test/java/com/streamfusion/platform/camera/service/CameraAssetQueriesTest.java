@@ -6,12 +6,13 @@ import static org.mockito.Mockito.*;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.streamfusion.platform.camera.mapper.CameraAssetRow;
 import com.streamfusion.platform.camera.mapper.CameraChannelMapper;
+import com.streamfusion.platform.camera.mapper.CameraDeviceMapper;
 import com.streamfusion.platform.camera.pojo.dto.CameraQueryDto;
 import com.streamfusion.platform.camera.pojo.entity.CameraProfileEntity;
 import com.streamfusion.platform.camera.pojo.vo.CameraAddressVo;
 import com.streamfusion.platform.camera.service.CameraAccessService.Actor;
 import com.streamfusion.platform.camera.service.CameraAccessService.Visibility;
-import com.streamfusion.platform.camera.status.CameraStatusQueryService;
+import com.streamfusion.platform.camera.status.query.CameraStatusQueryService;
 import com.streamfusion.platform.common.exception.BusinessException;
 import com.streamfusion.platform.common.exception.ErrorCode;
 import java.time.Instant;
@@ -24,6 +25,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 class CameraAssetQueriesTest {
     private final CameraChannelMapper channels = mock(CameraChannelMapper.class);
+    private final CameraDeviceMapper devices = mock(CameraDeviceMapper.class);
     private final CameraAccessService access = mock(CameraAccessService.class);
     private final CameraSourceQueries sources = mock(CameraSourceQueries.class);
     private final CameraLocatorService locators = mock(CameraLocatorService.class);
@@ -31,7 +33,8 @@ class CameraAssetQueriesTest {
     private final CameraStatusQueryService status = mock(CameraStatusQueryService.class);
     private final CameraAssetRelations relations = mock(CameraAssetRelations.class);
     private final CameraAssetQueries queries =
-            new CameraAssetQueries(channels, access, sources, locators, groups, status, relations);
+            new CameraAssetQueries(
+                    channels, devices, access, sources, locators, groups, status, relations);
 
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
@@ -55,7 +58,8 @@ class CameraAssetQueriesTest {
                 new CameraChannelMapper.Filter(
                         "Lobby!%!_!!", 11L, "RTSP", "ENABLED", List.of(90L, 91L));
         if (devicePage) {
-            when(channels.pageDeviceChannels(any(), eq("d10"), eq(filter), same(visibility)))
+            when(devices.visible(10L, visibility)).thenReturn(1L);
+            when(channels.pageDeviceChannels(any(), eq(10L), eq(filter), same(visibility)))
                     .thenReturn(page);
         } else {
             when(channels.pageVisible(any(), eq(filter), same(visibility))).thenReturn(page);
@@ -65,7 +69,7 @@ class CameraAssetQueriesTest {
         when(groups.paths(List.of(90L, 91L)))
                 .thenReturn(Map.of(90L, "Site / Lobby", 91L, "Site / Yard"));
 
-        var result = devicePage ? queries.deviceChannels("d10", query) : queries.page(query);
+        var result = devicePage ? queries.channelsOfDevice("10", query) : queries.page(query);
 
         assertThat(result.getPage()).isEqualTo(2);
         assertThat(result.getSize()).isEqualTo(20);
@@ -109,7 +113,7 @@ class CameraAssetQueriesTest {
         profile.setUsageOrigin("MANUAL");
         when(relations.profiles(1L)).thenReturn(List.of(profile));
         Map<String, Object> locator = Map.of("kind", "RTSP", "valid", true);
-        when(locators.summary(101L, admin)).thenReturn(locator);
+        when(locators.summaries(List.of(101L), admin)).thenReturn(Map.of(101L, locator));
 
         var result = queries.detail("1");
 
@@ -123,7 +127,7 @@ class CameraAssetQueriesTest {
                 .singleElement()
                 .satisfies(value -> assertThat(value.locatorSummary()).isEqualTo(locator));
         verify(access).visibility(actor);
-        verify(locators).summary(101L, admin);
+        verify(locators).summaries(List.of(101L), admin);
         verifyNoInteractions(status);
     }
 

@@ -1,45 +1,29 @@
 <script setup lang="ts">
-import { computed, nextTick, onActivated, onDeactivated, onMounted, onScopeDispose, ref } from 'vue'
-import {
-  ElButton,
-  ElDialog,
-  ElForm,
-  ElFormItem,
-  ElOption,
-  ElSelect,
-  ElMessageBox,
-  ElInput,
-  ElTabs,
-  ElTabPane,
-  ElSwitch,
-} from 'element-plus'
-import { Check } from '@element-plus/icons-vue'
+import { computed, onActivated, onDeactivated, onMounted, onScopeDispose, ref } from 'vue'
+import { ElButton, ElDialog, ElMessageBox, ElTabPane, ElTabs } from 'element-plus'
 import {
   createStatusPlan,
-  getStatusPlans,
-  stopStatusPlan,
-  resumeStatusPlan,
   deleteStatusPlan,
+  getStatusPlans,
+  resumeStatusPlan,
+  stopStatusPlan,
+  type StatusPlan,
+  type StatusPlanInput,
 } from '../../api/camera-status/plans'
 import { getGroupTree } from '../../api/camera-groups/api'
-import { groupTree } from '../camera-groups/tree'
-import type { GroupNode } from '../camera-groups/tree'
-import type { StatusPlan, StatusPlanInput } from '../../api/camera-status/plans'
 import RequestError from '../../components/feedback/RequestError.vue'
 import { usePageScope } from '../../composables/usePageScope'
 import { ApiRequestError } from '../../lib/http/error'
-import { reasonLabel } from './model'
-import { inspectPlanTargets } from '../../api/camera-status/planTargets'
-import type { PlanTarget, TargetSelection, TargetScope } from '../../api/camera-status/planTargets'
-import PlanCameraPicker from './PlanCameraPicker.vue'
-import PlanTargetSettings from './PlanTargetSettings.vue'
+import { groupTree, type GroupNode } from '../camera-groups/tree'
+import PlanCreateWizard from './PlanCreateWizard.vue'
 import PlanTaskList from './PlanTaskList.vue'
+import { usePlanTargets } from './usePlanTargets'
 import './patrol-dialog.css'
 
-const props = withDefaults(defineProps<{ groupKeys?: string[] }>(), { groupKeys: () => [] })
-const scope = ref<'PAGE' | 'ALL' | 'PLAN' | 'GROUPS'>(props.groupKeys.length ? 'PAGE' : 'GROUPS')
-const selectedKeys = ref([...new Set(props.groupKeys)])
-const targetSelections = ref<TargetSelection[]>([])
+const props = withDefaults(defineProps<{ deviceIds?: string[] }>(), { deviceIds: () => [] })
+const emit = defineEmits<{ close: []; changed: [] }>()
+
+const capture = usePageScope()
 const tab = ref('create')
 const step = ref(0)
 const taskName = ref(defaultTaskName())
@@ -47,31 +31,24 @@ const nameTouched = ref(false)
 const taskState = ref('ALL')
 const taskSearch = ref('')
 const reportPlanId = ref<string | null>(null)
-const steps = ['选择相机', '在线状态检测', '视频检测', '检测周期']
-const selectedGroups = ref<string[]>([])
 const pickerBusy = ref(false)
 const navigationBusy = ref(false)
 const groupNodes = ref<GroupNode[]>([])
+const groupError = ref<unknown>(null)
 const layer = ref<'CONTROL' | 'MEDIA'>('CONTROL')
 const checkVideo = ref(false)
 const dispatchMode = ref<'POLLING' | 'PARALLEL'>('POLLING')
 const parallelism = ref(1)
-const reusedPlan = ref<StatusPlan | null>(null)
-const createPanel = ref<globalThis.HTMLElement | null>(null)
-const limitExceeded = ref(false)
-const totalCount = ref<number | null>(null)
-let inspectionId = 0
-const emit = defineEmits<{ close: []; changed: [] }>()
-const plans = ref<StatusPlan[]>([]),
-  interval = ref(60),
-  hours = ref(24)
-const busy = ref(false),
-  loading = ref(false),
-  error = ref<unknown>(null),
-  pending = ref<StatusPlanInput | null>(null)
-const capture = usePageScope()
+const interval = ref(60)
+const hours = ref(24)
+const wizardRef = ref<InstanceType<typeof PlanCreateWizard> | null>(null)
+
+const plans = ref<StatusPlan[]>([])
+const busy = ref(false)
+const loading = ref(false)
+const error = ref<unknown>(null)
+const pending = ref<StatusPlanInput | null>(null)
 const errorOperation = ref<'load' | 'create' | 'stop' | 'resume' | 'delete'>('load')
-const groupError = ref<unknown>(null)
 const now = ref(Date.now())
 const pollPaused = ref(false)
 let clockOffset = 0
@@ -80,6 +57,33 @@ let failures = 0
 let readRevision = 0
 let pageActive = true
 let timer: ReturnType<typeof globalThis.setInterval> | undefined
+
+const {
+  scope,
+  selectedKeys,
+  selectedGroups,
+  targetSelections,
+  reusedPlan,
+  targets,
+  totalCount,
+  limitExceeded,
+  inspecting,
+  inspectionError,
+  eligibleKeys,
+  blockedTargets,
+  selectedCount,
+  inspectTargets,
+  updateSelectedKeys,
+  selectManualKeys,
+  setTargetSelection,
+  selectGroups,
+  selectAll,
+  applyPlanScope,
+} = usePlanTargets({
+  initialDeviceIds: props.deviceIds,
+  capture,
+  isLocked: () => busy.value || !!pending.value,
+})
 
 function defaultTaskName() {
   const parts = new Intl.DateTimeFormat('en-CA', {
@@ -102,22 +106,7 @@ const nameError = computed(() =>
       ? '任务名称不能超过 80 个字符'
       : '',
 )
-const selectedCount = computed(() =>
-  scope.value === 'PAGE'
-    ? selectedKeys.value.length
-    : scope.value === 'GROUPS' && !selectedGroups.value.length
-      ? 0
-      : inspectionError.value || limitExceeded.value
-        ? null
-        : targets.value.length,
-)
-const targets = ref<PlanTarget[]>([]),
-  inspecting = ref(false),
-  inspectionError = ref<unknown>(null)
-const eligibleKeys = computed(() =>
-  targets.value.filter((target) => !target.reasonCode).map((target) => target.groupKey),
-)
-const blockedTargets = computed(() => targets.value.filter((target) => target.reasonCode))
+
 const canCreate = computed(
   () =>
     !nameError.value &&
@@ -128,136 +117,6 @@ const canCreate = computed(
     eligibleKeys.value.length > 0 &&
     hours.value * 60 >= interval.value,
 )
-
-async function inspectTargets() {
-  const active = capture()
-  const requestId = ++inspectionId
-  inspecting.value = true
-  inspectionError.value = null
-  limitExceeded.value = false
-  if (scope.value === 'GROUPS' && !selectedGroups.value.length) {
-    inspecting.value = false
-    return
-  }
-  try {
-    const query: TargetScope =
-      scope.value === 'GROUPS'
-        ? { scope: 'GROUPS', groupIds: [...selectedGroups.value] }
-        : scope.value === 'ALL'
-          ? { scope: 'ALL' }
-          : scope.value === 'PLAN' && reusedPlan.value
-            ? { scope: 'PLAN', planId: reusedPlan.value.planId }
-            : { scope: 'PAGE', groupKeys: [...selectedKeys.value] }
-    const result = await inspectPlanTargets({
-      ...query,
-      ...(targetSelections.value.length ? { targetSelections: [...targetSelections.value] } : {}),
-    })
-    if (active() && requestId === inspectionId) {
-      totalCount.value = result.totalCount ?? null
-      targets.value = result.targets
-      limitExceeded.value = result.limitExceeded
-    }
-  } catch (cause) {
-    if (active() && requestId === inspectionId) inspectionError.value = cause
-  } finally {
-    if (active() && requestId === inspectionId) inspecting.value = false
-  }
-}
-
-async function reuse(plan: StatusPlan) {
-  if (busy.value || pending.value || pickerBusy.value) return
-  targetSelections.value = []
-  reusedPlan.value = plan
-  taskName.value = defaultTaskName()
-  nameTouched.value = false
-  tab.value = 'create'
-  step.value = 0
-  selectedGroups.value = []
-  scope.value = 'PLAN'
-  interval.value = plan.intervalMinutes
-  hours.value = Math.max(
-    1,
-    Math.min(168, Math.round((Date.parse(plan.endAt) - Date.parse(plan.startAt)) / 3_600_000)),
-  )
-  layer.value = plan.layer
-  checkVideo.value = plan.checkVideo === true
-  dispatchMode.value = plan.dispatchMode
-  parallelism.value = plan.parallelism
-  await inspectTargets()
-  createPanel.value?.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
-}
-
-async function nextStep() {
-  if (busy.value || pending.value || navigationBusy.value || pickerBusy.value) return
-  const requiresInspection = step.value === 0
-  if (requiresInspection) navigationBusy.value = true
-  try {
-    if (requiresInspection) {
-      nameTouched.value = true
-      if (nameError.value) return
-      if (scope.value === 'PAGE' && !selectedKeys.value.length) return
-      if (scope.value === 'GROUPS' && !selectedGroups.value.length) return
-      const requestId = inspectionId + 1
-      await inspectTargets()
-      if (
-        requestId !== inspectionId ||
-        inspectionError.value ||
-        limitExceeded.value ||
-        !eligibleKeys.value.length
-      )
-        return
-    }
-    step.value = Math.min(3, step.value + 1)
-  } finally {
-    if (requiresInspection) navigationBusy.value = false
-  }
-}
-
-function changeScope() {
-  targetSelections.value = []
-  ++inspectionId
-  inspectionError.value = null
-  inspecting.value = false
-  limitExceeded.value = false
-  if (
-    (scope.value === 'PAGE' && !selectedKeys.value.length) ||
-    (scope.value === 'GROUPS' && !selectedGroups.value.length)
-  )
-    targets.value = []
-}
-
-async function selectedChanged() {
-  changeScope()
-  await nextTick()
-  if (scope.value === 'PAGE' && selectedKeys.value.length) await inspectTargets()
-}
-
-async function setTargetSelection(selection: TargetSelection) {
-  if (busy.value || pending.value || inspecting.value) return
-  targetSelections.value = [
-    ...targetSelections.value.filter((item) => item.groupKey !== selection.groupKey),
-    selection,
-  ]
-  await inspectTargets()
-}
-
-async function selectGroups(keys: string[]) {
-  if (busy.value || pending.value) return
-  selectedGroups.value = keys
-  selectedKeys.value = []
-  scope.value = 'GROUPS'
-  changeScope()
-  if (keys.length) await inspectTargets()
-}
-
-async function selectAll() {
-  if (busy.value || pending.value) return
-  selectedKeys.value = []
-  selectedGroups.value = []
-  scope.value = 'ALL'
-  changeScope()
-  await inspectTargets()
-}
 
 const planErrorAdvice = computed(() => {
   if (!(error.value instanceof ApiRequestError)) return undefined
@@ -271,10 +130,47 @@ const planErrorAdvice = computed(() => {
   return '检测配置或授权已变化，请重新核对目标后启动。'
 })
 
+async function reuse(plan: StatusPlan) {
+  if (busy.value || pending.value || pickerBusy.value) return
+  taskName.value = defaultTaskName()
+  nameTouched.value = false
+  tab.value = 'create'
+  step.value = 0
+  interval.value = plan.intervalMinutes
+  hours.value = Math.max(
+    1,
+    Math.min(168, Math.round((Date.parse(plan.endAt) - Date.parse(plan.startAt)) / 3_600_000)),
+  )
+  layer.value = plan.layer
+  checkVideo.value = plan.checkVideo === true
+  dispatchMode.value = plan.dispatchMode
+  parallelism.value = plan.parallelism
+  await applyPlanScope(plan)
+  wizardRef.value?.scrollToTop()
+}
+
+async function nextStep() {
+  if (busy.value || pending.value || navigationBusy.value || pickerBusy.value) return
+  const requiresInspection = step.value === 0
+  if (requiresInspection) navigationBusy.value = true
+  try {
+    if (requiresInspection) {
+      nameTouched.value = true
+      if (nameError.value) return
+      if (scope.value === 'PAGE' && !selectedKeys.value.length) return
+      if (scope.value === 'GROUPS' && !selectedGroups.value.length) return
+      if (!(await inspectTargets())) return
+    }
+    step.value = Math.min(3, step.value + 1)
+  } finally {
+    if (requiresInspection) navigationBusy.value = false
+  }
+}
+
 async function load(silent = false) {
   if (loading.value) return
-  const active = capture(),
-    current = ++readRevision
+  const active = capture()
+  const current = ++readRevision
   loading.value = true
   if (!silent) {
     error.value = null
@@ -318,7 +214,7 @@ async function create() {
   pending.value ??= {
     clientRequestId: `${Date.now()}-${crypto.randomUUID()}`,
     name: taskName.value.trim(),
-    groupKeys: [...eligibleKeys.value],
+    deviceIds: [...eligibleKeys.value],
     intervalMinutes: interval.value,
     durationHours: hours.value,
     layer: layer.value,
@@ -331,7 +227,7 @@ async function create() {
     ...(targetSelections.value.length
       ? {
           targetSelections: targetSelections.value.filter((item) =>
-            eligibleKeys.value.includes(item.groupKey),
+            eligibleKeys.value.includes(item.deviceId),
           ),
         }
       : {}),
@@ -499,6 +395,7 @@ onDeactivated(() => {
   pageActive = false
 })
 </script>
+
 <template>
   <ElDialog
     :model-value="true"
@@ -516,232 +413,45 @@ onDeactivated(() => {
       <ElTabPane :label="`我的任务（${plans.length}）`" name="tasks" />
     </ElTabs>
     <div class="patrol-content" :class="{ 'is-picking': tab === 'create' && step === 0 }">
-      <section
+      <PlanCreateWizard
         v-if="tab === 'create'"
-        ref="createPanel"
-        class="patrol-create"
-        aria-label="下发巡检任务"
-      >
-        <div class="steps-banner">
-          <ol class="patrol-steps" aria-label="创建任务步骤">
-            <li
-              v-for="(title, index) in steps"
-              :key="title"
-              :class="{ 'is-current': step === index, 'is-complete': step > index }"
-              :aria-current="step === index ? 'step' : undefined"
-            >
-              <span class="step-number"
-                ><Check v-if="step > index" aria-hidden="true" /><template v-else>{{
-                  index + 1
-                }}</template></span
-              >
-              <span>{{ title }}</span>
-            </li>
-          </ol>
-        </div>
-        <ElForm
-          label-position="top"
-          :disabled="busy || !!pending || navigationBusy"
-          @submit.prevent="step === 3 ? create() : nextStep()"
-        >
-          <div :hidden="step !== 0" class="wizard-stage">
-            <ElFormItem
-              label="任务名称"
-              class="task-name-field"
-              required
-              :error="nameTouched ? nameError : undefined"
-            >
-              <ElInput
-                v-model="taskName"
-                maxlength="80"
-                show-word-limit
-                placeholder="请输入任务名称"
-                aria-label="任务名称"
-                @blur="nameTouched = true"
-              />
-            </ElFormItem>
-            <PlanCameraPicker
-              v-model="selectedKeys"
-              :mode="scope"
-              :groups="groupNodes"
-              :checked-groups="selectedGroups"
-              :group-error="groupError"
-              :targets="targets"
-              :total-count="totalCount"
-              :inspecting="inspecting"
-              :range-ready="!inspectionError && !limitExceeded"
-              :disabled="busy || !!pending || navigationBusy"
-              @update:model-value="selectedChanged"
-              @groups="selectGroups"
-              @all="selectAll"
-              @resolving="pickerBusy = $event"
-              @reload-groups="loadGroups"
-              @manual="
-                (keys) => {
-                  selectedKeys = keys
-                  selectedGroups = []
-                  scope = 'PAGE'
-                  selectedChanged()
-                }
-              "
-            />
-          </div>
-          <div v-if="step === 1" class="wizard-stage settings-stage">
-            <header class="stage-heading">
-              <h3>配置在线状态检测</h3>
-            </header>
-            <ElFormItem v-if="layer === 'MEDIA'" label="复用旧任务">
-              <ElButton @click="layer = 'CONTROL'">改为先检测在线状态</ElButton>
-            </ElFormItem>
-            <div class="setting-list" aria-label="在线状态检测调度设置">
-              <ElFormItem label="调度方式" class="setting-row">
-                <div class="setting-row-copy">
-                  <strong>调度方式</strong>
-                  <span>控制设备检查请求的发送节奏</span>
-                </div>
-                <ElSelect v-model="dispatchMode" aria-label="调度方式" @change="parallelism = 1">
-                  <ElOption value="POLLING" label="逐个轮询" />
-                  <ElOption value="PARALLEL" label="有界并行" />
-                </ElSelect>
-              </ElFormItem>
-              <ElFormItem v-if="dispatchMode === 'PARALLEL'" label="并发请求数" class="setting-row">
-                <div class="setting-row-copy">
-                  <strong>并发请求数</strong>
-                  <span>同时发起的在线状态检查数量</span>
-                </div>
-                <ElSelect
-                  v-model="parallelism"
-                  aria-label="并发请求数"
-                  :disabled="layer === 'MEDIA' || checkVideo"
-                >
-                  <ElOption
-                    v-for="count in layer === 'MEDIA' || checkVideo ? [1] : [1, 2, 3, 4]"
-                    :key="count"
-                    :value="count"
-                    :label="`${count} 个请求`"
-                  />
-                </ElSelect>
-              </ElFormItem>
-            </div>
-          </div>
-          <div v-else-if="step === 2" class="wizard-stage settings-stage">
-            <header class="stage-heading">
-              <h3>按需检查视频收帧</h3>
-            </header>
-            <div class="video-setting">
-              <div>
-                <strong>{{ layer === 'MEDIA' ? '视频收帧检查' : '在线状态通过后检查视频' }}</strong>
-              </div>
-              <ElFormItem
-                v-if="layer === 'CONTROL'"
-                label="在线状态通过后检查视频"
-                class="video-check-toggle"
-                ><ElSwitch
-                  v-model="checkVideo"
-                  aria-label="在线状态通过后检查视频"
-                  @change="parallelism = 1"
-              /></ElFormItem>
-              <span v-else class="config-chip">沿用视频检测</span>
-            </div>
-            <PlanTargetSettings
-              v-if="checkVideo || layer === 'MEDIA'"
-              :targets="targets"
-              :disabled="busy || !!pending || inspecting"
-              @change="setTargetSelection"
-            />
-          </div>
-          <div v-else-if="step === 3" class="wizard-stage settings-stage">
-            <header class="stage-heading">
-              <h3>设置执行频率与有效期</h3>
-            </header>
-            <div class="setting-list period-settings" aria-label="检测周期设置">
-              <ElFormItem label="检测间隔" class="setting-row">
-                <div class="setting-row-copy">
-                  <strong>检测间隔</strong>
-                  <span>每台设备再次执行在线状态检查的时间</span>
-                </div>
-                <ElSelect v-model="interval" aria-label="检测间隔">
-                  <ElOption
-                    v-for="minutes in [5, 10, 15, 30, 60, 120, 1440]"
-                    :key="minutes"
-                    :value="minutes"
-                    :label="minutes >= 60 ? `每 ${minutes / 60} 小时` : `每 ${minutes} 分钟`"
-                  />
-                </ElSelect>
-              </ElFormItem>
-              <ElFormItem label="持续时间" class="setting-row">
-                <div class="setting-row-copy">
-                  <strong>有效时长</strong>
-                  <span>任务持续运行后自动结束</span>
-                </div>
-                <ElSelect v-model="hours" aria-label="持续时间">
-                  <ElOption
-                    v-for="value in [1, 6, 24, 72, 168]"
-                    :key="value"
-                    :value="value"
-                    :label="`${value} 小时`"
-                  />
-                </ElSelect>
-              </ElFormItem>
-            </div>
-            <div class="configuration-summary">
-              <span class="config-chip">{{
-                layer === 'MEDIA' ? '视频收帧' : checkVideo ? '在线状态 → 视频' : '在线状态'
-              }}</span>
-              <span class="config-chip">{{
-                dispatchMode === 'POLLING' ? '逐个轮询' : `有界并行 · ${parallelism} 个请求`
-              }}</span>
-              <span class="config-chip">{{ hours }} 小时后结束</span>
-            </div>
-            <p v-if="hours * 60 < interval" class="patrol-warning" role="alert">
-              持续时间不能小于检测间隔。
-            </p>
-          </div>
-        </ElForm>
-        <div class="patrol-feedback">
-          <RequestError :error="inspectionError" />
-          <ElButton
-            v-if="inspectionError"
-            link
-            :disabled="busy || !!pending || inspecting || pickerBusy"
-            @click="inspectTargets"
-            >重新核对目标</ElButton
-          >
-          <div
-            v-if="
-              !inspecting &&
-              (step > 0 || blockedTargets.length || limitExceeded) &&
-              (targets.length || limitExceeded)
-            "
-            class="patrol-target-summary"
-            role="status"
-          >
-            <span v-if="limitExceeded">授权范围超过 2000 台，请缩小范围；未截取部分设备下发。</span>
-            <span v-else-if="!inspectionError"
-              ><strong>{{ eligibleKeys.length }}</strong> 台可检测<span>
-                / {{ targets.length }} 台 · {{ blockedTargets.length }} 台跳过</span
-              ></span
-            >
-            <ElButton
-              link
-              :disabled="busy || !!pending || inspecting || pickerBusy"
-              @click="inspectTargets"
-              >重新核对</ElButton
-            >
-          </div>
-          <details v-if="blockedTargets.length" class="patrol-blocked">
-            <summary>查看 {{ blockedTargets.length }} 台跳过原因（不计为离线）</summary>
-            <ul>
-              <li v-for="target in blockedTargets" :key="target.groupKey">
-                {{ target.name }}：{{ reasonLabel(target.reasonCode) }}
-              </li>
-            </ul>
-          </details>
-          <p v-if="pending" class="patrol-warning" role="status">
-            响应未确认，重试将使用原计划请求。
-          </p>
-        </div>
-      </section>
+        ref="wizardRef"
+        v-model:task-name="taskName"
+        v-model:name-touched="nameTouched"
+        v-model:layer="layer"
+        v-model:dispatch-mode="dispatchMode"
+        v-model:parallelism="parallelism"
+        v-model:check-video="checkVideo"
+        v-model:interval="interval"
+        v-model:hours="hours"
+        :step="step"
+        :scope="scope"
+        :selected-keys="selectedKeys"
+        :selected-groups="selectedGroups"
+        :name-error="nameError"
+        :group-nodes="groupNodes"
+        :group-error="groupError"
+        :targets="targets"
+        :eligible-count="eligibleKeys.length"
+        :blocked-targets="blockedTargets"
+        :total-count="totalCount"
+        :inspecting="inspecting"
+        :inspection-error="inspectionError"
+        :limit-exceeded="limitExceeded"
+        :busy="busy"
+        :has-pending="!!pending"
+        :navigation-busy="navigationBusy"
+        :picker-busy="pickerBusy"
+        @submit="step === 3 ? create() : nextStep()"
+        @update-selected-keys="updateSelectedKeys"
+        @select-groups="selectGroups"
+        @select-all="selectAll"
+        @manual="selectManualKeys"
+        @resolving="pickerBusy = $event"
+        @reload-groups="loadGroups"
+        @inspect="inspectTargets"
+        @target-selection="setTargetSelection"
+      />
       <PlanTaskList
         v-else
         v-model:task-state="taskState"

@@ -6,6 +6,7 @@ import com.streamfusion.platform.common.exception.ErrorCode;
 import com.streamfusion.platform.common.exception.details.SessionEndedDetails;
 import com.streamfusion.platform.common.pojo.dto.PageQueryDto;
 import com.streamfusion.platform.common.pojo.vo.PageResultVo;
+import com.streamfusion.platform.common.util.PlatformTime;
 import com.streamfusion.platform.common.validation.VersionCounter;
 import com.streamfusion.platform.monitor.loginrecord.config.LoginRecordProperties;
 import com.streamfusion.platform.monitor.loginrecord.mapper.LoginRecordMapper;
@@ -26,7 +27,6 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
-import java.time.ZoneId;
 import java.util.Objects;
 import java.util.function.Consumer;
 import lombok.RequiredArgsConstructor;
@@ -37,7 +37,6 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 public class LoginRecordService {
     public static final String SESSION_ATTRIBUTE = "streamfusion.loginRecord";
-    private static final ZoneId ZONE = ZoneId.of("Asia/Shanghai");
     private final LoginRecordMapper mapper;
     private final UserService users;
     private final UserRules rules;
@@ -259,11 +258,11 @@ public class LoginRecordService {
     }
 
     private static LocalDateTime local(Instant value) {
-        return LocalDateTime.ofInstant(value, ZONE);
+        return LocalDateTime.ofInstant(value, PlatformTime.ZONE);
     }
 
     private static Instant instant(LocalDateTime value) {
-        return value == null ? null : value.atZone(ZONE).toInstant();
+        return PlatformTime.toInstant(value);
     }
 
     public record Activity(long id, Instant recordedAt) implements Serializable {

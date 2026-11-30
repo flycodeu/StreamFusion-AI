@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue'
 import { ElButton, ElOption, ElSelect } from 'element-plus'
-import { getCamera, getDeviceChannels } from '../../api/camera/api'
+import { getCamera, getChannelsForDevice } from '../../api/camera/api'
 import { getCameraStatus } from '../../api/camera-status/api'
-import type { Camera, CameraProfile } from '../../api/camera/types'
+import type { CameraProfile, DeviceChannel } from '../../api/camera/types'
 import type { PlanTarget, TargetSelection } from '../../api/camera-status/planTargets'
 import { sessionState } from '../../session/state'
 import { usePageScope } from '../../composables/usePageScope'
@@ -17,7 +17,7 @@ const emit = defineEmits<{ change: [selection: TargetSelection] }>()
 const page = ref(1)
 const visible = computed(() => props.targets.slice((page.value - 1) * 10, page.value * 10))
 const editing = shallowRef<PlanTarget | null>(null)
-const channels = ref<Camera[]>([])
+const channels = ref<DeviceChannel[]>([])
 const channelId = ref<string | null>(null)
 const profileId = ref<string | null>(null)
 const profiles = ref<CameraProfile[]>([])
@@ -45,7 +45,7 @@ watch(
   () => {
     if (
       editing.value &&
-      !props.targets.some((target) => target.groupKey === editing.value?.groupKey)
+      !props.targets.some((target) => target.deviceId === editing.value?.deviceId)
     )
       cancel()
   },
@@ -66,7 +66,7 @@ async function edit(target: PlanTarget) {
   editing.value = target
   channels.value = []
   profiles.value = []
-  channelId.value = target.cameraId ?? null
+  channelId.value = target.channelId ?? null
   profileId.value = target.streamProfileId ?? null
   channelPage.value = 0
   channelTotal.value = 0
@@ -80,7 +80,7 @@ async function loadChannels() {
   loading.value = true
   channelError.value = null
   try {
-    const result = await getDeviceChannels(target.groupKey, {
+    const result = await getChannelsForDevice(target.deviceId, {
       page: channelPage.value + 1,
       size: 50,
       lifecycle: 'ENABLED',
@@ -88,7 +88,7 @@ async function loadChannels() {
     if (current !== revision || !active()) return
     channels.value = [
       ...new Map(
-        [...channels.value, ...result.items].map((camera) => [camera.cameraId, camera]),
+        [...channels.value, ...result.items].map((camera) => [camera.channelId, camera]),
       ).values(),
     ]
     channelPage.value = result.page
@@ -104,7 +104,7 @@ async function loadProfiles() {
   if (!editing.value || !id) return
   const wanted =
     profileId.value ??
-    (id === editing.value.cameraId ? (editing.value.streamProfileId ?? null) : null)
+    (id === editing.value.channelId ? (editing.value.streamProfileId ?? null) : null)
   const current = ++profileRevision,
     active = capture()
   controller?.abort()
@@ -120,9 +120,17 @@ async function loadProfiles() {
       getCameraStatus(id, request.signal),
     ])
     if (request.signal.aborted || current !== profileRevision || !active()) return
-    channels.value = [
-      ...new Map([...channels.value, camera].map((item) => [item.cameraId, item])).values(),
-    ]
+    if (!channels.value.some((item) => item.channelId === camera.cameraId)) {
+      channels.value = [
+        ...channels.value,
+        {
+          channelId: camera.cameraId,
+          name: camera.name,
+          lifecycle: camera.lifecycle,
+          vendorHint: camera.vendorHint,
+        },
+      ]
+    }
     const byId = new Map(
       camera.profiles
         .filter((profile) => profile.enabled)
@@ -159,8 +167,8 @@ function save() {
   )
     return
   emit('change', {
-    groupKey: editing.value.groupKey,
-    cameraId: channelId.value,
+    deviceId: editing.value.deviceId,
+    channelId: channelId.value,
     streamProfileId: profileId.value,
   })
   cancel()
@@ -177,7 +185,7 @@ onScopeDispose(cancel)
       <div class="target-row target-header">
         <span>相机</span><span>检测通道 / 码流</span><span />
       </div>
-      <div v-for="target in visible" :key="target.groupKey" class="target-row">
+      <div v-for="target in visible" :key="target.deviceId" class="target-row">
         <strong :title="target.name">{{ target.name }}</strong>
         <span v-if="target.videoSupported === false" class="target-description">平台在线状态</span>
         <span
@@ -225,8 +233,8 @@ onScopeDispose(cancel)
         >
           <ElOption
             v-for="camera in channels"
-            :key="camera.cameraId"
-            :value="camera.cameraId"
+            :key="camera.channelId"
+            :value="camera.channelId"
             :label="camera.name"
           />
         </ElSelect>

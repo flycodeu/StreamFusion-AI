@@ -21,13 +21,10 @@ interface WorkspaceActions {
 
 function missingChannel(cameraId: string): PreviewChannel {
   return {
-    cameraId,
+    channelId: cameraId,
     name: '收藏相机暂不可用',
-    deviceGroupKey: `c${cameraId}`,
+    deviceId: null,
     deviceName: null,
-    groupId: null,
-    groupPath: null,
-    lifecycle: 'DISABLED',
     profiles: [],
   }
 }
@@ -69,7 +66,7 @@ export function useSavedPreviewWorkspace(
       await play(index)
       return
     }
-    const cameraId = slot.channel.cameraId
+    const cameraId = slot.channel.channelId
     const profileId = slot.savedProfileId
     const active = captureScope()
     const revision = viewSequence
@@ -80,7 +77,7 @@ export function useSavedPreviewWorkspace(
       !controller.signal.aborted &&
       revision === viewSequence &&
       slotRevision(index) === generation &&
-      slot.channel?.cameraId === cameraId &&
+      slot.channel?.channelId === cameraId &&
       slot.savedProfileId === profileId
     retryRequests.set(index, controller)
     retryingSlots.value.add(index)

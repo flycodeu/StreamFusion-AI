@@ -15,10 +15,8 @@ public class CameraDeviceEntity {
     @TableId(type = IdType.ASSIGN_ID)
     private Long id;
 
-    private Long sourceId;
-    private String externalDeviceKey;
-    private String externalDeviceRef;
     private String deviceType;
+    private String lifecycle;
     private String sourceName;
     private String localName;
     private String remark;

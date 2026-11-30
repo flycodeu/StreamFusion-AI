@@ -129,7 +129,7 @@ public final class CameraRequestAuthentication {
         return "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\"";
     }
 
-    static String hash(String algorithm, String value, Charset charset) {
+    public static String hash(String algorithm, String value, Charset charset) {
         try {
             return HexFormat.of()
                     .formatHex(

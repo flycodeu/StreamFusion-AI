@@ -207,7 +207,13 @@ class CameraAssetIntegrationTest extends CameraTestSupport {
         write(
                 put("/camera-scopes/users/" + userId),
                 admin,
-                Map.of("version", "0", "groupIds", List.of(), "cameraIds", List.of(visibleId)),
+                Map.of(
+                        "version",
+                        "0",
+                        "groupIds",
+                        List.of(),
+                        "deviceIds",
+                        List.of(deviceOfChannel(visibleId))),
                 200);
         Csrf worker = login("CameraWorker", "Initial1!");
         JsonNode list = read("/cameras/page?sourceId=" + sourceId, worker);
@@ -232,11 +238,11 @@ class CameraAssetIntegrationTest extends CameraTestSupport {
                                 .header(admin.header(), admin.token())
                                 .header("If-Match", "\"2\""))
                 .andExpect(status().isConflict())
-                .andExpect(jsonPath("$.data.references[0].type").value("DIRECT_CAMERA_GRANT"));
+                .andExpect(jsonPath("$.data.references[0].type").value("DIRECT_DEVICE_GRANT"));
         write(
                 put("/camera-scopes/users/" + userId),
                 admin,
-                Map.of("version", "1", "groupIds", List.of(), "cameraIds", List.of()),
+                Map.of("version", "1", "groupIds", List.of(), "deviceIds", List.of()),
                 200);
         assertThat(read("/cameras/page", worker).path("total").asLong()).isZero();
         mvc.perform(get("/cameras/" + visibleId).session(worker.session()))
@@ -322,7 +328,9 @@ class CameraAssetIntegrationTest extends CameraTestSupport {
         JsonNode second = camera(admin, sourceId, "NVR通道二");
         // Device observation is a fixture here; this test does not claim a vendor was contacted.
         jdbc.update(
-                "INSERT INTO camera_device(id,source_id,external_device_key,device_type,manufacturer,model) VALUES(8801,?,'device-A','NVR','Observed vendor','Observed model')",
+                "INSERT INTO camera_device(id,device_type,manufacturer,model) VALUES(8801,'NVR','Observed vendor','Observed model')");
+        jdbc.update(
+                "INSERT INTO camera_device_source(source_id,external_device_key,device_id) VALUES(?,'device-A',8801)",
                 Long.valueOf(sourceId));
         jdbc.update(
                 "UPDATE camera_channel SET device_id=8801 WHERE source_id=?",
@@ -349,7 +357,7 @@ class CameraAssetIntegrationTest extends CameraTestSupport {
         assertThatThrownBy(
                         () ->
                                 jdbc.update(
-                                        "UPDATE camera_channel SET device_id=8801 WHERE id=?",
+                                        "UPDATE camera_channel SET device_id=99999 WHERE id=?",
                                         Long.valueOf(otherCamera)))
                 .isInstanceOf(DataIntegrityViolationException.class);
     }

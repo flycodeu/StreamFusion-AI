@@ -8,7 +8,7 @@ const group = (groupId: string, parentId: string | null, name: string): CameraGr
   sortOrder: 0,
   version: '0',
   hasChildren: false,
-  visibleCameraCount: 1,
+  visibleDeviceCount: 1,
   remark: null,
   countObservedAt: null,
 })

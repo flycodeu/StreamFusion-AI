@@ -422,7 +422,6 @@ describe('manual CONTROL check read owner', () => {
       reasonCode: 'RTSP_ACCESSIBLE',
       observedAt: now,
       readAt: now,
-      validUntil: '2026-10-13T01:00:05Z',
     }
     api.status.mockResolvedValue(result)
     await controls.refresh()

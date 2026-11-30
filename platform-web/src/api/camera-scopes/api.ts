@@ -52,7 +52,7 @@ export async function getCameraScope(userId: string) {
 }
 export async function updateCameraScope(
   userId: string,
-  input: { version: string; groupIds: string[]; cameraIds: string[]; deviceIds?: string[] },
+  input: { version: string; groupIds: string[]; deviceIds: string[] },
 ) {
   return (
     await request({

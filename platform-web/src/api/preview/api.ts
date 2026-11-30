@@ -1,9 +1,10 @@
 import { request } from '../client'
-import { empty } from '../parse'
+import { empty, id, page } from '../parse'
 import {
   parseAnswer,
   parseLease,
-  parsePreviewCatalog,
+  parsePreviewChannel,
+  parsePreviewDevices,
   parseStats,
   parsePreviewCapacity,
 } from './types'
@@ -40,25 +41,57 @@ function withLeaseReceipt(result: ApiResult<PreviewLease>): PreviewLease {
   return { ...result.data, receipt: { status, traceId, timestamp } }
 }
 
-export async function getPreviewCatalog(
-  query: { page: number; size: number; name?: string; device?: string },
+export async function getPreviewDevices(
+  params: { page: number; size: number; name?: string },
   signal?: AbortSignal,
 ) {
   return (
     await request({
-      path: '/preview/catalog',
+      path: '/preview/devices',
       method: 'GET',
-      params: query,
+      params,
       successStatus: 200,
       timeoutMs: 15000,
       signal,
-      decode: parsePreviewCatalog,
+      decode: parsePreviewDevices,
     })
   ).data
 }
+
+export async function getPreviewDeviceChannels(
+  deviceId: string,
+  params: { page: number; size: number },
+  signal?: AbortSignal,
+) {
+  return (
+    await request({
+      path: `/preview/devices/${id(deviceId)}/channels`,
+      method: 'GET',
+      params,
+      successStatus: 200,
+      timeoutMs: 15000,
+      signal,
+      decode: (value) => page(value, parsePreviewChannel),
+    })
+  ).data
+}
+
+export async function getPreviewChannel(channelId: string, signal?: AbortSignal) {
+  return (
+    await request({
+      path: `/preview/channels/${id(channelId)}`,
+      method: 'GET',
+      successStatus: 200,
+      timeoutMs: 15000,
+      signal,
+      decode: parsePreviewChannel,
+    })
+  ).data
+}
+
 export async function createPreviewLease(input: {
   clientRequestId: string
-  cameraId: string
+  channelId: string
   streamProfileId?: string
   usage: PreviewUsage
   videoCodecs: string[]

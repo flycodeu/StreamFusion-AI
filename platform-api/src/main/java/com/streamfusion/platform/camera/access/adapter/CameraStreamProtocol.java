@@ -37,6 +37,13 @@ public enum CameraStreamProtocol {
         return supports(kind) && !"RTSP".equals(kind);
     }
 
+    public static List<String> streamKinds() {
+        return Arrays.stream(values())
+                .filter(protocol -> protocol != RTSP)
+                .map(Enum::name)
+                .toList();
+    }
+
     public static boolean ingress(String kind) {
         return "CRTSP".equals(kind) || "GB28181".equals(kind);
     }

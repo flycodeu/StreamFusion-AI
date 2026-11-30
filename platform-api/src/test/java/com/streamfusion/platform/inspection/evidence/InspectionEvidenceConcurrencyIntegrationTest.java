@@ -70,10 +70,7 @@ class InspectionEvidenceConcurrencyIntegrationTest extends CameraTestSupport {
                 write(post("/camera-groups"), auth, Map.of("name", "evidence-test-group"), 201)
                         .path("groupId")
                         .asText();
-        jdbc.update(
-                "UPDATE camera_channel SET group_id=?,lifecycle='ENABLED' WHERE id=?",
-                Long.valueOf(group),
-                Long.valueOf(cameraId));
+        setChannelPlacement(Long.valueOf(cameraId), Long.valueOf(group), "ENABLED");
         long owner =
                 jdbc.queryForObject(
                         "SELECT id FROM sys_user WHERE username='CameraAdmin'", Long.class);
@@ -410,7 +407,7 @@ class InspectionEvidenceConcurrencyIntegrationTest extends CameraTestSupport {
         for (int i = 0; i < 30; i++) {
             assertThat(
                             mvc.perform(
-                                            get("/camera-status?layer=CONTROL&size=20")
+                                            get("/camera-status/devices?layer=CONTROL&size=20")
                                                     .session(auth.session()))
                                     .andReturn()
                                     .getResponse()

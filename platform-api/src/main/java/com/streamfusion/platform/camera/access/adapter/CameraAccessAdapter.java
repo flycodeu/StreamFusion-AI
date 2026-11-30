@@ -12,7 +12,8 @@ public interface CameraAccessAdapter {
     CameraAccessCatalog discover(CameraAccessContext context);
 
     /** Persistent protocol fields; stable channel/profile identity is added by the caller. */
-    default Map<String, Object> locatorConfiguration(CameraAccessCatalog.Locator locator) {
+    default Map<String, Object> locatorConfiguration(
+            String channelKey, CameraAccessCatalog.Locator locator) {
         throw CameraSourceRules.invalid();
     }
 

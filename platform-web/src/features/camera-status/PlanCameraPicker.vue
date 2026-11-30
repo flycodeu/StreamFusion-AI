@@ -2,15 +2,15 @@
 import { computed, nextTick, onScopeDispose, ref, watch } from 'vue'
 import { ElButton, ElCheckbox, ElInput, ElTree, vLoading } from 'element-plus'
 import { Folder, Search, VideoCamera } from '@element-plus/icons-vue'
-import { getCameraDevices, getDeviceChannels } from '../../api/camera/api'
-import type { CameraDeviceGroup } from '../../api/camera/types'
 import { inspectPlanTargets } from '../../api/camera-status/planTargets'
-import type { PlanTarget } from '../../api/camera-status/planTargets'
+import type { PatrolDevice, PlanTarget } from '../../api/camera-status/planTargets'
 import RequestError from '../../components/feedback/RequestError.vue'
 import { usePageScope } from '../../composables/usePageScope'
-import { addressText } from '../camera/address'
 import type { GroupNode } from '../camera-groups/tree'
+import { addressText } from '../camera/address'
 import { deviceStatus } from './deviceStatus'
+import { changePatrolSelection } from './patrolSelection'
+import { usePatrolDevicePages } from './usePatrolDevicePages'
 import './plan-camera-picker.css'
 
 const props = withDefaults(
@@ -35,44 +35,40 @@ const emit = defineEmits<{
   reloadGroups: []
 }>()
 const selected = defineModel<string[]>({ required: true })
-interface DevicePage {
-  items: CameraDeviceGroup[]
-  page: number
-  total: number
-  loading: boolean
-  error: unknown
-}
 interface PickerNode {
   key: string
   kind: 'all' | 'group' | 'camera' | 'action'
   label: string
   groupId?: string
-  camera?: CameraDeviceGroup
+  camera?: PatrolDevice
   children: PickerNode[]
 }
 const tree = ref<InstanceType<typeof ElTree>>()
 const name = ref('')
-const pages = ref(new Map<string, DevicePage>())
-const searchPage = ref<DevicePage>(emptyPage())
-const searchGroups = ref(new Map<string, string | null>())
 const groupRanges = ref(new Map<string, string[]>())
 const resolving = ref(false)
 const loadError = ref<unknown>(null)
 const selectionNotice = ref('')
 const expanded = new Set(['all'])
 const capture = usePageScope()
-const searching = computed(() => !!name.value.trim())
+const rangeReady = computed(() => props.rangeReady && (props.mode === 'PAGE' || !props.inspecting))
 const activeKeys = computed(() => {
   if (props.mode === 'PAGE') return selected.value
+  if (props.inspecting) return []
   // Once all group selections are removed, an old preview must not keep
   // camera rows checked while the parent is settling the empty range.
   if (props.mode === 'GROUPS' && !props.checkedGroups.length) return []
-  return props.targets.map((target) => target.groupKey)
+  return props.targets.map((target) => target.deviceId)
 })
 const activeSet = computed(() => new Set(activeKeys.value))
 // Resolving a range is a background refresh. Keep the tree interactive so a quick
 // select/cancel sequence can supersede the previous request without a disabled flash.
 const locked = computed(() => props.disabled)
+const { pages, searchPage, searching, loadGroup, searchMore } = usePatrolDevicePages(
+  name,
+  locked,
+  loadError,
+)
 const groupIndex = computed(() => {
   const index = new Map<string, GroupNode>()
   const visit = (groups: GroupNode[]) => {
@@ -88,7 +84,7 @@ const groupIndex = computed(() => {
 const selectedGroupCounts = computed(() => {
   const counts = new Map<string, number>()
   for (const target of props.targets) {
-    if (!activeSet.value.has(target.groupKey)) continue
+    if (!activeSet.value.has(target.deviceId)) continue
     const ancestors = new Set<string>()
     for (const id of target.groupIds ?? []) {
       let group = groupIndex.value.get(id)
@@ -104,27 +100,22 @@ const selectedGroupCounts = computed(() => {
 const allChecked = computed(
   () =>
     props.mode === 'ALL' ||
-    (props.rangeReady &&
+    (rangeReady.value &&
       props.totalCount != null &&
       props.totalCount > 0 &&
       activeSet.value.size === props.totalCount &&
       props.targets.length === props.totalCount &&
       props.targets.every(
         (target) =>
-          activeSet.value.has(target.groupKey) && target.reasonCode !== 'TARGET_UNAVAILABLE',
+          activeSet.value.has(target.deviceId) && target.reasonCode !== 'TARGET_UNAVAILABLE',
       )),
 )
 const groupStates = computed(
   () => new Map([...groupIndex.value.keys()].map((id) => [id, groupState(id)])),
 )
-let searchRevision = 0
 let selectionRevision = 0
-let searchTimer: ReturnType<typeof globalThis.setTimeout> | undefined
 let synchronizing = false
 
-function emptyPage(): DevicePage {
-  return { items: [], page: 0, total: 0, loading: false, error: null }
-}
 function contains(parentId: string, groupId: string) {
   let group = groupIndex.value.get(groupId)
   for (let depth = 0; group && depth < 16; depth++) {
@@ -161,17 +152,17 @@ function groupState(groupId: string) {
     selectedCount > 0 ||
     [...pages.value].some(
       ([id, page]) =>
-        contains(groupId, id) && page.items.some((camera) => activeSet.value.has(camera.groupKey)),
+        contains(groupId, id) && page.items.some((camera) => activeSet.value.has(camera.deviceId)),
     ) ||
-    searchPage.value.items.some((camera) => {
-      const id = searchGroups.value.get(camera.groupKey)
-      return !!id && contains(groupId, id) && activeSet.value.has(camera.groupKey)
-    })
+    searchPage.value.items.some(
+      (camera) =>
+        activeSet.value.has(camera.deviceId) && camera.groupIds.some((id) => contains(groupId, id)),
+    )
   return { checked: false, partial: hasSelectedChild }
 }
-function cameraNode(camera: CameraDeviceGroup, parent: string): PickerNode {
+function cameraNode(camera: PatrolDevice, parent: string): PickerNode {
   return {
-    key: `${parent}:${camera.groupKey}`,
+    key: `${parent}:${camera.deviceId}`,
     kind: 'camera',
     label: camera.name,
     camera,
@@ -192,9 +183,7 @@ const nodes = computed<PickerNode[]>(() => {
     groups.flatMap((group): PickerNode[] => {
       const page = pages.value.get(group.groupId)
       const cameras = searching.value
-        ? searchPage.value.items.filter(
-            (camera) => searchGroups.value.get(camera.groupKey) === group.groupId,
-          )
+        ? searchPage.value.items.filter((camera) => camera.groupIds.includes(group.groupId))
         : (page?.items ?? [])
       const children = [
         ...build(group.children),
@@ -226,11 +215,10 @@ const nodes = computed<PickerNode[]>(() => {
       ]
     })
   const children = build(props.groups)
-  // 搜索以首个可见启用通道定位设备；跨组设备只显示一次，不调用仅超管可读的移组接口。
   if (searching.value) {
     children.push(
       ...searchPage.value.items
-        .filter((camera) => !groupIndex.value.has(searchGroups.value.get(camera.groupKey) ?? ''))
+        .filter((camera) => !camera.groupIds.some((id) => groupIndex.value.has(id)))
         .map((camera) => cameraNode(camera, 'search')),
     )
     const page = searchPage.value
@@ -250,112 +238,6 @@ const nodes = computed<PickerNode[]>(() => {
   return [{ key: 'all', kind: 'all', label: '全部相机', children }]
 })
 
-async function loadGroup(groupId: string) {
-  if (locked.value || searching.value) return
-  let page = pages.value.get(groupId)
-  if (!page) {
-    pages.value.set(groupId, emptyPage())
-    page = pages.value.get(groupId)!
-  }
-  if (page.loading || (page.page && page.page * 50 >= page.total)) return
-  const active = capture()
-  page.loading = true
-  page.error = null
-  loadError.value = null
-  try {
-    const result = await getCameraDevices({
-      page: page.page + 1,
-      size: 50,
-      groupId,
-      includeDescendants: false,
-      lifecycle: 'ENABLED',
-    })
-    if (!active() || pages.value.get(groupId) !== page) return
-    page.items = [
-      ...new Map(
-        [...page.items, ...result.items].map((camera) => [camera.groupKey, camera]),
-      ).values(),
-    ]
-    page.page++
-    page.total = result.total
-  } catch (cause) {
-    if (active() && pages.value.get(groupId) === page) {
-      page.error = cause
-      loadError.value = cause
-    }
-  } finally {
-    if (active() && pages.value.get(groupId) === page) page.loading = false
-  }
-}
-async function searchMore() {
-  const page = searchPage.value
-  if (
-    locked.value ||
-    !searching.value ||
-    page.loading ||
-    (page.page && page.page * 20 >= page.total)
-  )
-    return
-  const revision = searchRevision,
-    keyword = name.value.trim(),
-    active = capture()
-  const current = () => active() && revision === searchRevision && name.value.trim() === keyword
-  page.loading = true
-  page.error = null
-  try {
-    const result = await getCameraDevices({
-      page: page.page + 1,
-      size: 20,
-      name: keyword,
-      lifecycle: 'ENABLED',
-    })
-    if (!current()) return
-    const placements = new Map<string, string | null>()
-    // 每页20台、最多4个并发；只读一条已授权通道，不扫描整台设备的所有通道。
-    for (let offset = 0; offset < result.items.length; offset += 4) {
-      const entries = await Promise.all(
-        result.items.slice(offset, offset + 4).map(async (camera) => {
-          const channels = await getDeviceChannels(camera.groupKey, {
-            page: 1,
-            size: 1,
-            lifecycle: 'ENABLED',
-          })
-          return [camera.groupKey, channels.items[0]?.groupId ?? null] as const
-        }),
-      )
-      if (!current()) return
-      for (const [key, id] of entries) placements.set(key, id)
-    }
-    for (const [key, id] of placements) searchGroups.value.set(key, id)
-    page.items = [
-      ...new Map(
-        [...page.items, ...result.items].map((camera) => [camera.groupKey, camera]),
-      ).values(),
-    ]
-    page.page++
-    page.total = result.total
-  } catch (cause) {
-    if (current()) page.error = cause
-  } finally {
-    if (current()) page.loading = false
-  }
-}
-watch(name, () => {
-  globalThis.clearTimeout(searchTimer)
-  ++searchRevision
-  searchPage.value = emptyPage()
-  searchGroups.value.clear()
-  loadError.value = null
-  const active = capture()
-  if (searching.value)
-    searchTimer = globalThis.setTimeout(() => {
-      if (active()) void searchMore()
-    }, 200)
-})
-watch(locked, (value) => {
-  if (!value && searching.value && !searchPage.value.page && !searchPage.value.error)
-    void searchMore()
-})
 watch(
   [() => props.targets, () => props.checkedGroups, () => props.mode, () => props.inspecting],
   () => {
@@ -367,7 +249,7 @@ watch(
     ) {
       groupRanges.value.set(
         props.checkedGroups[0]!,
-        props.targets.map((target) => target.groupKey),
+        props.targets.map((target) => target.deviceId),
       )
     }
   },
@@ -401,7 +283,7 @@ function clickNode(data: PickerNode, node?: ExpandableNode) {
 }
 function toggleTreeNode(data: PickerNode) {
   if (data.kind === 'camera') {
-    toggleCamera(data.camera!.groupKey, !activeSet.value.has(data.camera!.groupKey))
+    toggleCamera(data.camera!.deviceId, !activeSet.value.has(data.camera!.deviceId))
     return
   }
   if (data.kind === 'action') {
@@ -432,17 +314,14 @@ watch(
 )
 
 function toggleCamera(key: string, value: unknown) {
-  if (locked.value || !props.rangeReady) return
+  if (locked.value || !rangeReady.value) return
   invalidateSelection()
-  const keys = new Set(activeKeys.value)
-  if (value) {
-    if (keys.size >= 2000 && !keys.has(key)) return
-    keys.add(key)
-  } else keys.delete(key)
+  const keys = changePatrolSelection(activeKeys.value, [key], Boolean(value))
+  if (keys.length > 2000) return
   // 逐台调整保留完整已核对范围，沿用PAGE语义，避免提交残留groupIds。
   selectionNotice.value = ''
-  if (props.mode === 'PAGE') selected.value = [...keys]
-  else emit('manual', [...keys])
+  if (props.mode === 'PAGE') selected.value = keys
+  else emit('manual', keys)
 }
 async function toggleGroup(groupId: string, value: unknown) {
   if (locked.value) return
@@ -464,7 +343,7 @@ async function toggleGroup(groupId: string, value: unknown) {
     )
     return
   }
-  if (!props.rangeReady) {
+  if (!rangeReady.value) {
     selectionNotice.value = '当前范围未核对成功，请重新核对或清空后选择'
     return
   }
@@ -481,18 +360,14 @@ async function toggleGroup(groupId: string, value: unknown) {
       selectionNotice.value = '该分组超过 2000 台，请缩小选择范围'
       return
     }
-    const range = result.targets.map((target) => target.groupKey)
-    const keys = new Set(activeKeys.value)
-    for (const key of range) {
-      if (value) keys.add(key)
-      else keys.delete(key)
-    }
-    if (keys.size > 2000) {
+    const range = result.targets.map((target) => target.deviceId)
+    const keys = changePatrolSelection(activeKeys.value, range, Boolean(value))
+    if (keys.length > 2000) {
       selectionNotice.value = '单个任务最多选择 2000 台相机'
       return
     }
     groupRanges.value.set(groupId, range)
-    emit('manual', [...keys])
+    emit('manual', keys)
   } catch (cause) {
     if (active() && revision === selectionRevision) loadError.value = cause
   } finally {
@@ -526,8 +401,6 @@ function clear() {
   else emit('manual', [])
 }
 onScopeDispose(() => {
-  globalThis.clearTimeout(searchTimer)
-  ++searchRevision
   ++selectionRevision
 })
 </script>
@@ -555,7 +428,10 @@ onScopeDispose(() => {
           </span>
           <ElButton
             link
-            :disabled="locked || (!activeKeys.length && !checkedGroups.length && mode !== 'ALL')"
+            :disabled="
+              locked ||
+              (!activeKeys.length && !checkedGroups.length && mode !== 'ALL' && mode !== 'PLAN')
+            "
             @click="clear"
             >清空</ElButton
           >
@@ -619,7 +495,7 @@ onScopeDispose(() => {
               <div
                 v-else
                 class="tree-row"
-                :class="{ 'is-selected': data.camera && activeSet.has(data.camera.groupKey) }"
+                :class="{ 'is-selected': data.camera && activeSet.has(data.camera.deviceId) }"
                 @click.stop="toggleTreeNode(data)"
               >
                 <div class="tree-main">
@@ -645,15 +521,15 @@ onScopeDispose(() => {
                   />
                   <ElCheckbox
                     v-else
-                    :model-value="activeSet.has(data.camera.groupKey)"
+                    :model-value="activeSet.has(data.camera.deviceId)"
                     :disabled="
                       locked ||
                       !rangeReady ||
-                      (!activeSet.has(data.camera.groupKey) && activeKeys.length >= 2000)
+                      (!activeSet.has(data.camera.deviceId) && activeKeys.length >= 2000)
                     "
                     :aria-label="`选择 ${data.label}`"
                     @click.stop
-                    @update:model-value="toggleCamera(data.camera.groupKey, $event)"
+                    @update:model-value="toggleCamera(data.camera.deviceId, $event)"
                   />
                   <component
                     :is="data.kind === 'camera' ? VideoCamera : Folder"

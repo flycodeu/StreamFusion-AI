@@ -84,7 +84,7 @@ const {
 groupId.value = props.initialGroupId ?? null
 const playableCamera = computed(() =>
   props.mode === 'rtsp' && props.canPreview && groupId.value && result.value?.cameras.length === 1
-    ? result.value.cameras[0]?.cameraId
+    ? result.value.cameras[0]?.channelId
     : null,
 )
 function retryBulk(value: AccessJob) {
@@ -179,10 +179,13 @@ function retryBulk(value: AccessJob) {
           <template v-else-if="result">
             <div class="import-result">
               <ElTag type="success" effect="plain">导入已完成</ElTag>
-              <h3>新增 {{ result.createdCount }} 个相机，匹配已有 {{ result.existingCount }} 个</h3>
+              <h3>
+                新增 {{ result.createdDeviceCount }} 台设备，复用 {{ result.reusedDeviceCount }} 台
+              </h3>
+              <p>新增 {{ result.createdCount }} 路通道，复用 {{ result.existingCount }} 路</p>
             </div>
-            <ElTable :data="result.cameras" border row-key="cameraId"
-              ><ElTableColumn label="相机 ID" prop="cameraId" min-width="200" /><ElTableColumn
+            <ElTable :data="result.cameras" border row-key="channelId"
+              ><ElTableColumn label="通道 ID" prop="channelId" min-width="200" /><ElTableColumn
                 label="结果"
                 min-width="140"
                 ><template #default="{ row }">{{
@@ -286,6 +289,7 @@ function retryBulk(value: AccessJob) {
                 :candidates="job.candidates"
                 :disabled="busy"
                 :single="!!targetCamera"
+                :allow-mapping="!!targetCamera?.deviceId"
                 :address-only="mode === 'rtsp'"
                 :compact="mode === 'platform'" /><ElForm
                 v-if="!targetCamera"
@@ -339,7 +343,7 @@ function retryBulk(value: AccessJob) {
               'saved',
               accumulatedIds.length
                 ? accumulatedIds
-                : result.cameras.map((camera) => camera.cameraId),
+                : result.cameras.map((camera) => camera.channelId),
             )
           "
           >完成</ElButton
@@ -394,7 +398,7 @@ function retryBulk(value: AccessJob) {
             @click="preview"
             >查看导入影响</ElButton
           ><ElButton
-            v-if="mode === 'platform' && selectable && job?.page?.pageNumber === 1"
+            v-if="!targetCamera && mode === 'platform' && selectable && job?.page?.pageNumber === 1"
             type="primary"
             :disabled="busy || createFrozen"
             @click="bulkMode = true"

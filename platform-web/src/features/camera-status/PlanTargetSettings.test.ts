@@ -10,7 +10,7 @@ import { clearIdentity } from '../../session/state'
 const api = vi.hoisted(() => ({
   getCamera: vi.fn(),
   getCameraStatus: vi.fn(),
-  getDeviceChannels: vi.fn(),
+  getChannelsForDevice: vi.fn(),
 }))
 vi.mock('../../api/camera/api', () => api)
 vi.mock('../../api/camera-status/api', () => api)
@@ -30,10 +30,10 @@ vi.mock('element-plus', async () => {
 })
 
 const target = {
-  groupKey: 'd7',
+  deviceId: '7',
   name: '录像机',
   reasonCode: null,
-  cameraId: '60',
+  channelId: '60',
   channelName: '通道60',
   streamProfileId: '600',
   profileName: '主码流',
@@ -85,7 +85,7 @@ async function channel(id: string) {
 beforeEach(() => {
   vi.resetAllMocks()
   clearIdentity()
-  api.getDeviceChannels.mockResolvedValue({ items: [camera('1')], page: 1, total: 60 })
+  api.getChannelsForDevice.mockResolvedValue({ items: [camera('1')], page: 1, total: 60 })
   api.getCamera.mockImplementation(async (id) => camera(id))
   api.getCameraStatus.mockImplementation(async (id) => ({
     profiles: [{ streamProfileId: `${id}1` }, { streamProfileId: `${id}0` }],
@@ -108,7 +108,7 @@ describe('per-device scheduled stream selection', () => {
     expect(options.find((item) => item.props.value === '601')?.props.label).toBe('子码流')
     ;(select('巡检检测码流').props['onUpdate:modelValue'] as (id: string) => void)('601')
     await click('应用')
-    expect(changed).toHaveBeenCalledWith({ groupKey: 'd7', cameraId: '60', streamProfileId: '601' })
+    expect(changed).toHaveBeenCalledWith({ deviceId: '7', channelId: '60', streamProfileId: '601' })
     expect(rawCamera.profiles.map((profile) => profile.label)).toEqual(['mainStream', 'subStream'])
   })
   it('retains the current channel outside the first page and discards cancelled drafts', async () => {
@@ -146,7 +146,7 @@ describe('per-device scheduled stream selection', () => {
     await settle()
     expect(select('巡检检测码流').props.modelValue).toBe('21')
     await click('应用')
-    expect(changed).toHaveBeenCalledWith({ groupKey: 'd7', cameraId: '2', streamProfileId: '21' })
+    expect(changed).toHaveBeenCalledWith({ deviceId: '7', channelId: '2', streamProfileId: '21' })
   })
   it('blocks failed reads, preserves the configured profile on retry, and clears edits on logout', async () => {
     api.getCameraStatus.mockRejectedValueOnce(new Error('unavailable'))

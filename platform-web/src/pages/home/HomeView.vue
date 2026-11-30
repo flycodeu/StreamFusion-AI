@@ -3,7 +3,8 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
 import { ElButton, ElCard } from 'element-plus'
 import { getHealth } from '../../api/health/api'
-import { getPreviewCapacity, getPreviewCatalog } from '../../api/preview/api'
+import { getPreviewCapacity } from '../../api/preview/api'
+import { getCameraDevices } from '../../api/camera/api'
 import type { PreviewCapacity } from '../../api/preview/types'
 import { getStatusPage } from '../../api/camera-status/api'
 import RequestError from '../../components/feedback/RequestError.vue'
@@ -25,7 +26,8 @@ const loading = ref(false)
 const checkedAt = ref('')
 const platformUp = ref<boolean | null>(null)
 const healthError = ref<unknown>(null)
-const channels = ref<number | null>(null)
+const devices = ref<number | null>(null)
+const deviceCountFailed = ref(false)
 const capacity = ref<PreviewCapacity | null>(null)
 const failures = ref<number | null>(null)
 let revision = 0
@@ -37,7 +39,8 @@ async function refresh() {
   healthError.value = null
   platformUp.value = null
   checkedAt.value = ''
-  channels.value = null
+  devices.value = null
+  deviceCountFailed.value = false
   capacity.value = null
   failures.value = null
 
@@ -70,9 +73,15 @@ async function refresh() {
   ]
   if (cameras.value || preview.value)
     tasks.push(
-      update(getPreviewCatalog({ page: 1, size: 1 }), (result) => {
-        channels.value = result.total
-      }),
+      update(
+        getCameraDevices({ page: 1, size: 1 }),
+        (result) => {
+          devices.value = result.total
+        },
+        () => {
+          deviceCountFailed.value = true
+        },
+      ),
     )
   if (preview.value)
     tasks.push(
@@ -107,8 +116,10 @@ watch([cameras, preview, cameraStatus, () => sessionState.epoch], () => void ref
     <RequestError :error="healthError" advice="请检查平台服务连接，或将请求标识提供给运维。" />
     <section class="home-metrics" aria-label="视频运行概况">
       <ElCard v-if="cameras || preview" shadow="never" class="home-metric">
-        <h2>可见视频通道</h2>
-        <p class="home-value">{{ channels ?? (loading ? '…' : '未读取') }}</p>
+        <h2>可见相机</h2>
+        <p class="home-value">
+          {{ devices === null ? (deviceCountFailed ? '读取失败' : '…') : `${devices} 台` }}
+        </p>
         <RouterLink v-if="cameras" :to="cameras">管理相机 →</RouterLink>
       </ElCard>
       <ElCard v-if="preview" shadow="never" class="home-metric">

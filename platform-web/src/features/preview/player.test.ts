@@ -90,7 +90,7 @@ describe('native WebRTC preview adapter', () => {
     )
     const callbacks = events(),
       player = createPreviewPlayer(callbacks)
-    await player.connect({ cameraId: '1', profileId: '2', usage: 'MAIN' })
+    await player.connect({ channelId: '1', profileId: '2', usage: 'MAIN' })
     const peer = MockPeer.instances[0]!,
       track = new Track()
     const remove = vi.spyOn(track, 'removeEventListener')
@@ -115,7 +115,7 @@ describe('native WebRTC preview adapter', () => {
       receipt: { status: 201, traceId: 'a'.repeat(32), timestamp: '2026-10-17T02:00:00Z' },
     })
     await expect(
-      createPreviewPlayer(events()).connect({ cameraId: '1', profileId: '2', usage: 'MAIN' }),
+      createPreviewPlayer(events()).connect({ channelId: '1', profileId: '2', usage: 'MAIN' }),
     ).rejects.toMatchObject({
       code: 'SOURCE_UNAVAILABLE',
       traceId: 'a'.repeat(32),
@@ -129,7 +129,7 @@ describe('native WebRTC preview adapter', () => {
   it('keeps unavailable renewal receipt diagnostics and closes the original lease', async () => {
     const callbacks = events(),
       player = createPreviewPlayer(callbacks)
-    await player.connect({ cameraId: '1', profileId: '2', usage: 'MAIN' })
+    await player.connect({ channelId: '1', profileId: '2', usage: 'MAIN' })
     const peer = MockPeer.instances[0]!
     peer.connectionState = 'connected'
     ;(peer.onconnectionstatechange as () => void)()
@@ -153,10 +153,10 @@ describe('native WebRTC preview adapter', () => {
   it('advertises only codecs actually available in the browser', async () => {
     expect(supportedVideoCodecs()).toEqual(['H264'])
     const player = createPreviewPlayer(events())
-    await player.connect({ cameraId: '1', profileId: '2', usage: 'SUB' })
+    await player.connect({ channelId: '1', profileId: '2', usage: 'SUB' })
     expect(api.createPreviewLease).toHaveBeenCalledWith({
       clientRequestId: expect.any(String),
-      cameraId: '1',
+      channelId: '1',
       streamProfileId: '2',
       usage: 'SUB',
       videoCodecs: ['H264'],
@@ -171,7 +171,7 @@ describe('native WebRTC preview adapter', () => {
       }),
     )
     const player = createPreviewPlayer(events())
-    const pending = player.connect({ cameraId: '1', profileId: '2', usage: 'MAIN' })
+    const pending = player.connect({ channelId: '1', profileId: '2', usage: 'MAIN' })
     const rejected = expect(pending).rejects.toThrow('CANCELLED')
     const closing = player.close()
     resolve(lease)
@@ -183,7 +183,7 @@ describe('native WebRTC preview adapter', () => {
   it('renews independent of bitrate display and releases on renewal failure', async () => {
     const callbacks = events(),
       player = createPreviewPlayer(callbacks)
-    await player.connect({ cameraId: '1', profileId: '2', usage: 'MAIN' })
+    await player.connect({ channelId: '1', profileId: '2', usage: 'MAIN' })
     // A connected peer avoids the separate connection timeout.
     const peer = (player as unknown as { peer: MockPeer }).peer
     peer.connectionState = 'connected'
@@ -202,7 +202,7 @@ describe('native WebRTC preview adapter', () => {
       getCapabilities: () => ({ codecs: [{ mimeType: 'video/VP8' }] }),
     })
     await expect(
-      createPreviewPlayer(events()).connect({ cameraId: '1', profileId: '2', usage: 'MAIN' }),
+      createPreviewPlayer(events()).connect({ channelId: '1', profileId: '2', usage: 'MAIN' }),
     ).rejects.toThrow('BROWSER_UNSUPPORTED')
     expect(api.createPreviewLease).not.toHaveBeenCalled()
   })
@@ -210,7 +210,7 @@ describe('native WebRTC preview adapter', () => {
     vi.mocked(api.createPreviewLease).mockResolvedValue({ ...lease, videoCodec: 'H265' })
     vi.mocked(api.exchangeWebRtc).mockRejectedValueOnce(new Error('SIGNAL_REJECTED'))
     await expect(
-      createPreviewPlayer(events()).connect({ cameraId: '1', profileId: '2', usage: 'MAIN' }),
+      createPreviewPlayer(events()).connect({ channelId: '1', profileId: '2', usage: 'MAIN' }),
     ).rejects.toThrow('SIGNAL_REJECTED')
     expect(api.deletePreviewLease).toHaveBeenCalledWith('lease-1')
     expect(api.createPreviewLease).toHaveBeenCalledOnce()
@@ -223,7 +223,7 @@ describe('native WebRTC preview adapter', () => {
       throw new ApiRequestError('SIGNAL_REJECTED', '信令失败')
     })
     await expect(
-      createPreviewPlayer(callbacks).connect({ cameraId: '1', profileId: '2', usage: 'MAIN' }),
+      createPreviewPlayer(callbacks).connect({ channelId: '1', profileId: '2', usage: 'MAIN' }),
     ).rejects.toThrow('信令失败')
     expect(api.deletePreviewLease).toHaveBeenCalledWith('lease-1')
   })
@@ -233,7 +233,7 @@ describe('native WebRTC preview adapter', () => {
       .mockResolvedValueOnce({ ...lease, videoCodec: 'H265' })
       .mockResolvedValueOnce({ ...lease, leaseId: 'lease-2', transcoded: true })
     const player = createPreviewPlayer(events())
-    expect((await player.connect({ cameraId: '1', profileId: '2', usage: 'MAIN' })).leaseId).toBe(
+    expect((await player.connect({ channelId: '1', profileId: '2', usage: 'MAIN' })).leaseId).toBe(
       'lease-2',
     )
     expect(api.createPreviewLease).toHaveBeenNthCalledWith(
@@ -254,7 +254,7 @@ describe('native WebRTC preview adapter', () => {
       .mockResolvedValueOnce({ ...lease, videoCodec: 'H265' })
       .mockResolvedValueOnce({ ...lease, leaseId: 'lease-2', transcoded: true })
     const player = createPreviewPlayer(events())
-    await player.connect({ cameraId: '1', profileId: '2', usage: 'MAIN' })
+    await player.connect({ channelId: '1', profileId: '2', usage: 'MAIN' })
     expect(await player.recoverVideoError(2)).toBeNull()
     expect(api.createPreviewLease).toHaveBeenCalledOnce()
     expect((await player.recoverVideoError(3))?.leaseId).toBe('lease-2')
@@ -270,7 +270,7 @@ describe('native WebRTC preview adapter', () => {
     async (input) => {
       vi.mocked(api.createPreviewLease).mockResolvedValue(input)
       const player = createPreviewPlayer(events())
-      await player.connect({ cameraId: '1', profileId: '2', usage: 'MAIN' })
+      await player.connect({ channelId: '1', profileId: '2', usage: 'MAIN' })
       expect(await player.recoverVideoError(3)).toBeNull()
       expect(api.createPreviewLease).toHaveBeenCalledOnce()
       await player.close()
@@ -280,7 +280,7 @@ describe('native WebRTC preview adapter', () => {
     vi.mocked(api.createPreviewLease).mockResolvedValue({ ...lease, videoCodec: 'H265' })
     const callbacks = events(),
       player = createPreviewPlayer(callbacks)
-    await player.connect({ cameraId: '1', profileId: '2', usage: 'MAIN' })
+    await player.connect({ channelId: '1', profileId: '2', usage: 'MAIN' })
     await vi.advanceTimersByTimeAsync(20000)
     expect(callbacks.failed).toHaveBeenCalledWith('CONNECT_TIMEOUT')
     expect(api.createPreviewLease).toHaveBeenCalledOnce()
@@ -289,7 +289,7 @@ describe('native WebRTC preview adapter', () => {
   it('retains a failed release for retry and never opens a second pull without confirmation', async () => {
     vi.mocked(api.createPreviewLease).mockResolvedValue({ ...lease, videoCodec: 'H265' })
     const player = createPreviewPlayer(events())
-    await player.connect({ cameraId: '1', profileId: '2', usage: 'MAIN' })
+    await player.connect({ channelId: '1', profileId: '2', usage: 'MAIN' })
     vi.mocked(api.deletePreviewLease).mockRejectedValue(new Error('network'))
     await expect(player.recoverVideoError(3)).rejects.toThrow('LEASE_RELEASE_FAILED')
     expect(api.createPreviewLease).toHaveBeenCalledOnce()
@@ -300,7 +300,7 @@ describe('native WebRTC preview adapter', () => {
   it('releases a late H264 lease when the slot closes during recovery', async () => {
     vi.mocked(api.createPreviewLease).mockResolvedValueOnce({ ...lease, videoCodec: 'H265' })
     const player = createPreviewPlayer(events())
-    await player.connect({ cameraId: '1', profileId: '2', usage: 'MAIN' })
+    await player.connect({ channelId: '1', profileId: '2', usage: 'MAIN' })
     let resolve!: (lease: PreviewLease) => void
     vi.mocked(api.createPreviewLease).mockReturnValueOnce(
       new Promise((ready) => {
@@ -322,7 +322,7 @@ describe('native WebRTC preview adapter', () => {
       .mockResolvedValueOnce({ ...lease, videoCodec: 'H265' })
       .mockResolvedValueOnce({ ...lease, leaseId: 'lease-2', transcoded: true })
     const player = createPreviewPlayer(events())
-    await player.connect({ cameraId: '1', profileId: '2', usage: 'MAIN' })
+    await player.connect({ channelId: '1', profileId: '2', usage: 'MAIN' })
     let confirm!: () => void
     vi.mocked(api.deletePreviewLease).mockReturnValueOnce(
       new Promise((resolve) => {
@@ -349,7 +349,7 @@ describe('native WebRTC preview adapter', () => {
     }
     vi.stubGlobal('RTCPeerConnection', RejectingPeer)
     await expect(
-      createPreviewPlayer(events()).connect({ cameraId: '1', profileId: '2', usage: 'MAIN' }),
+      createPreviewPlayer(events()).connect({ channelId: '1', profileId: '2', usage: 'MAIN' }),
     ).rejects.toThrow('SDP failed')
     expect(api.createPreviewLease).toHaveBeenCalledOnce()
     expect(api.deletePreviewLease).toHaveBeenCalledWith('lease-1')
@@ -359,7 +359,7 @@ describe('native WebRTC preview adapter', () => {
       .mockResolvedValueOnce({ ...lease, videoCodec: 'H265' })
       .mockResolvedValueOnce({ ...lease, leaseId: 'lease-2', transcoded: true })
     const player = createPreviewPlayer(events())
-    await player.connect({ cameraId: '1', profileId: '2', usage: 'MAIN' })
+    await player.connect({ channelId: '1', profileId: '2', usage: 'MAIN' })
     const peer = MockPeer.instances[0]!
     peer.connectionState = 'connected'
     ;(peer.onconnectionstatechange as () => void)()
@@ -390,7 +390,7 @@ describe('native WebRTC preview adapter', () => {
       }),
     )
     const player = createPreviewPlayer(events())
-    const connecting = player.connect({ cameraId: '1', profileId: '2', usage: 'MAIN' })
+    const connecting = player.connect({ channelId: '1', profileId: '2', usage: 'MAIN' })
     const rejected = expect(connecting).rejects.toThrow('CANCELLED')
     let confirmed = false
     const closing = player.close().then(() => {
@@ -416,7 +416,7 @@ describe('native WebRTC preview adapter', () => {
     )
     vi.mocked(api.deletePreviewLease).mockRejectedValue(new Error('network'))
     const player = createPreviewPlayer(events())
-    const connecting = player.connect({ cameraId: '1', profileId: '2', usage: 'MAIN' })
+    const connecting = player.connect({ channelId: '1', profileId: '2', usage: 'MAIN' })
     const rejected = expect(connecting).rejects.toThrow('LEASE_RELEASE_FAILED')
     const closing = player.close()
     const closeRejected = expect(closing).rejects.toThrow('LEASE_RELEASE_FAILED')
@@ -435,7 +435,7 @@ describe('native WebRTC preview adapter', () => {
   ])('blocks replacement after both creation receipts remain unknown: $code', async (cause) => {
     vi.mocked(api.createPreviewLease).mockRejectedValueOnce(cause)
     const player = createPreviewPlayer(events())
-    await expect(player.connect({ cameraId: '1', profileId: '2', usage: 'MAIN' })).rejects.toThrow(
+    await expect(player.connect({ channelId: '1', profileId: '2', usage: 'MAIN' })).rejects.toThrow(
       'LEASE_RELEASE_FAILED',
     )
     await expect(player.close()).rejects.toThrow('LEASE_RELEASE_FAILED')
@@ -450,7 +450,7 @@ describe('native WebRTC preview adapter', () => {
   ])('does not treat an explicit creation rejection as unknown resources: $code', async (cause) => {
     vi.mocked(api.createPreviewLease).mockRejectedValueOnce(cause)
     const player = createPreviewPlayer(events())
-    await expect(player.connect({ cameraId: '1', profileId: '2', usage: 'MAIN' })).rejects.toBe(
+    await expect(player.connect({ channelId: '1', profileId: '2', usage: 'MAIN' })).rejects.toBe(
       cause,
     )
     await expect(player.close()).resolves.toBeUndefined()

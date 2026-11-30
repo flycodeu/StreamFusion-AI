@@ -10,7 +10,7 @@ import type { MenuRoute } from '../../src/api/auth/types'
 const api = vi.hoisted(() => ({
   getHealth: vi.fn(),
   getPreviewCapacity: vi.fn(),
-  getPreviewCatalog: vi.fn(),
+  getCameraDevices: vi.fn(),
   getStatusPage: vi.fn(),
 }))
 
@@ -28,8 +28,8 @@ vi.mock('vue-router', async () => {
 vi.mock('../../src/api/health/api', () => ({ getHealth: api.getHealth }))
 vi.mock('../../src/api/preview/api', () => ({
   getPreviewCapacity: api.getPreviewCapacity,
-  getPreviewCatalog: api.getPreviewCatalog,
 }))
+vi.mock('../../src/api/camera/api', () => ({ getCameraDevices: api.getCameraDevices }))
 vi.mock('../../src/api/camera-status/api', () => ({ getStatusPage: api.getStatusPage }))
 vi.mock('element-plus', async () => {
   const { defineComponent, h } = await import('vue')
@@ -99,7 +99,10 @@ beforeEach(() => {
   clearIdentity()
   api.getHealth.mockResolvedValue({ status: 'UP' })
   api.getPreviewCapacity.mockResolvedValue({ maxSessions: 16, occupiedSessions: 3 })
-  api.getPreviewCatalog.mockResolvedValue({ total: 12, items: [] })
+  api.getCameraDevices.mockResolvedValue({
+    total: 2,
+    items: [{ deviceId: '701', channelCount: 16 }],
+  })
   api.getStatusPage.mockResolvedValue({ total: 2, items: [] })
 })
 
@@ -123,7 +126,8 @@ describe('视频工作台', () => {
     ])
     const root = await mount()
     const content = text(root)
-    expect(content).toContain('可见视频通道12')
+    expect(content).toContain('可见相机2 台')
+    expect(api.getCameraDevices).toHaveBeenCalledWith({ page: 1, size: 1 })
     expect(content).toContain('预览会话占用3 / 16')
     expect(content).toContain('连接检查异常设备2')
     expect(content).not.toContain('实时推理流')
@@ -148,7 +152,7 @@ describe('视频工作台', () => {
   it('skips video requests and hides the links without authorized menu entries', async () => {
     identity([])
     const root = await mount()
-    expect(api.getPreviewCatalog).not.toHaveBeenCalled()
+    expect(api.getCameraDevices).not.toHaveBeenCalled()
     expect(api.getPreviewCapacity).not.toHaveBeenCalled()
     expect(api.getStatusPage).not.toHaveBeenCalled()
     expect(text(root)).toContain('平台服务连接正常')

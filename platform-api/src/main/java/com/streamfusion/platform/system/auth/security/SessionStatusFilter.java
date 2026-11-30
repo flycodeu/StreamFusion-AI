@@ -3,6 +3,7 @@ package com.streamfusion.platform.system.auth.security;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.streamfusion.platform.common.exception.BusinessException;
 import com.streamfusion.platform.common.exception.ErrorCode;
+import com.streamfusion.platform.common.logging.SqlLogContext;
 import com.streamfusion.platform.common.response.R;
 import com.streamfusion.platform.common.web.ApiErrorWriter;
 import com.streamfusion.platform.monitor.loginrecord.service.LoginRecordService;
@@ -29,6 +30,7 @@ import org.springframework.session.SessionRepository;
 import org.springframework.session.web.http.CookieSerializer;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
+import org.springframework.web.servlet.HandlerMapping;
 
 /**
  * Reads a session snapshot after IP enforcement but before Spring Session. Polling must never
@@ -59,6 +61,7 @@ public class SessionStatusFilter extends OncePerRequestFilter {
             chain.doFilter(request, response);
             return;
         }
+        request.setAttribute(HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE, path);
         response.setHeader("Cache-Control", "no-store");
         response.setHeader("X-Content-Type-Options", "nosniff");
         if (!"GET".equals(request.getMethod()) && !"HEAD".equals(request.getMethod())) {
@@ -74,7 +77,7 @@ public class SessionStatusFilter extends OncePerRequestFilter {
                     || !(authentication.getPrincipal() instanceof SessionPrincipalDto principal)) {
                 throw BusinessException.error(ErrorCode.UNAUTHORIZED);
             }
-            try {
+            try (var ignored = SqlLogContext.enterGuardScope()) {
                 var user = users.getById(principal.getUserId());
                 current.validate(principal, user);
                 if (securityFeed) {
@@ -86,7 +89,9 @@ public class SessionStatusFilter extends OncePerRequestFilter {
                 }
             } catch (BusinessException error) {
                 if (error.code() != ErrorCode.UNAUTHORIZED) throw error;
-                throw records.endedSession(principal, snapshot.activity());
+                try (var ignored = SqlLogContext.enterGuardScope()) {
+                    throw records.endedSession(principal, snapshot.activity());
+                }
             }
             response.setStatus(HttpServletResponse.SC_OK);
             response.setContentType(MediaType.APPLICATION_JSON_VALUE);

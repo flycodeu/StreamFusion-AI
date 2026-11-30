@@ -1,9 +1,18 @@
 <script setup lang="ts">
 import { useAccessAdapters } from '../camera-access/useDeviceAdapters'
 import { computed, onMounted, ref, watch } from 'vue'
-import { ElButton, ElDrawer, ElMessageBox, ElTag, vLoading } from 'element-plus'
+import {
+  ElButton,
+  ElDrawer,
+  ElDropdown,
+  ElDropdownItem,
+  ElDropdownMenu,
+  ElMessageBox,
+  ElTag,
+  vLoading,
+} from 'element-plus'
 import * as api from '../../api/camera/api'
-import type { Camera, CameraDeviceGroup } from '../../api/camera/types'
+import type { Camera, CameraDeviceGroup, DeviceChannel } from '../../api/camera/types'
 import RequestError from '../../components/feedback/RequestError.vue'
 import StandardPagination from '../../components/table/StandardPagination.vue'
 import { usePageScope } from '../../composables/usePageScope'
@@ -13,6 +22,9 @@ import DetailDialog from './DetailDialog.vue'
 import PlacementDialog from './PlacementDialog.vue'
 import DeviceMoveDialog from './DeviceMoveDialog.vue'
 import DeviceEditor from './DeviceEditor.vue'
+import DeviceChannelCreateDialog from './DeviceChannelCreateDialog.vue'
+import CreateDialog from './CreateDialog.vue'
+import type { AccessMode, ExistingCameraTarget } from '../camera-access/useAccessWizard'
 import StatusPanel from '../camera-status/StatusPanel.vue'
 
 const accessAdapters = useAccessAdapters()
@@ -22,7 +34,7 @@ const emit = defineEmits<{
   changed: []
   vendorChanged: [vendorHint: string | null]
 }>()
-const channels = ref<Camera[]>([]),
+const channels = ref<DeviceChannel[]>([]),
   selectedId = ref<string | null>(null),
   camera = ref<Camera | null>(null),
   page = ref(1),
@@ -35,6 +47,8 @@ const channels = ref<Camera[]>([]),
 const editingId = ref<string | null>(null)
 const placement = ref<{ cameraId: string; action: 'enable' | 'disable' } | null>(null)
 const moving = ref(false)
+const addingChannel = ref(false)
+const binding = ref<{ mode: AccessMode; target: ExistingCameraTarget } | null>(null)
 const editingDevice = ref(false),
   editedName = ref<string | null>(null),
   editedVendor = ref<string | null | undefined>(undefined)
@@ -51,7 +65,13 @@ const resolvedBrand = computed(() => {
   return label === '未识别品牌' ? props.device.manufacturer : label
 })
 const drawerActive = computed(
-  () => !editingId.value && !placement.value && !moving.value && !editingDevice.value,
+  () =>
+    !editingId.value &&
+    !placement.value &&
+    !moving.value &&
+    !editingDevice.value &&
+    !addingChannel.value &&
+    !binding.value,
 )
 watch(
   () => props.device.name,
@@ -68,7 +88,7 @@ function onVendorChanged(vendorHint: string | null) {
   editedVendor.value = vendorHint
   emit('vendorChanged', vendorHint)
 }
-const selected = computed(() => channels.value.find((item) => item.cameraId === selectedId.value))
+const selected = computed(() => channels.value.find((item) => item.channelId === selectedId.value))
 const busy = computed(() => loading.value || detailLoading.value || deleting.value)
 const captureScope = usePageScope()
 let listSequence = 0,
@@ -90,6 +110,31 @@ async function selectChannel(cameraId: string) {
     if (active() && current === detailSequence) detailLoading.value = false
   }
 }
+async function bindSource(mode: AccessMode, toChannel = true) {
+  const channel = toChannel ? camera.value : null
+  if (toChannel && !channel) return
+  const active = captureScope()
+  detailError.value = null
+  try {
+    const device = await api.getCameraDevice(props.device.deviceId)
+    if (active() && (!channel || selectedId.value === channel.cameraId)) {
+      binding.value = {
+        mode,
+        target: {
+          deviceId: device.deviceId,
+          deviceVersion: device.version,
+          ...(channel ? { cameraId: channel.cameraId, version: channel.version } : {}),
+          name: channel?.name ?? device.name,
+        },
+      }
+    }
+  } catch (cause) {
+    if (!active()) return
+    if (!channel) error.value = cause
+    else if (selectedId.value === channel.cameraId) detailError.value = cause
+  }
+}
+
 async function load() {
   const active = captureScope(),
     current = ++listSequence
@@ -101,7 +146,7 @@ async function load() {
   error.value = null
   try {
     // The device card shows all authorized channels, independent of the list's search filters.
-    const result = await api.getDeviceChannels(props.device.groupKey, {
+    const result = await api.getChannelsForDevice(props.device.deviceId, {
       page: page.value,
       size: 20,
     })
@@ -117,9 +162,9 @@ async function load() {
     if (editedVendor.value === undefined && result.items[0]?.vendorHint) {
       emit('vendorChanged', result.items[0].vendorHint)
     }
-    const next = result.items.find((item) => item.cameraId === selectedId.value) ?? result.items[0]
-    selectedId.value = next?.cameraId ?? null
-    if (next) await selectChannel(next.cameraId)
+    const next = result.items.find((item) => item.channelId === selectedId.value) ?? result.items[0]
+    selectedId.value = next?.channelId ?? null
+    if (next) await selectChannel(next.channelId)
   } catch (cause) {
     if (active() && current === listSequence) error.value = cause
   } finally {
@@ -233,6 +278,19 @@ onMounted(load)
       <div class="section-heading">
         <h3>通道</h3>
         <div class="heading-meta">
+          <ElButton v-if="canManage" :disabled="busy" @click="addingChannel = true">
+            添加通道
+          </ElButton>
+          <ElDropdown v-if="canManage" trigger="click" :disabled="busy">
+            <ElButton :disabled="busy">从来源添加</ElButton>
+            <template #dropdown>
+              <ElDropdownMenu>
+                <ElDropdownItem @click="bindSource('rtsp', false)">视频源地址</ElDropdownItem>
+                <ElDropdownItem @click="bindSource('device', false)">设备账号</ElDropdownItem>
+                <ElDropdownItem @click="bindSource('platform', false)">视频平台</ElDropdownItem>
+              </ElDropdownMenu>
+            </template>
+          </ElDropdown>
           <ElTag
             v-if="selected"
             size="small"
@@ -246,12 +304,12 @@ onMounted(load)
       <div class="channel-switcher" role="group" aria-label="选择通道">
         <ElButton
           v-for="item in channels"
-          :key="item.cameraId"
-          :type="selectedId === item.cameraId ? 'primary' : 'default'"
-          :plain="selectedId !== item.cameraId"
-          :aria-pressed="selectedId === item.cameraId"
+          :key="item.channelId"
+          :type="selectedId === item.channelId ? 'primary' : 'default'"
+          :plain="selectedId !== item.channelId"
+          :aria-pressed="selectedId === item.channelId"
           :disabled="loading || deleting"
-          @click="selectChannel(item.cameraId)"
+          @click="selectChannel(item.channelId)"
           >{{ item.name }}</ElButton
         >
       </div>
@@ -269,7 +327,7 @@ onMounted(load)
       <p v-if="!loading && !channels.length && !error" class="empty-note">暂无可访问通道</p>
       <div v-if="selected" v-loading="detailLoading" class="channel-detail">
         <RequestError :error="detailError" />
-        <ElButton v-if="detailError" link type="primary" @click="selectChannel(selected.cameraId)"
+        <ElButton v-if="detailError" link type="primary" @click="selectChannel(selected.channelId)"
           >重试读取通道</ElButton
         >
         <template v-if="camera">
@@ -332,6 +390,16 @@ onMounted(load)
                 "
                 >{{ camera.lifecycle === 'ENABLED' ? '停用' : '启用' }}</ElButton
               >
+              <ElDropdown trigger="click" :disabled="busy">
+                <ElButton link type="primary">绑定接入来源</ElButton>
+                <template #dropdown>
+                  <ElDropdownMenu>
+                    <ElDropdownItem @click="bindSource('device')">设备直连</ElDropdownItem>
+                    <ElDropdownItem @click="bindSource('platform')">平台目录</ElDropdownItem>
+                    <ElDropdownItem @click="bindSource('rtsp')">视频流地址</ElDropdownItem>
+                  </ElDropdownMenu>
+                </template>
+              </ElDropdown>
               <ElButton link type="danger" :disabled="busy" @click="remove">删除通道</ElButton>
             </template>
           </div>
@@ -383,9 +451,40 @@ onMounted(load)
   />
   <DeviceMoveDialog
     v-if="moving"
-    :device="{ ...device, name: deviceName }"
+    :device-id="device.deviceId"
+    :name="deviceName"
     @close="moving = false"
     @saved="placed"
+  />
+  <DeviceChannelCreateDialog
+    v-if="addingChannel"
+    :device-id="device.deviceId"
+    :name="deviceName"
+    :source="
+      camera?.sourceId && camera.sourceVersion
+        ? { sourceId: camera.sourceId, sourceVersion: camera.sourceVersion }
+        : undefined
+    "
+    @close="addingChannel = false"
+    @saved="
+      (id) => {
+        addingChannel = false
+        selectedId = id
+        void changed()
+      }
+    "
+  />
+  <CreateDialog
+    v-if="binding"
+    :mode="binding.mode"
+    :target-camera="binding.target"
+    @close="binding = null"
+    @saved="
+      () => {
+        binding = null
+        void changed()
+      }
+    "
   />
 </template>
 

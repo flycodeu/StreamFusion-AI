@@ -1,30 +1,40 @@
 package com.streamfusion.platform.camera.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.streamfusion.platform.camera.access.adapter.CameraAccessContext;
 import com.streamfusion.platform.camera.access.adapter.CameraAdapterException;
 import com.streamfusion.platform.camera.access.adapter.CameraStreamProtocol;
 import com.streamfusion.platform.camera.config.CameraProperties;
+import com.streamfusion.platform.camera.locator.CameraLocatorConfiguration;
+import com.streamfusion.platform.camera.locator.RtspStreamLocatorAdapter;
 import com.streamfusion.platform.camera.mapper.CameraCredentialMapper;
+import com.streamfusion.platform.camera.mapper.CameraDeviceMapper;
 import com.streamfusion.platform.camera.mapper.CameraEndpointMapper;
 import com.streamfusion.platform.camera.mapper.CameraLocatorMapper;
 import com.streamfusion.platform.camera.mapper.CameraSourceMapper;
 import com.streamfusion.platform.camera.pojo.entity.CameraChannelEntity;
 import com.streamfusion.platform.camera.pojo.entity.CameraCredentialEntity;
+import com.streamfusion.platform.camera.pojo.entity.CameraDeviceEntity;
 import com.streamfusion.platform.camera.pojo.entity.CameraEndpointEntity;
 import com.streamfusion.platform.camera.pojo.entity.CameraLocatorEntity;
 import com.streamfusion.platform.camera.pojo.entity.CameraProfileEntity;
 import com.streamfusion.platform.camera.pojo.entity.CameraSourceEntity;
-import com.streamfusion.platform.camera.status.CameraStatusStreamResolver;
-import com.streamfusion.platform.camera.status.CameraStatusWorker;
-import com.streamfusion.platform.camera.status.RtspDescribeProbe;
+import com.streamfusion.platform.camera.status.CameraStatusLayer;
+import com.streamfusion.platform.camera.status.execution.CameraStatusWorker;
+import com.streamfusion.platform.camera.status.probe.CameraStatusStreamResolver;
+import com.streamfusion.platform.camera.status.probe.RtspDescribeProbe;
 import com.streamfusion.platform.common.exception.BusinessException;
 import java.net.URI;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
+import java.util.function.Supplier;
+import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
@@ -33,6 +43,7 @@ import org.springframework.stereotype.Service;
 @RequiredArgsConstructor
 public class CameraRtspTargetService {
     private final CameraLocatorMapper locators;
+    private final CameraDeviceMapper devices;
     private final CameraSourceMapper sources;
     private final CameraEndpointMapper endpoints;
     private final CameraCredentialMapper credentials;
@@ -41,39 +52,35 @@ public class CameraRtspTargetService {
     private final CameraProperties properties;
     private final CameraStatusStreamResolver streams;
 
-    public com.streamfusion.platform.camera.status.CameraStatusLayer effectiveLayer(
-            long profileId, com.streamfusion.platform.camera.status.CameraStatusLayer requested) {
+    public CameraStatusLayer effectiveLayer(long profileId, CameraStatusLayer requested) {
         var locator = locators.selectById(profileId);
-        if (locator != null && CameraStreamProtocol.stream(locator.getLocatorKind()))
-            return com.streamfusion.platform.camera.status.CameraStatusLayer.MEDIA;
-        return locator != null && "HIK_PLATFORM".equals(locator.getLocatorKind())
-                ? com.streamfusion.platform.camera.status.CameraStatusLayer.UPSTREAM
-                : requested == com.streamfusion.platform.camera.status.CameraStatusLayer.UPSTREAM
-                        ? com.streamfusion.platform.camera.status.CameraStatusLayer.CONTROL
-                        : requested;
+        if (locator != null && CameraStreamProtocol.stream(locator.getLocatorKind())) {
+            return CameraStatusLayer.MEDIA;
+        }
+        if (locator != null && streams.reportsUpstream(locator.getLocatorKind())) {
+            return CameraStatusLayer.UPSTREAM;
+        }
+        return requested == CameraStatusLayer.UPSTREAM ? CameraStatusLayer.CONTROL : requested;
     }
 
-    public java.util.Set<Long> platformProfiles(List<Long> profileIds) {
-        if (profileIds.isEmpty()) return java.util.Set.of();
+    public List<String> upstreamKinds() {
+        return streams.upstreamKinds();
+    }
+
+    public Set<Long> platformProfiles(List<Long> profileIds) {
+        if (profileIds.isEmpty()) return Set.of();
         return locators.selectByIds(profileIds).stream()
-                .filter(l -> "HIK_PLATFORM".equals(l.getLocatorKind()))
-                .map(com.streamfusion.platform.camera.pojo.entity.CameraLocatorEntity::getProfileId)
-                .collect(java.util.stream.Collectors.toSet());
+                .filter(l -> streams.reportsUpstream(l.getLocatorKind()))
+                .map(CameraLocatorEntity::getProfileId)
+                .collect(Collectors.toSet());
     }
 
-    public java.util.Set<Long> streamProfiles(List<Long> profileIds) {
-        if (profileIds.isEmpty()) return java.util.Set.of();
+    public Set<Long> streamProfiles(List<Long> profileIds) {
+        if (profileIds.isEmpty()) return Set.of();
         return locators.selectByIds(profileIds).stream()
                 .filter(l -> CameraStreamProtocol.stream(l.getLocatorKind()))
                 .map(CameraLocatorEntity::getProfileId)
-                .collect(java.util.stream.Collectors.toSet());
-    }
-
-    private CameraEndpointEntity endpoint(long sourceId, String purpose) {
-        return endpoints.selectOne(
-                new LambdaQueryWrapper<CameraEndpointEntity>()
-                        .eq(CameraEndpointEntity::getSourceId, sourceId)
-                        .eq(CameraEndpointEntity::getPurpose, purpose));
+                .collect(Collectors.toSet());
     }
 
     public record Inspection(
@@ -94,47 +101,73 @@ public class CameraRtspTargetService {
         }
     }
 
+    public record PageInspections(Map<Long, Inspection> current, Map<Long, Inspection> observed) {}
+
     public Inspection inspect(
             CameraChannelEntity camera,
             CameraProfileEntity profile,
             String keyId,
             Runnable authorizationCheck) {
-        if (camera == null
-                || profile == null
-                || !camera.getId().equals(profile.getChannelId())
-                || !camera.getSourceId().equals(profile.getSourceId()))
-            return blocked("TARGET_DELETED");
+        if (!matchesChannel(camera, profile)) return blocked("TARGET_DELETED");
         var source = sources.selectById(profile.getSourceId());
+        boolean deviceEnabled = enabledDevice(devices.selectById(camera.getDeviceId()));
         var locator = locators.selectById(profile.getId());
         var endpoint =
                 locator == null
                         ? null
-                        : endpoint(profile.getSourceId(), locator.getEndpointPurpose());
-        return inspectLoaded(
-                camera, profile, keyId, authorizationCheck, source, locator, endpoint, null, false);
+                        : findEndpoint(profile.getSourceId(), locator.getEndpointPurpose());
+        Supplier<CameraCredentialEntity> lazyCredential =
+                () ->
+                        endpoint == null || endpoint.getCredentialId() == null
+                                ? null
+                                : credentials.selectById(endpoint.getCredentialId());
+        return evaluate(
+                new TargetMaterials(
+                        camera, deviceEnabled, profile, source, locator, endpoint, lazyCredential),
+                keyId,
+                authorizationCheck);
     }
 
-    public record PageInspections(Map<Long, Inspection> current, Map<Long, Inspection> observed) {}
-
-    /** A request-local read: four SQL batches, shared by current-key and observation-key checks. */
-    public PageInspections inspectBatch(
-            List<? extends CameraChannelEntity> cameras,
-            List<CameraProfileEntity> profiles,
-            String activeKeyId,
-            Map<Long, String> observationKeys) {
-        if (profiles == null || profiles.isEmpty()) return new PageInspections(Map.of(), Map.of());
+    public PreparedBatch prepareBatch(
+            List<? extends CameraChannelEntity> cameras, List<CameraProfileEntity> profiles) {
+        if (profiles == null || profiles.isEmpty()) return PreparedBatch.EMPTY;
         var cameraById = new HashMap<Long, CameraChannelEntity>();
-        for (var camera : cameras) if (camera != null) cameraById.put(camera.getId(), camera);
+        if (cameras != null) {
+            for (var c : cameras) if (c != null) cameraById.put(c.getId(), c);
+        }
+        var deviceIds =
+                cameraById.values().stream()
+                        .map(CameraChannelEntity::getDeviceId)
+                        .filter(Objects::nonNull)
+                        .distinct()
+                        .toList();
+        Set<Long> enabledDevices =
+                deviceIds.isEmpty()
+                        ? Set.of()
+                        : devices.selectByIds(deviceIds).stream()
+                                .filter(CameraRtspTargetService::enabledDevice)
+                                .map(CameraDeviceEntity::getId)
+                                .collect(Collectors.toSet());
         var profileIds = profiles.stream().map(CameraProfileEntity::getId).distinct().toList();
         var sourceIds = profiles.stream().map(CameraProfileEntity::getSourceId).distinct().toList();
+
         var sourceById = new HashMap<Long, CameraSourceEntity>();
-        for (var source : sources.selectBatchIds(sourceIds)) sourceById.put(source.getId(), source);
+        for (var s : sources.selectBatchIds(sourceIds)) sourceById.put(s.getId(), s);
+
         var locatorByProfile = new HashMap<Long, CameraLocatorEntity>();
-        for (var locator : locators.selectBatchIds(profileIds))
-            locatorByProfile.put(locator.getProfileId(), locator);
+        var platformIds = new HashSet<Long>();
+        var streamIds = new HashSet<Long>();
+        for (var l : locators.selectBatchIds(profileIds)) {
+            locatorByProfile.put(l.getProfileId(), l);
+            if (streams.reportsUpstream(l.getLocatorKind())) platformIds.add(l.getProfileId());
+            if (CameraStreamProtocol.stream(l.getLocatorKind())) streamIds.add(l.getProfileId());
+        }
+
         var endpointBySource = new HashMap<String, CameraEndpointEntity>();
-        for (var endpoint : endpoints.selectBySources(sourceIds))
-            endpointBySource.put(endpoint.getSourceId() + "/" + endpoint.getPurpose(), endpoint);
+        for (var e : endpoints.selectBySources(sourceIds)) {
+            endpointBySource.put(e.getSourceId() + "/" + e.getPurpose(), e);
+        }
+
         var credentialIds =
                 endpointBySource.values().stream()
                         .map(CameraEndpointEntity::getCredentialId)
@@ -142,273 +175,200 @@ public class CameraRtspTargetService {
                         .distinct()
                         .toList();
         var credentialById = new HashMap<Long, CameraCredentialEntity>();
-        if (!credentialIds.isEmpty())
-            for (var credential : credentials.selectBatchIds(credentialIds))
-                credentialById.put(credential.getId(), credential);
-        var current = new HashMap<Long, Inspection>();
-        var observed = new HashMap<Long, Inspection>();
-        for (var profile : profiles) {
-            var camera = cameraById.get(profile.getChannelId());
-            var locator = locatorByProfile.get(profile.getId());
-            var endpoint =
-                    locator == null
-                            ? null
-                            : endpointBySource.get(
-                                    profile.getSourceId() + "/" + locator.getEndpointPurpose());
-            var credential =
-                    endpoint == null || endpoint.getCredentialId() == null
-                            ? null
-                            : credentialById.get(endpoint.getCredentialId());
-            current.put(
-                    profile.getId(),
-                    activeKeyId == null
-                            ? blocked("CONFIGURATION_UNAVAILABLE")
-                            : inspectLoaded(
-                                    camera,
-                                    profile,
-                                    activeKeyId,
-                                    () -> {},
-                                    sourceById.get(profile.getSourceId()),
-                                    locatorByProfile.get(profile.getId()),
-                                    endpoint,
-                                    credential,
-                                    true));
-            String observedKey = observationKeys.get(profile.getId());
-            if (observedKey != null)
-                observed.put(
-                        profile.getId(),
-                        Objects.equals(activeKeyId, observedKey)
-                                ? current.get(profile.getId())
-                                : inspectLoaded(
-                                        camera,
-                                        profile,
-                                        observedKey,
-                                        () -> {},
-                                        sourceById.get(profile.getSourceId()),
-                                        locatorByProfile.get(profile.getId()),
-                                        endpoint,
-                                        credential,
-                                        true));
+        if (!credentialIds.isEmpty()) {
+            for (var c : credentials.selectBatchIds(credentialIds))
+                credentialById.put(c.getId(), c);
         }
-        return new PageInspections(current, observed);
+
+        return new PreparedBatch(
+                this,
+                cameraById,
+                enabledDevices,
+                sourceById,
+                locatorByProfile,
+                endpointBySource,
+                credentialById,
+                Set.copyOf(platformIds),
+                Set.copyOf(streamIds));
     }
 
-    private Inspection inspectLoaded(
-            CameraChannelEntity camera,
-            CameraProfileEntity profile,
-            String keyId,
-            Runnable authorizationCheck,
-            CameraSourceEntity source,
-            CameraLocatorEntity locator,
-            CameraEndpointEntity endpoint,
-            CameraCredentialEntity preloadedCredential,
-            boolean batchLoaded) {
-        if (camera == null
-                || profile == null
-                || !camera.getId().equals(profile.getChannelId())
-                || !camera.getSourceId().equals(profile.getSourceId()))
-            return blocked("TARGET_DELETED");
-        if (source == null) return blocked("CONFIGURATION_UNAVAILABLE");
-        if (locator == null)
-            return blocked(
-                    ("RTSP".equals(source.getAdapterType())
-                                    || streams.supports(source.getAdapterType()))
-                            ? "LOCATOR_NOT_CONFIGURED"
-                            : "SOURCE_PROTOCOL_NOT_SUPPORTED");
-        if (!profile.getSourceId().equals(locator.getSourceId())) return blocked("LOCATOR_INVALID");
-        boolean direct = "RTSP".equals(locator.getLocatorKind());
-        boolean platform = "HIK_PLATFORM".equals(locator.getLocatorKind());
-        if (!direct
-                && (!streams.supports(locator.getLocatorKind())
-                        || !locator.getLocatorKind().equals(source.getAdapterType())))
-            return blocked("SOURCE_PROTOCOL_NOT_SUPPORTED");
-        if (direct
-                && (!"RTSP".equals(locator.getEndpointPurpose())
-                        || !"TCP".equals(locator.getRtspTransport())))
-            return blocked("SOURCE_PROTOCOL_NOT_SUPPORTED");
-        if (endpoint == null)
-            return blocked(direct ? "RTSP_ENDPOINT_NOT_CONFIGURED" : "LOCATOR_NOT_CONFIGURED");
-        if (!source.getId().equals(endpoint.getSourceId())
-                || !Objects.equals(locator.getEndpointPurpose(), endpoint.getPurpose())
-                || !(CameraStreamProtocol.stream(locator.getLocatorKind())
-                        ? CameraStreamProtocol.valueOf(locator.getLocatorKind())
-                                .accepts(endpoint.getScheme())
-                        : direct
-                                ? "rtsp".equals(endpoint.getScheme())
-                                : "http".equals(endpoint.getScheme())
-                                        || "https".equals(endpoint.getScheme())))
-            return blocked("LOCATOR_INVALID");
+    /** A request-local read: four SQL batches, shared by current-key and observation-key checks. */
+    public PageInspections inspectBatch(
+            List<? extends CameraChannelEntity> cameras,
+            List<CameraProfileEntity> profiles,
+            String activeKeyId,
+            Map<Long, String> observationKeys) {
+        return prepareBatch(cameras, profiles).inspect(profiles, activeKeyId, observationKeys);
+    }
+
+    public static void requireRunnable(Inspection inspection) {
+        if (inspection.blockingReasonCode() != null) {
+            throw new CameraAdapterException(
+                    "CONFIGURATION_UNAVAILABLE".equals(inspection.blockingReasonCode())
+                            ? "CONFIGURATION_UNAVAILABLE"
+                            : "CONFIGURATION_CHANGED");
+        }
+    }
+
+    /** Preloaded per-request snapshot that avoids repeating SQL batches or AES-GCM decryptions. */
+    public static final class PreparedBatch {
+        private static final PreparedBatch EMPTY =
+                new PreparedBatch(
+                        null, Map.of(), Set.of(), Map.of(), Map.of(), Map.of(), Map.of(), Set.of(),
+                        Set.of());
+
+        private final CameraRtspTargetService owner;
+        private final Map<Long, CameraChannelEntity> cameraById;
+        private final Set<Long> enabledDevices;
+        private final Map<Long, CameraSourceEntity> sourceById;
+        private final Map<Long, CameraLocatorEntity> locatorByProfile;
+        private final Map<String, CameraEndpointEntity> endpointBySource;
+        private final Map<Long, CameraCredentialEntity> credentialById;
+        private final Set<Long> platformProfileIds;
+        private final Set<Long> streamProfileIds;
+        private final Map<InspectionKey, Inspection> memo = new HashMap<>();
+
+        private PreparedBatch(
+                CameraRtspTargetService owner,
+                Map<Long, CameraChannelEntity> cameraById,
+                Set<Long> enabledDevices,
+                Map<Long, CameraSourceEntity> sourceById,
+                Map<Long, CameraLocatorEntity> locatorByProfile,
+                Map<String, CameraEndpointEntity> endpointBySource,
+                Map<Long, CameraCredentialEntity> credentialById,
+                Set<Long> platformProfileIds,
+                Set<Long> streamProfileIds) {
+            this.owner = owner;
+            this.cameraById = cameraById;
+            this.enabledDevices = enabledDevices;
+            this.sourceById = sourceById;
+            this.locatorByProfile = locatorByProfile;
+            this.endpointBySource = endpointBySource;
+            this.credentialById = credentialById;
+            this.platformProfileIds = platformProfileIds;
+            this.streamProfileIds = streamProfileIds;
+        }
+
+        public Set<Long> platformProfiles() {
+            return platformProfileIds;
+        }
+
+        public Set<Long> streamProfiles() {
+            return streamProfileIds;
+        }
+
+        public PageInspections inspect(
+                List<CameraProfileEntity> applicableProfiles,
+                String activeKeyId,
+                Map<Long, String> observationKeys) {
+            if (owner == null || applicableProfiles == null || applicableProfiles.isEmpty()) {
+                return new PageInspections(Map.of(), Map.of());
+            }
+            var current = new HashMap<Long, Inspection>();
+            var observed = new HashMap<Long, Inspection>();
+            for (var profile : applicableProfiles) {
+                Inspection cur =
+                        activeKeyId == null
+                                ? blocked("CONFIGURATION_UNAVAILABLE")
+                                : evaluateMemoized(profile, activeKeyId);
+                current.put(profile.getId(), cur);
+                String obsKey =
+                        observationKeys == null ? null : observationKeys.get(profile.getId());
+                if (obsKey != null) {
+                    observed.put(
+                            profile.getId(),
+                            Objects.equals(activeKeyId, obsKey)
+                                    ? cur
+                                    : evaluateMemoized(profile, obsKey));
+                }
+            }
+            return new PageInspections(current, observed);
+        }
+
+        private Inspection evaluateMemoized(CameraProfileEntity profile, String keyId) {
+            return memo.computeIfAbsent(
+                    new InspectionKey(profile.getId(), keyId),
+                    ignored -> {
+                        var locator = locatorByProfile.get(profile.getId());
+                        var endpoint =
+                                locator == null
+                                        ? null
+                                        : endpointBySource.get(
+                                                profile.getSourceId()
+                                                        + "/"
+                                                        + locator.getEndpointPurpose());
+                        var credential =
+                                endpoint == null || endpoint.getCredentialId() == null
+                                        ? null
+                                        : credentialById.get(endpoint.getCredentialId());
+                        var camera = cameraById.get(profile.getChannelId());
+                        var materials =
+                                new TargetMaterials(
+                                        camera,
+                                        camera != null
+                                                && camera.getDeviceId() != null
+                                                && enabledDevices.contains(camera.getDeviceId()),
+                                        profile,
+                                        sourceById.get(profile.getSourceId()),
+                                        locator,
+                                        endpoint,
+                                        () -> credential);
+                        return owner.evaluate(materials, keyId, () -> {});
+                    });
+        }
+    }
+
+    private Inspection evaluate(TargetMaterials m, String keyId, Runnable authorizationCheck) {
+        String structuralBlock = validateStructure(m);
+        if (structuralBlock != null) return blocked(structuralBlock);
+
+        boolean direct = "RTSP".equals(m.locator().getLocatorKind());
+        boolean platform = streams.reportsUpstream(m.locator().getLocatorKind());
+        boolean stream = CameraStreamProtocol.stream(m.locator().getLocatorKind());
+
         try {
-            var config =
-                    crypto.decrypt(
-                            "camera_profile_locator/"
-                                    + source.getId()
-                                    + "/"
-                                    + profile.getId()
-                                    + "/"
-                                    + locator.getLocatorKind(),
-                            direct
-                                    ? new CameraCryptoService.Envelope(
-                                            locator.getRtspEncryptionKeyId(),
-                                            locator.getRtspSecretNonce(),
-                                            locator.getRtspSecretCiphertext(),
-                                            locator.getRtspSecretTag())
-                                    : new CameraCryptoService.Envelope(
-                                            locator.getProtocolEncryptionKeyId(),
-                                            locator.getProtocolSecretNonce(),
-                                            locator.getProtocolSecretCiphertext(),
-                                            locator.getProtocolSecretTag()));
-            String username = null, password = null, credentialPurpose = null;
-            if ("NONE".equals(endpoint.getAuthMode())) {
-                if (endpoint.getCredentialId() != null) return blocked("LOCATOR_INVALID");
-            } else if ("DRIVER_NEGOTIATED".equals(endpoint.getAuthMode())) {
-                if (endpoint.getCredentialId() == null) return blocked("LOCATOR_INVALID");
-                var credential =
-                        batchLoaded
-                                ? preloadedCredential
-                                : credentials.selectById(endpoint.getCredentialId());
-                if (credential == null
-                        || !source.getId().equals(credential.getSourceId())
-                        || !Objects.equals(endpoint.getPurpose(), credential.getPurpose()))
-                    return blocked("LOCATOR_INVALID");
-                credentialPurpose = credential.getPurpose();
-                var secret =
-                        crypto.decrypt(
-                                "camera_source_credential/"
-                                        + credential.getSourceId()
-                                        + "/"
-                                        + credential.getId()
-                                        + "/"
-                                        + credential.getPurpose(),
-                                new CameraCryptoService.Envelope(
-                                        credential.getEncryptionKeyId(),
-                                        credential.getSecretNonce(),
-                                        credential.getSecretCiphertext(),
-                                        credential.getSecretTag()));
-                username = secret.path("username").asText();
-                password = secret.path("password").asText();
-            } else return blocked("LOCATOR_INVALID");
+            JsonNode config = CameraLocatorConfiguration.read(crypto, m.locator());
+            ResolvedAuth auth = resolveCredentials(m.source(), m.endpoint(), m.credential());
+            if (auth.blockedReason() != null) return blocked(auth.blockedReason());
+
+            HostPort targetHostPort = resolveHostPort(m.source(), config, m.endpoint(), direct);
+
             String host;
-            Integer port;
-            if (!direct) {
-                host = endpoint.getHost();
-                port = source.getRtspPort() == null ? 554 : source.getRtspPort();
-            } else if ("SOURCE".equals(locator.getRtspHostMode())) {
-                host = endpoint.getHost();
-                port = endpoint.getPort();
-            } else if ("EXPLICIT".equals(locator.getRtspHostMode())) {
-                host = locator.getRtspHost();
-                port = locator.getRtspPort();
-            } else return blocked("LOCATOR_INVALID");
             try {
-                host = rules.host(host, source.getNetworkPolicyKey());
-                CameraSourceRules.port(port);
+                host = rules.host(targetHostPort.host(), m.source().getNetworkPolicyKey());
+                CameraSourceRules.port(targetHostPort.port());
             } catch (BusinessException ex) {
                 return blocked("NETWORK_BLOCKED");
             }
-            CameraAccessContext context = null;
-            if (!direct) {
-                CameraSourceRules.port(endpoint.getPort());
-                context =
-                        new CameraAccessContext(
-                                URI.create(
-                                        endpoint.getScheme()
-                                                + "://"
-                                                + (host.contains(":") ? "[" + host + "]" : host)
-                                                + ":"
-                                                + endpoint.getPort()
-                                                + (endpoint.getBasePath() == null
-                                                                || endpoint.getBasePath().isEmpty()
-                                                        ? "/"
-                                                        : endpoint.getBasePath())),
-                                source.getNetworkPolicyKey(),
-                                username,
-                                password,
-                                port,
-                                authorizationCheck,
-                                0);
-            }
-            String path = config.path("encodedPath").asText();
-            String query = config.path("rawQuery").asText();
-            if (direct
-                    && (!path.startsWith("/")
-                            || path.contains("?")
-                            || path.contains("#")
-                            || query.startsWith("?")
-                            || query.contains("#"))) return blocked("LOCATOR_INVALID");
-            if (platform)
-                com.streamfusion.platform.camera.access.adapter.HikPlatformApi.requireCode(
-                        config.path("channelKey").asText());
-            URI uri =
-                    platform
-                            ? null
-                            : direct
-                                    ? URI.create(
-                                            "rtsp://"
-                                                    + (host.contains(":") ? "[" + host + "]" : host)
-                                                    + ":"
-                                                    + port
-                                                    + path
-                                                    + (query.isEmpty() ? "" : "?" + query))
-                                    : streams.configuredUri(locator, config, context);
-            boolean stream = CameraStreamProtocol.stream(locator.getLocatorKind());
+
+            var context =
+                    buildAccessContext(
+                            m.source(),
+                            m.endpoint(),
+                            direct ? m.endpoint().getHost() : host,
+                            targetHostPort.port(),
+                            auth,
+                            authorizationCheck);
+            if (platform) streams.validateConfiguration(m.locator(), config, context);
+            URI uri = platform ? null : streams.configuredUri(m.locator(), config, context);
             if (!platform && !stream) CameraStatusStreamResolver.validateRtsp(uri);
-            if (direct
-                    && (!path.equals(uri.getRawPath())
-                            || !Objects.equals(query.isEmpty() ? null : query, uri.getRawQuery())
-                            || uri.getRawUserInfo() != null
-                            || uri.getRawFragment() != null
-                            || uri.toASCIIString().length() > 8192))
-                return blocked("LOCATOR_INVALID");
-            var semantic = new LinkedHashMap<String, Object>();
-            semantic.put("cameraId", camera.getId().toString());
-            semantic.put("profileId", profile.getId().toString());
-            semantic.put("sourceId", source.getId().toString());
-            semantic.put("sourceEnabled", source.getEnabled());
-            semantic.put("cameraLifecycle", camera.getLifecycle());
-            semantic.put("profileEnabled", profile.getEnabled());
-            semantic.put("sourceAdapter", source.getAdapterType());
-            semantic.put("hostMode", locator.getRtspHostMode());
-            semantic.put("host", host);
-            semantic.put("port", port);
-            semantic.put("transport", locator.getRtspTransport());
-            semantic.put("encodedPath", path);
-            semantic.put("rawQuery", query);
-            semantic.put("endpointPurpose", endpoint.getPurpose());
-            semantic.put("authMode", endpoint.getAuthMode());
-            semantic.put("credentialPurpose", credentialPurpose);
-            semantic.put("username", username);
-            semantic.put("password", password);
-            semantic.put("networkPolicyKey", source.getNetworkPolicyKey());
-            semantic.put(
-                    "networkPolicy",
-                    properties.getNetworkPolicies().get(source.getNetworkPolicyKey()));
-            if (!direct) {
-                semantic.put("locatorKind", locator.getLocatorKind());
-                semantic.put("protocolConfig", config);
-                semantic.put("controlEndpoint", context.endpoint().toASCIIString());
-            }
-            byte[] digest = crypto.digest(keyId, "camera-status-connection", semantic);
-            String blocking =
-                    !Boolean.TRUE.equals(source.getEnabled())
-                            ? "SOURCE_DISABLED"
-                            : !"ENABLED".equals(camera.getLifecycle())
-                                    ? "CHANNEL_DISABLED"
-                                    : !Boolean.TRUE.equals(profile.getEnabled())
-                                            ? "PROFILE_DISABLED"
-                                            : null;
-            return new Inspection(
+
+            byte[] digest =
+                    buildConnectionDigest(
+                            keyId, m, config, context, auth, host, targetHostPort.port());
+            String lifecycleBlock = computeLifecycleBlock(m);
+            var target =
                     platform || stream
                             ? null
                             : new RtspDescribeProbe.Target(
                                     uri,
-                                    source.getNetworkPolicyKey(),
-                                    username,
-                                    password,
-                                    authorizationCheck),
-                    digest,
-                    blocking,
-                    direct || platform ? null : streams.deferred(locator, config, context));
+                                    m.source().getNetworkPolicyKey(),
+                                    auth.username(),
+                                    auth.password(),
+                                    authorizationCheck);
+            var resolver =
+                    direct || platform ? null : streams.deferred(m.locator(), config, context);
+            return new Inspection(target, digest, lifecycleBlock, resolver);
         } catch (CameraAdapterException ex) {
             return blocked(ex.reasonCode());
         } catch (BusinessException ex) {
@@ -418,15 +378,198 @@ public class CameraRtspTargetService {
         }
     }
 
+    private String validateStructure(TargetMaterials m) {
+        if (!matchesChannel(m.camera(), m.profile())) return "TARGET_DELETED";
+        if (m.source() == null) return "CONFIGURATION_UNAVAILABLE";
+        if (m.locator() == null) {
+            return ("RTSP".equals(m.source().getAdapterType())
+                            || streams.supports(m.source().getAdapterType()))
+                    ? "LOCATOR_NOT_CONFIGURED"
+                    : "SOURCE_PROTOCOL_NOT_SUPPORTED";
+        }
+        if (!m.profile().getSourceId().equals(m.locator().getSourceId())) return "LOCATOR_INVALID";
+        String kind = m.locator().getLocatorKind();
+        boolean direct = "RTSP".equals(kind);
+        if (!streams.supports(kind) || !kind.equals(m.source().getAdapterType())) {
+            return "SOURCE_PROTOCOL_NOT_SUPPORTED";
+        }
+        if (!streams.acceptsEndpoint(kind, m.locator().getEndpointPurpose()))
+            return "LOCATOR_INVALID";
+        if (m.endpoint() == null) {
+            return direct ? "RTSP_ENDPOINT_NOT_CONFIGURED" : "LOCATOR_NOT_CONFIGURED";
+        }
+        if (!m.source().getId().equals(m.endpoint().getSourceId())
+                || !Objects.equals(m.locator().getEndpointPurpose(), m.endpoint().getPurpose())
+                || !acceptsScheme(kind, direct, m.endpoint().getScheme())) {
+            return "LOCATOR_INVALID";
+        }
+        return null;
+    }
+
+    private static boolean acceptsScheme(String kind, boolean direct, String scheme) {
+        if (CameraStreamProtocol.stream(kind)) {
+            return CameraStreamProtocol.valueOf(kind).accepts(scheme);
+        }
+        return direct ? "rtsp".equals(scheme) : "http".equals(scheme) || "https".equals(scheme);
+    }
+
+    private ResolvedAuth resolveCredentials(
+            CameraSourceEntity source,
+            CameraEndpointEntity endpoint,
+            Supplier<CameraCredentialEntity> credentialLoader) {
+        if ("NONE".equals(endpoint.getAuthMode())) {
+            return endpoint.getCredentialId() == null
+                    ? new ResolvedAuth(null, null, null, null)
+                    : ResolvedAuth.blocked("LOCATOR_INVALID");
+        }
+        if (!"DRIVER_NEGOTIATED".equals(endpoint.getAuthMode())
+                || endpoint.getCredentialId() == null) {
+            return ResolvedAuth.blocked("LOCATOR_INVALID");
+        }
+        var cred = credentialLoader.get();
+        if (cred == null
+                || !source.getId().equals(cred.getSourceId())
+                || !Objects.equals(endpoint.getPurpose(), cred.getPurpose())) {
+            return ResolvedAuth.blocked("LOCATOR_INVALID");
+        }
+        var secret =
+                crypto.decrypt(
+                        CameraSourceEndpointStore.credentialAad(cred),
+                        new CameraCryptoService.Envelope(
+                                cred.getEncryptionKeyId(),
+                                cred.getSecretNonce(),
+                                cred.getSecretCiphertext(),
+                                cred.getSecretTag()));
+        return new ResolvedAuth(
+                secret.path("username").asText(),
+                secret.path("password").asText(),
+                cred.getPurpose(),
+                null);
+    }
+
+    private static HostPort resolveHostPort(
+            CameraSourceEntity source,
+            JsonNode config,
+            CameraEndpointEntity endpoint,
+            boolean direct) {
+        if (!direct) {
+            int port = source.getRtspPort() == null ? 554 : source.getRtspPort();
+            return new HostPort(endpoint.getHost(), port);
+        }
+        var rtsp = RtspStreamLocatorAdapter.configuration(config);
+        if ("SOURCE".equals(rtsp.hostMode()))
+            return new HostPort(endpoint.getHost(), endpoint.getPort());
+        return new HostPort(rtsp.host(), rtsp.port());
+    }
+
+    private static CameraAccessContext buildAccessContext(
+            CameraSourceEntity source,
+            CameraEndpointEntity endpoint,
+            String host,
+            int rtspPort,
+            ResolvedAuth auth,
+            Runnable authorizationCheck) {
+        CameraSourceRules.port(endpoint.getPort());
+        String bracketed = host.contains(":") && !host.startsWith("[") ? "[" + host + "]" : host;
+        String basePath =
+                endpoint.getBasePath() == null || endpoint.getBasePath().isEmpty()
+                        ? "/"
+                        : endpoint.getBasePath();
+        URI controlUri =
+                URI.create(
+                        endpoint.getScheme()
+                                + "://"
+                                + bracketed
+                                + ":"
+                                + endpoint.getPort()
+                                + basePath);
+        return new CameraAccessContext(
+                controlUri,
+                source.getNetworkPolicyKey(),
+                auth.username(),
+                auth.password(),
+                rtspPort,
+                authorizationCheck,
+                0);
+    }
+
+    private byte[] buildConnectionDigest(
+            String keyId,
+            TargetMaterials m,
+            JsonNode config,
+            CameraAccessContext context,
+            ResolvedAuth auth,
+            String host,
+            int port) {
+        var semantic = new LinkedHashMap<String, Object>();
+        semantic.put("cameraId", m.camera().getId().toString());
+        semantic.put("profileId", m.profile().getId().toString());
+        semantic.put("sourceId", m.source().getId().toString());
+        semantic.put("sourceEnabled", m.source().getEnabled());
+        semantic.put("cameraLifecycle", m.camera().getLifecycle());
+        semantic.put("profileEnabled", m.profile().getEnabled());
+        semantic.put("sourceAdapter", m.source().getAdapterType());
+        semantic.put("host", host);
+        semantic.put("port", port);
+        semantic.put("endpointPurpose", m.endpoint().getPurpose());
+        semantic.put("authMode", m.endpoint().getAuthMode());
+        semantic.put("credentialPurpose", auth.purpose());
+        semantic.put("username", auth.username());
+        semantic.put("password", auth.password());
+        semantic.put("networkPolicyKey", m.source().getNetworkPolicyKey());
+        semantic.put(
+                "networkPolicy",
+                properties.getNetworkPolicies().get(m.source().getNetworkPolicyKey()));
+        semantic.put("locatorKind", m.locator().getLocatorKind());
+        semantic.put("protocolConfig", config);
+        semantic.put("controlEndpoint", context.endpoint().toASCIIString());
+        return crypto.digest(keyId, "camera-status-connection", semantic);
+    }
+
+    private static String computeLifecycleBlock(TargetMaterials target) {
+        if (!Boolean.TRUE.equals(target.source().getEnabled())) return "SOURCE_DISABLED";
+        if (!"ENABLED".equals(target.camera().getLifecycle())) return "CHANNEL_DISABLED";
+        if (!target.deviceEnabled()) return "DEVICE_DISABLED";
+        if (!Boolean.TRUE.equals(target.profile().getEnabled())) return "PROFILE_DISABLED";
+        return null;
+    }
+
+    private static boolean enabledDevice(CameraDeviceEntity device) {
+        return device != null && "ENABLED".equals(device.getLifecycle());
+    }
+
+    private static boolean matchesChannel(CameraChannelEntity camera, CameraProfileEntity profile) {
+        return camera != null && profile != null && camera.getId().equals(profile.getChannelId());
+    }
+
+    private CameraEndpointEntity findEndpoint(long sourceId, String purpose) {
+        return endpoints.selectOne(
+                new LambdaQueryWrapper<CameraEndpointEntity>()
+                        .eq(CameraEndpointEntity::getSourceId, sourceId)
+                        .eq(CameraEndpointEntity::getPurpose, purpose));
+    }
+
     private static Inspection blocked(String reason) {
         return new Inspection(null, null, reason);
     }
 
-    public static void requireRunnable(Inspection inspection) {
-        if (inspection.blockingReasonCode() != null)
-            throw new CameraAdapterException(
-                    "CONFIGURATION_UNAVAILABLE".equals(inspection.blockingReasonCode())
-                            ? "CONFIGURATION_UNAVAILABLE"
-                            : "CONFIGURATION_CHANGED");
+    private record InspectionKey(long profileId, String keyId) {}
+
+    private record TargetMaterials(
+            CameraChannelEntity camera,
+            boolean deviceEnabled,
+            CameraProfileEntity profile,
+            CameraSourceEntity source,
+            CameraLocatorEntity locator,
+            CameraEndpointEntity endpoint,
+            Supplier<CameraCredentialEntity> credential) {}
+
+    private record ResolvedAuth(
+            String username, String password, String purpose, String blockedReason) {
+        static ResolvedAuth blocked(String reason) {
+            return new ResolvedAuth(null, null, null, reason);
+        }
     }
+
+    private record HostPort(String host, Integer port) {}
 }

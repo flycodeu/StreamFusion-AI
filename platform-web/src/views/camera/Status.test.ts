@@ -63,8 +63,8 @@ afterEach(() => {
 })
 function channel(): StatusChannel {
   return {
-    cameraId: '1',
-    groupKey: 'c1',
+    channelId: '1',
+    deviceId: '1',
     defaultPreviewProfileId: null,
     name: '装卸通道',
     deviceName: null,
@@ -88,7 +88,6 @@ function channel(): StatusChannel {
             reasonCode: 'RTSP_ACCESSIBLE',
             observedAt: '2026-10-13T01:00:00Z',
             readAt: '2026-10-13T01:00:00Z',
-            validUntil: '2026-10-13T01:05:00Z',
             checkId: '100',
             mediaEvidence: null,
           },

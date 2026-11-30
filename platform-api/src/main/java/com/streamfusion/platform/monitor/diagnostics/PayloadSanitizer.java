@@ -71,7 +71,6 @@ public class PayloadSanitizer {
                     "observedAt",
                     "requestedAt",
                     "finishedAt",
-                    "validUntil",
                     "serverNow",
                     "timestamp",
                     "traceId",

@@ -1,8 +1,11 @@
 package com.streamfusion.platform.camera.controller;
 
+import com.fasterxml.jackson.annotation.JsonAnySetter;
 import com.streamfusion.platform.camera.access.pojo.*;
 import com.streamfusion.platform.camera.access.service.*;
 import com.streamfusion.platform.camera.service.CameraSourceRules;
+import com.streamfusion.platform.common.exception.BusinessException;
+import com.streamfusion.platform.common.exception.ErrorCode;
 import com.streamfusion.platform.common.pojo.vo.PageResultVo;
 import com.streamfusion.platform.common.response.R;
 import com.streamfusion.platform.common.security.ModuleAccess;
@@ -50,11 +53,28 @@ public class CameraAccessController {
             String groupId,
             String confirmation,
             String clientRequestId,
-            @Schema(description = "显式绑定既有手工相机档案的ID，仅允许单个候选") String targetCameraId,
-            @Schema(description = "待绑定相机档案的当前版本") String targetCameraVersion) {
+            @Schema(description = "绑定到已有设备的ID") String targetDeviceId,
+            @Schema(description = "已有设备的编辑版本") String targetDeviceVersion,
+            @Schema(description = "复用的通道ID；省略时在设备下登记新通道") String targetChannelId,
+            @Schema(description = "复用通道的编辑版本") String targetChannelVersion) {
+        @JsonAnySetter
+        void rejectUnknown(String field, Object value) {
+            throw BusinessException.error(ErrorCode.VALIDATION_ERROR);
+        }
+
         ImportSelection selection() {
-            return new ImportSelection(
-                    selections, groupId, confirmation, targetCameraId, targetCameraVersion);
+            var target =
+                    targetDeviceId == null
+                                    && targetDeviceVersion == null
+                                    && targetChannelId == null
+                                    && targetChannelVersion == null
+                            ? null
+                            : new ImportSelection.Target(
+                                    targetDeviceId,
+                                    targetDeviceVersion,
+                                    targetChannelId,
+                                    targetChannelVersion);
+            return new ImportSelection(selections, groupId, confirmation, target);
         }
     }
 

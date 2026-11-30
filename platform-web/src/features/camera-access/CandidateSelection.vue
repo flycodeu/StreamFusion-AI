@@ -17,6 +17,7 @@ const props = defineProps<{
   single?: boolean
   compact?: boolean
   addressOnly?: boolean
+  allowMapping?: boolean
 }>()
 const model = defineModel<CandidateSelection[]>({ required: true })
 const page = ref(1)
@@ -55,7 +56,12 @@ function knownParameters(profile: CandidateProfile): string {
 function toggleCandidate(candidate: AccessCandidate, checked: boolean) {
   model.value = model.value.filter((item) => item.candidateId !== candidate.candidateId)
   if (checked)
-    model.value = [...(props.single ? [] : model.value), ...initialSelections([candidate])]
+    model.value = [
+      ...(props.single ? [] : model.value),
+      ...initialSelections(
+        props.allowMapping ? [{ ...candidate, mappingRequired: false }] : [candidate],
+      ),
+    ]
 }
 function toggleProfile(candidate: AccessCandidate, profile: CandidateProfile, checked: boolean) {
   const selection = selected(candidate.candidateId)
@@ -92,7 +98,7 @@ function toggleProfile(candidate: AccessCandidate, profile: CandidateProfile, ch
       <header>
         <ElCheckbox
           :model-value="!!selected(candidate.candidateId)"
-          :disabled="disabled || candidate.mappingRequired"
+          :disabled="disabled || (candidate.mappingRequired && !allowMapping)"
           @update:model-value="toggleCandidate(candidate, !!$event)"
           >{{ candidate.name }}</ElCheckbox
         ><ElTag v-if="candidate.mappingRequired" type="warning" effect="plain"

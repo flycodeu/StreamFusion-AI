@@ -15,7 +15,6 @@ CREATE TABLE camera_status_snapshot (
     last_accessible_at DATETIME(3) NULL COMMENT '同一连接配置最近成功时间，未知为空',
     last_failed_at DATETIME(3) NULL COMMENT '同一连接配置最近失败时间，未知为空',
     read_at DATETIME(3) NOT NULL COMMENT '采集器读取事实时间，GET不更新',
-    valid_until DATETIME(3) NOT NULL COMMENT '事实有效截止，过期不改写成离线',
     media_window_started_at DATETIME(3) NULL COMMENT '媒体接收采样窗口开始，Asia/Shanghai',
     media_window_ended_at DATETIME(3) NULL COMMENT '媒体接收采样窗口结束，Asia/Shanghai',
     media_first_frames BIGINT NULL COMMENT '窗口首个视频帧接收累计计数，不代表解码',

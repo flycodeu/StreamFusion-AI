@@ -54,6 +54,14 @@ streamfusion:
   work-dir: ${SF_API_WORK_DIR:.run}
   shutdown-grace: ${SF_API_SHUTDOWN_GRACE:15s}
 platform:
+  logging:
+    sql:
+      # Disabled by default outside dev/local profiles so test/prod keep zero SQL logging overhead.
+      enabled: ${SF_SQL_LOG_INTERCEPTOR_ENABLED:false}
+      slow-threshold-ms: ${SF_SQL_SLOW_MS:200}
+      compact-sql: ${SF_SQL_COMPACT_SELECT:true}
+      max-sql-length: ${SF_SQL_LOG_MAX_CHARS:2048}
+      max-param-length: ${SF_SQL_LOG_MAX_PARAM_CHARS:256}
   inspection:
     evidence:
       # Zero keeps machine evidence authorization closed until a tested store is enabled.
@@ -109,6 +117,7 @@ springdoc:
     enabled: ${API_DOCS_ENABLED:true}
     path: /swagger-ui.html
 server:
+  port: ${SERVER_PORT:8070}
   forward-headers-strategy: none
   shutdown: graceful
 management:
@@ -119,3 +128,11 @@ management:
   endpoint:
     health:
       show-details: never
+logging:
+  level:
+    # 业务 SQL（HTTP 请求内，单行可执行 SQL）：设 SF_SQL_LOG_LEVEL=DEBUG 开启
+    sql.safe: ${SF_SQL_LOG_LEVEL:INFO}
+    # 防护/鉴权阶段 SQL：默认 INFO 静默，设 SF_GUARD_SQL_LOG_LEVEL=DEBUG 开启
+    sql.guard: ${SF_GUARD_SQL_LOG_LEVEL:INFO}
+    # 后台任务 SQL：默认 INFO 静默，设 SF_BG_SQL_LOG_LEVEL=DEBUG 开启（慢 SQL 与异常 SQL 始终 WARN/ERROR 输出）
+    sql.bg: ${SF_BG_SQL_LOG_LEVEL:INFO}

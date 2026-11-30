@@ -2,6 +2,7 @@ package com.streamfusion.platform.system.auth.service;
 
 import com.streamfusion.platform.common.exception.BusinessException;
 import com.streamfusion.platform.common.exception.ErrorCode;
+import com.streamfusion.platform.common.util.PlatformTime;
 import com.streamfusion.platform.monitor.audit.pojo.dto.AuditContextDto;
 import com.streamfusion.platform.monitor.audit.service.AuditService;
 import com.streamfusion.platform.system.auth.pojo.dto.SessionPrincipalDto;
@@ -11,7 +12,6 @@ import com.streamfusion.platform.system.user.service.UserRules;
 import com.streamfusion.platform.system.user.service.UserService;
 import java.time.Clock;
 import java.time.LocalDateTime;
-import java.time.ZoneId;
 import java.util.Objects;
 import java.util.function.Consumer;
 import org.springframework.stereotype.Service;
@@ -20,7 +20,6 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 @Service
 public class AuthenticationService {
-    private static final ZoneId ZONE = ZoneId.of("Asia/Shanghai");
     private final UserService users;
     private final UserRules rules;
     private final PasswordService passwords;
@@ -59,7 +58,7 @@ public class AuthenticationService {
             throw BusinessException.error(ErrorCode.VALIDATION_ERROR);
         }
         UserEntity observed = users.findByUsername(username);
-        LocalDateTime now = LocalDateTime.now(clock.withZone(ZONE));
+        LocalDateTime now = PlatformTime.now(clock);
         if (observed == null) {
             passwords.verifyDummy(password);
             transactions.executeWithoutResult(
@@ -83,7 +82,7 @@ public class AuthenticationService {
                 transactions.execute(
                         status -> {
                             UserEntity current = users.lockById(observed.getId());
-                            LocalDateTime checkedAt = LocalDateTime.now(clock.withZone(ZONE));
+                            LocalDateTime checkedAt = PlatformTime.now(clock);
                             if (current == null
                                     || current.getStatus() == UserStatus.BANNED.getCode()
                                     || !Objects.equals(

@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.toolkit.IdWorker;
 import com.streamfusion.platform.common.exception.*;
+import com.streamfusion.platform.common.util.PlatformTime;
 import com.streamfusion.platform.storage.entity.*;
 import com.streamfusion.platform.storage.mapper.*;
 import com.streamfusion.platform.storage.s3.*;
@@ -186,8 +187,7 @@ public class StorageFolderService {
             row.setObjectKey(object.key());
             row.setEtag(object.etag());
             row.setSizeBytes(object.size());
-            row.setLastModified(
-                    LocalDateTime.ofInstant(object.lastModified(), ZoneId.of("Asia/Shanghai")));
+            row.setLastModified(LocalDateTime.ofInstant(object.lastModified(), PlatformTime.ZONE));
             row.setStatus("NOT_SENT");
             items.insert(row);
         }
@@ -412,7 +412,7 @@ public class StorageFolderService {
                 && row.getSizeBytes() == object.size()
                 && (!modified
                         || row.getLastModified()
-                                .atZone(ZoneId.of("Asia/Shanghai"))
+                                .atZone(PlatformTime.ZONE)
                                 .toInstant()
                                 .equals(object.lastModified()));
     }

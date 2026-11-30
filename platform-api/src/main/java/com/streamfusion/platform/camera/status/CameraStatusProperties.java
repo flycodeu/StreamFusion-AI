@@ -15,8 +15,6 @@ public class CameraStatusProperties {
     private long startIntervalMs = 250;
     private long probeTimeoutMs = 10_000;
     private long executionTimeoutMs = 30_000;
-    // Legacy validUntil metadata only; the latest matching observation no longer expires.
-    private long freshnessMs = 300_000;
     private int retentionDays = 7;
 
     public void validate() {
@@ -30,8 +28,6 @@ public class CameraStatusProperties {
                 || probeTimeoutMs > 30_000
                 || executionTimeoutMs <= probeTimeoutMs
                 || executionTimeoutMs > 120_000
-                || freshnessMs < 30_000
-                || freshnessMs > 3_600_000
                 || retentionDays < 1
                 || retentionDays > 30)
             throw new IllegalArgumentException("Invalid camera status limits");

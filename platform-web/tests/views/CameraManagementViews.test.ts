@@ -46,6 +46,8 @@ const api = vi.hoisted(() => ({
   getCameras: vi.fn(),
   getCameraDevices: vi.fn(),
   getDeviceChannels: vi.fn(),
+  getPatrolDevices: vi.fn(),
+  getChannelsForDevice: vi.fn(),
   getCameraDevice: vi.fn(),
   updateCameraDevice: vi.fn(),
   deleteCameraDevice: vi.fn(),
@@ -53,6 +55,7 @@ const api = vi.hoisted(() => ({
   deleteCameraDeviceAsset: vi.fn(),
   getCamera: vi.fn(),
   createCamera: vi.fn(),
+  createCameraDevice: vi.fn(),
   updateCamera: vi.fn(),
   deleteCamera: vi.fn(),
   createProfile: vi.fn(),
@@ -261,7 +264,8 @@ const camera = {
   profiles: [profile],
 }
 const device = {
-  groupKey: 'd100',
+  deviceId: '100',
+  groupIds: ['3'],
   name: '设备一',
   identified: true,
   manufacturer: 'Dahua',
@@ -299,20 +303,16 @@ const scope = {
   version: '6',
   mode: 'CUSTOM',
   groupIds: ['30', '31'],
-  cameraIds: ['10', '11'],
-  deviceIds: [],
-  deviceGrants: [],
+  deviceIds: ['10', '11'],
+  deviceGrants: [
+    { cameraId: '10', deviceId: '10', name: '炉前', lifecycle: 'ENABLED' },
+    { cameraId: '11', deviceId: '11', name: '旧画面', lifecycle: 'DISABLED' },
+  ],
   groupGrants: [
     { groupId: '30', name: '厂区', path: '厂区' },
     { groupId: '31', name: '深层', path: '厂区 / 深层' },
   ],
-  cameraGrants: [
-    { cameraId: '10', name: '炉前', lifecycle: 'ENABLED' },
-    { cameraId: '11', name: '旧画面', lifecycle: 'DISABLED' },
-  ],
   effectiveSummary: {
-    effectiveCameraCount: 2,
-    enabledCameraCount: 1,
     effectiveDeviceCount: 2,
     enabledDeviceCount: 1,
     computedAt: '2026-10-06T00:00:00Z',
@@ -367,7 +367,8 @@ const impact = {
   targetGroupId: '30',
   gainedUserCount: 2,
   lostUserCount: 0,
-  affectedCameraCount: 1,
+  affectedDeviceCount: 1,
+  affectedChannelCount: 1,
   fromPath: null,
   toPath: '厂区',
 }
@@ -486,9 +487,12 @@ beforeEach(() => {
   clearIdentity()
   api.getCameraOptions.mockResolvedValue({ canManageShared: true, manualStorageReady: true })
   api.getGroupTree.mockResolvedValue([])
-  api.getDevicePlacements.mockResolvedValue([
-    { groupId: null, groupPath: '待归档', channelCount: 2 },
-  ])
+  api.getDevicePlacements.mockResolvedValue({
+    deviceId: '100',
+    version: '4',
+    lifecycle: 'PENDING_ASSIGNMENT',
+    groupIds: [],
+  })
   api.getCameraDevice.mockResolvedValue({
     deviceId: '100',
     sourceId: '1',
@@ -516,6 +520,9 @@ beforeEach(() => {
         inputKind: 'RTSP_URL',
         autoDetect: false,
         paged: false,
+        discover: false,
+        resolve: true,
+        status: true,
       },
     ],
     networkPolicies: [{ key: 'approved', name: '批准网络' }],
@@ -524,6 +531,7 @@ beforeEach(() => {
   api.createAccessJob.mockResolvedValue({ jobId: '900' })
   api.createScanJob.mockResolvedValue({ jobId: '901' })
   api.createCamera.mockResolvedValue({ cameraId: '10' })
+  api.createCameraDevice.mockResolvedValue({ deviceId: '20', channelId: '10', version: '0' })
   api.getAccessJob.mockResolvedValue(accessJob)
   api.getImportJobs.mockResolvedValue({ items: [bulkJob], page: 1, size: 20, total: 1 })
   api.previewBulkImport.mockResolvedValue({
@@ -542,19 +550,42 @@ beforeEach(() => {
     groupPath: '厂区',
     affectedUserCount: 2,
     cameraCount: 1,
+    unresolvedCount: 0,
   })
   api.importCandidates.mockResolvedValue({
     sourceId: '1',
-    cameras: [{ candidateId: 'channel-a', cameraId: '10', version: '0', status: 'CREATED' }],
+    cameras: [
+      {
+        candidateId: 'channel-a',
+        channelId: '10',
+        deviceId: '100',
+        version: '0',
+        status: 'CREATED',
+      },
+    ],
     createdCount: 1,
     existingCount: 0,
+    createdDeviceCount: 1,
+    reusedDeviceCount: 0,
   })
   api.getCameras.mockResolvedValue({ items: [camera], total: 1, page: 1, size: 20 })
   api.getCameraDevices.mockResolvedValue({ items: [device], total: 1, page: 1, size: 20 })
+  api.getPatrolDevices.mockResolvedValue({
+    items: [{ ...device, groupIds: [] }],
+    total: 1,
+    page: 1,
+    size: 20,
+  })
   api.getGroupTree.mockResolvedValue([
     { groupId: '3', name: '视频组', parentId: null, sortOrder: 0, version: '0' },
   ])
   api.getDeviceChannels.mockResolvedValue({ items: [camera], total: 1, page: 1, size: 20 })
+  api.getChannelsForDevice.mockResolvedValue({
+    items: [{ ...camera, channelId: camera.cameraId }],
+    total: 1,
+    page: 1,
+    size: 20,
+  })
   api.getCamera.mockResolvedValue(camera)
   api.updateCamera.mockResolvedValue(camera)
   api.getSourceOptions.mockResolvedValue({
@@ -592,7 +623,7 @@ beforeEach(() => {
       parentId: null,
       sortOrder: 0,
       version: '0',
-      visibleCameraCount: 2,
+      visibleDeviceCount: 2,
     },
     {
       groupId: '31',
@@ -600,7 +631,7 @@ beforeEach(() => {
       parentId: '30',
       sortOrder: 0,
       version: '0',
-      visibleCameraCount: 1,
+      visibleDeviceCount: 1,
     },
   ])
   api.getScopeCameras.mockResolvedValue({ items: [], total: 0, page: 1, size: 20 })
@@ -731,14 +762,14 @@ describe('camera management interaction boundaries', () => {
   it('keeps preselected cameras and sends explicitly selected group and parallel settings through steps', async () => {
     api.getStatusPlans.mockResolvedValue([])
     api.inspectPlanTargets.mockResolvedValue({
-      targets: [{ groupKey: 'c10', name: '组内相机', reasonCode: null }],
+      targets: [{ deviceId: '10', name: '组内相机', reasonCode: null }],
       limitExceeded: false,
     })
     api.createStatusPlan.mockResolvedValue({ planId: '1' })
-    const root = await mount(PlanDialog, { groupKeys: ['c20'] })
+    const root = await mount(PlanDialog, { deviceIds: ['20'] })
     expect(text(root)).toContain('已选 1 台')
     expect(api.inspectPlanTargets).toHaveBeenCalledOnce()
-    expect(api.inspectPlanTargets).toHaveBeenCalledWith({ scope: 'PAGE', groupKeys: ['c20'] })
+    expect(api.inspectPlanTargets).toHaveBeenCalledWith({ scope: 'PAGE', deviceIds: ['20'] })
     expect(api.createStatusPlan).not.toHaveBeenCalled()
     expect(text(root)).not.toContain('检测间隔')
     await click(root, '清空')
@@ -753,7 +784,7 @@ describe('camera management interaction boundaries', () => {
     expect(api.createStatusPlan).toHaveBeenCalledWith(
       expect.objectContaining({
         groupIds: ['3'],
-        groupKeys: ['c10'],
+        deviceIds: ['10'],
         layer: 'CONTROL',
         dispatchMode: 'PARALLEL',
         parallelism: 2,
@@ -789,10 +820,10 @@ describe('camera management interaction boundaries', () => {
       },
     ])
     api.inspectPlanTargets.mockResolvedValue({
-      targets: [{ groupKey: 'd100', name: '同一台设备', reasonCode: null, groupIds: ['4', '5'] }],
+      targets: [{ deviceId: '100', name: '同一台设备', reasonCode: null, groupIds: ['4', '5'] }],
       limitExceeded: false,
     })
-    const root = await mount(PlanDialog, { groupKeys: ['d100'] })
+    const root = await mount(PlanDialog, { deviceIds: ['100'] })
     const groupCheck = (label: string) =>
       nodes(root).find(
         (item) =>
@@ -803,7 +834,7 @@ describe('camera management interaction boundaries', () => {
       expect(groupCheck(name).props['model-value']).toBe(true)
       expect(groupCheck(name).props.indeterminate).toBe(false)
     }
-    expect(api.getCameraDevices).not.toHaveBeenCalled()
+    expect(api.getPatrolDevices).not.toHaveBeenCalled()
     await expandPatrolGroup(root, '4')
     expect(groupCheck('视频组').props['model-value']).toBe(true)
     expect(groupCheck('甲组').props['model-value']).toBe(true)
@@ -812,11 +843,11 @@ describe('camera management interaction boundaries', () => {
   })
   it('previews and submits the selected channel and MAIN profile without changing preview settings', async () => {
     const target = {
-      groupKey: 'd100',
+      deviceId: '100',
       name: '录像机',
       reasonCode: null,
       groupIds: ['3'],
-      cameraId: '10',
+      channelId: '10',
       channelName: '通道一',
       streamProfileId: '101',
       profileName: '子码流',
@@ -830,22 +861,22 @@ describe('camera management interaction boundaries', () => {
     api.createStatusPlan.mockResolvedValue({ planId: '32' })
     api.getCamera.mockResolvedValue({
       ...camera,
-      cameraId: '20',
+      channelId: '20',
       name: '通道二',
       profiles: [
         { streamProfileId: '201', label: '子码流', usageHint: 'SUB', enabled: true },
         { streamProfileId: '200', label: '主码流', usageHint: 'MAIN', enabled: true },
       ],
     })
-    api.getDeviceChannels.mockResolvedValue({
-      items: [{ ...camera, cameraId: '20', name: '通道二' }],
+    api.getChannelsForDevice.mockResolvedValue({
+      items: [{ ...camera, channelId: '20', name: '通道二' }],
       page: 1,
       total: 1,
     })
     api.getCameraStatus.mockResolvedValue({
       profiles: [{ streamProfileId: '201' }, { streamProfileId: '200' }],
     })
-    const root = await mount(PlanDialog, { groupKeys: ['d100'] })
+    const root = await mount(PlanDialog, { deviceIds: ['100'] })
     await click(root, '下一步')
     await click(root, '下一步')
     await setField(root, '在线状态通过后检查视频', true, 'ElSwitch')
@@ -860,16 +891,16 @@ describe('camera management interaction boundaries', () => {
     ;(select('巡检检测码流').props['onUpdate:modelValue'] as (v: string) => void)('200')
     await click(root, '应用')
     await settle()
-    const targetSelections = [{ groupKey: 'd100', cameraId: '20', streamProfileId: '200' }]
+    const targetSelections = [{ deviceId: '100', channelId: '20', streamProfileId: '200' }]
     expect(api.inspectPlanTargets).toHaveBeenLastCalledWith({
       scope: 'PAGE',
-      groupKeys: ['d100'],
+      deviceIds: ['100'],
       targetSelections,
     })
     await click(root, '下一步')
     await click(root, '提交任务')
     expect(api.createStatusPlan).toHaveBeenCalledWith(
-      expect.objectContaining({ groupKeys: ['d100'], checkVideo: true, targetSelections }),
+      expect.objectContaining({ deviceIds: ['100'], checkVideo: true, targetSelections }),
     )
     expect(api.updateCamera).not.toHaveBeenCalled()
   })
@@ -893,8 +924,8 @@ describe('camera management interaction boundaries', () => {
       api.getStatusPlans.mockResolvedValue([])
       api.inspectPlanTargets.mockResolvedValue({
         targets: [
-          { groupKey: 'd100', name: '设备一', reasonCode: null, groupIds: ['3'] },
-          { groupKey: 'd200', name: '设备二', reasonCode: null, groupIds: ['3'] },
+          { deviceId: '100', name: '设备一', reasonCode: null, groupIds: ['3'] },
+          { deviceId: '200', name: '设备二', reasonCode: null, groupIds: ['3'] },
         ],
         totalCount,
         limitExceeded: false,
@@ -991,7 +1022,7 @@ describe('camera management interaction boundaries', () => {
     }
     api.getStatusPlans.mockResolvedValue([plan])
     api.resumeStatusPlan.mockResolvedValue({ ...plan, state: 'ACTIVE' })
-    const root = await mount(PlanDialog, { groupKeys: [] })
+    const root = await mount(PlanDialog, { deviceIds: [] })
     await patrolTab(root, 'tasks')
     await click(root, '恢复执行')
     expect(api.resumeStatusPlan).toHaveBeenCalledWith(plan)
@@ -1004,7 +1035,7 @@ describe('camera management interaction boundaries', () => {
       name: '厂区',
       sortOrder: 0,
       version: '0',
-      visibleCameraCount: 2,
+      visibleDeviceCount: 2,
     }
     const child = { ...rootGroup, groupId: '31', parentId: '30', name: '车间' }
     api.getGroupTree.mockResolvedValue([rootGroup, child])
@@ -1028,34 +1059,43 @@ describe('camera management interaction boundaries', () => {
     expect(nodes(root).some((n) => n.type === 'ElButton' && text(n) === '预览')).toBe(false)
   })
 
-  it('moves a device once using the server total rather than a filtered channel count', async () => {
-    api.getDevicePlacements.mockResolvedValue([
-      { groupId: '31', groupPath: '原区域', channelCount: 25 },
-    ])
+  it('saves multiple group memberships on the device after previewing their impact', async () => {
+    const current = { deviceId: '100', version: '4', lifecycle: 'ENABLED', groupIds: ['31'] }
+    api.getDevicePlacements.mockResolvedValue(current)
     api.previewDeviceMove.mockResolvedValue({
-      groupKey: 'd100',
-      placements: [{ groupId: '31', groupPath: '原区域', channelCount: 25 }],
-      impact: { ...impact, affectedCameraCount: 25 },
+      current,
+      groupIds: ['30', '31'],
+      affectedDeviceCount: 1,
+      gainedUserCount: 1,
+      lostUserCount: 0,
+      confirmation: 'proof',
     })
     api.moveDevice.mockResolvedValue(undefined)
     const saved = vi.fn()
     const root = await mount(DeviceMoveDialog, {
-      device: { ...device, channelCount: 1 },
+      deviceId: '100',
+      name: device.name,
       onSaved: saved,
     })
-    const tree = nodes(root).find((n) => n.type === 'ElTree')!
-    expect(api.getDevicePlacements).toHaveBeenCalledExactlyOnceWith('d100')
-    expect(text(root)).toContain('原区域')
-    expect(text(root)).toContain('25 个通道')
-    expect(tree.props['current-node-key']).toBe('31')
+    const tree = nodes(root).find((n) => n.type === 'ElTreeSelect')!
+    expect(api.getDevicePlacements).toHaveBeenCalledExactlyOnceWith('100')
+    expect(tree.props.multiple).toBeDefined()
+    expect(tree.props.modelValue).toEqual(['31'])
     expect(button(root, '下一步：确认影响').props.disabled).toBe(true)
-    ;(tree.props.onNodeClick as (v: unknown) => void)({ groupId: '30' })
+    ;(tree.props['onUpdate:modelValue'] as (v: string[]) => void)(['30', '31'])
     await settle()
     await click(root, '下一步：确认影响')
-    expect(api.previewDeviceMove).toHaveBeenCalledWith('d100', '30')
-    expect(text(root)).toContain('25 个通道')
-    await click(root, '确认移动全部通道')
-    expect(api.moveDevice).toHaveBeenCalledExactlyOnceWith('d100', '30', 'proof')
+    expect(api.previewDeviceMove).toHaveBeenCalledWith('100', {
+      version: '4',
+      groupIds: ['30', '31'],
+    })
+    expect(text(root)).toContain('影响 1 台设备')
+    await click(root, '保存设备分组')
+    expect(api.moveDevice).toHaveBeenCalledExactlyOnceWith('100', {
+      version: '4',
+      groupIds: ['30', '31'],
+      confirmation: 'proof',
+    })
     expect(api.updateCamera).not.toHaveBeenCalled()
     expect(saved).toHaveBeenCalledOnce()
   })
@@ -1074,6 +1114,9 @@ describe('camera management interaction boundaries', () => {
             inputKind: 'DEVICE_LOGIN',
             autoDetect: true,
             paged: false,
+            discover: true,
+            resolve: true,
+            status: true,
           },
         ],
         networkPolicies: [{ key: 'approved', name: '网络' }],
@@ -1157,6 +1200,9 @@ describe('camera management interaction boundaries', () => {
             inputKind: 'DEVICE_LOGIN',
             autoDetect: true,
             paged: false,
+            discover: true,
+            resolve: true,
+            status: true,
           },
         ],
         networkPolicies: [{ key: 'approved', name: '网络' }],
@@ -1303,6 +1349,9 @@ describe('camera management interaction boundaries', () => {
             inputKind: 'PLATFORM_APPKEY',
             autoDetect: false,
             paged: true,
+            discover: true,
+            resolve: true,
+            status: true,
           },
         ],
         networkPolicies: [{ key: 'approved', name: '网络' }],
@@ -1346,6 +1395,9 @@ describe('camera management interaction boundaries', () => {
           inputKind: 'PLATFORM_APPKEY',
           autoDetect: false,
           paged: true,
+          discover: true,
+          resolve: true,
+          status: true,
         },
       ],
       networkPolicies: [{ key: 'approved', name: '网络' }],
@@ -1403,6 +1455,9 @@ describe('camera management interaction boundaries', () => {
           inputKind: 'DEVICE_LOGIN',
           autoDetect: false,
           paged: false,
+          discover: true,
+          resolve: true,
+          status: true,
         },
       ],
       networkPolicies: [],
@@ -1430,11 +1485,15 @@ describe('camera management interaction boundaries', () => {
     )
     await setField(root, '设备地址', '192.0.2.20')
     await click(root, '保存相机档案')
-    expect(api.createCamera.mock.calls[0]![0]).toEqual({
+    expect(api.createCameraDevice.mock.calls[0]![0]).toEqual({
       clientRequestId: expect.any(String),
-      name: '设备档案',
+      localName: '设备档案',
       remark: null,
-      connection: { host: '192.0.2.20', port: 80, scheme: 'http' },
+      firstChannel: {
+        name: '设备档案',
+        remark: null,
+        connection: { host: '192.0.2.20', port: 80, scheme: 'http' },
+      },
     })
     expect(api.getAccessOptions).toHaveBeenCalledOnce()
     expect(api.createAccessJob).not.toHaveBeenCalled()
@@ -1488,11 +1547,11 @@ describe('camera management interaction boundaries', () => {
     await setField(root, '设备密码', 'example-only')
     await click(root, '保存相机档案')
     expect(text(root)).toContain('部署密钥尚未配置')
-    expect(api.createCamera).not.toHaveBeenCalled()
+    expect(api.createCameraDevice).not.toHaveBeenCalled()
     await setField(root, '设备账号', '')
     await setField(root, '设备密码', '')
     await click(root, '保存相机档案')
-    expect(api.createCamera).not.toHaveBeenCalled()
+    expect(api.createCameraDevice).not.toHaveBeenCalled()
     expect(api.createAccessJob).not.toHaveBeenCalled()
   })
   it('keeps a created manual camera when group placement is cancelled and never resubmits creation', async () => {
@@ -1505,12 +1564,12 @@ describe('camera management interaction boundaries', () => {
     await settle()
     expect(nodes(root).filter((item) => item.type === 'ElDialog')).toHaveLength(1)
     expect(button(root, '保存相机档案')).toBeUndefined()
-    expect(api.createCamera).toHaveBeenCalledOnce()
+    expect(api.createCameraDevice).toHaveBeenCalledOnce()
     await click(root, '取消')
     await click(root, '完成')
     expect(saved).toHaveBeenCalledWith(['10'])
     expect(api.updateCamera).not.toHaveBeenCalled()
-    expect(api.createCamera).toHaveBeenCalledOnce()
+    expect(api.createCameraDevice).toHaveBeenCalledOnce()
   })
   it('switches camera connection and profile editing inside the detail container', async () => {
     api.getCamera.mockResolvedValue({ ...camera, sourceId: '1', sourceVersion: '4' })
@@ -1587,24 +1646,24 @@ describe('camera management interaction boundaries', () => {
     expect(nodes(root).filter((item) => item.type === 'ElDialog')).toHaveLength(1)
   })
   it('retries unknown manual-save results with the original payload and releases an explicit rejection', async () => {
-    api.createCamera
+    api.createCameraDevice
       .mockRejectedValueOnce(new Error('network'))
       .mockRejectedValueOnce(
         new ApiRequestError('VALIDATION_ERROR', 'invalid host', { status: 400 }),
       )
-      .mockResolvedValueOnce({ cameraId: '10' })
+      .mockResolvedValueOnce({ deviceId: '20', channelId: '10', version: '0' })
     const root = await mount(ManualCreateDialog)
     await setField(root, '相机名称', '档案')
     await setField(root, '设备地址', 'bad-host')
     await click(root, '保存相机档案')
     await click(root, '重试原保存')
-    expect(api.createCamera.mock.calls[1]).toEqual(api.createCamera.mock.calls[0])
+    expect(api.createCameraDevice.mock.calls[1]).toEqual(api.createCameraDevice.mock.calls[0])
     await setField(root, '设备地址', '192.0.2.20')
     await click(root, '保存相机档案')
-    expect(api.createCamera.mock.calls[2]![0].clientRequestId).not.toBe(
-      api.createCamera.mock.calls[0]![0].clientRequestId,
+    expect(api.createCameraDevice.mock.calls[2]![0].clientRequestId).not.toBe(
+      api.createCameraDevice.mock.calls[0]![0].clientRequestId,
     )
-    expect(api.createCamera.mock.calls[2]![0].connection.host).toBe('192.0.2.20')
+    expect(api.createCameraDevice.mock.calls[2]![0].firstChannel.connection.host).toBe('192.0.2.20')
   })
   it('edits an unbound manual connection with no network policy and preserves credential KEEP semantics', async () => {
     api.getSourceOptions.mockResolvedValue({
@@ -1637,54 +1696,67 @@ describe('camera management interaction boundaries', () => {
     await click(root, '保存配置')
     expect(api.updateSource).toHaveBeenCalledWith('1', { version: '4', name: '手工连接新名称' })
   })
-  it('imports a catalog channel without profiles and binds it explicitly to a saved manual camera', async () => {
-    api.getAccessOptions.mockResolvedValue({
-      ready: true,
-      methods: ['AUTO', 'ONVIF'],
-      adapters: [
-        {
-          type: 'ONVIF',
-          label: 'ONVIF设备',
-          category: 'DEVICE',
-          inputKind: 'DEVICE_LOGIN',
-          autoDetect: true,
-          paged: false,
+  it.each([false, true])(
+    'binds a catalog channel without profiles to a saved camera when mappingRequired=%s',
+    async (mappingRequired) => {
+      api.getAccessOptions.mockResolvedValue({
+        ready: true,
+        methods: ['AUTO', 'ONVIF'],
+        adapters: [
+          {
+            type: 'ONVIF',
+            label: 'ONVIF设备',
+            category: 'DEVICE',
+            inputKind: 'DEVICE_LOGIN',
+            autoDetect: true,
+            paged: false,
+            discover: true,
+            resolve: true,
+            status: true,
+          },
+        ],
+        networkPolicies: [{ key: 'approved', name: '批准网络' }],
+        diagnostics: [],
+      })
+      api.getAccessJob.mockResolvedValue({
+        ...accessJob,
+        method: 'ONVIF',
+        candidates: [{ candidateId: 'channel-a', name: '设备通道', mappingRequired, profiles: [] }],
+      })
+      const root = await mount(CreateDialog, {
+        initialConnection: { sourceId: '1', sourceVersion: '4', method: 'AUTO' },
+        targetCamera: {
+          deviceId: '100',
+          deviceVersion: '2',
+          cameraId: '10',
+          version: '3',
+          name: '既有档案',
         },
-      ],
-      networkPolicies: [{ key: 'approved', name: '批准网络' }],
-      diagnostics: [],
-    })
-    api.getAccessJob.mockResolvedValue({
-      ...accessJob,
-      method: 'ONVIF',
-      candidates: [
-        { candidateId: 'channel-a', name: '设备通道', mappingRequired: false, profiles: [] },
-      ],
-    })
-    const root = await mount(CreateDialog, {
-      initialConnection: { sourceId: '1', sourceVersion: '4', method: 'AUTO' },
-      targetCamera: { cameraId: '10', version: '3', name: '既有档案' },
-    })
-    await click(root, '读取设备')
-    expect(text(root)).toContain('暂无码流资料')
-    expect(text(root)).toContain('已选 0 个')
-    expect(button(root, '选择可导入通道')).toBeUndefined()
-    const select = nodes(root).find(
-      (item) => item.type === 'ElCheckbox' && text(item) === '设备通道',
-    )!
-    ;(select.props['onUpdate:modelValue'] as (value: boolean) => void)(true)
-    await nextTick()
-    expect(
-      nodes(root).filter((item) => item.type === 'ElFormItem' && item.props.label === '默认码流'),
-    ).toHaveLength(0)
-    await click(root, '查看导入影响')
-    expect(api.previewImport).toHaveBeenCalledWith('900', {
-      version: '2',
-      targetCameraId: '10',
-      targetCameraVersion: '3',
-      selections: [{ candidateId: 'channel-a', profileIds: [] }],
-    })
-  })
+      })
+      await click(root, '读取设备')
+      expect(text(root)).toContain(mappingRequired ? '通道映射待确认' : '暂无码流资料')
+      expect(text(root)).toContain('已选 0 个')
+      expect(button(root, '选择可导入通道')).toBeUndefined()
+      const select = nodes(root).find(
+        (item) => item.type === 'ElCheckbox' && text(item) === '设备通道',
+      )!
+      expect(select.props.disabled).toBe(false)
+      ;(select.props['onUpdate:modelValue'] as (value: boolean) => void)(true)
+      await nextTick()
+      expect(
+        nodes(root).filter((item) => item.type === 'ElFormItem' && item.props.label === '默认码流'),
+      ).toHaveLength(0)
+      await click(root, '查看导入影响')
+      expect(api.previewImport).toHaveBeenCalledWith('900', {
+        version: '2',
+        targetDeviceId: '100',
+        targetDeviceVersion: '2',
+        targetChannelId: '10',
+        targetChannelVersion: '3',
+        selections: [{ candidateId: 'channel-a', profileIds: [] }],
+      })
+    },
+  )
   it('serializes manual scan refresh and ignores its late response after cancellation', async () => {
     vi.useFakeTimers()
     const running = { ...accessJob, kind: 'SCAN', status: 'RUNNING', hosts: [], candidates: [] }
@@ -1738,14 +1810,14 @@ describe('camera management interaction boundaries', () => {
       scannedTargets: 2,
       totalTargets: 2,
     })
-    api.createCamera
-      .mockResolvedValueOnce({ cameraId: '11' })
+    api.createCameraDevice
+      .mockResolvedValueOnce({ deviceId: '21', channelId: '11', version: '0' })
       .mockRejectedValueOnce(new Error('lost'))
-      .mockResolvedValueOnce({ cameraId: '12' })
+      .mockResolvedValueOnce({ deviceId: '22', channelId: '12', version: '0' })
     const root = await mount(ScanDialog)
     await setField(root, 'IPv4 网段', '192.0.2.0/31')
     await click(root, '开始搜索')
-    expect(api.createCamera).not.toHaveBeenCalled()
+    expect(api.createCameraDevice).not.toHaveBeenCalled()
     expect(text(root)).toContain('端口可达，未识别设备')
     const choices = nodes(root).filter((item) => item.type === 'ElCheckbox')
     choices.forEach((item) => (item.props['onUpdate:modelValue'] as (v: boolean) => void)(true))
@@ -1757,12 +1829,12 @@ describe('camera management interaction boundaries', () => {
     )
     await nextTick()
     await click(root, '保存勾选的相机')
-    expect(api.createCamera).toHaveBeenCalledTimes(2)
+    expect(api.createCameraDevice).toHaveBeenCalledTimes(2)
     expect(text(root)).toContain('已保存，待归档')
     await click(root, '保存勾选的相机')
-    expect(api.createCamera).toHaveBeenCalledTimes(3)
-    expect(api.createCamera.mock.calls[2]).toEqual(api.createCamera.mock.calls[1])
-    expect(api.createCamera.mock.calls[0]![0]).not.toHaveProperty('profiles')
+    expect(api.createCameraDevice).toHaveBeenCalledTimes(3)
+    expect(api.createCameraDevice.mock.calls[2]).toEqual(api.createCameraDevice.mock.calls[1])
+    expect(api.createCameraDevice.mock.calls[0]![0].firstChannel).not.toHaveProperty('profiles')
     expect(api.createAccessJob).not.toHaveBeenCalled()
   })
   it('uses stable saved platform identity after import and discards previous-page selections', async () => {
@@ -1781,6 +1853,9 @@ describe('camera management interaction boundaries', () => {
           inputKind: 'PLATFORM_APPKEY',
           autoDetect: false,
           paged: true,
+          discover: true,
+          resolve: true,
+          status: true,
         },
       ],
       networkPolicies: [{ key: 'approved', name: '批准网络' }],
@@ -1805,7 +1880,9 @@ describe('camera management interaction boundaries', () => {
       sourceVersion: '9',
       createdCount: 1,
       existingCount: 0,
-      cameras: [{ candidateId: 'p1', cameraId: '71', version: '0', status: 'CREATED' }],
+      cameras: [
+        { candidateId: 'p1', channelId: '71', deviceId: '100', version: '0', status: 'CREATED' },
+      ],
     })
     const root = await mount(CreateDialog, { mode: 'platform' })
     await setField(root, '平台地址', 'platform.test')
@@ -1870,6 +1947,9 @@ describe('camera management interaction boundaries', () => {
           inputKind: 'PLATFORM_APPKEY',
           autoDetect: false,
           paged: true,
+          discover: true,
+          resolve: true,
+          status: true,
         },
       ],
       networkPolicies: [],
@@ -1893,8 +1973,11 @@ describe('camera management interaction boundaries', () => {
     expect(text(root)).not.toContain('test-secret')
   })
   it('loads device details only from the row action and switches channels without nesting tables', async () => {
-    api.getDeviceChannels.mockResolvedValue({
-      items: [camera, { ...camera, cameraId: '11', name: '通道二' }],
+    api.getChannelsForDevice.mockResolvedValue({
+      items: [
+        { ...camera, channelId: camera.cameraId },
+        { ...camera, channelId: '11', name: '通道二' },
+      ],
       total: 2,
       page: 1,
       size: 20,
@@ -1902,17 +1985,17 @@ describe('camera management interaction boundaries', () => {
     const root = await mount(CameraManage)
     expect(api.getCameraDevices).toHaveBeenCalledOnce()
     expect(api.getCameras).not.toHaveBeenCalled()
-    expect(api.getDeviceChannels).not.toHaveBeenCalled()
+    expect(api.getChannelsForDevice).not.toHaveBeenCalled()
     expect(nodes(root).filter((item) => item.type === 'ElTable')).toHaveLength(1)
     await click(root, '详情')
     await settle()
-    expect(api.getDeviceChannels).toHaveBeenCalledWith(
-      'd100',
+    expect(api.getChannelsForDevice).toHaveBeenCalledWith(
+      '100',
       expect.objectContaining({ page: 1, size: 20 }),
     )
     expect(
       nodes(root).filter(
-        (item) => item.type === 'ElTable' && item.props['row-key'] === 'groupKey',
+        (item) => item.type === 'ElTable' && item.props['row-key'] === 'deviceId',
       )[0]?.props.data,
     ).toHaveLength(1)
     expect(text(root)).toContain('通道二')
@@ -1935,8 +2018,11 @@ describe('camera management interaction boundaries', () => {
     expect(nodes(root).filter((item) => item.type === 'ElDrawer')).toHaveLength(1)
   })
   it('keeps the latest channel selection when an earlier detail response arrives late', async () => {
-    api.getDeviceChannels.mockResolvedValue({
-      items: [camera, { ...camera, cameraId: '11', name: '通道二' }],
+    api.getChannelsForDevice.mockResolvedValue({
+      items: [
+        { ...camera, channelId: camera.cameraId },
+        { ...camera, channelId: '11', name: '通道二' },
+      ],
       total: 2,
       page: 1,
       size: 20,
@@ -1963,23 +2049,28 @@ describe('camera management interaction boundaries', () => {
     expect(text(root)).not.toContain('迟到的另一个通道')
   })
   it('returns to the remaining channel page after deleting the last item on page two', async () => {
-    api.getDeviceChannels.mockResolvedValue({ items: [camera], total: 21, page: 1, size: 20 })
+    api.getChannelsForDevice.mockResolvedValue({
+      items: [{ ...camera, channelId: camera.cameraId }],
+      total: 21,
+      page: 1,
+      size: 20,
+    })
     const root = await mount(DeviceDetailPanel, { device, canManage: true })
     const pager = nodes(root).find((item) => item.type === 'ElPagination')!
     ;(pager.props['onUpdate:currentPage'] as (value: number) => void)(2)
     ;(pager.props.onChange as (page: number, size: number) => void)(2, 20)
     await settle()
-    api.getDeviceChannels
+    api.getChannelsForDevice
       .mockResolvedValueOnce({ items: [], total: 20, page: 2, size: 20 })
       .mockResolvedValueOnce({
-        items: [{ ...camera, name: '剩余通道' }],
+        items: [{ ...camera, channelId: camera.cameraId, name: '剩余通道' }],
         total: 20,
         page: 1,
         size: 20,
       })
     await click(root, '删除通道')
-    expect(api.getDeviceChannels).toHaveBeenLastCalledWith(
-      'd100',
+    expect(api.getChannelsForDevice).toHaveBeenLastCalledWith(
+      '100',
       expect.objectContaining({ page: 1 }),
     )
     expect(text(root)).toContain('剩余通道')
@@ -1996,6 +2087,9 @@ describe('camera management interaction boundaries', () => {
           inputKind: 'PLATFORM_APPKEY',
           autoDetect: false,
           paged: true,
+          discover: true,
+          resolve: true,
+          status: true,
         },
       ],
       platformPresets: [
@@ -2117,9 +2211,8 @@ describe('camera management interaction boundaries', () => {
     expect(api.updateCamera).not.toHaveBeenCalled()
   })
   it('opens a standalone camera connection by its source ID and protects unsaved basic changes', async () => {
-    api.getCamera.mockResolvedValue({ ...camera, sourceId: '1' })
     const root = await mount(DeviceEditor, {
-      device: { ...device, groupKey: 'c10', identified: false },
+      device,
     })
     await setField(root, '相机名称', '未保存的新名称')
     api.confirm.mockRejectedValueOnce('cancel')
@@ -2132,7 +2225,7 @@ describe('camera management interaction boundaries', () => {
     expect(api.getSource).toHaveBeenCalledExactlyOnceWith('1')
     expect(api.updateCamera).not.toHaveBeenCalled()
     await deviceTab(root, 'basic')
-    expect(field(root, '相机名称').props.modelValue).toBe(camera.name)
+    expect(field(root, '相机名称').props.modelValue).toBe(device.name)
   })
   it('replaces only an explicitly selected password and retains the saved account and endpoint', async () => {
     api.getSource.mockResolvedValue({
@@ -2179,10 +2272,10 @@ describe('camera management interaction boundaries', () => {
     expect(field(root, '品牌', 'ElSelect').props.modelValue).toBe('本地品牌')
     expect(closed).not.toHaveBeenCalled()
   })
-  it('keeps unidentified camera edits on their single record and protects unsaved changes', async () => {
+  it('keeps device edits on their own record and protects unsaved changes', async () => {
     const closed = vi.fn()
     const root = await mount(DeviceEditor, {
-      device: { ...device, groupKey: 'c10', identified: false },
+      device,
       onClose: closed,
     })
     await setField(root, '相机名称', '独立相机')
@@ -2190,14 +2283,17 @@ describe('camera management interaction boundaries', () => {
     await click(root, '取消')
     expect(closed).not.toHaveBeenCalled()
     await click(root, '保存')
-    expect(api.updateCamera).toHaveBeenCalledWith('10', { version: '3', name: '独立相机' })
-    expect(api.updateCameraDevice).not.toHaveBeenCalled()
+    expect(api.updateCamera).not.toHaveBeenCalled()
+    expect(api.updateCameraDevice).toHaveBeenCalledWith(
+      '100',
+      expect.objectContaining({ localName: '独立相机' }),
+    )
   })
   it('blocks moving when current device placements cannot be read', async () => {
     api.getDevicePlacements.mockRejectedValue(new ApiRequestError('NETWORK_ERROR', '读取归属失败'))
-    const root = await mount(DeviceMoveDialog, { device })
+    const root = await mount(DeviceMoveDialog, { deviceId: '100', name: device.name })
     expect(button(root, '下一步：确认影响').props.disabled).toBe(true)
-    expect(nodes(root).some((n) => n.type === 'ElTree')).toBe(false)
+    expect(nodes(root).some((n) => n.type === 'ElTreeSelect')).toBe(false)
     expect(api.previewDeviceMove).not.toHaveBeenCalled()
   })
   it('hides channel counts by default and shows only the source brand', async () => {
@@ -2252,7 +2348,6 @@ describe('camera management interaction boundaries', () => {
           statusSummary: {
             state: 'FAILED',
             checkedAt: new Date().toISOString(),
-            validUntil: new Date(Date.now() + 60000).toISOString(),
             reachableCount: 0,
             failedCount: 1,
             unknownCount: 0,
@@ -2265,18 +2360,18 @@ describe('camera management interaction boundaries', () => {
     await click(root, '连接异常')
     await settle()
     expect(text(root)).toContain('IP / 主机')
-    expect(api.getDeviceChannels).toHaveBeenCalledWith(device.groupKey, { page: 1, size: 20 })
+    expect(api.getChannelsForDevice).toHaveBeenCalledWith(device.deviceId, { page: 1, size: 20 })
     expect(text(root)).not.toContain('查看状态')
     expect(api.createStatusPlan).not.toHaveBeenCalled()
   })
   it('creates patrol only on explicit action and retries an uncertain request with the same key', async () => {
     api.inspectPlanTargets.mockResolvedValue({
-      targets: [{ groupKey: 'd100', name: '入口', reasonCode: null }],
+      targets: [{ deviceId: '100', name: '入口', reasonCode: null }],
       limitExceeded: false,
     })
     api.getStatusPlans.mockResolvedValue([])
     api.createStatusPlan.mockRejectedValueOnce(new Error('lost')).mockResolvedValue({ planId: '1' })
-    const root = await mount(PlanDialog, { groupKeys: ['d100'] })
+    const root = await mount(PlanDialog, { deviceIds: ['100'] })
     await choosePatrolPage(root)
     expect(api.createStatusPlan).not.toHaveBeenCalled()
     await click(root, '提交任务')
@@ -2285,7 +2380,7 @@ describe('camera management interaction boundaries', () => {
     await click(root, '重试原计划')
     expect(api.createStatusPlan.mock.calls[1]).toEqual(api.createStatusPlan.mock.calls[0])
     expect(api.createStatusPlan.mock.calls[0]![0]).toMatchObject({
-      groupKeys: ['d100'],
+      deviceIds: ['100'],
       intervalMinutes: 60,
       durationHours: 24,
     })
@@ -2293,11 +2388,11 @@ describe('camera management interaction boundaries', () => {
   it('creates a sequential video plan only after completing the dialog steps', async () => {
     api.getStatusPlans.mockResolvedValue([])
     api.inspectPlanTargets.mockResolvedValue({
-      targets: [{ groupKey: 'd100', name: '入口', reasonCode: null }],
+      targets: [{ deviceId: '100', name: '入口', reasonCode: null }],
       limitExceeded: false,
     })
     api.createStatusPlan.mockResolvedValue({ planId: '1' })
-    const root = await mount(PlanDialog, { groupKeys: ['d100'] })
+    const root = await mount(PlanDialog, { deviceIds: ['100'] })
     await click(root, '下一步')
     expect(field(root, '调度方式', 'ElSelect')).toBeDefined()
     expect(text(root)).not.toContain('检测间隔')
@@ -2324,43 +2419,43 @@ describe('camera management interaction boundaries', () => {
   })
   it('keeps camera selections across group pages and back navigation without creating a task', async () => {
     api.getStatusPlans.mockResolvedValue([])
-    api.getCameraDevices
+    api.getPatrolDevices
       .mockResolvedValueOnce({
         items: Array.from({ length: 50 }, (_, index) => ({
           ...device,
-          groupKey: `d${100 + index}`,
+          deviceId: String(100 + index),
+          groupIds: [],
           name: `设备${index + 1}`,
         })),
         total: 51,
       })
-      .mockResolvedValue({ items: [{ ...device, groupKey: 'd200', name: '设备二' }], total: 51 })
+      .mockResolvedValue({ items: [{ ...device, deviceId: '200', name: '设备二' }], total: 51 })
     api.inspectPlanTargets.mockResolvedValue({
       targets: [
-        { groupKey: 'd100', name: '设备一', reasonCode: null },
-        { groupKey: 'd200', name: '设备二', reasonCode: null },
+        { deviceId: '100', name: '设备一', reasonCode: null },
+        { deviceId: '200', name: '设备二', reasonCode: null },
       ],
       limitExceeded: false,
     })
-    const root = await mount(PlanDialog, { groupKeys: [] })
+    const root = await mount(PlanDialog, { deviceIds: [] })
     await expandPatrolGroup(root)
     await patrolCheck(root, '选择 设备1', true)
     await click(root, '加载更多（50 / 51）')
     await settle()
-    expect(api.getCameraDevices).toHaveBeenLastCalledWith(
+    expect(api.getPatrolDevices).toHaveBeenLastCalledWith(
       expect.objectContaining({
         page: 2,
         size: 50,
         groupId: '3',
-        includeDescendants: false,
-        lifecycle: 'ENABLED',
       }),
+      expect.any(AbortSignal),
     )
     await patrolCheck(root, '选择 设备二', true)
     expect(text(root)).toContain('已选 2 台')
     await click(root, '下一步')
     expect(api.inspectPlanTargets).toHaveBeenCalledWith({
       scope: 'PAGE',
-      groupKeys: ['d100', 'd200'],
+      deviceIds: ['100', '200'],
     })
     expect(field(root, '调度方式', 'ElSelect')).toBeDefined()
     expect(text(root)).not.toContain('检测间隔')
@@ -2371,7 +2466,7 @@ describe('camera management interaction boundaries', () => {
   it('ignores a late camera search response and prevents changes when the picker is locked', async () => {
     vi.useFakeTimers()
     let finish!: (value: unknown) => void
-    api.getCameraDevices
+    api.getPatrolDevices
       .mockReturnValueOnce(
         new Promise((resolve) => {
           finish = resolve
@@ -2401,12 +2496,14 @@ describe('camera management interaction boundaries', () => {
     await settle()
     expect(text(root)).toContain('新查询')
     expect(text(root)).not.toContain('旧查询')
-    expect(api.getCameraDevices).toHaveBeenLastCalledWith({
-      page: 1,
-      size: 20,
-      name: '新',
-      lifecycle: 'ENABLED',
-    })
+    expect(api.getPatrolDevices).toHaveBeenLastCalledWith(
+      {
+        page: 1,
+        size: 20,
+        name: '新',
+      },
+      expect.any(AbortSignal),
+    )
     state.disabled = true
     await settle()
     expect(search().props.disabled).toBe(true)
@@ -2416,10 +2513,10 @@ describe('camera management interaction boundaries', () => {
   it('blocks a patrol period shorter than its interval after step navigation', async () => {
     api.getStatusPlans.mockResolvedValue([])
     api.inspectPlanTargets.mockResolvedValue({
-      targets: [{ groupKey: 'd100', name: '设备', reasonCode: null }],
+      targets: [{ deviceId: '100', name: '设备', reasonCode: null }],
       limitExceeded: false,
     })
-    const root = await mount(PlanDialog, { groupKeys: ['d100'] })
+    const root = await mount(PlanDialog, { deviceIds: ['100'] })
     await choosePatrolPage(root)
     await setField(root, '检测间隔', 1440, 'ElSelect')
     await setField(root, '持续时间', 1, 'ElSelect')
@@ -2430,7 +2527,7 @@ describe('camera management interaction boundaries', () => {
   })
   it('keeps the compact patrol dialog free of redundant notes without enabling an empty task', async () => {
     api.getStatusPlans.mockResolvedValue([])
-    const root = await mount(PlanDialog, { groupKeys: [] })
+    const root = await mount(PlanDialog, { deviceIds: [] })
     expect(nodes(root).find((item) => item.type === 'ElDialog')?.props.width).toBe('1180px')
     expect(text(root)).not.toContain('每台检查一路代表通道')
     expect(text(root)).not.toContain('当前范围没有可检测目标')
@@ -2440,7 +2537,7 @@ describe('camera management interaction boundaries', () => {
   })
   it('requires a nonblank session task name and only shows close in the tasks footer', async () => {
     api.getStatusPlans.mockResolvedValue([])
-    const root = await mount(PlanDialog, { groupKeys: ['d100'] })
+    const root = await mount(PlanDialog, { deviceIds: ['100'] })
     expect(field(root, '任务名称').props.modelValue).toMatch(/^巡检任务_\d{8}$/)
     await setField(root, '任务名称', '   ')
     expect(button(root, '下一步').props.disabled).toBe(true)
@@ -2456,7 +2553,7 @@ describe('camera management interaction boundaries', () => {
   it('shows zero selected cameras after an empty group preview and prevents task submission', async () => {
     api.getStatusPlans.mockResolvedValue([])
     api.inspectPlanTargets.mockResolvedValue({ targets: [], limitExceeded: false })
-    const root = await mount(PlanDialog, { groupKeys: [] })
+    const root = await mount(PlanDialog, { deviceIds: [] })
     await patrolCheck(root, '选择 视频组 分组及子分组全部相机', true)
     expect(api.inspectPlanTargets).toHaveBeenCalledWith({ scope: 'GROUPS', groupIds: ['3'] })
     const footer = nodes(root).find((item) => item.props.class === 'patrol-footer')!
@@ -2475,10 +2572,10 @@ describe('camera management interaction boundaries', () => {
       { groupId: '4', name: '子分组', parentId: '3', sortOrder: 0, version: '0' },
     ])
     api.inspectPlanTargets.mockResolvedValue({
-      targets: [{ groupKey: 'd100', name: '设备一', reasonCode: null, groupIds: ['4'] }],
+      targets: [{ deviceId: '100', name: '设备一', reasonCode: null, groupIds: ['4'] }],
       limitExceeded: false,
     })
-    const root = await mount(PlanDialog, { groupKeys: [] })
+    const root = await mount(PlanDialog, { deviceIds: [] })
     await expandPatrolGroup(root, '3')
     const label = '选择 子分组 分组及子分组全部相机'
     await patrolCheck(root, label, true)
@@ -2496,18 +2593,18 @@ describe('camera management interaction boundaries', () => {
       let finish!: (value: unknown) => void
       api.getStatusPlans.mockResolvedValue([])
       api.inspectPlanTargets.mockImplementation(async (query) => ({
-        targets: (query.groupKeys ?? []).map((groupKey: string) => ({
-          groupKey,
-          name: groupKey,
+        targets: (query.deviceIds ?? []).map((deviceId: string) => ({
+          deviceId,
+          name: deviceId,
           reasonCode: null,
         })),
         limitExceeded: false,
       }))
-      api.getCameraDevices.mockResolvedValue({
-        items: [device, { ...device, groupKey: 'd200', name: '设备二' }],
+      api.getPatrolDevices.mockResolvedValue({
+        items: [device, { ...device, deviceId: '200', name: '设备二' }],
         total: 2,
       })
-      const root = await mount(PlanDialog, { groupKeys: ['d100'] })
+      const root = await mount(PlanDialog, { deviceIds: ['100'] })
       await expandPatrolGroup(root)
       api.inspectPlanTargets.mockImplementationOnce(
         () =>
@@ -2521,7 +2618,7 @@ describe('camera management interaction boundaries', () => {
       const expected = action === 'clear' ? 0 : 2
       expect(text(root)).toContain(`已选 ${expected} 台`)
       finish({
-        targets: [{ groupKey: 'd999', name: '旧解析设备', reasonCode: null }],
+        targets: [{ deviceId: '999', name: '旧解析设备', reasonCode: null }],
         limitExceeded: false,
       })
       await settle()
@@ -2531,7 +2628,7 @@ describe('camera management interaction boundaries', () => {
         await click(root, '下一步')
         expect(api.inspectPlanTargets).toHaveBeenLastCalledWith({
           scope: 'PAGE',
-          groupKeys: ['d100', 'd200'],
+          deviceIds: ['100', '200'],
         })
       }
     },
@@ -2545,17 +2642,17 @@ describe('camera management interaction boundaries', () => {
           finish = resolve
         }),
     )
-    const root = await mount(PlanDialog, { groupKeys: ['d100'] })
+    const root = await mount(PlanDialog, { deviceIds: ['100'] })
     expect(button(root, '下一步').props.disabled).toBe(false)
     expect(button(root, '下一步').props.loading).toBe(false)
     api.inspectPlanTargets.mockResolvedValue({
-      targets: [{ groupKey: 'd100', name: '当前设备', reasonCode: null }],
+      targets: [{ deviceId: '100', name: '当前设备', reasonCode: null }],
       limitExceeded: false,
     })
     await click(root, '下一步')
     expect(field(root, '调度方式', 'ElSelect')).toBeDefined()
     finish({
-      targets: [{ groupKey: 'd999', name: '旧设备', reasonCode: 'TARGET_UNAVAILABLE' }],
+      targets: [{ deviceId: '999', name: '旧设备', reasonCode: 'TARGET_UNAVAILABLE' }],
       limitExceeded: false,
     })
     await settle()
@@ -2579,10 +2676,10 @@ describe('camera management interaction boundaries', () => {
     api.getStatusPlans.mockResolvedValueOnce([]).mockResolvedValue([plan])
     api.createStatusPlan.mockResolvedValue(plan)
     api.inspectPlanTargets.mockResolvedValue({
-      targets: [{ groupKey: 'd100', name: '设备一', reasonCode: null }],
+      targets: [{ deviceId: '100', name: '设备一', reasonCode: null }],
       limitExceeded: false,
     })
-    const root = await mount(PlanDialog, { groupKeys: ['d100'] })
+    const root = await mount(PlanDialog, { deviceIds: ['100'] })
     await setField(root, '任务名称', ' 夜间厂区巡检 ')
     await choosePatrolPage(root)
     await click(root, '提交任务')
@@ -2591,18 +2688,18 @@ describe('camera management interaction boundaries', () => {
   })
   it('shows address and online status in the tree and allows deselecting or clearing cameras', async () => {
     api.getStatusPlans.mockResolvedValue([])
-    api.getCameraDevices.mockResolvedValue({
+    api.getPatrolDevices.mockResolvedValue({
       items: [
         {
           ...device,
           accessAddress: { kind: 'DEVICE', host: '192.0.2.11', port: 80 },
           statusSummary: { state: 'ACCESSIBLE' },
         },
-        { ...device, groupKey: 'd200', name: '设备二' },
+        { ...device, deviceId: '200', name: '设备二' },
       ],
       total: 2,
     })
-    const root = await mount(PlanDialog, { groupKeys: ['d100'] })
+    const root = await mount(PlanDialog, { deviceIds: ['100'] })
     await expandPatrolGroup(root)
     expect(text(root)).toContain('设备一192.0.2.11:80在线')
     await patrolCheck(root, '选择 设备二', true)
@@ -2617,46 +2714,80 @@ describe('camera management interaction boundaries', () => {
     api.getStatusPlans.mockResolvedValue([])
     api.inspectPlanTargets.mockResolvedValue({
       targets: [
-        { groupKey: 'd100', name: '设备一', reasonCode: null },
-        { groupKey: 'd200', name: '设备二', reasonCode: null },
+        { deviceId: '100', name: '设备一', reasonCode: null },
+        { deviceId: '200', name: '设备二', reasonCode: null },
       ],
       limitExceeded: false,
     })
-    const root = await mount(PlanDialog, { groupKeys: [] })
-    api.getCameraDevices.mockResolvedValue({
-      items: [device, { ...device, groupKey: 'd200', name: '设备二' }],
+    const root = await mount(PlanDialog, { deviceIds: [] })
+    api.getPatrolDevices.mockResolvedValue({
+      items: [device, { ...device, deviceId: '200', name: '设备二' }],
       total: 2,
     })
     await expandPatrolGroup(root)
     await patrolCheck(root, '选择 视频组 分组及子分组全部相机', true)
     await patrolCheck(root, '选择 设备二', false)
     await click(root, '下一步')
-    expect(api.inspectPlanTargets).toHaveBeenLastCalledWith({ scope: 'PAGE', groupKeys: ['d100'] })
+    expect(api.inspectPlanTargets).toHaveBeenLastCalledWith({ scope: 'PAGE', deviceIds: ['100'] })
     expect(api.createStatusPlan).not.toHaveBeenCalled()
+  })
+  it('waits for the complete group scope before removing a single device', async () => {
+    let deliver!: (value: unknown) => void
+    api.getStatusPlans.mockResolvedValue([])
+    api.inspectPlanTargets.mockImplementationOnce(
+      () => new Promise((resolve) => (deliver = resolve)),
+    )
+    const root = await mount(PlanDialog, { deviceIds: [] })
+    api.getPatrolDevices.mockResolvedValue({
+      items: [device, { ...device, deviceId: '200', name: '设备二' }],
+      total: 3,
+    })
+    await expandPatrolGroup(root)
+    await patrolCheck(root, '选择 视频组 分组及子分组全部相机', true)
+    expect(text(root)).toContain('待核对设备数')
+    await patrolCheck(root, '选择 设备二', false)
+    expect(api.inspectPlanTargets).toHaveBeenCalledOnce()
+
+    const retained = [
+      { deviceId: '100', name: '设备一', reasonCode: null },
+      { deviceId: '300', name: '尚未加载的设备', reasonCode: null },
+    ]
+    api.inspectPlanTargets.mockResolvedValue({ targets: retained, limitExceeded: false })
+    deliver({
+      targets: [...retained, { deviceId: '200', name: '设备二', reasonCode: null }],
+      limitExceeded: false,
+    })
+    await settle()
+    expect(text(root)).toContain('已选 3 台')
+    await patrolCheck(root, '选择 设备二', false)
+    expect(api.inspectPlanTargets).toHaveBeenLastCalledWith({
+      scope: 'PAGE',
+      deviceIds: ['100', '300'],
+    })
   })
   it('merges a whole group including unloaded cameras into an existing manual selection without duplicates', async () => {
     api.getStatusPlans.mockResolvedValue([])
     api.inspectPlanTargets.mockResolvedValue({
       targets: [
-        { groupKey: 'd100', name: '设备一', reasonCode: null },
-        { groupKey: 'd200', name: '未加载设备', reasonCode: null },
+        { deviceId: '100', name: '设备一', reasonCode: null },
+        { deviceId: '200', name: '未加载设备', reasonCode: null },
       ],
       limitExceeded: false,
     })
     api.createStatusPlan.mockResolvedValue({ planId: '28' })
-    const root = await mount(PlanDialog, { groupKeys: ['d100'] })
+    const root = await mount(PlanDialog, { deviceIds: ['100'] })
     await patrolCheck(root, '选择 视频组 分组及子分组全部相机', true)
     expect(api.inspectPlanTargets).toHaveBeenCalledWith({ scope: 'GROUPS', groupIds: ['3'] })
-    expect(api.getCameraDevices).not.toHaveBeenCalled()
+    expect(api.getPatrolDevices).not.toHaveBeenCalled()
     expect(text(root)).toContain('已选 2 台')
     await choosePatrolPage(root)
     expect(api.inspectPlanTargets).toHaveBeenLastCalledWith({
       scope: 'PAGE',
-      groupKeys: ['d100', 'd200'],
+      deviceIds: ['100', '200'],
     })
     await click(root, '提交任务')
     const request = api.createStatusPlan.mock.calls[0]![0]
-    expect(request.groupKeys).toEqual(['d100', 'd200'])
+    expect(request.deviceIds).toEqual(['100', '200'])
     expect(request).not.toHaveProperty('groupIds')
   })
   it.each(['failed', 'oversized'])(
@@ -2664,23 +2795,23 @@ describe('camera management interaction boundaries', () => {
     async (outcome) => {
       api.getStatusPlans.mockResolvedValue([])
       api.inspectPlanTargets.mockResolvedValueOnce({
-        targets: [{ groupKey: 'd100', name: '设备一', reasonCode: null }],
+        targets: [{ deviceId: '100', name: '设备一', reasonCode: null }],
         limitExceeded: false,
       })
       if (outcome === 'failed') api.inspectPlanTargets.mockRejectedValueOnce(new Error('读取失败'))
       else api.inspectPlanTargets.mockResolvedValueOnce({ targets: [], limitExceeded: true })
-      const root = await mount(PlanDialog, { groupKeys: ['d100'] })
+      const root = await mount(PlanDialog, { deviceIds: ['100'] })
       await patrolCheck(root, '选择 视频组 分组及子分组全部相机', true)
       expect(text(root)).toContain('已选 1 台')
       expect(api.createStatusPlan).not.toHaveBeenCalled()
       api.inspectPlanTargets.mockResolvedValue({
-        targets: [{ groupKey: 'd100', name: '设备一', reasonCode: null }],
+        targets: [{ deviceId: '100', name: '设备一', reasonCode: null }],
         limitExceeded: false,
       })
       await click(root, '下一步')
       expect(api.inspectPlanTargets).toHaveBeenLastCalledWith({
         scope: 'PAGE',
-        groupKeys: ['d100'],
+        deviceIds: ['100'],
       })
       await click(root, '上一步')
       await click(root, '清空')
@@ -2709,7 +2840,7 @@ describe('camera management interaction boundaries', () => {
         progress: { success: 1, failed: 1, pending: 0, skipped: 1, unknown: 1 },
       },
     ])
-    const root = await mount(PlanDialog, { groupKeys: [] })
+    const root = await mount(PlanDialog, { deviceIds: [] })
     await patrolTab(root, 'tasks')
     const receipt = nodes(root).find((item) => item.props['aria-label'] === '暂无最近回执')!
     expect(text(receipt).match(/—/g)).toHaveLength(5)
@@ -2740,10 +2871,10 @@ describe('camera management interaction boundaries', () => {
     api.getStatusPlans.mockResolvedValue([])
     api.createStatusPlan.mockResolvedValue({ planId: '1' })
     api.inspectPlanTargets.mockResolvedValue({
-      targets: [{ groupKey: 'd100', name: '入口', reasonCode: null }],
+      targets: [{ deviceId: '100', name: '入口', reasonCode: null }],
       limitExceeded: false,
     })
-    const root = await mount(PlanDialog, { groupKeys: ['d100'] })
+    const root = await mount(PlanDialog, { deviceIds: ['100'] })
     await choosePatrolPage(root)
     const options = nodes(root).filter((item) => item.type === 'ElOption')
     expect(options.some((item) => item.props.value === 5 && item.props.label === '每 5 分钟')).toBe(
@@ -2773,7 +2904,7 @@ describe('camera management interaction boundaries', () => {
     }
     api.getStatusPlans.mockResolvedValue([plan])
     api.stopStatusPlan.mockResolvedValue({ ...plan, state: 'STOPPED', version: '2' })
-    const root = await mount(PlanDialog, { groupKeys: [] })
+    const root = await mount(PlanDialog, { deviceIds: [] })
     await patrolTab(root, 'tasks')
     let complete!: (value: (typeof plan)[]) => void
     api.getStatusPlans.mockReturnValueOnce(
@@ -2794,7 +2925,7 @@ describe('camera management interaction boundaries', () => {
   })
   it('passes the plan version when stopping and permits correcting a rejected new plan', async () => {
     api.inspectPlanTargets.mockResolvedValue({
-      targets: [{ groupKey: 'd100', name: '入口', reasonCode: null }],
+      targets: [{ deviceId: '100', name: '入口', reasonCode: null }],
       limitExceeded: false,
     })
     const plan = {
@@ -2811,7 +2942,7 @@ describe('camera management interaction boundaries', () => {
     api.createStatusPlan.mockRejectedValueOnce(
       new ApiRequestError('RATE_LIMITED', '繁忙', { status: 429 }),
     )
-    const root = await mount(PlanDialog, { groupKeys: ['d100'] })
+    const root = await mount(PlanDialog, { deviceIds: ['100'] })
     await choosePatrolPage(root)
     await patrolTab(root, 'tasks')
     await click(root, '暂停')
@@ -2837,7 +2968,7 @@ describe('camera management interaction boundaries', () => {
       progress: { success: 0, failed: 0, pending: 0, skipped: 1, unknown: 0 },
     }
     api.getStatusPlans.mockResolvedValue([plan])
-    const root = await mount(PlanDialog, { groupKeys: [] })
+    const root = await mount(PlanDialog, { deviceIds: [] })
     await patrolTab(root, 'tasks')
     expect(button(root, '暂停')).toBeDefined()
     expect(text(root).replace(/\s+/g, '')).toContain('未执行1')
@@ -2863,7 +2994,7 @@ describe('camera management interaction boundaries', () => {
       .mockResolvedValueOnce([plan])
       .mockResolvedValue([{ ...plan, state: 'EXPIRED', version: '2' }])
     api.stopStatusPlan.mockRejectedValue(new ApiRequestError('CONFLICT', '冲突', { status: 409 }))
-    const root = await mount(PlanDialog, { groupKeys: [] })
+    const root = await mount(PlanDialog, { deviceIds: [] })
     await patrolTab(root, 'tasks')
     await click(root, '暂停')
     expect(api.getStatusPlans).toHaveBeenCalledTimes(2)
@@ -2883,7 +3014,7 @@ describe('camera management interaction boundaries', () => {
       version: '1',
     }
     api.getStatusPlans.mockResolvedValueOnce([plan]).mockRejectedValue(new Error('unavailable'))
-    const root = await mount(PlanDialog, { groupKeys: [] })
+    const root = await mount(PlanDialog, { deviceIds: [] })
     await patrolTab(root, 'tasks')
     await vi.advanceTimersByTimeAsync(120000)
     await settle()
@@ -2896,14 +3027,14 @@ describe('camera management interaction boundaries', () => {
     api.inspectPlanTargets.mockResolvedValue({
       targets: [
         {
-          groupKey: 'd100',
+          deviceId: '100',
           name: 'ONVIF相机',
           reasonCode: 'SOURCE_PROTOCOL_NOT_SUPPORTED',
         },
       ],
       limitExceeded: false,
     })
-    const root = await mount(PlanDialog, { groupKeys: ['d100', 'd100'] })
+    const root = await mount(PlanDialog, { deviceIds: ['100', '100'] })
     await choosePatrolPage(root)
     expect(api.inspectPlanTargets).toHaveBeenCalledTimes(2)
     expect(text(root).replace(/\s+/g, ' ')).toContain('0 台可检测 / 1 台 · 1 台跳过')
@@ -2915,25 +3046,25 @@ describe('camera management interaction boundaries', () => {
   it('shows excluded targets before creating a supported subset', async () => {
     api.getStatusPlans.mockResolvedValue([])
     api.inspectPlanTargets.mockResolvedValue({
-      targets: ['d100', 'd200'].map((groupKey) => ({
-        groupKey,
-        name: groupKey,
-        reasonCode: groupKey === 'd200' ? 'LOCATOR_NOT_CONFIGURED' : null,
+      targets: ['100', '200'].map((deviceId) => ({
+        deviceId,
+        name: deviceId,
+        reasonCode: deviceId === '200' ? 'LOCATOR_NOT_CONFIGURED' : null,
       })),
       limitExceeded: false,
     })
     api.createStatusPlan.mockResolvedValue({ planId: '1' })
-    const root = await mount(PlanDialog, { groupKeys: ['d100', 'd200'] })
+    const root = await mount(PlanDialog, { deviceIds: ['100', '200'] })
     await choosePatrolPage(root)
     expect(text(root).replace(/\s+/g, ' ')).toContain('1 台可检测 / 2 台 · 1 台跳过')
-    expect(text(root)).toContain('d200：未配置 RTSP 地址')
+    expect(text(root)).toContain('200：未配置 RTSP 地址')
     await click(root, '提交任务')
-    expect(api.createStatusPlan.mock.calls[0]![0].groupKeys).toEqual(['d100'])
+    expect(api.createStatusPlan.mock.calls[0]![0].deviceIds).toEqual(['100'])
   })
   it('blocks submission when target inspection fails without claiming offline', async () => {
     api.getStatusPlans.mockResolvedValue([])
     api.inspectPlanTargets.mockRejectedValue(new ApiRequestError('REQUEST_TIMEOUT', '核对超时'))
-    const root = await mount(PlanDialog, { groupKeys: ['d100'] })
+    const root = await mount(PlanDialog, { deviceIds: ['100'] })
     await choosePatrolPage(root)
     expect(button(root, '提交任务')).toBeUndefined()
     expect(text(root)).not.toContain('离线')
@@ -2941,7 +3072,7 @@ describe('camera management interaction boundaries', () => {
   })
   it('previews the full scope without submitting and refuses an oversized scope', async () => {
     api.getStatusPlans.mockResolvedValue([])
-    const root = await mount(PlanDialog, { groupKeys: ['d100'] })
+    const root = await mount(PlanDialog, { deviceIds: ['100'] })
     api.inspectPlanTargets.mockResolvedValue({ targets: [], limitExceeded: true })
     await patrolCheck(root, '选择全部已授权相机', true)
     await click(root, '下一步')
@@ -2966,9 +3097,9 @@ describe('camera management interaction boundaries', () => {
     }
     api.getStatusPlans.mockResolvedValue([plan])
     api.createStatusPlan.mockResolvedValue({ planId: '10' })
-    const root = await mount(PlanDialog, { groupKeys: [] })
+    const root = await mount(PlanDialog, { deviceIds: [] })
     api.inspectPlanTargets.mockResolvedValue({
-      targets: [{ groupKey: 'd900', name: '模拟设备', reasonCode: null }],
+      targets: [{ deviceId: '900', name: '模拟设备', reasonCode: null }],
       limitExceeded: false,
     })
     await patrolTab(root, 'tasks')
@@ -2980,7 +3111,7 @@ describe('camera management interaction boundaries', () => {
     await choosePatrolPage(root)
     await click(root, '提交任务')
     expect(api.createStatusPlan).toHaveBeenCalledWith(
-      expect.objectContaining({ groupKeys: ['d900'], intervalMinutes: 30, durationHours: 6 }),
+      expect.objectContaining({ deviceIds: ['900'], intervalMinutes: 30, durationHours: 6 }),
     )
   })
   it('supersedes an in-flight scope inspection when a new scope is selected', async () => {
@@ -2991,30 +3122,30 @@ describe('camera management interaction boundaries', () => {
       }),
     )
     api.getStatusPlans.mockResolvedValue([])
-    const root = await mount(PlanDialog, { groupKeys: ['d100'] })
+    const root = await mount(PlanDialog, { deviceIds: ['100'] })
     await patrolCheck(root, '选择全部已授权相机', true)
     expect(api.inspectPlanTargets).toHaveBeenCalledTimes(2)
     expect(api.inspectPlanTargets).toHaveBeenLastCalledWith({ scope: 'ALL' })
     resolve({
-      targets: [{ groupKey: 'd100', name: '旧目标', reasonCode: null }],
+      targets: [{ deviceId: '100', name: '旧目标', reasonCode: null }],
       limitExceeded: false,
     })
     await settle()
     api.inspectPlanTargets.mockResolvedValue({
-      targets: [{ groupKey: 'd100', name: '旧目标', reasonCode: null }],
+      targets: [{ deviceId: '100', name: '旧目标', reasonCode: null }],
       limitExceeded: false,
     })
     await click(root, '下一步')
     await click(root, '上一步')
     api.inspectPlanTargets.mockResolvedValue({
-      targets: [{ groupKey: 'd200', name: '全量目标', reasonCode: null }],
+      targets: [{ deviceId: '200', name: '全量目标', reasonCode: null }],
       limitExceeded: false,
     })
     await patrolCheck(root, '选择全部已授权相机', true)
     await choosePatrolPage(root)
     await click(root, '提交任务')
     expect(api.createStatusPlan).toHaveBeenCalledWith(
-      expect.objectContaining({ groupKeys: ['d200'] }),
+      expect.objectContaining({ deviceIds: ['200'] }),
     )
   })
   it('shows only local edits to ordinary camera managers and no unavailable operations', async () => {
@@ -3077,7 +3208,7 @@ describe('camera management interaction boundaries', () => {
         name: '厂区',
         sortOrder: 0,
         version: '0',
-        visibleCameraCount: 2,
+        visibleDeviceCount: 2,
       },
       {
         groupId: '31',
@@ -3085,7 +3216,7 @@ describe('camera management interaction boundaries', () => {
         name: '深层',
         sortOrder: 0,
         version: '0',
-        visibleCameraCount: 1,
+        visibleDeviceCount: 1,
       },
       {
         groupId: '32',
@@ -3093,12 +3224,19 @@ describe('camera management interaction boundaries', () => {
         name: '独立区',
         sortOrder: 0,
         version: '0',
-        visibleCameraCount: 100,
+        visibleDeviceCount: 100,
       },
     ])
     api.getScopeCameras.mockResolvedValue({
       items: [
-        { cameraId: '12', name: '新通道', groupId: '32', path: '独立区', lifecycle: 'ENABLED' },
+        {
+          cameraId: '12',
+          deviceId: '12',
+          name: '新通道',
+          groupId: '32',
+          path: '独立区',
+          lifecycle: 'ENABLED',
+        },
       ],
       total: 100,
       page: 1,
@@ -3116,8 +3254,7 @@ describe('camera management interaction boundaries', () => {
     expect(api.updateCameraScope).toHaveBeenCalledWith('5', {
       version: '6',
       groupIds: ['30', '31'],
-      cameraIds: ['10', '11', '12'],
-      deviceIds: [],
+      deviceIds: ['10', '11', '12'],
     })
     expect(text(root)).toContain('已停用，保留授权')
   })
@@ -3141,8 +3278,7 @@ describe('camera management interaction boundaries', () => {
     expect(api.updateCameraScope).toHaveBeenCalledWith('5', {
       version: '6',
       groupIds: ['30'],
-      cameraIds: ['10', '11'],
-      deviceIds: [],
+      deviceIds: ['10', '11'],
     })
   })
   it('saves stable device grants and clears them explicitly without enumerating NVR channels', async () => {
@@ -3150,8 +3286,6 @@ describe('camera management interaction boundaries', () => {
       ...scope,
       groupIds: [],
       groupGrants: [],
-      cameraIds: [],
-      cameraGrants: [],
       deviceIds: ['90'],
       deviceGrants: [
         {
@@ -3166,8 +3300,6 @@ describe('camera management interaction boundaries', () => {
       ],
       effectiveSummary: {
         ...scope.effectiveSummary,
-        effectiveCameraCount: 16,
-        enabledCameraCount: 16,
         effectiveDeviceCount: 1,
         enabledDeviceCount: 1,
       },
@@ -3186,7 +3318,6 @@ describe('camera management interaction boundaries', () => {
     expect(api.updateCameraScope).toHaveBeenCalledWith('5', {
       version: '6',
       groupIds: [],
-      cameraIds: [],
       deviceIds: [],
     })
   })
@@ -3311,9 +3442,19 @@ describe('camera management interaction boundaries', () => {
   it('selects fetched profiles and default, previews group impact, then retries the original import', async () => {
     api.importCandidates.mockRejectedValueOnce(new Error('response lost')).mockResolvedValueOnce({
       sourceId: '1',
-      cameras: [{ candidateId: 'channel-a', cameraId: '10', version: '0', status: 'CREATED' }],
+      cameras: [
+        {
+          candidateId: 'channel-a',
+          channelId: '10',
+          deviceId: '100',
+          version: '0',
+          status: 'CREATED',
+        },
+      ],
       createdCount: 1,
       existingCount: 0,
+      createdDeviceCount: 1,
+      reusedDeviceCount: 0,
     })
     const saved = vi.fn(),
       root = await mount(CreateDialog, { mode: 'rtsp', onSaved: saved })
@@ -3404,6 +3545,7 @@ describe('camera management interaction boundaries', () => {
       groupPath: '原目标',
       affectedUserCount: 1,
       cameraCount: 1,
+      unresolvedCount: 0,
     })
     await pending
     await nextTick()
@@ -3422,6 +3564,9 @@ describe('camera management interaction boundaries', () => {
           inputKind: 'RTSP_URL',
           autoDetect: false,
           paged: false,
+          discover: false,
+          resolve: true,
+          status: true,
         },
       ],
       networkPolicies: [],
@@ -3666,17 +3811,17 @@ describe('camera management interaction boundaries', () => {
     expect(api.updateSource).toHaveBeenCalledWith('1', { version: '4', name: '设备新标签' })
   })
   it('shows the exact deletion impact and reports each confirmed or failed device separately', async () => {
-    const secondDevice = { ...device, groupKey: 'd200', name: '设备二' }
+    const secondDevice = { ...device, deviceId: '200', name: '设备二' }
     api.getCameraDevices.mockResolvedValue({ items: [device, secondDevice], total: 2 })
     api.getDeviceDeleteImpact
       .mockResolvedValueOnce({
-        groupKey: 'd100',
+        deviceId: '100',
         channelCount: 101,
         removesSource: true,
         revision: 'r-abc',
       })
       .mockResolvedValueOnce({
-        groupKey: 'd200',
+        deviceId: '200',
         channelCount: 2,
         removesSource: false,
         revision: 'k-abc',
@@ -3700,8 +3845,8 @@ describe('camera management interaction boundaries', () => {
     await click(root, '确认删除 2 台')
     await settle()
     expect(api.deleteCameraDeviceAsset.mock.calls).toEqual([
-      ['d100', 'r-abc'],
-      ['d200', 'k-abc'],
+      ['100', 'r-abc'],
+      ['200', 'k-abc'],
     ])
     expect(text(root)).toContain('已确认删除 1 台')
     expect(text(root)).toContain('设备资料已变化')

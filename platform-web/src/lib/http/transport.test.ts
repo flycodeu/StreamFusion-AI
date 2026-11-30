@@ -61,7 +61,7 @@ describe('HTTP transport', () => {
     expect(fetchMock.mock.calls[0]?.[0]).toBe(`/api${path}`)
   })
 
-  it.each(['/auth/me', '/preview/catalog', '/storage/instances', '/actuator/health'])(
+  it.each(['/auth/me', '/preview/devices', '/storage/instances', '/actuator/health'])(
     'routes production requests away from SPA paths: %s',
     async (path) => {
       vi.stubEnv('DEV', false)

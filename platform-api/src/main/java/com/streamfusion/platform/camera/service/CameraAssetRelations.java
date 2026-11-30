@@ -3,6 +3,7 @@ package com.streamfusion.platform.camera.service;
 import static com.streamfusion.platform.camera.service.CameraAssetRules.invalid;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.streamfusion.platform.camera.mapper.CameraChannelMapper;
 import com.streamfusion.platform.camera.mapper.CameraDeviceMapper;
 import com.streamfusion.platform.camera.mapper.CameraProfileMapper;
 import com.streamfusion.platform.camera.pojo.entity.CameraChannelEntity;
@@ -20,6 +21,8 @@ import org.springframework.stereotype.Service;
 @RequiredArgsConstructor
 public class CameraAssetRelations {
     private final CameraProfileMapper profiles;
+    private final CameraChannelMapper channels;
+    private final CameraAccessService access;
     private final CameraDeviceMapper devices;
     private final CameraSourceService sources;
     private final CameraLocatorService locators;
@@ -27,7 +30,11 @@ public class CameraAssetRelations {
     void requireManual(CameraChannelEntity camera) {
         if (!"MANUAL".equals(camera.getMappingOrigin()))
             throw BusinessException.error(ErrorCode.CONFLICT);
-        sources.requireManualSource(camera.getSourceId(), null);
+        requireManualSource(camera.getSourceId());
+    }
+
+    void requireManualSource(long sourceId) {
+        sources.requireManualSource(sourceId, null);
     }
 
     void validateDefault(long cameraId, long profileId, Long excludedId) {
@@ -46,6 +53,17 @@ public class CameraAssetRelations {
         CameraProfileEntity profile = profiles.selectOne(query);
         if (profile == null) throw BusinessException.error(ErrorCode.NOT_FOUND);
         return profile;
+    }
+
+    CameraChannelEntity lockedChannel(long id, CameraAccessService.Actor actor) {
+        access.requireVisible(id, actor);
+        CameraChannelEntity value =
+                channels.selectOne(
+                        new LambdaQueryWrapper<CameraChannelEntity>()
+                                .eq(CameraChannelEntity::getId, id)
+                                .last("FOR UPDATE"));
+        if (value == null) throw BusinessException.error(ErrorCode.NOT_FOUND);
+        return value;
     }
 
     CameraDeviceEntity device(long id, boolean lock) {

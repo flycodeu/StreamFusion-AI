@@ -3,17 +3,17 @@ package com.streamfusion.platform.storage;
 import com.streamfusion.platform.camera.service.CameraSourceRules;
 import com.streamfusion.platform.common.exception.BusinessException;
 import com.streamfusion.platform.common.exception.ErrorCode;
+import com.streamfusion.platform.common.util.PlatformTime;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
-import java.time.ZoneId;
 import java.util.UUID;
 
 public final class StorageRules {
     private StorageRules() {}
 
     public static LocalDateTime now() {
-        return LocalDateTime.now(ZoneId.of("Asia/Shanghai"));
+        return LocalDateTime.now(PlatformTime.ZONE);
     }
 
     public static BusinessException invalid() {

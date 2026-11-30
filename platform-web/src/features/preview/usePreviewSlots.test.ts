@@ -12,13 +12,10 @@ vi.mock('vue', async (original) => ({
 }))
 vi.mock('./player', () => ({ createPreviewPlayer: vi.fn() }))
 const channel = (cameraId: string): PreviewChannel => ({
-  cameraId,
+  channelId: cameraId,
   name: `通道${cameraId}`,
-  deviceGroupKey: 'd1',
+  deviceId: '1',
   deviceName: '相机',
-  groupId: null,
-  groupPath: null,
-  lifecycle: 'ENABLED',
   profiles: [
     {
       streamProfileId: cameraId,
@@ -177,7 +174,7 @@ describe('preview slot lifetime and first frame', () => {
     await preview.assign(0, channel('1'), 'MAIN')
     await preview.assign(63, channel('64'), 'MAIN')
     await preview.trim('16')
-    expect(preview.slots[0]!.channel?.cameraId).toBe('1')
+    expect(preview.slots[0]!.channel?.channelId).toBe('1')
     expect(preview.slots[63]!.state).toBe('EMPTY')
     expect(preview.slots[63]!.lease).toBeNull()
     expect(players[1]?.close).toHaveBeenCalled()
@@ -219,7 +216,7 @@ describe('preview slot lifetime and first frame', () => {
     await preview.assign(0, channel('3'), 'MAIN')
     release()
     await stale
-    expect(preview.slots[0]!.channel?.cameraId).toBe('3')
+    expect(preview.slots[0]!.channel?.channelId).toBe('3')
     expect(players).toHaveLength(2)
     callbacks[0]?.failed('CONNECTION_FAILED')
     expect(preview.slots[0]!.state).toBe('CONNECTING')
@@ -260,10 +257,10 @@ describe('preview slot lifetime and first frame', () => {
     await preview.assign(0, channel('2'), 'MAIN')
     expect(preview.slots[0]!.state).toBe('ERROR')
     expect(preview.slots[0]!.error?.message).toContain('释放未确认')
-    expect(preview.slots[0]!.channel?.cameraId).toBe('1')
+    expect(preview.slots[0]!.channel?.channelId).toBe('1')
     expect(players).toHaveLength(1)
     await preview.assign(0, channel('2'), 'MAIN')
-    expect(preview.slots[0]!.channel?.cameraId).toBe('2')
+    expect(preview.slots[0]!.channel?.channelId).toBe('2')
     expect(players).toHaveLength(2)
   })
   it('does not download a snapshot completed after the slot was cleared', async () => {
@@ -376,7 +373,7 @@ describe('preview slot lifetime and first frame', () => {
     vi.mocked(players[0]!.close).mockRejectedValueOnce(new Error('unconfirmed'))
     expect(await preview.trim('16')).toBe(false)
     expect(preview.slots[63]!.state).toBe('ERROR')
-    expect(preview.slots[63]!.channel?.cameraId).toBe('64')
+    expect(preview.slots[63]!.channel?.channelId).toBe('64')
     expect(await preview.trim('16')).toBe(true)
     expect(preview.slots[63]!.state).toBe('EMPTY')
   })
@@ -393,7 +390,7 @@ describe('preview slot lifetime and first frame', () => {
     await preview.assign(63, channel('65'), 'MAIN')
     confirm()
     expect(await pending).toBe(false)
-    expect(preview.slots[63]!.channel?.cameraId).toBe('65')
+    expect(preview.slots[63]!.channel?.channelId).toBe('65')
   })
 
   it('keeps the allocated lease and signaling trace when connection fails', async () => {
@@ -447,7 +444,7 @@ describe('preview slot lifetime and first frame', () => {
     )
     expect(preview.slots[0]!.error).toBeNull()
     expect(preview.slots[0]!.lease?.leaseId).toBe('lease-1')
-    expect(preview.slots[0]!.channel?.cameraId).toBe('2')
+    expect(preview.slots[0]!.channel?.channelId).toBe('2')
   })
 
   it('does not treat audio-only playing as a video frame or cancel the first-frame deadline', async () => {
@@ -568,7 +565,7 @@ describe('preview slot lifetime and first frame', () => {
     target.profiles.push({ ...target.profiles[0]!, streamProfileId: '2', usage: 'SUB' })
     await preview.assign(0, target, 'MAIN', '2')
     expect(players[0]!.connect).toHaveBeenCalledExactlyOnceWith({
-      cameraId: '1',
+      channelId: '1',
       profileId: '2',
       usage: 'SUB',
     })

@@ -3,22 +3,35 @@ package com.streamfusion.platform.camera.access.service;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.incrementer.IdentifierGenerator;
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.streamfusion.platform.camera.access.adapter.*;
-import com.streamfusion.platform.camera.access.pojo.*;
+import com.streamfusion.platform.camera.access.adapter.CameraAccessAdapterRegistry;
+import com.streamfusion.platform.camera.access.adapter.CameraAccessCatalog;
+import com.streamfusion.platform.camera.access.adapter.CameraAdapterException;
+import com.streamfusion.platform.camera.access.pojo.CameraAccessJobEntity;
+import com.streamfusion.platform.camera.access.pojo.CameraConnection;
+import com.streamfusion.platform.camera.access.pojo.CameraScanRequest;
+import com.streamfusion.platform.camera.access.pojo.ImportSelection;
 import com.streamfusion.platform.camera.config.CameraProperties;
 import com.streamfusion.platform.camera.mapper.CameraAccessJobMapper;
 import com.streamfusion.platform.camera.mapper.CameraSourceMapper;
-import com.streamfusion.platform.camera.service.*;
+import com.streamfusion.platform.camera.service.CameraAccessService;
+import com.streamfusion.platform.camera.service.CameraCryptoService;
+import com.streamfusion.platform.camera.service.CameraRequestKey;
+import com.streamfusion.platform.camera.service.CameraSourceRules;
 import com.streamfusion.platform.common.exception.BusinessException;
 import com.streamfusion.platform.common.exception.ErrorCode;
+import com.streamfusion.platform.common.util.PlatformTime;
 import com.streamfusion.platform.common.validation.DecimalInput;
+import com.streamfusion.platform.common.validation.VersionCounter;
 import com.streamfusion.platform.monitor.audit.pojo.dto.AuditContextDto;
 import com.streamfusion.platform.system.access.mapper.AccessMapper;
 import java.security.MessageDigest;
-import java.time.*;
-import java.util.*;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import lombok.RequiredArgsConstructor;
 import org.slf4j.MDC;
 import org.springframework.stereotype.Service;
@@ -31,7 +44,6 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 @RequiredArgsConstructor
 public class CameraAccessJobsService {
-    private static final ZoneId ZONE = ZoneId.of("Asia/Shanghai");
     private static final Set<String> ACTIVE = Set.of("QUEUED", "RUNNING");
     private final CameraAccessJobMapper jobs;
     private final CameraSourceMapper sources;
@@ -43,8 +55,9 @@ public class CameraAccessJobsService {
     private final CameraAccessAdapterRegistry adapters;
     private final CameraNetworkScan scans;
     private final CameraAccessImportService imports;
+    private final CameraAccessImportPlanner importPlanner;
     private final CameraJobActor actors;
-    private final ObjectMapper json;
+    private final CameraAccessJobCodec codec;
     private final IdentifierGenerator ids;
     private final Clock clock;
 
@@ -134,28 +147,7 @@ public class CameraAccessJobsService {
             return view(job);
         }
         requestTime(requestId, true);
-        long recent =
-                jobs.selectCount(
-                        new LambdaQueryWrapper<CameraAccessJobEntity>()
-                                .eq(CameraAccessJobEntity::getActorUserId, actor.userId())
-                                .ge(CameraAccessJobEntity::getCreatedAt, now().minusMinutes(1)));
-        long pending =
-                jobs.selectCount(
-                        new LambdaQueryWrapper<CameraAccessJobEntity>()
-                                .eq(CameraAccessJobEntity::getActorUserId, actor.userId())
-                                .in(CameraAccessJobEntity::getStatus, ACTIVE)
-                                .gt(CameraAccessJobEntity::getExpiresAt, now()));
-        long all =
-                jobs.selectCount(
-                        new LambdaQueryWrapper<CameraAccessJobEntity>()
-                                .in(CameraAccessJobEntity::getStatus, ACTIVE)
-                                .gt(CameraAccessJobEntity::getExpiresAt, now()));
-        long globalRecent =
-                jobs.selectCount(
-                        new LambdaQueryWrapper<CameraAccessJobEntity>()
-                                .ge(CameraAccessJobEntity::getCreatedAt, now().minusMinutes(1)));
-        if (recent >= 10 || pending >= 4 || all >= 20 || globalRecent >= 20)
-            throw error(ErrorCode.RATE_LIMITED);
+        requireSubmissionRate(actor.userId());
         CameraConnection connection =
                 scanning
                         ? null
@@ -184,6 +176,32 @@ public class CameraAccessJobsService {
         encrypt(job, new Payload(sessionId, connection, null, scan, null));
         jobs.insert(job);
         return view(job);
+    }
+
+    private void requireSubmissionRate(long actorUserId) {
+        LocalDateTime current = now();
+        long recent =
+                jobs.selectCount(
+                        new LambdaQueryWrapper<CameraAccessJobEntity>()
+                                .eq(CameraAccessJobEntity::getActorUserId, actorUserId)
+                                .ge(CameraAccessJobEntity::getCreatedAt, current.minusMinutes(1)));
+        long pending =
+                jobs.selectCount(
+                        new LambdaQueryWrapper<CameraAccessJobEntity>()
+                                .eq(CameraAccessJobEntity::getActorUserId, actorUserId)
+                                .in(CameraAccessJobEntity::getStatus, ACTIVE)
+                                .gt(CameraAccessJobEntity::getExpiresAt, current));
+        long all =
+                jobs.selectCount(
+                        new LambdaQueryWrapper<CameraAccessJobEntity>()
+                                .in(CameraAccessJobEntity::getStatus, ACTIVE)
+                                .gt(CameraAccessJobEntity::getExpiresAt, current));
+        long globalRecent =
+                jobs.selectCount(
+                        new LambdaQueryWrapper<CameraAccessJobEntity>()
+                                .ge(CameraAccessJobEntity::getCreatedAt, current.minusMinutes(1)));
+        if (recent >= 10 || pending >= 4 || all >= 20 || globalRecent >= 20)
+            throw error(ErrorCode.RATE_LIMITED);
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -247,18 +265,13 @@ public class CameraAccessJobsService {
                         "version",
                         version,
                         "selections",
-                        new ImportSelection(
-                                selection.selections(),
-                                selection.groupId(),
-                                null,
-                                selection.targetCameraId(),
-                                selection.targetCameraVersion()));
+                        selection.withoutConfirmation(selection.selections()));
         byte[] fingerprint = crypto.digest(job.getDigestKeyId(), "access-import", command);
         if (job.getResultSummary() != null && !"EXPIRED".equals(job.getStatus())) {
             if (!requestId.equals(job.getImportRequestId())
                     || !MessageDigest.isEqual(fingerprint, job.getImportFingerprint()))
                 throw error(ErrorCode.CONFLICT);
-            return result(job);
+            return codec.result(job);
         }
         requestTime(requestId, true);
         requireReady(job, version);
@@ -496,7 +509,7 @@ public class CameraAccessJobsService {
 
     void advance(CameraAccessJobEntity job) {
         long previous = job.getVersion();
-        job.setVersion(com.streamfusion.platform.common.validation.VersionCounter.next(previous));
+        job.setVersion(VersionCounter.next(previous));
         job.setUpdatedAt(now());
         if (jobs.update(
                         job,
@@ -507,177 +520,25 @@ public class CameraAccessJobsService {
     }
 
     void clearSecret(CameraAccessJobEntity job) {
-        jobs.update(
-                null,
-                new LambdaUpdateWrapper<CameraAccessJobEntity>()
-                        .eq(CameraAccessJobEntity::getId, job.getId())
-                        .set(CameraAccessJobEntity::getSecretCiphertext, null)
-                        .set(CameraAccessJobEntity::getSecretNonce, null)
-                        .set(CameraAccessJobEntity::getSecretTag, null)
-                        .set(CameraAccessJobEntity::getEncryptionKeyId, null));
-        job.setSecretCiphertext(null);
+        codec.clearSecret(job);
     }
 
     Payload payload(CameraAccessJobEntity job) {
-        var node =
-                crypto.decrypt(
-                        aad(job),
-                        new CameraCryptoService.Envelope(
-                                job.getEncryptionKeyId(),
-                                job.getSecretNonce(),
-                                job.getSecretCiphertext(),
-                                job.getSecretTag()));
-        try {
-            return json.treeToValue(node, Payload.class);
-        } catch (Exception ex) {
-            throw error(ErrorCode.DEPENDENCY_UNAVAILABLE);
-        }
+        return codec.payload(job);
     }
 
     void encrypt(CameraAccessJobEntity job, Payload payload) {
-        var envelope = crypto.encrypt(aad(job), payload, 1_048_576);
-        job.setEncryptionKeyId(envelope.keyId());
-        job.setSecretNonce(envelope.nonce());
-        job.setSecretCiphertext(envelope.ciphertext());
-        job.setSecretTag(envelope.tag());
-    }
-
-    private static String aad(CameraAccessJobEntity job) {
-        return "camera_access_job/" + job.getId() + "/" + job.getActorUserId();
-    }
-
-    private Map<String, Object> result(CameraAccessJobEntity job) {
-        try {
-            return json.readValue(job.getResultSummary(), new TypeReference<>() {});
-        } catch (Exception ex) {
-            throw error(ErrorCode.INTERNAL_ERROR);
-        }
+        codec.encrypt(job, payload);
     }
 
     Map<String, Object> view(CameraAccessJobEntity job) {
-        Payload payload = job.getSecretCiphertext() == null ? null : payload(job);
-        CameraAccessCatalog catalog = payload == null ? null : payload.catalog();
-        CameraNetworkScan.Result scanResult = payload == null ? null : payload.scanResult();
-        var value = new LinkedHashMap<String, Object>();
-        value.put("jobId", job.getId().toString());
-        value.put("version", job.getVersion().toString());
-        value.put("status", job.getStatus());
-        value.put("method", job.getMethod());
-        value.put("kind", job.getJobKind());
-        value.put(
-                "sourceVersion",
-                job.getSourceVersion() == null ? null : job.getSourceVersion().toString());
-        if ("BULK_IMPORT".equals(job.getJobKind())) {
-            var progress = new LinkedHashMap<String, Object>();
-            progress.put(
-                    "groupId",
-                    job.getBulkGroupId() == null ? null : job.getBulkGroupId().toString());
-            progress.put(
-                    "pageNumber",
-                    Set.of("SUCCEEDED", "PARTIAL").contains(job.getStatus())
-                            ? Math.max(1, job.getBulkNextPage() - 1)
-                            : job.getBulkNextPage());
-            progress.put("total", job.getBulkTotal());
-            progress.put("processedCount", job.getBulkProcessedCount());
-            progress.put("createdCount", job.getBulkCreatedCount());
-            progress.put("existingCount", job.getBulkExistingCount());
-            progress.put("failedCount", job.getBulkFailedCount());
-            progress.put("duplicateCount", job.getBulkDuplicateCount());
-            progress.put("maxItems", CameraBulkImportService.MAX_ITEMS);
-            value.put("bulk", progress);
-        }
-        value.put("hosts", scanResult == null ? List.of() : scanResult.hosts());
-        value.put("scannedTargets", scanResult == null ? 0 : scanResult.scannedTargets());
-        value.put(
-                "totalTargets",
-                payload == null || payload.scan() == null ? 0 : payload.scan().hosts().size());
-        value.put("page", catalog == null ? null : catalog.page());
-        value.put("sourceId", job.getSourceId() == null ? null : job.getSourceId().toString());
-        value.put("expiresAt", job.getExpiresAt().atZone(ZONE).toInstant());
-        value.put(
-                "complete",
-                "BULK_IMPORT".equals(job.getJobKind())
-                        ? "SUCCEEDED".equals(job.getStatus())
-                        : scanResult != null
-                                ? scanResult.complete()
-                                : catalog != null && catalog.complete());
-        value.put(
-                "device",
-                catalog == null || catalog.device() == null
-                        ? null
-                        : Map.of(
-                                "name",
-                                safe(catalog.device().name()),
-                                "manufacturer",
-                                safe(catalog.device().manufacturer()),
-                                "model",
-                                safe(catalog.device().model()),
-                                "firmware",
-                                safe(catalog.device().firmware()),
-                                "serialNumber",
-                                safe(catalog.device().serialNumber())));
-        var candidates = new ArrayList<Map<String, Object>>();
-        if (catalog != null)
-            for (int i = 0; i < catalog.channels().size(); i++) {
-                var channel = catalog.channels().get(i);
-                var profiles = new ArrayList<Map<String, Object>>();
-                for (int p = 0; p < channel.profiles().size(); p++) {
-                    var profile = channel.profiles().get(p);
-                    var v = new LinkedHashMap<String, Object>();
-                    v.put("profileId", "p" + p);
-                    v.put("name", safe(profile.name()));
-                    v.put("usageHint", profile.usageHint());
-                    v.put(
-                            "classification",
-                            CameraStreamClassification.classify(
-                                    profile.usageHint(),
-                                    "UNKNOWN".equals(profile.usageHint())
-                                            ? "UNKNOWN"
-                                            : "DEVICE_REPORTED",
-                                    profile.name()));
-                    v.put("videoCodec", profile.codec());
-                    v.put("width", profile.width());
-                    v.put("height", profile.height());
-                    v.put("frameRate", profile.frameRate());
-                    v.put("bitrateKbps", profile.bitrateKbps());
-                    profiles.add(v);
-                }
-                candidates.add(
-                        Map.of(
-                                "candidateId",
-                                "c" + i,
-                                "name",
-                                safe(channel.name()),
-                                "mappingRequired",
-                                channel.mappingRequired(),
-                                "profiles",
-                                profiles));
-            }
-        value.put("candidates", candidates);
-        value.put(
-                "warnings",
-                scanResult != null && !scanResult.complete()
-                        ? List.of("SCAN_TIME_LIMIT_REACHED")
-                        : catalog == null ? List.of() : catalog.warnings());
-        value.put(
-                "diagnostic",
-                job.getReasonCode() == null
-                        ? null
-                        : Map.of(
-                                "reasonCode",
-                                job.getReasonCode(),
-                                "actionHint",
-                                CameraAccessDiagnostics.actionHint(job.getReasonCode()),
-                                "originTraceId",
-                                safe(job.getOriginTraceId()),
-                                "occurredAt",
-                                job.getUpdatedAt().atZone(ZONE).toInstant()));
-        value.put("result", job.getResultSummary() == null ? null : result(job));
-        return value;
-    }
-
-    private static String safe(String value) {
-        return value == null ? "" : value;
+        // All view entry points have already checked job ownership and current SUPER_ADMIN access.
+        Payload payload = job.getSecretCiphertext() == null ? null : codec.payload(job);
+        Set<String> reusableChannels =
+                payload == null || payload.catalog() == null || job.getSourceId() == null
+                        ? Set.of()
+                        : importPlanner.reusableChannelKeys(job.getSourceId(), payload.catalog());
+        return codec.view(job, payload, reusableChannels);
     }
 
     private void requestTime(String id, boolean fresh) {
@@ -686,7 +547,7 @@ public class CameraAccessJobsService {
     }
 
     private LocalDateTime now() {
-        return LocalDateTime.ofInstant(clock.instant(), ZONE);
+        return PlatformTime.now(clock);
     }
 
     private static BusinessException error(ErrorCode code) {

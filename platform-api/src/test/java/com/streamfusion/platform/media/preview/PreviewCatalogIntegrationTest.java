@@ -24,14 +24,19 @@ class PreviewCatalogIntegrationTest extends CameraTestSupport {
         String middle = camera(auth, source, "车间通道").path("cameraId").asText();
         String last = camera(auth, source, "厂区南门").path("cameraId").asText();
 
-        var page = read("/preview/catalog?size=1", auth);
+        String group = group(auth, "预览目录", null);
+        for (String id : List.of(first, middle, last)) assign(id, group, "ENABLED");
+        var page = read("/preview/devices?size=1", auth);
         assertThat(page.path("page").asInt()).isOne();
         assertThat(page.path("size").asInt()).isOne();
         assertThat(page.path("total").asInt()).isEqualTo(3);
         assertThat(page.path("items")).hasSize(1);
-        var channel = page.path("items").get(0);
-        assertThat(channel.path("cameraId").asText()).isEqualTo(last);
-        assertThat(channel.path("deviceGroupKey").asText()).isEqualTo("c" + last);
+        var device = page.path("items").get(0);
+        assertThat(device.path("deviceId").asText()).isEqualTo(deviceOfChannel(last));
+        assertThat(device.path("channelCount").asInt()).isOne();
+        assertThat(device.has("profiles")).isFalse();
+        var channel = read("/preview/channels/" + last, auth);
+        assertThat(channel.path("channelId").asText()).isEqualTo(last);
         assertThat(channel.path("deviceName").asText()).isEqualTo("厂区南门");
         assertThat(channel.path("profiles")).hasSize(2);
         assertThat(channel.path("profiles").get(0).path("usage").asText()).isEqualTo("MAIN");
@@ -44,23 +49,24 @@ class PreviewCatalogIntegrationTest extends CameraTestSupport {
             assertThat(profile.has("locator")).isFalse();
             assertThat(profile.has("sourceId")).isFalse();
         }
-        assertThat(page.toString())
+        assertThat(page.toString() + channel)
                 .doesNotContain("/private-main", "/private-sub", "10.0.1.5", "Ciphertext");
         assertThat(
-                        read("/preview/catalog?size=1&page=2", auth)
+                        read("/preview/devices?size=1&page=2", auth)
                                 .path("items")
                                 .get(0)
-                                .path("cameraId")
+                                .path("deviceId")
                                 .asText())
-                .isEqualTo(middle);
-        var filtered = read("/preview/catalog?name=厂区&size=1&page=2", auth);
+                .isEqualTo(deviceOfChannel(middle));
+        var filtered = read("/preview/devices?name=厂区&size=1&page=2", auth);
         assertThat(filtered.path("total").asInt()).isEqualTo(2);
-        assertThat(filtered.path("items").get(0).path("cameraId").asText()).isEqualTo(first);
-        assertThat(read("/preview/catalog?size=1&page=4", auth).path("items")).isEmpty();
+        assertThat(filtered.path("items").get(0).path("deviceId").asText())
+                .isEqualTo(deviceOfChannel(first));
+        assertThat(read("/preview/devices?size=1&page=4", auth).path("items")).isEmpty();
     }
 
     @Test
-    void deviceFilterReturnsItsChannelsAndKeepsUnidentifiedCamerasSeparate() throws Exception {
+    void deviceFilterReturnsItsChannelsAndKeepsIndependentDevicesSeparate() throws Exception {
         var auth = admin();
         String source = source(auth).path("sourceId").asText();
         String first = camera(auth, source, "双目通道1").path("cameraId").asText();
@@ -72,30 +78,35 @@ class PreviewCatalogIntegrationTest extends CameraTestSupport {
         jdbc.update("UPDATE camera_channel SET device_id=701 WHERE id IN (?,?)", first, second);
         jdbc.update("UPDATE camera_channel SET device_id=702 WHERE id=?", other);
 
-        var page = read("/preview/catalog?device=d701&size=1", auth);
+        String root = group(auth, "厂区", null);
+        for (String id : List.of(first, second, other, orphan)) assign(id, root, "ENABLED");
+        assertThat(read("/preview/devices", auth).path("total").asLong()).isEqualTo(3);
+        var page = read("/preview/devices/701/channels?size=1", auth);
         assertThat(page.path("total").asInt()).isEqualTo(2);
         assertThat(page.path("items")).hasSize(1);
         var channel = page.path("items").get(0);
-        assertThat(channel.path("cameraId").asText()).isEqualTo(first);
-        assertThat(channel.path("deviceGroupKey").asText()).isEqualTo("d701");
+        assertThat(channel.path("channelId").asText()).isEqualTo(first);
+        assertThat(channel.path("deviceId").asText()).isEqualTo("701");
         assertThat(channel.path("deviceName").asText()).isEqualTo("双目相机本地名称");
         assertThat(channel.path("profiles")).hasSize(2);
         assertThat(
-                        read("/preview/catalog?device=d701&size=1&page=2", auth)
+                        read("/preview/devices/701/channels?size=1&page=2", auth)
                                 .path("items")
                                 .get(0)
-                                .path("cameraId")
+                                .path("channelId")
                                 .asText())
                 .isEqualTo(second);
         assertThat(
-                        read("/preview/catalog?device=c" + orphan, auth)
+                        read("/preview/devices/" + deviceOfChannel(orphan) + "/channels", auth)
                                 .path("items")
                                 .get(0)
-                                .path("cameraId")
+                                .path("channelId")
                                 .asText())
                 .isEqualTo(orphan);
-        assertThat(read("/preview/catalog?device=c" + first, auth).path("total").asInt()).isZero();
-        assertThat(read("/preview/catalog?device=d999", auth).path("total").asInt()).isZero();
+        mvc.perform(get("/preview/devices/d701/channels").session(auth.session()))
+                .andExpect(status().isBadRequest());
+        mvc.perform(get("/preview/devices/999/channels").session(auth.session()))
+                .andExpect(status().isNotFound());
     }
 
     @Test
@@ -119,61 +130,57 @@ class PreviewCatalogIntegrationTest extends CameraTestSupport {
         write(
                 put("/camera-scopes/users/" + user),
                 auth,
-                Map.of("version", "0", "groupIds", List.of(root), "cameraIds", List.of(direct)),
+                Map.of(
+                        "version",
+                        "0",
+                        "groupIds",
+                        List.of(root),
+                        "deviceIds",
+                        List.of(deviceOfChannel(direct))),
                 200);
         var worker = login("PreviewWorker", "Initial1!");
 
-        var catalog = read("/preview/catalog", worker);
-        assertThat(catalog.path("total").asInt()).isEqualTo(4);
+        var catalog = read("/preview/devices", worker);
+        assertThat(catalog.path("total").asInt()).isEqualTo(2);
         assertThat(catalog.path("items"))
-                .extracting(row -> row.path("cameraId").asText())
-                .containsExactlyInAnyOrder(direct, hidden, grouped, disabled);
-        assertThat(catalog.path("items"))
-                .anyMatch(
-                        row ->
-                                row.path("cameraId").asText().equals(disabled)
-                                        && row.path("lifecycle").asText().equals("DISABLED"));
-        var device = read("/preview/catalog?device=d701", worker);
+                .extracting(row -> row.path("deviceId").asText())
+                .containsExactlyInAnyOrder("701", deviceOfChannel(grouped));
+        var device = read("/preview/devices/701/channels", worker);
         assertThat(device.path("total").asInt()).isEqualTo(2);
         assertThat(device.path("items"))
-                .extracting(row -> row.path("cameraId").asText())
+                .extracting(row -> row.path("channelId").asText())
                 .containsExactlyInAnyOrder(direct, hidden);
-        assertThat(read("/preview/catalog?name=隐藏", worker).path("total").asInt()).isEqualTo(1);
+        assertThat(read("/preview/devices?name=隐藏", worker).path("total").asInt()).isEqualTo(1);
         assertThat(
-                        read("/preview/catalog?device=c" + disabled, worker)
-                                .path("items")
-                                .get(0)
-                                .path("lifecycle")
-                                .asText())
-                .isEqualTo("DISABLED");
+                        read("/preview/devices/" + deviceOfChannel(disabled) + "/channels", worker)
+                                .path("total")
+                                .asLong())
+                .isZero();
+        mvc.perform(get("/preview/channels/" + disabled).session(worker.session()))
+                .andExpect(status().isNotFound());
 
         write(
                 put("/camera-scopes/users/" + user),
                 auth,
-                Map.of(
-                        "version",
-                        "1",
-                        "groupIds",
-                        List.of(),
-                        "cameraIds",
-                        List.of(),
-                        "deviceIds",
-                        List.of()),
+                Map.of("version", "1", "groupIds", List.of(), "deviceIds", List.of()),
                 200);
-        assertThat(read("/preview/catalog", worker).path("total").asInt()).isZero();
-        assertThat(read("/preview/catalog?device=d701", worker).path("items")).isEmpty();
+        assertThat(read("/preview/devices", worker).path("total").asInt()).isZero();
+        mvc.perform(get("/preview/devices/701/channels").session(worker.session()))
+                .andExpect(status().isNotFound());
+        mvc.perform(get("/preview/channels/" + hidden).session(worker.session()))
+                .andExpect(status().isNotFound());
     }
 
     @Test
     void rejectsMissingPagePermissionAndMalformedDeviceFilters() throws Exception {
-        mvc.perform(get("/preview/catalog")).andExpect(status().isUnauthorized());
+        mvc.perform(get("/preview/devices")).andExpect(status().isUnauthorized());
         var auth = admin();
         ordinaryUser(auth, "PreviewNoPage", false);
         var noPage = login("PreviewNoPage", "Initial1!");
-        mvc.perform(get("/preview/catalog").session(noPage.session()))
+        mvc.perform(get("/preview/devices").session(noPage.session()))
                 .andExpect(status().isForbidden());
-        for (String device : List.of("701", "d0", "c-1", "d9223372036854775808")) {
-            mvc.perform(get("/preview/catalog").param("device", device).session(auth.session()))
+        for (String device : List.of("d701", "0", "-1", "9223372036854775808")) {
+            mvc.perform(get("/preview/devices/" + device + "/channels").session(auth.session()))
                     .andExpect(status().isBadRequest())
                     .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
         }
@@ -200,20 +207,19 @@ class PreviewCatalogIntegrationTest extends CameraTestSupport {
     }
 
     private void assign(String channel, String group, String lifecycle) {
-        jdbc.update(
-                "UPDATE camera_channel SET group_id=?,lifecycle=? WHERE id=?",
-                group,
-                lifecycle,
-                channel);
+        setChannelPlacement(channel, group, lifecycle);
     }
 
     private void device(String source, long id, String name, String localName) {
         jdbc.update(
-                "INSERT INTO camera_device(id,source_id,external_device_key,source_name,local_name,device_type,version,created_at,updated_at) VALUES(?,?,?,?,?,'IPC',0,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",
+                "INSERT INTO camera_device(id,source_name,local_name,device_type,version,created_at,updated_at) VALUES(?,?,?,'IPC',0,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",
                 id,
-                Long.valueOf(source),
-                "device-" + id,
                 name,
                 localName);
+        jdbc.update(
+                "INSERT INTO camera_device_source(source_id,external_device_key,device_id) VALUES(?,?,?)",
+                Long.valueOf(source),
+                "device-" + id,
+                id);
     }
 }
