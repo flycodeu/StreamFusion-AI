@@ -7,6 +7,7 @@ from threading import Barrier, Event
 
 import pytest
 
+from camera_inspector import claim_queries
 from camera_inspector.errors import InspectionError
 from camera_inspector.repository import Repository
 from camera_inspector.types import Admission, CheckResult, CheckSpec, ControlCommand, JobSpec
@@ -233,6 +234,38 @@ def test_no_claim_before_http_acceptance_and_admission(mysql_factory):
     assert set(used(mysql_factory).values()) == {0}
 
 
+def test_claim_receipt_write_failure_rolls_back_every_claim_change(mysql_factory, monkeypatch):
+    from camera_inspector import repository
+
+    setup = prepare(mysql_factory)
+    read_state = (
+        "SELECT state,assignment_epoch FROM inspection_job",
+        "SELECT budget_key,used_slots FROM inspection_budget ORDER BY budget_key",
+        "SELECT available_slots,claim_after_job_id,claim_after_due,claim_after_deadline "
+        "FROM inspection_control",
+        "SELECT run_id FROM inspection_run",
+        "SELECT request_id FROM inspection_claim_receipt",
+    )
+    before = [execute(mysql_factory, statement) for statement in read_state]
+    original = repository.write_rows
+
+    def fail_receipt(connection, statement, args=()):
+        if statement.startswith("INSERT INTO inspection_claim_receipt "):
+            raise InspectionError("CLAIM_RECEIPT_TEST_FAILURE")
+        return original(connection, statement, args)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(repository, "write_rows", fail_receipt)
+        with pytest.raises(InspectionError, match="CLAIM_RECEIPT_TEST_FAILURE"):
+            setup.repo.claim("control-a", 1, "rollback-request")
+    assert [execute(mysql_factory, statement) for statement in read_state] == before
+
+    lease = setup.repo.claim("control-a", 1, "rollback-request")
+    assert lease is not None
+    assert lease.assignment_epoch == 1
+    assert setup.repo.claim("control-a", 1, "rollback-request") == lease
+
+
 def test_empty_claim_receipt_cannot_allocate_a_later_job(mysql_factory):
     setup = prepare(mysql_factory, with_job=False)
     assert setup.repo.claim("control-a", 1, "empty-request") is None
@@ -334,7 +367,7 @@ def test_concurrent_same_claim_request_has_one_receipt(mysql_factory):
     assert execute(mysql_factory, "SELECT COUNT(*) AS n FROM inspection_claim_receipt")[0]["n"] == 1
 
 
-def test_claim_rechecks_committed_receipt_after_control_lock(mysql_factory):
+def test_claim_rechecks_committed_receipt_after_control_lock(mysql_factory, monkeypatch):
     setup = prepare(mysql_factory)
     lease = claimed(setup)
     publish(mysql_factory, job_id="job-b")
@@ -348,15 +381,15 @@ def test_claim_rechecks_committed_receipt_after_control_lock(mysql_factory):
         return connection
 
     repo = Repository(repeatable_read, "node-a", "boot-a")
-    original_receipt = repo._receipt
+    original_receipt = claim_queries.receipt
 
-    def observed_receipt(connection, request_id, *, lock=False):
-        row = original_receipt(connection, request_id, lock=lock)
+    def observed_receipt(connection, node_id, boot_id, request_id, *, lock=False):
+        row = original_receipt(connection, node_id, boot_id, request_id, lock=lock)
         if not lock:
             first_read.set()
         return row
 
-    repo._receipt = observed_receipt
+    monkeypatch.setattr(claim_queries, "receipt", observed_receipt)
     writer = mysql_factory()
     try:
         writer.begin()
@@ -767,10 +800,10 @@ def test_scope_change_waits_for_claim_transaction(mysql_factory, monkeypatch):
     continue_claim = Event()
     update_started = Event()
     update_finished = Event()
-    original = setup.repo._candidates
+    original = claim_queries.candidates
 
-    def paused_candidates(connection, control):
-        rows = original(connection, control)
+    def paused_candidates(connection, control, limit):
+        rows = original(connection, control, limit)
         candidates_read.set()
         assert continue_claim.wait(timeout=5)
         return rows
@@ -784,7 +817,7 @@ def test_scope_change_waits_for_claim_transaction(mysql_factory, monkeypatch):
         )
         update_finished.set()
 
-    monkeypatch.setattr(setup.repo, "_candidates", paused_candidates)
+    monkeypatch.setattr(claim_queries, "candidates", paused_candidates)
     with ThreadPoolExecutor(max_workers=2) as executor:
         claim_future = executor.submit(setup.repo.claim, "control-a", 1, "before-scope-change")
         assert candidates_read.wait(timeout=5)
@@ -808,7 +841,7 @@ def test_locked_candidate_is_revalidated_after_concurrent_change(
     mysql_factory, monkeypatch, change
 ):
     setup = prepare(mysql_factory)
-    original = setup.repo._budget_rows
+    original = claim_queries.lock_budgets
     changed = False
 
     def change_then_lock(connection, keys):
@@ -831,7 +864,7 @@ def test_locked_candidate_is_revalidated_after_concurrent_change(
                 replace_job(mysql_factory, spec.model_copy(update=updates))
         return original(connection, keys)
 
-    monkeypatch.setattr(setup.repo, "_budget_rows", change_then_lock)
+    monkeypatch.setattr(claim_queries, "lock_budgets", change_then_lock)
     if change == "column":
         with pytest.raises(InspectionError, match="JOB_SNAPSHOT_CONFLICT"):
             setup.repo.claim("control-a", 1, "changed-candidate")

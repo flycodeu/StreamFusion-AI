@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import ipaddress
 import ssl
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pymysql
 from pymysql.connections import Connection
@@ -94,3 +94,28 @@ def make_connection_factory(config: DatabaseConfig) -> Callable[[], Connection[D
             raise
 
     return connect
+
+
+Row = dict[str, Any]
+
+
+def read_rows(
+    connection: Connection[DictCursor], sql: str, args: Sequence[object] = ()
+) -> list[Row]:
+    with connection.cursor() as cursor:
+        cursor.execute(sql, args)
+        return list(cursor.fetchall())
+
+
+def read_row(
+    connection: Connection[DictCursor], sql: str, args: Sequence[object] = ()
+) -> Row | None:
+    with connection.cursor() as cursor:
+        cursor.execute(sql, args)
+        row: Row | None = cursor.fetchone()
+        return row
+
+
+def write_rows(connection: Connection[DictCursor], sql: str, args: Sequence[object] = ()) -> int:
+    with connection.cursor() as cursor:
+        return cursor.execute(sql, args)

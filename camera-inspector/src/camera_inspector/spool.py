@@ -25,6 +25,15 @@ _TEMP = ".uploads.json.tmp"
 _MAX_JOURNAL_BYTES = 8 * 1024 * 1024
 
 
+def _sync_directory(directory: Path) -> None:
+    if os.name == "posix":
+        descriptor = os.open(directory, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+        try:
+            os.fsync(descriptor)
+        finally:
+            os.close(descriptor)
+
+
 def _binding(grant: UploadGrant) -> dict[str, str | int]:
     return {
         "evidence_id": grant.evidence_id,
@@ -144,6 +153,7 @@ class Spool:
         self.max_items, self.max_bytes, self.min_free_bytes = max_items, max_bytes, min_free_bytes
         self._mutex = threading.RLock()
         self._closed = False
+        self._needs_recovery = False
         for name in (_LOCK, _TEMP, _JOURNAL):
             candidate = self.root / name
             if candidate.exists() or candidate.is_symlink():
@@ -242,11 +252,20 @@ class Spool:
             stream.flush()
             os.fsync(stream.fileno())
         os.replace(temporary, self.root / _JOURNAL)
+        try:
+            _sync_directory(self.root)
+        except OSError:
+            # The replacement is visible, but its durability is unknown. Reopen to
+            # reconcile the journal before allowing another upload or local cleanup.
+            self._needs_recovery = True
+            raise InspectionError("SPOOL_JOURNAL_SYNC_FAILED", 503) from None
         self._journal = candidate
 
     def _require_open(self) -> None:
         if self._closed:
             raise InspectionError("SPOOL_CLOSED", 409)
+        if self._needs_recovery:
+            raise InspectionError("SPOOL_RECOVERY_REQUIRED", 503)
 
     def _path(self, filename: str) -> Path:
         if (
@@ -298,6 +317,7 @@ class Spool:
 
     def entries(self) -> tuple[SpoolEntry, ...]:
         with self._mutex:
+            self._require_open()
             return tuple(item.model_copy(deep=True) for item in self._journal.records.values())
 
     def register(self, grant: UploadGrant, path: Path, *, retain_until: datetime) -> SpoolEntry:

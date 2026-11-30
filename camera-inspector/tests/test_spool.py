@@ -11,6 +11,7 @@ from urllib.parse import urlencode
 
 import pytest
 
+from camera_inspector import spool as spool_module
 from camera_inspector.errors import InspectionError
 from camera_inspector.spool import Spool, SpoolEntry
 from camera_inspector.storage_types import UploadGrant, UploadResult
@@ -295,6 +296,67 @@ def test_failed_begin_commit_keeps_object_unstarted_and_restartable(
     with Spool(tmp_path, max_items=2, max_bytes=100) as reopened:
         assert reopened.entries()[0].state == "READY"
         assert reopened.begin(grant).state == "IN_FLIGHT"
+
+
+def test_failed_directory_sync_after_begin_requires_recovery(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first, second = grant_for(), grant_for(evidence_id="evidence-2")
+    with Spool(tmp_path, max_items=2, max_bytes=100) as spool:
+        path = own(tmp_path)
+        register(spool, first, path)
+        register(spool, second, own(tmp_path, "two.png"))
+
+        def fail_after_replace(directory: Path) -> None:
+            document = json.loads((directory / "uploads.json").read_text(encoding="utf-8"))
+            assert document["records"]["evidence-1:1"]["state"] == "IN_FLIGHT"
+            raise OSError("simulated directory sync failure")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(spool_module, "_sync_directory", fail_after_replace)
+            with pytest.raises(InspectionError, match="SPOOL_JOURNAL_SYNC_FAILED"):
+                spool.begin(first)
+        with pytest.raises(InspectionError, match="SPOOL_RECOVERY_REQUIRED"):
+            spool.begin(second)
+        with pytest.raises(InspectionError, match="SPOOL_RECOVERY_REQUIRED"):
+            spool.entries()
+        assert path.exists()
+
+    with Spool(tmp_path, max_items=2, max_bytes=100) as reopened:
+        recovered = next(entry for entry in reopened.entries() if entry.state == "UNKNOWN")
+        assert recovered.cleanup_confirmed is False
+        with pytest.raises(InspectionError, match="SPOOL_RESOURCE_UNCONFIRMED"):
+            reopened.begin(second)
+        reopened.confirm_cleanup(first)
+        with pytest.raises(InspectionError, match="SPOOL_REPLAY_REQUIRES_RECONCILIATION"):
+            reopened.begin(first)
+        assert reopened.begin(second).state == "IN_FLIGHT"
+
+
+def test_failed_directory_sync_after_confirmation_keeps_evidence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    grant = grant_for()
+    with Spool(tmp_path, max_items=1, max_bytes=100) as spool:
+        path = own(tmp_path)
+        register(spool, grant, path)
+        spool.begin(grant)
+        spool.record(receipt(grant))
+
+        def fail_after_replace(directory: Path) -> None:
+            document = json.loads((directory / "uploads.json").read_text(encoding="utf-8"))
+            assert document["records"]["evidence-1:1"]["state"] == "CONFIRMED"
+            raise OSError("simulated directory sync failure")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(spool_module, "_sync_directory", fail_after_replace)
+            with pytest.raises(InspectionError, match="SPOOL_JOURNAL_SYNC_FAILED"):
+                confirm(spool, grant)
+        assert path.exists()
+
+    with Spool(tmp_path, max_items=1, max_bytes=100) as reopened:
+        assert confirm(reopened, grant).local_state == "RELEASED"
+        assert not path.exists()
 
 
 def test_receipt_cannot_complete_a_different_run(tmp_path: Path) -> None:
