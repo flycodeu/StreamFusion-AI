@@ -23,7 +23,7 @@ dev = [
 package = false
 
 [tool.pytest.ini_options]
-testpaths = ["tests"]
+testpaths = ["tests", "../tests"]
 pythonpath = ["."]
 
 [tool.ruff]
