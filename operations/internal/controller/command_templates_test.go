@@ -135,7 +135,7 @@ func TestCommandTemplateDeletionWinsAgainstUnfinishedPreflight(t *testing.T) {
 }
 
 func TestSchemaTwentyOneAddsOnlyTemplateStorage(t *testing.T) {
-	s, b := setup(t)
+	s, b := setupHistorical(t)
 	b.login()
 	dir := s.Dir
 	before := schemaSeventeenHistoricalRows(t, s.DB)
@@ -144,7 +144,7 @@ func TestSchemaTwentyOneAddsOnlyTemplateStorage(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.Close()
-	upgraded, err := Open(dir)
+	upgraded, err := openHistoricalCopy(dir)
 	if err != nil {
 		t.Fatal(err)
 	}

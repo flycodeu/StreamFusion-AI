@@ -52,7 +52,17 @@ type browser struct {
 
 func setup(t *testing.T) (*Store, *browser) {
 	t.Helper()
-	s, err := Open(filepath.Join(t.TempDir(), "state"))
+	return setupWithOpen(t, Open)
+}
+
+func setupHistorical(t *testing.T) (*Store, *browser) {
+	t.Helper()
+	return setupWithOpen(t, openHistoricalCopy)
+}
+
+func setupWithOpen(t *testing.T, open func(string) (*Store, error)) (*Store, *browser) {
+	t.Helper()
+	s, err := open(filepath.Join(t.TempDir(), "state"))
 	if err != nil {
 		t.Fatal(err)
 	}

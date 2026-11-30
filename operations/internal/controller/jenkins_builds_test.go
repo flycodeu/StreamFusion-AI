@@ -225,7 +225,7 @@ func TestJenkinsBuildMonitorReadsBoundJobWithoutMutation(t *testing.T) {
 }
 
 func TestJenkinsMonitorV29MigrationPreservesProjectsAndProtectsKey(t *testing.T) {
-	s, b := setup(t)
+	s, b := setupHistorical(t)
 	b.login()
 	const origin = "http://127.0.0.1:18080"
 	pid := testJenkinsProject(t, b, origin+jenkinsFixtureJob)
@@ -238,7 +238,7 @@ func TestJenkinsMonitorV29MigrationPreservesProjectsAndProtectsKey(t *testing.T)
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
-	upgraded, err := Open(dir)
+	upgraded, err := openHistoricalCopy(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -260,7 +260,7 @@ func TestJenkinsMonitorV29MigrationPreservesProjectsAndProtectsKey(t *testing.T)
 	if err = upgraded.Close(); err != nil {
 		t.Fatal(err)
 	}
-	reopened, err := Open(dir)
+	reopened, err := openHistoricalCopy(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -270,7 +270,7 @@ func TestJenkinsMonitorV29MigrationPreservesProjectsAndProtectsKey(t *testing.T)
 	if err = os.Rename(filepath.Join(dir, "master.key"), filepath.Join(dir, "original.key")); err != nil {
 		t.Fatal(err)
 	}
-	if reopened, err = Open(dir); err == nil {
+	if reopened, err = openHistoricalCopy(dir); err == nil {
 		reopened.Close()
 		t.Fatal("v30 opened encrypted Jenkins bindings without original key")
 	} else if !strings.HasPrefix(err.Error(), "KEY_MISSING:") {

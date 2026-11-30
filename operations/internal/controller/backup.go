@@ -211,6 +211,10 @@ func safeArchiveName(name string) bool {
 
 // Recovery is offline and only creates a new destination. No existing state is replaced.
 func Restore(archive, keyPath, destination string) error {
+	return restoreStateCopy(archive, keyPath, destination, Open)
+}
+
+func restoreStateCopy(archive, keyPath, destination string, open func(string) (*Store, error)) error {
 	dest, err := filepath.Abs(destination)
 	if err != nil {
 		return err
@@ -345,7 +349,7 @@ func Restore(archive, keyPath, destination string) error {
 	if err = writeExclusive(filepath.Join(stage, "master.key"), key); err != nil {
 		return err
 	}
-	restored, err := Open(stage)
+	restored, err := open(stage)
 	if err != nil {
 		return err
 	}

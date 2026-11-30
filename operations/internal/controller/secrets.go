@@ -42,6 +42,20 @@ func unseal(key []byte, id string, revision int, data []byte) ([]byte, error) {
 func (s *Store) credentialFile(material string) string {
 	return filepath.Join(s.Dir, "secrets", material)
 }
+
+func (s *Store) verifyCurrentCredentials() error {
+	if err := s.verifySoftwareLoginAccounts(s.DB); err != nil {
+		return err
+	}
+	if err := s.verifyJenkinsMonitors(false); err != nil {
+		return err
+	}
+	if err := s.verifyJenkinsMonitors(true); err != nil {
+		return err
+	}
+	return s.verifyProjectJenkinsTokens()
+}
+
 func (s *Store) verifySecrets() error {
 	rows, err := s.DB.Query("SELECT id,revision,material FROM credential_refs")
 	if err != nil {

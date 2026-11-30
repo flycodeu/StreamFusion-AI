@@ -246,7 +246,7 @@ func TestSchemaFiveUpgradeKeepsArtifactsUnknownJobAndLock(t *testing.T) {
 	}
 	db.Exec("PRAGMA user_version=5")
 	db.Close()
-	s, err := Open(dir)
+	s, err := openHistoricalCopy(dir)
 	if err != nil {
 		t.Fatal(err)
 	}

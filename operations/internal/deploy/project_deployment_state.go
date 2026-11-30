@@ -14,6 +14,7 @@ import (
 
 var projectRecoveryRequired = errors.New("PROJECT_RECOVERY_REQUIRED")
 var projectControlDrift = errors.New("PROJECT_SITE_OR_UNIT_OWNERSHIP_MISMATCH")
+var projectRollbackArtifactInvalid = errors.New("PROJECT_ROLLBACK_ARTIFACT_INVALID")
 var projectInvocationID = regexp.MustCompile(`^[0-9a-f]{32}$`)
 
 type projectActive struct {
@@ -132,15 +133,43 @@ func (s projectStore) staged(id string) (projectActive, error) {
 		}
 	}
 	for _, file := range files {
-		if err := secureAncestors(file); err != nil {
-			return projectActive{}, errors.New("PROJECT_STAGED_RELEASE_INVALID")
-		}
-		info, err := os.Lstat(file)
-		if err != nil || !info.Mode().IsRegular() || (filepath.Base(file) != "runtime.env" && info.Size() == 0) {
-			return projectActive{}, errors.New("PROJECT_STAGED_RELEASE_INVALID")
+		if err := projectStagedRegularFile(file, filepath.Base(file) == "runtime.env"); err != nil {
+			return projectActive{}, err
 		}
 	}
 	return record, nil
+}
+
+func projectStagedRegularFile(path string, allowEmpty bool) error {
+	if err := secureAncestors(path); err != nil {
+		return errors.New("PROJECT_STAGED_RELEASE_INVALID")
+	}
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() || (!allowEmpty && info.Size() == 0) {
+		return errors.New("PROJECT_STAGED_RELEASE_INVALID")
+	}
+	return nil
+}
+
+func (s projectStore) validateRollbackArtifact(request ProjectDeployment, frozen projectActive) error {
+	if frozen.Spec.Kind != "JAVA" {
+		return nil
+	}
+	if frozen.Spec.ArtifactSHA256 != request.ArtifactSHA256 || frozen.Spec.ArtifactSize != request.ArtifactSize {
+		return projectRollbackArtifactInvalid
+	}
+	return s.verifyFrozenJavaJar(frozen)
+}
+
+func (s projectStore) verifyFrozenJavaJar(release projectActive) error {
+	jar := filepath.Join(s.dir(release.ReleaseID), "app.jar")
+	if err := projectStagedRegularFile(jar, false); err != nil {
+		return projectRollbackArtifactInvalid
+	}
+	if err := ValidateJavaJar(jar, release.Spec.ArtifactSHA256, release.Spec.ArtifactSize); err != nil {
+		return projectRollbackArtifactInvalid
+	}
+	return nil
 }
 
 func (s projectStore) body(release projectActive) ([]byte, error) {
@@ -334,6 +363,9 @@ func (s projectStore) restore(ctx context.Context, candidate, baseline projectAc
 	if baseline.ReleaseID != "" {
 		if isBaseline && s.health(ctx, baseline) {
 			return s.clearPending()
+		}
+		if baseline.Spec.Kind == "JAVA" && s.verifyFrozenJavaJar(baseline) != nil {
+			return projectRecoveryRequired
 		}
 		if err := projectAtomicFile(s.control, baselineBody, 0644); err != nil {
 			return err

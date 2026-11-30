@@ -161,6 +161,10 @@ func (s *Store) verifyJenkinsMonitors(instances bool) error {
 	return s.verifyJenkinsTokens(query)
 }
 
+func (s *Store) verifyProjectJenkinsTokens() error {
+	return s.verifyJenkinsTokens(`SELECT 'connection/'||project_id,software_id,'',endpoint_identity,username,version,token_ciphertext FROM application_jenkins_connections`)
+}
+
 func (s *Store) verifyJenkinsTokens(query string) error {
 	rows, err := s.DB.Query(query)
 	if err != nil {

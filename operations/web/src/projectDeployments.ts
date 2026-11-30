@@ -122,6 +122,7 @@ export function deploymentPhaseText(phase?: string) {
 export function projectDeploymentErrorText(code?: string) {
   return ({
     PROJECT_ROLLBACK_RELEASE_MISSING: "目标服务器找不到上一版本，无法回退。请先检查服务和版本记录。",
+    PROJECT_ROLLBACK_ARTIFACT_INVALID: "目标机上一版 JAR 与发布记录不一致。请核对该构建的制品和目标机文件。",
     PROJECT_STAGED_RELEASE_INVALID: "目标服务器的版本文件不完整或校验失败。请查看执行日志并检查服务。",
     PROJECT_ARTIFACT_INVALID: "制品大小或格式不符合部署要求。请核对 Jenkins 归档的文件。",
     PROJECT_RECOVERY_REQUIRED: "目标机有未完成操作。先检查现场，再确认是否恢复。",

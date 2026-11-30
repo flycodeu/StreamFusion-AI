@@ -30,7 +30,7 @@ func TestGitMigrationPreservesHistoricalJobsAndCredentials(t *testing.T) {
 	}
 	before := schemaSeventeenHistoricalRows(t, db)
 	db.Close()
-	s, err := Open(f.dir)
+	s, err := openHistoricalCopy(f.dir)
 	if err != nil {
 		t.Fatal(err)
 	}

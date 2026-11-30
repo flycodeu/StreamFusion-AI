@@ -43,7 +43,12 @@ func callSoftwareLogin(t *testing.T, b *browser, method, path, peer string, payl
 
 func setupSoftwareLogin(t *testing.T) (*Store, *browser, string) {
 	t.Helper()
-	s, b := setup(t)
+	return setupSoftwareLoginWithStore(t, setup)
+}
+
+func setupSoftwareLoginWithStore(t *testing.T, createStore func(*testing.T) (*Store, *browser)) (*Store, *browser, string) {
+	t.Helper()
+	s, b := createStore(t)
 	b.login()
 	host := dataOf(t, b.call("POST", "/hosts", map[string]string{"name": "account fixture", "kind": "LOCAL"}, http.StatusCreated))
 	return s, b, host["id"].(string)
@@ -146,7 +151,7 @@ func TestSoftwareLoginAccountProtectedSaveAndCopy(t *testing.T) {
 }
 
 func TestSoftwareLoginAccountV28MigrationAndMissingKey(t *testing.T) {
-	s, b, host := setupSoftwareLogin(t)
+	s, b, host := setupSoftwareLoginWithStore(t, setupHistorical)
 	item := registerTestSoftware(t, b, host, "SYSTEMD", "old-ci.service", "JENKINS")
 	id := item["id"].(string)
 	dir := s.Dir
@@ -157,7 +162,7 @@ func TestSoftwareLoginAccountV28MigrationAndMissingKey(t *testing.T) {
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
-	upgraded, err := Open(dir)
+	upgraded, err := openHistoricalCopy(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -189,8 +194,17 @@ func TestSoftwareLoginAccountV28MigrationAndMissingKey(t *testing.T) {
 	if result["username"] != "upgrade-fixture" || result["hasPassword"] != true || result["version"] != "1" {
 		t.Fatal("restart lost the saved software login account")
 	}
+	if _, err = reopened.DB.Exec("UPDATE software_login_accounts SET ciphertext=x'00' WHERE software_id=?", id); err != nil {
+		t.Fatal(err)
+	}
 	if err = reopened.Close(); err != nil {
 		t.Fatal(err)
+	}
+	if damaged, err := Open(dir); err == nil || !strings.Contains(err.Error(), "KEY_MISMATCH_OR_SOFTWARE_LOGIN_DAMAGED") {
+		if damaged != nil {
+			damaged.Close()
+		}
+		t.Fatalf("current open accepted damaged ciphertext: %v", err)
 	}
 	key := filepath.Join(dir, "master.key")
 	if err = os.Remove(key); err != nil {

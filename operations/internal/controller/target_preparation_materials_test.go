@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -71,6 +72,38 @@ func TestPreparationMaterialCacheRejectsChangedSourceBeforePublishing(t *testing
 	entries, err := os.ReadDir(filepath.Join(s.Dir, "preparation-materials"))
 	if err != nil || len(entries) != 0 {
 		t.Fatal("failed cache left a published or partial pair", err)
+	}
+}
+
+func TestPreparationMaterialCacheRequiresDurablePublication(t *testing.T) {
+	s := &Store{Dir: t.TempDir()}
+	material, err := readTargetPackage(targetPreparationFixture(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	destination := s.preparationMaterialPath(material.Binary.Hash, material.Script.Hash)
+	want := []string{destination, filepath.Dir(destination), s.Dir}
+	var synced []string
+	failed, err := s.cachePreparationMaterialWithSync(material, func(dir string) error {
+		synced = append(synced, dir)
+		if dir == want[1] {
+			return os.ErrPermission
+		}
+		return nil
+	})
+	if err == nil || err.Error() != "PREPARATION_MATERIAL_CACHE_FAILED" || failed.Binary.Path != "" || !slices.Equal(synced, want[:2]) {
+		t.Fatalf("unconfirmed publication returned a cache result: %#v, %v, dirs=%v", failed, err, synced)
+	}
+	if _, err = readTargetPackage(destination); err != nil {
+		t.Fatal("expected a visible pair after the simulated directory sync failure", err)
+	}
+	synced = nil
+	cached, err := s.cachePreparationMaterialWithSync(material, func(dir string) error {
+		synced = append(synced, dir)
+		return nil
+	})
+	if err != nil || cached.Binary.Path != filepath.Join(destination, material.Binary.Name) || !slices.Equal(synced, want) {
+		t.Fatalf("retry did not sync the existing pair from child to parent: %#v, %v, dirs=%v", cached, err, synced)
 	}
 }
 

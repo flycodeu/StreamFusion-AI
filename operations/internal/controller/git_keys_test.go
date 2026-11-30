@@ -94,7 +94,7 @@ func TestGitSchema19PreservesLegacyAccountsAndBindings(t *testing.T) {
 		t.Fatal(err)
 	}
 	db.Close()
-	s, err := Open(f.dir)
+	s, err := openHistoricalCopy(f.dir)
 	if err != nil {
 		t.Fatal(err)
 	}

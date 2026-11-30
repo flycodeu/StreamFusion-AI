@@ -80,7 +80,7 @@ func TestSchemaSeventeenAddsPresetsWithoutChangingHistoricalTables(t *testing.T)
 	}
 	before := schemaSeventeenHistoricalRows(t, db)
 	db.Close()
-	s, err := Open(f.dir)
+	s, err := openHistoricalCopy(f.dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,7 +120,7 @@ func TestSchemaSeventeenFailureRollsBackNewTableAndPreservesHistory(t *testing.T
 	}
 	before := schemaSeventeenHistoricalRows(t, db)
 	db.Close()
-	if s, e := Open(f.dir); e == nil {
+	if s, e := openHistoricalCopy(f.dir); e == nil {
 		s.Close()
 		t.Fatal("failed migration accepted")
 	}

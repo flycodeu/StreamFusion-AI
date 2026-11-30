@@ -121,7 +121,7 @@ func TestSchemaSixHostMigrationPreservesIdentityAndJobs(t *testing.T) {
 		}
 	}
 	db.Close()
-	s, e := Open(dir)
+	s, e := openHistoricalCopy(dir)
 	if e != nil {
 		t.Fatal(e)
 	}

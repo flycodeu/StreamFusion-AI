@@ -542,7 +542,7 @@ func TestSchemaNineUpgradePreservesSoftwareJobsLocksAndObservation(t *testing.T)
 		}
 	}
 	db.Close()
-	s, err := Open(dir)
+	s, err := openHistoricalCopy(dir)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -28,7 +28,12 @@ func createRegistry(t *testing.T, b *browser, url string) nodeRegistry {
 }
 func installedRegistryFixture(t *testing.T) (*Store, *browser, string, string, *nodeControllerFixture) {
 	t.Helper()
-	s, b, host, id, f := initializedTerminalFixture(t)
+	return installedRegistryFixtureWithSetup(t, setup)
+}
+
+func installedRegistryFixtureWithSetup(t *testing.T, createStore func(*testing.T) (*Store, *browser)) (*Store, *browser, string, string, *nodeControllerFixture) {
+	t.Helper()
+	s, b, host, id, f := initializedTerminalFixtureWithSetup(t, createStore)
 	env, _ := s.readNodeEnvironment(id)
 	d := serviceinstall.NodeCatalog()[0]
 	input := map[string]any{"expectedHostVersion": "1", "recipeKey": d.Key, "recipeVersion": d.Version, "recipeRevision": d.Revision, "config": serviceinstall.Config{Name: "npm registry fixture", RuntimeMode: "NATIVE", MemoryMiB: 512}, "source": map[string]string{"type": "OFFICIAL"}, "node": nodeInstallInput{EnvironmentID: id, EnvironmentVersion: env.Version, MakeDefault: true}}

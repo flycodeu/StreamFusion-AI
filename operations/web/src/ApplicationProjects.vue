@@ -3,22 +3,15 @@ import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import {
   ElAlert,
   ElButton,
-  ElCheckbox,
-  ElCheckboxGroup,
   ElDialog,
   ElDrawer,
   ElDropdown,
   ElDropdownItem,
   ElDropdownMenu,
   ElEmpty,
-  ElForm,
-  ElFormItem,
   ElInput,
-  ElInputNumber,
   ElOption,
   ElPagination,
-  ElRadioButton,
-  ElRadioGroup,
   ElSelect,
   ElTabPane,
   ElTable,
@@ -34,18 +27,12 @@ import ProjectEnvironmentBinding from "./ProjectEnvironmentBinding.vue";
 import ProjectJenkinsConnection from "./ProjectJenkinsConnection.vue";
 import ProjectServiceInstances from "./ProjectServiceInstances.vue";
 import {
-  deployModeText,
   evaluateDependencyReadiness,
   jenkinsLink,
-  moduleEdit,
   moduleKinds,
-  newModuleDraft,
   projectListPath,
-  repositoryId,
   type ApplicationProject,
   type ApplicationProjectPage,
-  type InspectedModule,
-  type ModuleKind,
   type ProjectEnvironment,
   type ProjectGitAccount,
   type ProjectInstanceSource,
@@ -53,7 +40,13 @@ import {
   type ProjectReleaseSource,
   type ProjectServiceRegistration,
 } from "./applicationProjects";
-import { useProjectInspection } from "./features/project-delivery/useProjectInspection";
+import ProjectEditor from "./features/project-catalog/ProjectEditor.vue";
+import ModuleEditor from "./features/project-catalog/ModuleEditor.vue";
+import RepositorySuggestions from "./features/project-catalog/RepositorySuggestions.vue";
+import { useProjectEditor } from "./features/project-catalog/useProjectEditor";
+import { useModuleEditor } from "./features/project-catalog/useModuleEditor";
+import { useRepositorySuggestions } from "./features/project-catalog/useRepositorySuggestions";
+import { runtimeModeText } from "./features/project-catalog/modulePresets";
 
 const props = defineProps<{ source?: ProjectInstanceSource; active?: boolean }>();
 const emit = defineEmits<{
@@ -88,7 +81,6 @@ const projectHosts = ref<Host[]>([]);
 const gitAccounts = ref<ProjectGitAccount[]>([]);
 const softwareList = ref<SoftwareInstance[]>([]);
 const moduleQuery = ref("");
-const moduleEditorTab = ref<"basic" | "build">("basic");
 const visibleModules = computed(() =>
   (project.value?.modules || []).filter((item) =>
     [item.name, item.directory, item.catalog?.description || "", item.catalog?.environment || ""].some(
@@ -110,63 +102,9 @@ const environmentBinding = ref<{
   addingAlgorithmHost?: boolean;
 }>();
 
-const projectEditorOpen = ref(false),
-  moduleEditorOpen = ref(false),
-  projectDeleteOpen = ref(false),
-  moduleDeleteOpen = ref(false);
-const editingProject = ref<ApplicationProject>();
-const projectDraft = ref({
-  code: "",
-  name: "",
-  description: "",
-  repositoryUrl: "",
-  branch: "",
-  gitAccountId: "",
-  jenkinsCredentialId: "",
-});
+const projectDeleteOpen = ref(false), moduleDeleteOpen = ref(false);
 const projectDeleteTarget = ref<ApplicationProject>();
-const moduleDeleteTarget = ref<ProjectModule>();
-const moduleDraft = ref(newModuleDraft());
-const separateRepository = "new-repository";
-const newRepositoryBranch = ref("main");
-const newRepositoryJenkinsCredential = ref("");
-const pipelineKinds = {
-  BACKEND: "后端 · Java / Maven",
-  FRONTEND: "前端 · Node.js",
-  ALGORITHM: "算法 · Python",
-  OTHER: "其他（无内置流水线）",
-};
-const environmentPresets = [
-  "JDK 21、Spring Boot、Maven",
-  "JDK 17、Spring Boot、Maven",
-  "Node.js 24、pnpm、Vue、Vite",
-  "Node.js 22、npm、React",
-  "Python 3.12、uv",
-];
-const dependencyPresets = [
-  "MySQL",
-  "Redis",
-  "Nginx",
-  "SeaweedFS",
-  "Java 21",
-  "Maven",
-  "Node.js",
-  "Python",
-  "uv",
-  "Docker",
-  "FFmpeg",
-  "ZLMediaKit",
-  "MediaMTX",
-];
-const profilePresets = ["dev", "test", "stage", "prod"];
-const runtimeModePresets = [
-  { label: "原生 systemd 进程", value: "NATIVE" },
-  { label: "Docker 容器", value: "DOCKER" },
-  { label: "Nginx 静态站点", value: "STATIC" },
-];
-function runtimeModeText(mode?: string) {
-  return deployModeText(mode);
-}
+const moduleDeleteTarget = ref<{ project: ApplicationProject; module: ProjectModule; origin: number }>();
 function missingDependenciesForModule(mod: ProjectModule) {
   const envs = moduleEnvironments(mod.id);
   const hostId = envs[0]?.registration.hostId || "";
@@ -219,31 +157,34 @@ function projectEnvironmentsSummary(record: ApplicationProject) {
   return items;
 }
 
-const {
-  inspectionOpen,
-  sourcesLoading,
-  inspecting,
-  inspected,
-  inspectionMode,
-  inspectionRepoUrl,
-  inspectionBranch,
-  inspectionGitAccountId,
-  inspectionModuleId,
-  sourceId,
-  inspectionRepository,
-  inspectionRepoMismatch,
-  localRegistrationRepository,
-  inspectionSources,
-  inspectionResults,
-  selectedDirectories,
-  matchingModule,
-  syncInspectionRepoFields,
-  openInspection,
-  selectNewDirectories,
-  inspect,
-  reviewableModule,
-  selectedModuleEdits,
-} = useProjectInspection(project, saving, formError, describeError);
+let navigationRevision = 0;
+const navigation = () => navigationRevision;
+const projectEditor = useProjectEditor(navigation, editorSaved, describeError);
+const moduleEditor = useModuleEditor(project, navigation, editorSaved, describeError);
+const repositorySuggestions = useRepositorySuggestions(
+  project, navigation, editorSaved, describeError, moduleEditor.editModule,
+);
+const { editModule } = moduleEditor;
+const { openInspection, inspectionOpen } = repositorySuggestions;
+
+function editProject(record: ApplicationProject | null | undefined = project.value) {
+  projectEditor.editProject(record);
+}
+
+async function editorSaved(
+  record: ApplicationProject, origin: number, moduleId?: string, created = false,
+) {
+  records.value = records.value.map((item) => item.id === record.id ? record : item);
+  if (origin !== navigationRevision) return;
+  showProject(record, moduleId ?? selectedModuleId.value);
+  if (!created) return;
+  query.value = "";
+  queryInput.value = "";
+  archived.value = "false";
+  page.value = 1;
+  await load(true);
+}
+
 let listController: AbortController | undefined;
 let projectController: AbortController | undefined;
 let searchTimer: ReturnType<typeof setTimeout> | undefined;
@@ -262,7 +203,7 @@ function describeError(error: unknown, fallback: string) {
   return [message, ...details].join(" · ");
 }
 
-async function load() {
+async function load(preserveFocus = false) {
   listController?.abort();
   const controller = (listController = new AbortController());
   const focusRequested = props.source;
@@ -283,7 +224,7 @@ async function load() {
     }
     records.value = data.items;
     total.value = data.total;
-    if (!focusRequested && !props.source && !projectController) {
+    if (!preserveFocus && !focusRequested && !props.source && !projectController) {
       const next =
         data.items.find((item) => item.id === project.value?.id) || data.items[0];
       if (next)
@@ -317,7 +258,10 @@ function showProject(
   record: ApplicationProject,
   moduleId = record.modules[0]?.id ?? "",
 ) {
-  if (project.value?.id !== record.id) moduleQuery.value = "";
+  if (project.value?.id !== record.id) {
+    ++navigationRevision;
+    moduleQuery.value = "";
+  }
   project.value = record;
   if (records.value.some((item) => item.id === record.id))
     records.value = records.value.map((item) =>
@@ -330,6 +274,7 @@ function showProject(
 }
 
 async function openProject(record: { id: string }, moduleId?: string) {
+  if (project.value?.id !== record.id) ++navigationRevision;
   projectController?.abort();
   const controller = (projectController = new AbortController());
   listError.value = "";
@@ -399,83 +344,9 @@ async function useSource(source: ProjectInstanceSource) {
   emit("source-used");
 }
 
-function editProject(
-  record: ApplicationProject | null | undefined = project.value,
-) {
-  editingProject.value = record ?? undefined;
-  projectDraft.value = {
-    code:
-      record?.code && !record.code.startsWith("project-") ? record.code : "",
-    name: record?.name ?? "",
-    description: record?.description ?? "",
-    repositoryUrl: record?.repositories[0]?.url ?? "",
-    branch: record?.repositories[0]?.branch ?? "",
-    gitAccountId: record?.repositories[0]?.gitAccountId ?? "",
-    jenkinsCredentialId: record?.repositories[0]?.jenkinsCredentialId ?? "",
-  };
-  formError.value = "";
-  projectEditorOpen.value = true;
-}
-
-async function saveProject() {
-  if (saving.value || !projectDraft.value.name.trim()) return;
-  const { code, name, description, repositoryUrl, branch, gitAccountId, jenkinsCredentialId } = projectDraft.value;
-  const record = editingProject.value;
-  const primary = record?.repositories[0];
-  const accountChanged = gitAccountId !== (primary?.gitAccountId || "");
-  const jenkinsCredentialChanged = jenkinsCredentialId.trim() !== (primary?.jenkinsCredentialId || "");
-  const repoChanged =
-    repositoryUrl.trim() &&
-    (repositoryUrl.trim() !== primary?.url ||
-      branch.trim() !== primary?.branch ||
-      accountChanged ||
-      jenkinsCredentialChanged);
-  const cleanCode = code.trim().toLowerCase();
-  const codeChanged = !!cleanCode && cleanCode !== (record?.code || "");
-  saving.value = true;
-  formError.value = "";
-  try {
-    const saved = await request<ApplicationProject>(
-      record ? `${rootPath}/${record.id}/catalog` : `${rootPath}/catalog`,
-      record ? "PATCH" : "POST",
-      {
-        version: record?.version,
-        ...(codeChanged ? { code: cleanCode } : {}),
-        name: name.trim(),
-        description: description.trim(),
-        repositories: repoChanged
-          ? [
-              {
-                id: primary?.id,
-                name: primary?.name ?? "主仓库",
-                url: repositoryUrl.trim(),
-                branch: branch.trim(),
-                ...(accountChanged ? { gitAccountId } : {}),
-                ...(jenkinsCredentialChanged ? { jenkinsCredentialId: jenkinsCredentialId.trim() } : {}),
-              },
-            ]
-          : undefined,
-      },
-    );
-    showProject(saved, record ? selectedModuleId.value : undefined);
-    projectEditorOpen.value = false;
-    if (!record) {
-      query.value = "";
-      queryInput.value = "";
-      archived.value = "false";
-      page.value = 1;
-      await load();
-      showProject(saved);
-    }
-  } catch (error) {
-    formError.value = describeError(error, "项目保存失败，请检查填写内容后重试");
-  } finally {
-    saving.value = false;
-  }
-}
-
 async function setArchived(record: ApplicationProject, value: boolean) {
   if (saving.value) return;
+  const origin = navigationRevision;
   saving.value = true;
   listError.value = "";
   try {
@@ -490,7 +361,7 @@ async function setArchived(record: ApplicationProject, value: boolean) {
       },
     );
     archiveTarget.value = "";
-    await load();
+    await load(origin !== navigationRevision);
   } catch (error) {
     listError.value = describeError(error, "归档状态更新失败，请刷新列表后重试");
   } finally {
@@ -507,15 +378,17 @@ function confirmProjectDeletion(record: ApplicationProject) {
 async function deleteProject() {
   const target = projectDeleteTarget.value;
   if (!target || !projectDeleteOpen.value || saving.value) return;
+  const origin = navigationRevision;
   saving.value = true;
   formError.value = "";
   try {
     await request(`${rootPath}/${target.id}`, "DELETE", {
       version: target.version,
     });
-    projectDeleteOpen.value = false;
-    if (project.value?.id === target.id) moduleDrawerOpen.value = false;
-    await load();
+    if (projectDeleteTarget.value?.id === target.id) projectDeleteOpen.value = false;
+    const active = origin === navigationRevision && project.value?.id === target.id;
+    if (active) moduleDrawerOpen.value = false;
+    await load(!active);
   } catch (error) {
     formError.value = describeError(error, "项目删除失败，请刷新后重试");
   } finally {
@@ -524,20 +397,21 @@ async function deleteProject() {
 }
 
 function confirmModuleDeletion(item: ProjectModule) {
-  moduleDeleteTarget.value = item;
+  if (!project.value) return;
+  moduleDeleteTarget.value = { project: project.value, module: item, origin: navigationRevision };
   formError.value = "";
   moduleDeleteOpen.value = true;
 }
 
 async function deleteModule() {
-  const record = project.value;
   const target = moduleDeleteTarget.value;
-  if (!record || !target || !moduleDeleteOpen.value || saving.value) return;
+  if (!target || !moduleDeleteOpen.value || saving.value) return;
+  const record = target.project;
   saving.value = true;
   formError.value = "";
   try {
     const saved = await request<ApplicationProject>(
-      `${rootPath}/${record.id}/modules/${target.id}`,
+      `${rootPath}/${record.id}/modules/${target.module.id}`,
       "DELETE",
       { version: record.version },
     );
@@ -546,8 +420,8 @@ async function deleteModule() {
     )
       ? selectedModuleId.value
       : undefined;
-    showProject(saved, selected);
-    moduleDeleteOpen.value = false;
+    await editorSaved(saved, target.origin, selected);
+    if (moduleDeleteTarget.value === target) moduleDeleteOpen.value = false;
   } catch (error) {
     if (error instanceof ApiError && error.code === "APPLICATION_MODULE_IN_USE") {
       formError.value = [
@@ -564,122 +438,6 @@ async function deleteModule() {
   } finally {
     saving.value = false;
   }
-}
-
-function onModuleKindChange(kind: ModuleKind) {
-  if (!moduleDraft.value.id && !moduleDraft.value.runtimeMode) {
-    moduleDraft.value.runtimeMode = kind === "FRONTEND" ? "STATIC" : "NATIVE";
-  }
-}
-
-function editModule(item?: ProjectModule) {
-  newRepositoryBranch.value = "main";
-  newRepositoryJenkinsCredential.value = "";
-  moduleDraft.value = newModuleDraft(primaryRepository.value?.id, item);
-  moduleEditorTab.value = "basic";
-  formError.value = "";
-  moduleEditorOpen.value = true;
-}
-
-async function saveModules(
-  modules: ReturnType<typeof moduleEdit>[],
-  repositories?: { id: string; name: string; url: string; branch: string; jenkinsCredentialId?: string }[],
-) {
-  const record = project.value;
-  if (!record || saving.value) return false;
-  saving.value = true;
-  formError.value = "";
-  try {
-    const saved = await request<ApplicationProject>(
-      `${rootPath}/${record.id}/catalog`,
-      "PATCH",
-      { version: record.version, modules, repositories },
-    );
-    const newModule = saved.modules.find(
-      (item) => !record.modules.some((previous) => previous.id === item.id),
-    );
-    showProject(saved, modules[0]?.id || newModule?.id || selectedModuleId.value);
-    return true;
-  } catch (error) {
-    formError.value = describeError(error, "模块保存失败，请检查填写内容后重试");
-    return false;
-  } finally {
-    saving.value = false;
-  }
-}
-
-async function saveModule() {
-  const draft = moduleDraft.value;
-  if (!draft.name.trim()) return;
-  if (draft.repositoryId !== separateRepository) {
-    if (await saveModules([moduleEdit(draft)])) moduleEditorOpen.value = false;
-    return;
-  }
-  const url = draft.repositoryUrl.trim();
-  if (!url) return;
-  const existing = project.value?.repositories.find((item) => item.url === url);
-  const id = existing?.id ?? repositoryId();
-  if (
-    await saveModules(
-      [moduleEdit(draft, id)],
-      existing
-        ? undefined
-        : [
-            {
-              id,
-              name: draft.name.trim(),
-              url,
-              branch: newRepositoryBranch.value.trim(),
-              ...(newRepositoryJenkinsCredential.value.trim() && { jenkinsCredentialId: newRepositoryJenkinsCredential.value.trim() }),
-            },
-          ],
-    )
-  ) {
-    moduleEditorOpen.value = false;
-  }
-}
-
-function reviewSuggestion(suggestion: InspectedModule) {
-  const existing = reviewableModule(suggestion);
-  if (!existing) return;
-  inspectionOpen.value = false;
-  editModule(existing);
-  const draft = moduleDraft.value;
-  if (!existing.catalog) draft.kind = suggestion.kind;
-  draft.environment ||= suggestion.environment;
-  draft.startCommand ||= suggestion.startCommand;
-  if (!draft.runtimeMode && suggestion.recommendedRuntimeMode)
-    draft.runtimeMode = suggestion.recommendedRuntimeMode;
-  if (!draft.dependencies?.length && suggestion.dependencies?.length)
-    draft.dependencies = [...suggestion.dependencies];
-  if (!draft.buildCommand && suggestion.buildCommand)
-    draft.buildCommand = suggestion.buildCommand;
-  if (!draft.testCommand && suggestion.testCommand)
-    draft.testCommand = suggestion.testCommand;
-  if (!draft.artifactPath && suggestion.artifactPath)
-    draft.artifactPath = suggestion.artifactPath;
-  if (!draft.defaultPort && suggestion.defaultPort)
-    draft.defaultPort = suggestion.defaultPort;
-  if (!draft.healthPath && suggestion.healthPath)
-    draft.healthPath = suggestion.healthPath;
-  if (!draft.profiles?.length && suggestion.profiles?.length)
-    draft.profiles = [...suggestion.profiles];
-  if (!draft.defaultProfile && suggestion.defaultProfile)
-    draft.defaultProfile = suggestion.defaultProfile;
-  if (!draft.envHints?.length && suggestion.envHints?.length)
-    draft.envHints = [...suggestion.envHints];
-  if (!draft.proxyHints?.length && suggestion.proxyHints?.length)
-    draft.proxyHints = [...suggestion.proxyHints];
-  if (!draft.configTemplates?.length && suggestion.configTemplates?.length)
-    draft.configTemplates = suggestion.configTemplates.map((item) => ({ ...item }));
-  if (!draft.supportsContainer && suggestion.supportsContainer)
-    draft.supportsContainer = true;
-}
-
-async function addSuggestions() {
-  const modules = selectedModuleEdits();
-  if (modules.length && (await saveModules(modules)))
-    inspectionOpen.value = false;
 }
 
 watch([page, pageSize, archived], () => void load());
@@ -723,6 +481,7 @@ function loadProjectInfrastructure() {
 watch(() => props.active, (active) => {
   if (active) loadProjectInfrastructure();
   else if (active === false) {
+    ++navigationRevision;
     projectController?.abort();
     inspectionOpen.value = false;
   }
@@ -790,7 +549,7 @@ onUnmounted(() => {
       >
         <div class="ops-alert-row">
           <span>{{ listError }}</span>
-          <ElButton link type="primary" size="small" @click="load">
+          <ElButton link type="primary" size="small" @click="load()">
             刷新
           </ElButton>
         </div>
@@ -1230,98 +989,7 @@ onUnmounted(() => {
       </template>
     </ElDrawer>
 
-    <ElDialog
-      v-model="projectEditorOpen"
-      :title="editingProject ? '编辑项目' : '新建项目'"
-      width="min(560px, 94vw)"
-      append-to-body
-      :close-on-click-modal="false"
-      :close-on-press-escape="!saving"
-      :show-close="!saving"
-    >
-      <ElForm label-position="top" @submit.prevent="saveProject">
-        <div class="form-pair">
-          <ElFormItem label="项目名称" required>
-            <ElInput
-              v-model="projectDraft.name"
-              maxlength="60"
-              placeholder="请输入项目名称"
-            />
-          </ElFormItem>
-          <ElFormItem label="项目简称（Code）">
-            <ElInput
-              v-model="projectDraft.code"
-              maxlength="63"
-              placeholder="例如 nt-camera，选填"
-            />
-          </ElFormItem>
-        </div>
-        <ElFormItem label="项目简介">
-          <ElInput
-            v-model="projectDraft.description"
-            type="textarea"
-            :rows="2"
-            maxlength="1000"
-            placeholder="选填"
-          />
-        </ElFormItem>
-        <ElFormItem
-          label="主仓库地址"
-          :required="!!editingProject?.repositories[0]"
-        >
-          <ElInput
-            v-model="projectDraft.repositoryUrl"
-            placeholder="例如 https://git.example.com/team/project.git"
-          />
-        </ElFormItem>
-        <div v-if="projectDraft.repositoryUrl" class="form-pair">
-          <ElFormItem label="Git 分支">
-            <ElInput v-model="projectDraft.branch" placeholder="例如 main" />
-          </ElFormItem>
-          <ElFormItem label="Ops 读取仓库的 Git 账号">
-            <ElSelect
-              v-model="projectDraft.gitAccountId"
-              clearable
-              placeholder="公开仓库可留空"
-              style="width: 100%"
-            >
-              <ElOption label="公开仓库（无需认证）" value="" />
-              <ElOption
-                v-for="acc in gitAccounts"
-                :key="acc.id"
-                :label="`${acc.name} (${acc.authMethod})`"
-                :value="acc.id"
-              />
-            </ElSelect>
-          </ElFormItem>
-        </div>
-        <ElFormItem v-if="projectDraft.repositoryUrl" label="Jenkins 拉取仓库的凭据 ID">
-          <ElInput v-model="projectDraft.jenkinsCredentialId" clearable placeholder="公开仓库可留空" />
-          <span class="field-hint">填写 Jenkins 凭据列表中用于拉取此仓库的 ID。</span>
-        </ElFormItem>
-        <ElAlert
-          v-if="formError"
-          type="error"
-          show-icon
-          :closable="false"
-          :title="formError"
-          style="margin-bottom: 12px"
-        />
-        <div class="dialog-footer-actions">
-          <ElButton :disabled="saving" @click="projectEditorOpen = false">
-            取消
-          </ElButton>
-          <ElButton
-            type="primary"
-            native-type="submit"
-            :loading="saving"
-            :disabled="!projectDraft.name.trim()"
-          >
-            {{ saving ? "正在保存…" : "保存项目" }}
-          </ElButton>
-        </div>
-      </ElForm>
-    </ElDialog>
+    <ProjectEditor :editor="projectEditor" :git-accounts="gitAccounts" />
 
     <ProjectEnvironmentBinding
       v-if="environmentBinding && project"
@@ -1378,7 +1046,7 @@ onUnmounted(() => {
       :show-close="!saving"
     >
       <p class="dialog-copy">
-        删除「{{ moduleDeleteTarget?.name }}」的模块记录后无法恢复。
+        删除「{{ moduleDeleteTarget?.module.name }}」的模块记录后无法恢复。
       </p>
       <ElAlert
         v-if="formError"
@@ -1399,8 +1067,8 @@ onUnmounted(() => {
           @click="
             moduleDeleteOpen = false;
             environmentBinding = {
-              moduleId: moduleDeleteTarget.id,
-              ...moduleEnvironments(moduleDeleteTarget.id)[0],
+              moduleId: moduleDeleteTarget.module.id,
+              ...moduleEnvironments(moduleDeleteTarget.module.id)[0],
             };
           "
         >
@@ -1415,519 +1083,9 @@ onUnmounted(() => {
       </div>
     </ElDialog>
 
-    <ElDialog
-      v-model="moduleEditorOpen"
-      :title="moduleDraft.id ? '编辑模块' : '添加模块'"
-      width="min(760px, 95vw)"
-      append-to-body
-      :close-on-click-modal="false"
-      :close-on-press-escape="!saving"
-      :show-close="!saving"
-    >
-      <ElForm label-position="top" @submit.prevent="saveModule">
-        <ElTabs v-model="moduleEditorTab" style="margin-top: -6px">
-          <ElTabPane label="基本信息与依赖" name="basic">
-            <div class="form-pair">
-              <ElFormItem label="模块名称" required>
-                <ElInput
-                  v-model="moduleDraft.name"
-                  maxlength="60"
-                  placeholder="请输入模块名称"
-                />
-              </ElFormItem>
-              <ElFormItem label="模块类型">
-                <ElSelect
-                  v-model="moduleDraft.kind"
-                  style="width: 100%"
-                  @change="onModuleKindChange($event)"
-                >
-                  <ElOption
-                    v-for="(label, kind) in pipelineKinds"
-                    :key="kind"
-                    :label="label"
-                    :value="kind"
-                  />
-                </ElSelect>
-              </ElFormItem>
-            </div>
-            <div class="form-pair">
-              <ElFormItem label="代码仓库">
-                <ElSelect v-model="moduleDraft.repositoryId" style="width: 100%">
-                  <ElOption label="未登记仓库" value="" />
-                  <ElOption
-                    v-for="(repository, index) in project?.repositories"
-                    :key="repository.id"
-                    :label="index === 0 ? '主仓库' : repository.name"
-                    :value="repository.id"
-                  />
-                  <ElOption label="登记其他仓库" :value="separateRepository" />
-                </ElSelect>
-              </ElFormItem>
-              <ElFormItem label="源码目录">
-                <ElInput
-                  v-model="moduleDraft.directory"
-                  placeholder="例如 platform-api，根目录填 ."
-                />
-              </ElFormItem>
-            </div>
+    <ModuleEditor :editor="moduleEditor" />
 
-            <div
-              v-if="moduleDraft.repositoryId === separateRepository"
-              class="form-pair"
-            >
-              <ElFormItem label="仓库地址" required>
-                <ElInput
-                  v-model="moduleDraft.repositoryUrl"
-                  placeholder="请输入 Git 仓库地址"
-                />
-              </ElFormItem>
-              <ElFormItem label="Git 分支">
-                <ElInput v-model="newRepositoryBranch" placeholder="main" />
-              </ElFormItem>
-            </div>
-            <ElFormItem v-if="moduleDraft.repositoryId === separateRepository" label="Jenkins 拉取仓库的凭据 ID">
-              <ElInput v-model="newRepositoryJenkinsCredential" clearable placeholder="公开仓库可留空" />
-            </ElFormItem>
-
-            <div class="form-pair">
-              <ElFormItem label="所需构建 / 运行环境">
-                <ElSelect
-                  v-model="moduleDraft.environment"
-                  filterable
-                  allow-create
-                  default-first-option
-                  clearable
-                  placeholder="自动识别或选择运行环境（支持手动输入）"
-                  style="width: 100%"
-                >
-                  <ElOption
-                    v-for="item in environmentPresets"
-                    :key="item"
-                    :label="item"
-                    :value="item"
-                  />
-                </ElSelect>
-              </ElFormItem>
-              <ElFormItem label="推荐部署形态">
-                <ElSelect
-                  v-model="moduleDraft.runtimeMode"
-                  filterable
-                  allow-create
-                  clearable
-                  placeholder="后端/算法推荐原生 systemd，前端推荐 Nginx 静态"
-                  style="width: 100%"
-                >
-                  <ElOption
-                    v-for="item in runtimeModePresets"
-                    :key="item.value"
-                    :label="item.label"
-                    :value="item.value"
-                  />
-                </ElSelect>
-              </ElFormItem>
-            </div>
-
-            <ElFormItem label="依赖软件与中间件（支持搜索、多选或自填）">
-              <ElSelect
-                v-model="moduleDraft.dependencies"
-                multiple
-                filterable
-                allow-create
-                default-first-option
-                clearable
-                placeholder="例如 MySQL、Redis、Nginx、Java 21、SeaweedFS"
-                style="width: 100%"
-              >
-                <ElOption
-                  v-for="dep in dependencyPresets"
-                  :key="dep"
-                  :label="dep"
-                  :value="dep"
-                />
-              </ElSelect>
-            </ElFormItem>
-
-            <ElFormItem label="模块描述">
-              <ElInput
-                v-model="moduleDraft.description"
-                maxlength="200"
-                placeholder="例如 平台后端核心服务"
-              />
-            </ElFormItem>
-            <p class="muted" style="margin: 0 0 8px; font-size: 12px">
-              模块访问地址由系统根据「运行配置」中所绑定的目标服务器及端口 / Nginx 站点自动计算，无需手填。
-            </p>
-          </ElTabPane>
-
-          <ElTabPane label="构建与识别信息" name="build">
-            <ElAlert
-              title="Jenkins QA 按模块类型使用预设流程。下列命令和路径来自仓库识别，供核对。"
-              type="info"
-              show-icon
-              :closable="false"
-              style="margin-bottom: 12px"
-            />
-            <div class="form-pair">
-              <ElFormItem label="构建命令">
-                <ElInput
-                  v-model="moduleDraft.buildCommand"
-                  placeholder="未识别"
-                  readonly
-                />
-              </ElFormItem>
-              <ElFormItem label="产物输出路径">
-                <ElInput
-                  v-model="moduleDraft.artifactPath"
-                  placeholder="未识别"
-                  readonly
-                />
-              </ElFormItem>
-            </div>
-
-            <div class="form-pair">
-              <ElFormItem label="测试命令">
-                <ElInput
-                  v-model="moduleDraft.testCommand"
-                  placeholder="未识别"
-                  readonly
-                />
-              </ElFormItem>
-            </div>
-
-            <div class="form-pair">
-              <ElFormItem label="默认服务端口">
-                <ElInputNumber
-                  v-model="moduleDraft.defaultPort"
-                  :min="0"
-                  :max="65535"
-                  controls-position="right"
-                  style="width: 100%"
-                />
-              </ElFormItem>
-              <ElFormItem label="健康检查路径">
-                <ElInput
-                  v-model="moduleDraft.healthPath"
-                  placeholder="例如 /actuator/health（选填）"
-                />
-              </ElFormItem>
-            </div>
-
-            <div class="form-pair">
-              <ElFormItem label="可选环境 Profile">
-                <ElSelect
-                  v-model="moduleDraft.profiles"
-                  multiple
-                  filterable
-                  allow-create
-                  default-first-option
-                  clearable
-                  placeholder="例如 dev、test、prod"
-                  style="width: 100%"
-                >
-                  <ElOption
-                    v-for="p in profilePresets"
-                    :key="p"
-                    :label="p"
-                    :value="p"
-                  />
-                </ElSelect>
-              </ElFormItem>
-              <ElFormItem label="手工环境检测命令（选填）">
-                <ElInput
-                  v-model="moduleDraft.checkCommand"
-                  placeholder="登记供人工参考；Jenkins 按模块类型检查环境"
-                />
-              </ElFormItem>
-            </div>
-
-            <ElFormItem label="启动命令参考">
-              <ElInput
-                v-model="moduleDraft.startCommand"
-                type="textarea"
-                :rows="2"
-                placeholder="例如 sh mvnw spring-boot:run 或 uv run --locked python -m app"
-              />
-            </ElFormItem>
-
-            <div v-if="moduleDraft.envHints?.length || moduleDraft.proxyHints?.length" class="hint-summary">
-              <span v-if="moduleDraft.envHints?.length" class="muted">
-                已识别 {{ moduleDraft.envHints.length }} 项外部配置变量：
-                {{ moduleDraft.envHints.slice(0, 8).map((h) => h.name).join("、") }}
-                <template v-if="moduleDraft.envHints.length > 8">…</template>
-              </span>
-              <span v-if="moduleDraft.proxyHints?.length" class="muted">
-                已识别前端代理路径：
-                {{ moduleDraft.proxyHints.map((p) => p.location).join("、") }}
-              </span>
-            </div>
-          </ElTabPane>
-        </ElTabs>
-
-        <ElAlert
-          v-if="formError"
-          type="error"
-          show-icon
-          :closable="false"
-          :title="formError"
-          style="margin: 10px 0 12px"
-        />
-        <div class="dialog-footer-actions">
-          <ElButton :disabled="saving" @click="moduleEditorOpen = false">
-            取消
-          </ElButton>
-          <ElButton
-            type="primary"
-            native-type="submit"
-            :loading="saving"
-            :disabled="!moduleDraft.name.trim()"
-          >
-            {{ saving ? "正在保存…" : "保存模块" }}
-          </ElButton>
-        </div>
-      </ElForm>
-    </ElDialog>
-
-    <ElDialog
-      v-model="inspectionOpen"
-      :title="inspectionModuleId ? '识别模块环境与参数' : '自动识别仓库模块'"
-      width="min(820px, 95vw)"
-      append-to-body
-      :close-on-click-modal="false"
-      :close-on-press-escape="!saving"
-      :show-close="!saving"
-    >
-      <div class="project-form">
-        <div class="inspection-mode-row">
-          <ElRadioGroup
-            v-model="inspectionMode"
-            :disabled="inspecting || saving"
-          >
-            <ElRadioButton value="repo">项目 Git 仓库</ElRadioButton>
-            <ElRadioButton value="local" :disabled="!inspectionSources.length">
-              控制器本地目录{{ inspectionSources.length ? ` (${inspectionSources.length})` : "" }}
-            </ElRadioButton>
-          </ElRadioGroup>
-          <span v-if="sourcesLoading" class="muted" style="font-size: 12px">
-            正在检查本地来源…
-          </span>
-        </div>
-
-        <ElForm
-          v-if="inspectionMode === 'repo'"
-          label-position="top"
-          class="repo-inspect-form"
-          @submit.prevent="inspect"
-        >
-            <div class="form-pair">
-              <ElFormItem label="选择已登记仓库" style="margin-bottom: 10px">
-                <ElSelect
-                  v-model="inspectionRepository"
-                  :disabled="inspecting || saving"
-                  style="width: 100%"
-                  @change="syncInspectionRepoFields"
-                >
-                  <ElOption
-                    v-for="(repository, index) in project?.repositories"
-                    :key="repository.id"
-                    :label="index === 0 ? `主仓库 · ${repository.url}` : `${repository.name} · ${repository.url}`"
-                    :value="repository.id"
-                  />
-                  <ElOption v-if="!project?.repositories.length" label="临时填写仓库" value="" />
-                </ElSelect>
-              </ElFormItem>
-              <ElFormItem label="分支（选填）" style="margin-bottom: 10px">
-                <ElInput
-                  v-model="inspectionBranch"
-                  :disabled="inspecting || saving"
-                  placeholder="默认分支可留空"
-                />
-              </ElFormItem>
-            </div>
-            <div class="repo-url-bar">
-              <ElFormItem label="Git 仓库地址" style="margin-bottom: 0; flex: 1">
-                <ElInput
-                  v-model="inspectionRepoUrl"
-                  :disabled="inspecting || saving"
-                  placeholder="https://github.com/org/repo.git"
-                />
-              </ElFormItem>
-              <ElFormItem label="Git 账号" style="margin-bottom: 0; width: 210px">
-                <ElSelect
-                  v-model="inspectionGitAccountId"
-                  clearable
-                  :disabled="inspecting || saving"
-                  placeholder="公开仓库可留空"
-                  style="width: 100%"
-                >
-                  <ElOption label="公开仓库" value="" />
-                  <ElOption
-                    v-for="acc in gitAccounts"
-                    :key="acc.id"
-                    :label="`${acc.name} (${acc.authMethod})`"
-                    :value="acc.id"
-                  />
-                </ElSelect>
-              </ElFormItem>
-              <ElButton
-                type="primary"
-                native-type="submit"
-                :loading="inspecting"
-                :disabled="!inspectionRepoUrl.trim() || saving"
-              >
-                {{ inspecting ? "正在浅克隆识别…" : "拉取并识别" }}
-              </ElButton>
-            </div>
-        </ElForm>
-
-        <form
-          v-else
-          class="source-picker"
-          @submit.prevent="inspect"
-        >
-          <ElFormItem label="源码来源" style="margin-bottom: 0">
-            <ElSelect
-              v-model="sourceId"
-              placeholder="选择控制器上的源码"
-              :disabled="inspecting || saving"
-              style="width: 100%"
-            >
-              <ElOption
-                v-for="source in inspectionSources"
-                :key="source.id"
-                :label="source.name"
-                :value="source.id"
-              />
-            </ElSelect>
-          </ElFormItem>
-          <ElButton
-            type="primary"
-            native-type="submit"
-            :loading="inspecting"
-            :disabled="!sourceId || saving"
-          >
-            {{ inspecting ? "正在识别…" : "开始识别" }}
-          </ElButton>
-        </form>
-
-        <ElAlert
-          v-if="formError"
-          type="error"
-          show-icon
-          :closable="false"
-          :title="formError"
-        />
-        <p v-if="inspected && !inspectionResults.length" class="muted">
-          没有识别到支持的模块（Java / Maven / Node.js / Python），您可以关闭弹窗并手动添加模块。
-        </p>
-        <ElAlert
-          v-if="inspectionRepoMismatch && inspectionResults.length"
-          type="warning"
-          show-icon
-          :closable="false"
-          title="当前地址与所选仓库不同。可查看识别结果；应用前请选回已登记的地址，或更新项目仓库地址后重新识别。"
-        />
-
-        <ElFormItem
-          v-if="
-            inspectionMode === 'local' &&
-            inspectionResults.length &&
-            !inspectionModuleId &&
-            project?.repositories.length
-          "
-          label="登记到仓库"
-          style="margin-bottom: 0"
-        >
-          <ElSelect
-            v-model="localRegistrationRepository"
-            :disabled="saving"
-            style="width: 100%"
-            @change="selectNewDirectories"
-          >
-            <ElOption label="未登记仓库" value="" />
-            <ElOption
-              v-for="(repository, index) in project.repositories"
-              :key="repository.id"
-              :label="index === 0 ? '主仓库' : repository.name"
-              :value="repository.id"
-            />
-          </ElSelect>
-        </ElFormItem>
-
-        <ElCheckboxGroup v-model="selectedDirectories" class="inspection-list">
-          <article
-            v-for="item in inspectionResults"
-            :key="item.directory"
-            class="inspection-result"
-          >
-            <div class="project-toolbar">
-              <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap">
-                <ElCheckbox
-                  v-if="!inspectionRepoMismatch && !matchingModule(item.directory)"
-                  :value="item.directory"
-                  :disabled="saving"
-                >
-                  {{ item.name }}
-                </ElCheckbox>
-                <span v-else style="font-weight: 500">{{ item.name }}</span>
-                <ElTag size="small" type="info">{{ moduleKinds[item.kind] }}</ElTag>
-                <span class="mono-cell">{{ item.directory }}</span>
-                <ElTag v-if="item.recommendedRuntimeMode" size="small">
-                  {{ runtimeModeText(item.recommendedRuntimeMode) }}
-                </ElTag>
-              </div>
-              <ElButton
-                v-if="!inspectionRepoMismatch && matchingModule(item.directory)"
-                link
-                type="primary"
-                size="small"
-                :disabled="saving"
-                @click="reviewSuggestion(item)"
-              >
-                填入模块空项
-              </ElButton>
-            </div>
-            <div class="inspect-meta-lines">
-              <div><strong>环境与依赖：</strong>{{ item.environment }}</div>
-              <div v-if="item.dependencies?.length">
-                <strong>检测组件：</strong>{{ item.dependencies.join("、") }}
-              </div>
-              <div v-if="item.profiles?.length || item.defaultPort">
-                <strong>配置档案：</strong>
-                <template v-if="item.profiles?.length">
-                  Profile [{{ item.profiles.join(", ") }}]（默认 {{ item.defaultProfile || item.profiles[0] }}）
-                </template>
-                <template v-if="item.defaultPort"> · 默认端口 {{ item.defaultPort }}</template>
-                <template v-if="item.envHints?.length"> · 识别 {{ item.envHints.length }} 个外部环境变量</template>
-              </div>
-              <div v-if="item.proxyHints?.length">
-                <strong>前端代理：</strong>{{ item.proxyHints.map((p) => `${p.location}${p.targetPort ? ' → :' + p.targetPort : ''}`).join("；") }}
-              </div>
-              <div v-if="item.buildCommand">
-                <strong>构建命令：</strong><code>{{ item.buildCommand }}</code>
-                <span v-if="item.artifactPath" class="muted"> → {{ item.artifactPath }}</span>
-              </div>
-              <small v-if="item.evidence.length">
-                识别依据：{{ item.evidence.join("、") }}
-              </small>
-            </div>
-          </article>
-        </ElCheckboxGroup>
-
-        <div class="dialog-footer-actions">
-          <ElButton :disabled="saving" @click="inspectionOpen = false">
-            关闭
-          </ElButton>
-          <ElButton
-            v-if="!inspectionRepoMismatch && selectedDirectories.length"
-            type="primary"
-            :loading="saving"
-            @click="addSuggestions"
-          >
-            {{ saving ? "正在登记…" : `登记所选 ${selectedDirectories.length} 个模块` }}
-          </ElButton>
-        </div>
-      </div>
-    </ElDialog>
+    <RepositorySuggestions :editor="repositorySuggestions" :project="project" :git-accounts="gitAccounts" />
   </section>
 </template>
 
@@ -2012,92 +1170,10 @@ onUnmounted(() => {
   margin: 0 0 12px;
   line-height: 1.6;
 }
-.project-form {
-  display: grid;
-  gap: 12px;
-}
-.project-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-.form-pair {
-  display: grid;
-  gap: 0 12px;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-.source-picker {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: end;
-  gap: 10px;
-}
-.inspection-mode-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-.repo-url-bar {
-  display: flex;
-  align-items: flex-end;
-  flex-wrap: wrap;
-  gap: 10px;
-}
-.inspection-list {
-  display: grid;
-  gap: 10px;
-}
-.inspect-meta-lines {
-  display: grid;
-  gap: 4px;
-  font-size: 12px;
-  color: #334155;
-  line-height: 1.5;
-}
-.inspect-meta-lines strong {
-  font-weight: 500;
-  color: #64748b;
-}
-.hint-summary {
-  display: grid;
-  gap: 4px;
-  padding: 8px 10px;
-  background: #f8fafc;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  font-size: 12px;
-}
 .dep-missing-row {
   display: flex;
   flex-wrap: wrap;
   gap: 2px 8px;
-}
-.inspection-result {
-  display: grid;
-  gap: 6px;
-  min-width: 0;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 12px;
-}
-.inspection-result small {
-  color: var(--muted);
-  overflow-wrap: anywhere;
-}
-.inspection-result .result-choice {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.result-choice input[type="checkbox"] {
-  width: 15px;
-  min-height: 0;
-  height: 15px;
-  margin: 0;
-  padding: 0;
 }
 @media (max-width: 600px) {
   .form-pair,

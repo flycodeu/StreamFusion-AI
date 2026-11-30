@@ -287,7 +287,7 @@ func TestStreamFusionSiteRollbackRequiresCurrentUpstream(t *testing.T) {
 }
 
 func TestProjectDeploymentSchemaUpgradePreservesRunningPointersAndHistory(t *testing.T) {
-	s, b := setup(t)
+	s, b := setupHistorical(t)
 	b.login()
 	hostID := pluginSSHFixture(t, s, b, false, func(deploy.Request) ([]byte, bool) { return nil, false })
 	draft := projectDraft28("upgrade-running")
@@ -316,7 +316,7 @@ func TestProjectDeploymentSchemaUpgradePreservesRunningPointersAndHistory(t *tes
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
-	upgraded, err := Open(dir)
+	upgraded, err := openHistoricalCopy(dir)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -15,6 +15,10 @@ const read = async name => readFile(new URL(`../src/${name}`, import.meta.url), 
 const model = load(await read("applicationProjects.ts"));
 const component = (await read("ApplicationProjects.vue")).split('<script setup lang="ts">')[1].split("</script>")[0];
 const projectInspection = await read("features/project-delivery/useProjectInspection.ts");
+const catalogSources = Object.fromEntries(await Promise.all(
+  ["useProjectEditor", "useModuleEditor", "useRepositorySuggestions", "saveModuleCatalog", "modulePresets"]
+    .map(async name => [name, await read(`features/project-catalog/${name}.ts`)]),
+));
 class ApiError extends Error {
   code = "APPLICATION_CONFIG_INVALID";
   traceId = "request-id";
@@ -62,23 +66,89 @@ function harness(override = () => undefined) {
   const hooks = { ...vue, onMounted: () => {}, onUnmounted: fn => cleanup.push(fn) };
   const api = { request, ApiError };
   const inspection = load(projectInspection, { vue: hooks, "../../api": api, "../../applicationProjects": model });
+  const base = { vue: hooks, "../../api": api, "../../applicationProjects": model };
+  const moduleCatalog = load(catalogSources.saveModuleCatalog, base);
+  const editorImports = {
+    "./features/project-catalog/useProjectEditor": load(catalogSources.useProjectEditor, base),
+    "./features/project-catalog/useModuleEditor": load(catalogSources.useModuleEditor, {
+      ...base, "./saveModuleCatalog": moduleCatalog,
+    }),
+    "./features/project-catalog/useRepositorySuggestions": load(catalogSources.useRepositorySuggestions, {
+      ...base, "./saveModuleCatalog": moduleCatalog, "../project-delivery/useProjectInspection": inspection,
+    }),
+    "./features/project-catalog/modulePresets": load(catalogSources.modulePresets, base),
+  };
   const flow = scope.run(() => load(component + `
     export const flow = {
-      project, projectEditorOpen, projectDraft, moduleEditorOpen, moduleDraft, formError, inspectionOpen,
-      inspectionMode, inspectionRepoUrl, inspectionBranch, inspectionGitAccountId,
-      inspectionResults, sourcesLoading, sourceId, localRegistrationRepository, selectedDirectories, editProject, saveProject, openProject,
-      editModule, saveModule, openInspection, inspect, selectNewDirectories, reviewSuggestion,
-      addSuggestions, setArchived, confirmProjectDeletion, deleteProject, projectDeleteOpen, projectDeleteTarget,
+      ...projectEditor, ...moduleEditor, ...repositorySuggestions,
+      project, editProject, editModule, openProject,
+      inspectionFormError: repositorySuggestions.formError, formError,
+      setArchived, confirmProjectDeletion, deleteProject, projectDeleteOpen, projectDeleteTarget,
       selectedModuleId, moduleDeleteOpen, confirmModuleDeletion, deleteModule, environmentBinding,
     };`, {
     vue: hooks,
     "element-plus": {},
     "./api": api,
     "./applicationProjects": model,
-    "./features/project-delivery/useProjectInspection": inspection,
+    ...editorImports,
   }, { defineProps: () => props, defineEmits: () => (...event) => events.push(event) }).flow);
   return { flow, calls, props, events, close() { cleanup.forEach(fn => fn()); scope.stop(); } };
 }
+
+test("a late project save refreshes only the record it opened and leaves the new editor intact", async t => {
+  const other = { ...sampleProject(), id: "other", name: "第二个项目" };
+  let finish;
+  const pending = new Promise(resolve => { finish = resolve; });
+  const h = harness((path, method) => {
+    if (path === "/application-projects/other") return other;
+    if (path === "/application-projects/project/catalog" && method === "PATCH") return pending;
+  });
+  t.after(h.close);
+  await h.flow.openProject({ id: "project" });
+  h.flow.editProject();
+  h.flow.projectDraft.value.name = "已改项目一";
+  const first = h.flow.saveProject();
+  await h.flow.saveProject();
+  await h.flow.openProject(other);
+  h.flow.editProject();
+  h.flow.projectDraft.value.name = "项目二草稿";
+  finish({ ...sampleProject(), name: "已改项目一", version: "4" });
+  await first;
+  assert.equal(h.flow.project.value.id, "other");
+  assert.equal(h.flow.projectDraft.value.name, "项目二草稿");
+  assert.equal(h.flow.projectEditorOpen.value, true);
+  const writes = h.calls.filter(call => call.method === "PATCH");
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0].path, "/application-projects/project/catalog");
+  assert.equal(writes[0].body.version, "3");
+});
+
+test("module saves bind the original project and keep the next project's draft", async t => {
+  const other = { ...sampleProject(), id: "other", name: "第二个项目" };
+  let finish;
+  const pending = new Promise(resolve => { finish = resolve; });
+  const h = harness((path, method) => {
+    if (path === "/application-projects/other") return other;
+    if (path === "/application-projects/project/catalog" && method === "PATCH") return pending;
+  });
+  t.after(h.close);
+  await h.flow.openProject({ id: "project" });
+  h.flow.editModule(h.flow.project.value.modules[0]);
+  h.flow.moduleDraft.value.name = "项目一模块";
+  const first = h.flow.saveModule();
+  await h.flow.openProject(other);
+  h.flow.editModule();
+  h.flow.moduleDraft.value.name = "项目二模块草稿";
+  finish({ ...sampleProject(), version: "4" });
+  await first;
+  assert.equal(h.flow.project.value.id, "other");
+  assert.equal(h.flow.moduleDraft.value.name, "项目二模块草稿");
+  assert.equal(h.flow.moduleEditorOpen.value, true);
+  const writes = h.calls.filter(call => call.method === "PATCH");
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0].path, "/application-projects/project/catalog");
+  assert.equal(writes[0].body.version, "3");
+});
 
 test("project list parameters and Jenkins links are safe for browser navigation", () => {
   const url = new URL(model.projectListPath(2, 50, " A&B /项目 ", "all"), "http://ops.test");
@@ -201,7 +271,7 @@ test("failed inspection leaves manual registration available including a new sep
   await h.flow.openProject(sampleProject());
   await h.flow.openInspection();
   await h.flow.inspect();
-  assert.match(h.flow.formError.value, /识别目录无法读取.*request-id/);
+  assert.match(h.flow.inspectionFormError.value, /识别目录无法读取.*request-id/);
   h.flow.inspectionOpen.value = false;
   h.flow.editModule();
   Object.assign(h.flow.moduleDraft.value, {

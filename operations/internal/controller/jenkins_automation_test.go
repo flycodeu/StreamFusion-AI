@@ -223,7 +223,7 @@ func TestProjectConnectionCreatesAndRunsTypedPipelines(t *testing.T) {
 }
 
 func TestSchema33PreservesLegacyQAReceiptAndKeepsItsTokenScoped(t *testing.T) {
-	s, b := setup(t)
+	s, b := setupHistorical(t)
 	b.login()
 	software := installedJenkinsFixture(t, s, b, "http://127.0.0.1:19901")
 	p := applicationResponse(t, b.call("POST", "/application-projects", projectDraft28("migrate-receipt"), 200))
@@ -251,7 +251,7 @@ func TestSchema33PreservesLegacyQAReceiptAndKeepsItsTokenScoped(t *testing.T) {
 	if err = s.Close(); err != nil {
 		t.Fatal(err)
 	}
-	upgraded, err := Open(dir)
+	upgraded, err := openHistoricalCopy(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -288,7 +288,7 @@ func rewindSchema34Fixture(t *testing.T, db *sql.DB) {
 }
 
 func TestSchema34DefaultsExistingJenkinsConnectionsWithoutChangingTheirTokens(t *testing.T) {
-	s, b := setup(t)
+	s, b := setupHistorical(t)
 	b.login()
 	software := installedJenkinsFixture(t, s, b, "http://127.0.0.1:19901")
 	p := applicationResponse(t, b.call("POST", "/application-projects", projectDraft28("label-migration"), 200))
@@ -301,7 +301,7 @@ func TestSchema34DefaultsExistingJenkinsConnectionsWithoutChangingTheirTokens(t 
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
-	upgraded, err := Open(dir)
+	upgraded, err := openHistoricalCopy(dir)
 	if err != nil {
 		t.Fatal(err)
 	}

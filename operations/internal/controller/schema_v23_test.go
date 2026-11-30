@@ -11,7 +11,7 @@ import (
 
 func TestSchemaTwentyThreeUpgradesTemplatesAndKeepsHistory(t *testing.T) {
 	// Populate real job and software rows so preservation checks cover snapshots.
-	s, _, _, _, _ := installedRegistryFixture(t)
+	s, _, _, _, _ := installedRegistryFixtureWithSetup(t, setupHistorical)
 	edited := builtinTemplate(t, s, "java", "21-ubuntu24.04-repository")
 	withdrawn := builtinTemplate(t, s, "java", "17-ubuntu24.04-repository")
 	for _, item := range []commandTemplate{edited, withdrawn} {
@@ -44,7 +44,7 @@ func TestSchemaTwentyThreeUpgradesTemplatesAndKeepsHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.Close()
-	upgraded, err := Open(dir)
+	upgraded, err := openHistoricalCopy(dir)
 	if err != nil {
 		t.Fatal(err)
 	}

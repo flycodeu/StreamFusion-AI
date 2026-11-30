@@ -9,7 +9,7 @@ import (
 )
 
 func TestSchema36PreservesBindingsAndReleaseHistory(t *testing.T) {
-	s, b := setup(t)
+	s, b := setupHistorical(t)
 	b.login()
 	host := dataOf(t, b.call("POST", "/hosts", map[string]string{"name": "Schema fixture", "kind": "LOCAL"}, 201))["id"].(string)
 	draft := projectDraft28("deployment-schema-fixture")
@@ -66,7 +66,7 @@ func TestSchema36PreservesBindingsAndReleaseHistory(t *testing.T) {
 
 	dir := s.Dir
 	s.Close()
-	next, err := Open(dir)
+	next, err := openHistoricalCopy(dir)
 	if err != nil {
 		t.Fatal(err)
 	}

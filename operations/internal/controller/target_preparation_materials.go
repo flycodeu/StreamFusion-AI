@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 )
 
 func (s *Store) preparationMaterialPath(binarySHA, scriptSHA string) string {
@@ -64,6 +65,10 @@ func (s *Store) frozenPreparationMaterial(primary, binarySHA, scriptSHA string) 
 }
 
 func (s *Store) cachePreparationMaterial(material verifiedTargetPackage) (verifiedTargetPackage, error) {
+	return s.cachePreparationMaterialWithSync(material, syncPreparationDirectory)
+}
+
+func (s *Store) cachePreparationMaterialWithSync(material verifiedTargetPackage, syncDirectory func(string) error) (verifiedTargetPackage, error) {
 	if !validSHA256(material.Binary.Hash) || !validSHA256(material.Script.Hash) {
 		return verifiedTargetPackage{}, errors.New("PREPARATION_MATERIAL_CACHE_FAILED")
 	}
@@ -75,8 +80,22 @@ func (s *Store) cachePreparationMaterial(material verifiedTargetPackage) (verifi
 		return verifiedTargetPackage{}, errors.New("PREPARATION_MATERIAL_CACHE_FAILED")
 	}
 	destination := s.preparationMaterialPath(material.Binary.Hash, material.Script.Hash)
+	readDurable := func() (verifiedTargetPackage, error) {
+		cached, err := s.frozenPreparationMaterial("", material.Binary.Hash, material.Script.Hash)
+		if err != nil {
+			return verifiedTargetPackage{}, err
+		}
+		// Persist the files' directory entries, publication of the pair, and
+		// the cache directory itself before the jobs store may pin the pair.
+		for _, dir := range []string{destination, root, s.Dir} {
+			if err = syncDirectory(dir); err != nil {
+				return verifiedTargetPackage{}, errors.New("PREPARATION_MATERIAL_CACHE_FAILED")
+			}
+		}
+		return cached, nil
+	}
 	if _, err := os.Lstat(destination); !os.IsNotExist(err) {
-		return s.frozenPreparationMaterial("", material.Binary.Hash, material.Script.Hash)
+		return readDurable()
 	}
 	stage, err := os.MkdirTemp(root, ".new-")
 	if err != nil {
@@ -95,11 +114,22 @@ func (s *Store) cachePreparationMaterial(material verifiedTargetPackage) (verifi
 	if cached, e := readTargetPackage(stage); e != nil || !targetPackageMatches(cached, material.Binary.Hash, material.Script.Hash) {
 		return verifiedTargetPackage{}, errors.New("PREPARATION_MATERIAL_CACHE_FAILED")
 	}
-	if err = os.Rename(stage, destination); err != nil {
-		// Another request may have published the exact same pair first.
-		return s.frozenPreparationMaterial("", material.Binary.Hash, material.Script.Hash)
+	// Another request may have published the exact same pair first. In either
+	// case recheck the destination and sync it before returning the material.
+	_ = publishState(stage, destination)
+	return readDurable()
+}
+
+func syncPreparationDirectory(path string) error {
+	if runtime.GOOS == "windows" {
+		return nil // The Windows development controller does not sync directory handles.
 	}
-	return s.frozenPreparationMaterial("", material.Binary.Hash, material.Script.Hash)
+	directory, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer directory.Close()
+	return directory.Sync()
 }
 
 func copyPreparationMaterial(item targetPackageFile, destination string) error {

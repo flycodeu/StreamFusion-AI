@@ -43,7 +43,7 @@ function panel(t, defaults) {
   const { flow } = scope.run(() => load(script + `
     export const flow = { refresh, chooseNumber, observeBuild, readBuild, readExecutionLogs, preflight, preflightCurrent, submit,
       openQa, canDeploy, selectedNumber, selectedBuild, qaMonitor, plan, status, needsRecovery, rollbackTarget,
-      confirmOperation, siteConfigPath, error };
+      confirmOperation, siteConfigPath, error, lastJobError };
   `, {
     vue: { ...vue, onMounted() {}, onUnmounted: callback => { onUnmounted = callback; } },
     "./api": { request: async (path, method, body) => {
@@ -66,6 +66,15 @@ function panel(t, defaults) {
   t.after(() => { onUnmounted(); scope.stop(); });
   return { calls, events, flow, setStatus: value => { observedStatus = value; } };
 }
+
+test("the deployment panel explains a rejected rollback artifact", async t => {
+  const { flow } = panel(t, {
+    kind: "JAVA", health: "READY",
+    latest: { jobId: "rollback-job", action: "ROLLBACK", status: "FAILED", errorCode: "PROJECT_ROLLBACK_ARTIFACT_INVALID" },
+  });
+  await flow.refresh();
+  assert.match(flow.lastJobError.value, /上一版 JAR 与发布记录不一致.*制品和目标机文件/);
+});
 
 test("the deployment panel previews and submits only the selected successful build with an archived artifact", async t => {
   const { calls, flow } = panel(t, { kind: "JAVA", health: "NOT_DEPLOYED" });

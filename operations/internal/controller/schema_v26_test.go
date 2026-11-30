@@ -86,7 +86,7 @@ func TestSchemaTwentySixAddsCodesAndPreservesProjectHistory(t *testing.T) {
 				}
 			}
 			db.Close()
-			s, openErr := Open(f.dir)
+			s, openErr := openHistoricalCopy(f.dir)
 			if fail {
 				if openErr == nil {
 					s.Close()

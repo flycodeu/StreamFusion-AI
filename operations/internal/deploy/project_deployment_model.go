@@ -195,7 +195,7 @@ func validProjectDeployment(p *ProjectDeployment, action string) error {
 	if p == nil || !ID.MatchString(p.ID) || (p.ReleaseID != "" && !ID.MatchString(p.ReleaseID)) || (p.ExpectedRelease != "" && !ID.MatchString(p.ExpectedRelease)) || (p.Kind != "JAVA" && p.Kind != "STATIC") || p.Port < 1 || p.Port > 65535 {
 		return errors.New("PROJECT_DEPLOY_CONFIG_INVALID")
 	}
-	if action == ProjectApply {
+	if action == ProjectApply || (action == ProjectRollback && p.Kind == "JAVA") {
 		maxSize := int64(ProjectArtifactLimit)
 		if p.Kind == "STATIC" {
 			maxSize = ProjectStaticLimit

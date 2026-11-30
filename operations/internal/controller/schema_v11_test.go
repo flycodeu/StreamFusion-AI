@@ -178,7 +178,7 @@ func assertSchemaElevenForeignKeys(t *testing.T, db *sql.DB) {
 
 func TestSchemaTenUpgradePreservesInstallationsReceiptsLocksAndCredentials(t *testing.T) {
 	f := newSchemaTenFixture(t)
-	s, err := Open(f.dir)
+	s, err := openHistoricalCopy(f.dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -243,7 +243,7 @@ func TestSchemaTenUpgradePreservesInstallationsReceiptsLocksAndCredentials(t *te
 	if err = s.Close(); err != nil {
 		t.Fatal(err)
 	}
-	reopened, err := Open(f.dir)
+	reopened, err := openHistoricalCopy(f.dir)
 	if err != nil {
 		t.Fatal("upgraded database did not reopen", err)
 	}
@@ -368,7 +368,7 @@ func TestSchemaTenUpgradeRejectsHistoricalChecksumMismatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	db.Close()
-	if s, err := Open(f.dir); err == nil {
+	if s, err := openHistoricalCopy(f.dir); err == nil {
 		s.Close()
 		t.Fatal("upgrade accepted a tampered historical migration")
 	} else if !strings.HasPrefix(err.Error(), "SCHEMA_MISMATCH:") {

@@ -5,11 +5,16 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
 	"github.com/streamfusion-ai/operations/internal/deploy"
 )
+
+func openHistoricalCopy(dir string) (*Store, error) {
+	return openStateDirectory(dir, prepareHistoricalSchema, (*Store).upgradeHistoricalSchema)
+}
 
 func TestSchemaOneUpgradeKeepsIdentityAndRestorableBackup(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "state")
@@ -33,7 +38,10 @@ func TestSchemaOneUpgradeKeepsIdentityAndRestorableBackup(t *testing.T) {
 		t.Fatal(e)
 	}
 	db.Close()
-	s, e := Open(dir)
+	if _, err := Open(dir); err == nil || !strings.Contains(err.Error(), "SCHEMA_OFFLINE_UPGRADE_REQUIRED") {
+		t.Fatalf("old schema accepted by normal Open: %v", err)
+	}
+	s, e := openHistoricalCopy(dir)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -52,7 +60,10 @@ func TestSchemaOneUpgradeKeepsIdentityAndRestorableBackup(t *testing.T) {
 	os.WriteFile(key, s.Key, 0600)
 	s.Close()
 	dest := filepath.Join(t.TempDir(), "restored")
-	if e = Restore(files[0], key, dest); e != nil {
+	if e = Restore(files[0], key, dest); e == nil || !strings.Contains(e.Error(), "SCHEMA_OFFLINE_UPGRADE_REQUIRED") {
+		t.Fatalf("old archive accepted by normal Restore: %v", e)
+	}
+	if e = restoreStateCopy(files[0], key, dest, openHistoricalCopy); e != nil {
 		t.Fatal(e)
 	}
 	restored, e := Open(dest)

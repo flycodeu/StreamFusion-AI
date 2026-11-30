@@ -11,7 +11,7 @@ import (
 func TestSchema31MigratesHistoricalLoginCiphertext(t *testing.T) {
 	for _, damaged := range []bool{false, true} {
 		t.Run(map[bool]string{false: "preserve", true: "rollback"}[damaged], func(t *testing.T) {
-			s, b, host := setupSoftwareLogin(t)
+			s, b, host := setupSoftwareLoginWithStore(t, setupHistorical)
 			item := registerTestSoftware(t, b, host, "SYSTEMD", "historical-db.service", "MYSQL")
 			id, dir := item["id"].(string), s.Dir
 			original := softwareLoginAccount{"historical-admin", "Historical User", "operator@example.test", "migration-test-password"}
@@ -37,7 +37,7 @@ func TestSchema31MigratesHistoricalLoginCiphertext(t *testing.T) {
 			if err = s.Close(); err != nil {
 				t.Fatal(err)
 			}
-			upgraded, err := Open(dir)
+			upgraded, err := openHistoricalCopy(dir)
 			if damaged {
 				if err == nil {
 					upgraded.Close()

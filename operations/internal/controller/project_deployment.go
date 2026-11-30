@@ -92,6 +92,7 @@ var projectDeploymentErrors = map[string]string{
 	"PROJECT_CURRENT_ARTIFACT_CHANGED":                   "当前构建的归档与在运行的制品不同，请核对 Jenkins 后重新选择构建",
 	"PROJECT_NO_ROLLBACK":                                "没有可回滚的上一个版本",
 	"PROJECT_ROLLBACK_PREVIOUS_CHANGED":                  "可回滚版本已变化，请刷新后重新确认",
+	"PROJECT_ROLLBACK_ARTIFACT_INVALID":                  "目标机上一版 JAR 与发布记录不一致，请核对该构建的制品和目标机文件",
 	"PROJECT_CREDENTIAL_UNAVAILABLE":                     "配置引用的凭据不可用，请检查草稿和凭据中心",
 	"PROJECT_NGINX_CONFIG_INVALID":                       "请填写有效的站点域名和监听端口",
 	"PROJECT_NGINX_NATIVE_REQUIRED":                      "选择同一主机的系统 Nginx，要求 nginx.service 和 conf.d 配置",

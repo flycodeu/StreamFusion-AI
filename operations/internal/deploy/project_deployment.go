@@ -114,6 +114,9 @@ func (x *executor) executeProjectDeployment(req Request, output io.Writer) error
 			return send(err)
 		}
 		if req.Action == ProjectRollback {
+			if err = s.validateRollbackArtifact(*p, candidate); err != nil {
+				return send(err)
+			}
 			if err = projectCheckTools(ctx, candidate.Spec); err != nil {
 				return send(err)
 			}

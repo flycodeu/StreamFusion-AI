@@ -54,7 +54,7 @@ func TestSchemaTwoUpgradePreservesPendingLocks(t *testing.T) {
 		}
 	}
 	db.Close()
-	s, e := Open(dir)
+	s, e := openHistoricalCopy(dir)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -80,10 +80,10 @@ func TestSchemaTwoUpgradePreservesPendingLocks(t *testing.T) {
 	}
 	s.Close()
 	dest := filepath.Join(t.TempDir(), "restored")
-	if e = Restore(backups[0], key, dest); e != nil {
+	if e = restoreStateCopy(backups[0], key, dest, openHistoricalCopy); e != nil {
 		t.Fatal(e)
 	}
-	s, e = Open(dest)
+	s, e = openHistoricalCopy(dest)
 	if e != nil {
 		t.Fatal(e)
 	}

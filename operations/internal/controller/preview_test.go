@@ -39,7 +39,7 @@ func TestSchemaThreePreviewMigrationPreservesArtifactsAndBackup(t *testing.T) {
 	}
 	_, _ = db.Exec("PRAGMA user_version=3")
 	_ = db.Close()
-	store, err := Open(dir)
+	store, err := openHistoricalCopy(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,7 +86,7 @@ func TestSchemaThreePreviewMigrationPreservesArtifactsAndBackup(t *testing.T) {
 	key := filepath.Join(t.TempDir(), "key")
 	_ = os.WriteFile(key, store.Key, 0600)
 	dest := filepath.Join(t.TempDir(), "restored")
-	if err = Restore(files[0], key, dest); err != nil {
+	if err = restoreStateCopy(files[0], key, dest, openHistoricalCopy); err != nil {
 		t.Fatal(err)
 	}
 	restored, err := sql.Open("sqlite", filepath.Join(dest, "controller.sqlite"))

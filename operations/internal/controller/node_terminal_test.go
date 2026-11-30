@@ -22,7 +22,12 @@ func nodeTerminalFixture(connected bool) *deploy.NodeTerminalObservation {
 
 func initializedTerminalFixture(t *testing.T) (*Store, *browser, string, string, *nodeControllerFixture) {
 	t.Helper()
-	s, b := setup(t)
+	return initializedTerminalFixtureWithSetup(t, setup)
+}
+
+func initializedTerminalFixtureWithSetup(t *testing.T, createStore func(*testing.T) (*Store, *browser)) (*Store, *browser, string, string, *nodeControllerFixture) {
+	t.Helper()
+	s, b := createStore(t)
 	b.login()
 	host, f := nodeFixture(t, s, b)
 	p := nodePlan(t, b, host, map[string]any{"action": "INITIALIZE", "name": "terminal environment", "account": "ubuntu", "source": map[string]string{"type": "OFFICIAL"}})

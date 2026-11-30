@@ -14,7 +14,7 @@ import (
 	"time"
 )
 
-func newProjectLinuxFixture(t *testing.T) (projectStore, projectActive, projectActive) {
+func newProjectLinuxTestDir(t *testing.T) string {
 	t.Helper()
 	if os.Geteuid() != 0 {
 		t.Skip("protected project state requires root")
@@ -37,6 +37,12 @@ func newProjectLinuxFixture(t *testing.T) (projectStore, projectActive, projectA
 			t.Error(err)
 		}
 	})
+	return base
+}
+
+func newProjectLinuxFixture(t *testing.T) (projectStore, projectActive, projectActive) {
+	t.Helper()
+	base := newProjectLinuxTestDir(t)
 	p := staticProjectFixture(fixtureReleaseA)
 	s := newProjectStore(p, filepath.Join(base, "state"))
 	s.releases, s.logs, s.control = filepath.Join(base, "releases"), filepath.Join(base, "logs"), filepath.Join(base, "site.conf")
@@ -60,6 +66,79 @@ func newProjectLinuxFixture(t *testing.T) (projectStore, projectActive, projectA
 		}
 	}
 	return s, a, b
+}
+
+func TestJavaRollbackChecksFrozenJarBeforeActivation(t *testing.T) {
+	jar, hash, size := jarFixture(t, "Manifest-Version: 1.0\nMain-Class: demo.Main\n\n", 65)
+	content, err := os.ReadFile(jar)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name   string
+		mutate func(dir, file string) error
+	}{
+		{"changed bytes", func(_, file string) error {
+			changed := bytes.Clone(content)
+			changed[len(changed)-1] ^= 1
+			return os.WriteFile(file, changed, 0600)
+		}},
+		{"symlinked JAR", func(_, file string) error {
+			target := file + ".real"
+			if err := os.Rename(file, target); err != nil {
+				return err
+			}
+			return os.Symlink(target, file)
+		}},
+		{"symlinked release directory", func(dir, _ string) error {
+			target := dir + ".real"
+			if err := os.Rename(dir, target); err != nil {
+				return err
+			}
+			return os.Symlink(target, dir)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			base := newProjectLinuxTestDir(t)
+			s := projectStore{releases: base, control: filepath.Join(base, "service"), kind: "JAVA"}
+			spec := ProjectDeployment{Kind: "JAVA", ArtifactSHA256: hash, ArtifactSize: size}
+			frozen := projectActive{ReleaseID: fixtureReleaseA, Spec: spec}
+			dir := s.dir(frozen.ReleaseID)
+			if err := os.Mkdir(dir, 0700); err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(dir, "app.jar")
+			if err := os.WriteFile(path, content, 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.validateRollbackArtifact(spec, frozen); err != nil {
+				t.Fatalf("the unchanged previous release was rejected: %v", err)
+			}
+			mismatch := spec
+			mismatch.ArtifactSHA256 = strings.Repeat("0", 64)
+			if err := s.validateRollbackArtifact(mismatch, frozen); !errors.Is(err, projectRollbackArtifactInvalid) {
+				t.Fatalf("accepted mismatched request and local metadata: %v", err)
+			}
+			if err := tc.mutate(dir, path); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.validateRollbackArtifact(spec, frozen); !errors.Is(err, projectRollbackArtifactInvalid) {
+				t.Fatalf("accepted an unsafe frozen JAR: %v", err)
+			}
+			s.healthy = func(context.Context, ProjectDeployment, string) bool { return false }
+			s.reload = func(context.Context, ProjectDeployment, bool) error {
+				t.Fatal("recovery tried to restart with an unsafe JAR")
+				return nil
+			}
+			body := []byte("current baseline control")
+			if err := s.restore(context.Background(), projectActive{}, frozen, body, nil, body); !errors.Is(err, projectRecoveryRequired) {
+				t.Fatalf("expected recovery to hold its journal on an unsafe baseline: %v", err)
+			}
+			if _, err := os.Stat(s.control); !os.IsNotExist(err) {
+				t.Fatalf("recovery wrote the unit before validating the baseline: %v", err)
+			}
+		})
+	}
 }
 
 func TestProjectDeploymentLinuxReconcilesAndRollsBackFrozenRelease(t *testing.T) {

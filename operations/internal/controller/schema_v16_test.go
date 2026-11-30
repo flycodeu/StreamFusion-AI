@@ -84,7 +84,7 @@ func TestSchemaSixteenPreservesOriginalJobsReferencesAndLocks(t *testing.T) {
 	}
 	before := schemaSixteenRows(t, db)
 	db.Close()
-	s, err := Open(f.dir)
+	s, err := openHistoricalCopy(f.dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -130,7 +130,7 @@ func TestSchemaSixteenFailureRollsBackWithoutDroppingHistory(t *testing.T) {
 	}
 	before := schemaSixteenRows(t, db)
 	db.Close()
-	if s, err := Open(f.dir); err == nil {
+	if s, err := openHistoricalCopy(f.dir); err == nil {
 		s.Close()
 		t.Fatal("invalid historical row migrated")
 	}
