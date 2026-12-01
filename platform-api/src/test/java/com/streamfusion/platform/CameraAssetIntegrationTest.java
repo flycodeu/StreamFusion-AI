@@ -188,8 +188,8 @@ class CameraAssetIntegrationTest extends CameraTestSupport {
                 write(post("/camera-groups"), admin, Map.of("name", "作业区域"), 201)
                         .path("groupId")
                         .asText();
-        archive(admin, visibleId, group);
-        archive(admin, hiddenId, group);
+        placeChannelDevice(admin, visibleId, group);
+        placeChannelDevice(admin, hiddenId, group);
         String userId =
                 write(post("/user"), admin, Map.of("username", "CameraWorker"), 201)
                         .path("id")
@@ -229,7 +229,7 @@ class CameraAssetIntegrationTest extends CameraTestSupport {
         write(put("/cameras/" + visibleId), worker, Map.of("version", "1", "name", "许可的新名称"), 200);
         var forbidden = new LinkedHashMap<String, Object>();
         forbidden.put("version", "2");
-        forbidden.put("groupId", null);
+        forbidden.put("lifecycle", "DISABLED");
         write(put("/cameras/" + visibleId), worker, forbidden, 403);
         write(post("/cameras"), worker, cameraBody(sourceId, "不允许创建", requestId()), 403);
         mvc.perform(
@@ -376,7 +376,7 @@ class CameraAssetIntegrationTest extends CameraTestSupport {
                 write(post("/camera-groups"), admin, Map.of("name", "已归档区"), 201)
                         .path("groupId")
                         .asText();
-        archive(admin, id, group);
+        placeChannelDevice(admin, id, group);
         write(put("/cameras/" + id), admin, Map.of("version", "1", "lifecycle", "DISABLED"), 409);
         JsonNode preview =
                 write(
@@ -422,27 +422,5 @@ class CameraAssetIntegrationTest extends CameraTestSupport {
                                 .path("lifecycle")
                                 .asText())
                 .isEqualTo("ENABLED");
-    }
-
-    private void archive(Csrf auth, String cameraId, String groupId) throws Exception {
-        JsonNode preview =
-                write(
-                        post("/cameras/" + cameraId + "/move-preview"),
-                        auth,
-                        Map.of("cameraVersion", "0", "targetGroupId", groupId),
-                        200);
-        write(
-                put("/cameras/" + cameraId),
-                auth,
-                Map.of(
-                        "version",
-                        "0",
-                        "groupId",
-                        groupId,
-                        "lifecycle",
-                        "ENABLED",
-                        "confirmation",
-                        preview.path("confirmation").asText()),
-                200);
     }
 }

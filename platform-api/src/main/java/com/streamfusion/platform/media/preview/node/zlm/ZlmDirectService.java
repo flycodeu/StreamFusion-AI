@@ -1,5 +1,7 @@
 package com.streamfusion.platform.media.preview.node.zlm;
 
+import com.streamfusion.platform.audit.pojo.dto.AuditContextDto;
+import com.streamfusion.platform.audit.service.AuditService;
 import com.streamfusion.platform.common.exception.BusinessException;
 import com.streamfusion.platform.common.exception.ErrorCode;
 import com.streamfusion.platform.media.preview.PreviewDeadline;
@@ -12,10 +14,8 @@ import com.streamfusion.platform.media.preview.node.PreviewNodeRepository;
 import com.streamfusion.platform.media.preview.node.PreviewScheduler;
 import com.streamfusion.platform.media.preview.node.ZlmDirectConnection;
 import com.streamfusion.platform.media.preview.node.ZlmDirectGateway;
-import com.streamfusion.platform.monitor.audit.pojo.dto.AuditContextDto;
-import com.streamfusion.platform.monitor.audit.service.AuditService;
-import com.streamfusion.platform.system.access.mapper.AccessMapper;
 import com.streamfusion.platform.system.access.service.AccessService;
+import com.streamfusion.platform.system.access.service.AccessWriteLock;
 import com.streamfusion.platform.system.auth.service.CurrentUserService;
 import java.net.URI;
 import java.nio.file.Files;
@@ -79,7 +79,7 @@ public final class ZlmDirectService {
     private final ZlmDirectGateway gateway;
     private final CurrentUserService current;
     private final AccessService access;
-    private final AccessMapper coordination;
+    private final AccessWriteLock coordination;
     private final AuditService audit;
     private final OpsPreviewCatalog ops;
     private final TransactionTemplate transactions;
@@ -93,7 +93,7 @@ public final class ZlmDirectService {
             ZlmDirectGateway gateway,
             CurrentUserService current,
             AccessService access,
-            AccessMapper coordination,
+            AccessWriteLock coordination,
             AuditService audit,
             OpsPreviewCatalog ops,
             PlatformTransactionManager transactions) {
@@ -484,7 +484,7 @@ public final class ZlmDirectService {
         synchronized (manager) {
             return transactions.execute(
                     status -> {
-                        if (coordination.lockSuperAdminRole() == null)
+                        if (!coordination.acquire())
                             throw BusinessException.error(ErrorCode.FORBIDDEN);
                         long actor = administrator();
                         T result = mutation.get();

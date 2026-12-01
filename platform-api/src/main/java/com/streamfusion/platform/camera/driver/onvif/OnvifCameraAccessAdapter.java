@@ -1,15 +1,17 @@
 package com.streamfusion.platform.camera.driver.onvif;
 
-import static com.streamfusion.platform.camera.access.adapter.CameraXml.*;
+import static com.streamfusion.platform.camera.transport.http.CameraXml.*;
+import static com.streamfusion.platform.common.exception.BusinessException.error;
+import static com.streamfusion.platform.common.exception.ErrorCode.VALIDATION_ERROR;
 
-import com.streamfusion.platform.camera.access.adapter.CameraAccessAdapter;
-import com.streamfusion.platform.camera.access.adapter.CameraAccessCatalog;
-import com.streamfusion.platform.camera.access.adapter.CameraAccessContext;
-import com.streamfusion.platform.camera.access.adapter.CameraAdapterDescriptor;
-import com.streamfusion.platform.camera.access.adapter.CameraAdapterException;
-import com.streamfusion.platform.camera.access.adapter.CameraCatalogSupport;
-import com.streamfusion.platform.camera.access.adapter.CameraHttpTransport;
-import com.streamfusion.platform.camera.access.adapter.CameraRequestAuthentication;
+import com.streamfusion.platform.camera.access.catalog.CameraCatalogSupport;
+import com.streamfusion.platform.camera.driver.spi.CameraAccessAdapter;
+import com.streamfusion.platform.camera.driver.spi.CameraAccessCatalog;
+import com.streamfusion.platform.camera.driver.spi.CameraAccessContext;
+import com.streamfusion.platform.camera.driver.spi.CameraAdapterDescriptor;
+import com.streamfusion.platform.camera.driver.spi.CameraAdapterException;
+import com.streamfusion.platform.camera.transport.http.CameraHttpTransport;
+import com.streamfusion.platform.camera.transport.http.CameraRequestAuthentication;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -50,8 +52,7 @@ public class OnvifCameraAccessAdapter implements CameraAccessAdapter {
             String channelKey, CameraAccessCatalog.Locator locator) {
         var config = new LinkedHashMap<>(CameraCatalogSupport.tokenLocator(locator));
         if (!(MEDIA.equals(locator.serviceNamespace()) || MEDIA2.equals(locator.serviceNamespace()))
-                || locator.serviceEndpoint() == null)
-            throw com.streamfusion.platform.camera.service.CameraSourceRules.invalid();
+                || locator.serviceEndpoint() == null) throw error(VALIDATION_ERROR);
         config.put("serviceNamespace", locator.serviceNamespace());
         config.put("serviceEndpoint", locator.serviceEndpoint().toASCIIString());
         return config;

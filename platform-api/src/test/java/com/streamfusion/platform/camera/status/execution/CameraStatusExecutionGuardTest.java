@@ -5,13 +5,13 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
 
-import com.streamfusion.platform.camera.pojo.entity.CameraChannelEntity;
-import com.streamfusion.platform.camera.pojo.entity.CameraProfileEntity;
-import com.streamfusion.platform.camera.service.CameraAccessService;
-import com.streamfusion.platform.camera.service.CameraCryptoService;
-import com.streamfusion.platform.camera.service.CameraRtspTargetService;
+import com.streamfusion.platform.camera.device.entity.CameraChannelEntity;
+import com.streamfusion.platform.camera.device.entity.CameraProfileEntity;
+import com.streamfusion.platform.camera.scope.CameraAccessService;
+import com.streamfusion.platform.camera.source.CameraCryptoService;
 import com.streamfusion.platform.camera.status.plan.CameraStatusPlanEntity;
 import com.streamfusion.platform.camera.status.plan.CameraStatusPlanMapper;
+import com.streamfusion.platform.camera.status.probe.CameraRtspTargetService;
 import com.streamfusion.platform.common.exception.BusinessException;
 import com.streamfusion.platform.common.exception.ErrorCode;
 import com.streamfusion.platform.system.access.service.AccessService;

@@ -4,7 +4,7 @@ import { clearIdentity, sessionState } from '../session/state'
 import { endedNotice } from '../session/endedNotice'
 
 const replace = vi.hoisted(() => vi.fn().mockResolvedValue(undefined))
-vi.mock('../router', () => ({ router: { replace } }))
+vi.mock('../router/index', () => ({ router: { replace } }))
 beforeEach(() => {
   clearIdentity()
   endedNotice.value = null

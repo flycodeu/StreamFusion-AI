@@ -5,8 +5,9 @@ import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import com.streamfusion.platform.camera.access.adapter.*;
 import com.streamfusion.platform.camera.access.service.*;
+import com.streamfusion.platform.camera.driver.spi.CameraAccessCatalog;
+import com.streamfusion.platform.camera.driver.spi.CameraAdapterException;
 import com.streamfusion.platform.common.exception.BusinessException;
 import com.streamfusion.platform.support.CameraTestSupport;
 import java.util.*;

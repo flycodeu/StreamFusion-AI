@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { RoleOption } from '../../api/roles/types'
+import type { RoleOption } from '../role/api/types'
 import { protectedRoleSelection, roleChoices } from './roleSelection'
 
 const admin: RoleOption = { id: '1', name: '超级管理员', code: 'SUPER_ADMIN' }

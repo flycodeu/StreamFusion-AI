@@ -2,17 +2,17 @@ package com.streamfusion.platform.camera.status.plan;
 
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.fasterxml.jackson.annotation.JsonAnySetter;
-import com.streamfusion.platform.camera.mapper.CameraChannelMapper;
-import com.streamfusion.platform.camera.mapper.CameraDeviceGroupRow;
-import com.streamfusion.platform.camera.mapper.CameraProfileMapper;
-import com.streamfusion.platform.camera.mapper.CameraScopeMapper;
-import com.streamfusion.platform.camera.pojo.entity.CameraChannelEntity;
-import com.streamfusion.platform.camera.pojo.entity.CameraProfileEntity;
-import com.streamfusion.platform.camera.pojo.vo.CameraAddressVo;
-import com.streamfusion.platform.camera.service.CameraAccessService;
-import com.streamfusion.platform.camera.service.CameraCryptoService;
-import com.streamfusion.platform.camera.service.CameraRtspTargetService;
-import com.streamfusion.platform.camera.service.CameraSourceQueries;
+import com.streamfusion.platform.camera.device.entity.CameraChannelEntity;
+import com.streamfusion.platform.camera.device.entity.CameraProfileEntity;
+import com.streamfusion.platform.camera.device.mapper.CameraChannelMapper;
+import com.streamfusion.platform.camera.device.mapper.CameraDeviceGroupRow;
+import com.streamfusion.platform.camera.device.mapper.CameraProfileMapper;
+import com.streamfusion.platform.camera.device.vo.CameraAddressVo;
+import com.streamfusion.platform.camera.scope.CameraAccessService;
+import com.streamfusion.platform.camera.scope.mapper.CameraScopeMapper;
+import com.streamfusion.platform.camera.source.CameraCryptoService;
+import com.streamfusion.platform.camera.source.CameraSourceQueries;
+import com.streamfusion.platform.camera.status.probe.CameraRtspTargetService;
 import com.streamfusion.platform.camera.status.query.CameraDeviceStatusVo;
 import com.streamfusion.platform.camera.status.query.CameraStatusPageRow;
 import com.streamfusion.platform.camera.status.query.CameraStatusQueryService;
@@ -48,7 +48,7 @@ public class CameraStatusPlanTargetsService {
     private final CameraRtspTargetService rtsp;
     private final CameraStatusQueryService status;
     private final CameraSourceQueries sources;
-    private final com.streamfusion.platform.camera.service.CameraGroupService groups;
+    private final com.streamfusion.platform.camera.group.CameraGroupService groups;
 
     public record Query(
             @Schema(description = "核对范围：ALL为当前授权全量，GROUPS为视频分组，PAGE为指定设备，PLAN为已有任务") String scope,

@@ -4,7 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.fasterxml.jackson.databind.json.JsonMapper;
 import com.streamfusion.platform.common.config.PlatformProperties;
-import com.streamfusion.platform.monitor.diagnostics.DiagnosticLog;
+import com.streamfusion.platform.common.web.RequestDiagnostics;
 import com.streamfusion.platform.system.auth.guard.ClientIpResolver;
 import com.streamfusion.platform.system.auth.guard.IpGuardProperties;
 import java.nio.file.*;
@@ -55,8 +55,8 @@ class SecurityMonitorTest {
         request.addHeader("Authorization", "secret-token");
         request.setQueryString("password=secret-query");
         request.setAttribute("traceId", "a".repeat(32));
-        request.setAttribute(SecurityMonitor.ACTOR_ATTRIBUTE, 42L);
-        request.setAttribute(DiagnosticLog.ERROR_CODE, code);
+        request.setAttribute(RequestDiagnostics.AUTHENTICATED_ACTOR, 42L);
+        request.setAttribute(RequestDiagnostics.ERROR_CODE, code);
         monitor.observe(request, status, known);
     }
 

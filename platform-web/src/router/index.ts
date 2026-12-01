@@ -1,5 +1,5 @@
 import { createRouter, createWebHistory } from 'vue-router'
-import type { MenuRoute } from '../api/auth/types'
+import type { MenuRoute } from '../features/auth/api/types'
 import { refreshIdentity, restoreSession } from '../session/session'
 import { sessionState } from '../session/state'
 import { buildMenuRoutes, fixedPaths } from './dynamic/routes'

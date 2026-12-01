@@ -9,13 +9,13 @@ import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.streamfusion.platform.bootstrap.security.ModuleAuthorizationInterceptor;
 import com.streamfusion.platform.common.exception.BusinessException;
 import com.streamfusion.platform.common.exception.ErrorCode;
 import com.streamfusion.platform.common.security.ModuleAccess;
-import com.streamfusion.platform.common.security.ModuleAuthorizationInterceptor;
-import com.streamfusion.platform.common.security.ModuleAuthorizationService;
 import com.streamfusion.platform.common.web.ApiErrorWriter;
 import com.streamfusion.platform.system.auth.controller.AuthController;
+import com.streamfusion.platform.system.auth.security.ModuleAuthorizationService;
 import com.streamfusion.platform.system.auth.service.CurrentUserService;
 import com.streamfusion.platform.system.user.pojo.entity.UserEntity;
 import java.util.Arrays;

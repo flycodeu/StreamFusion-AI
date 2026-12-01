@@ -4,11 +4,11 @@ import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.streamfusion.platform.camera.access.adapter.CameraAccessContext;
-import com.streamfusion.platform.camera.access.adapter.CameraAdapterException;
-import com.streamfusion.platform.camera.locator.StreamLocatorAdapter;
-import com.streamfusion.platform.camera.locator.StreamLocatorAdapterRegistry;
-import com.streamfusion.platform.camera.pojo.entity.CameraLocatorEntity;
+import com.streamfusion.platform.camera.driver.registry.StreamLocatorAdapterRegistry;
+import com.streamfusion.platform.camera.driver.spi.CameraAccessContext;
+import com.streamfusion.platform.camera.driver.spi.CameraAdapterException;
+import com.streamfusion.platform.camera.driver.spi.StreamLocatorAdapter;
+import com.streamfusion.platform.camera.locator.entity.CameraLocatorEntity;
 import java.net.URI;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
@@ -31,12 +31,12 @@ class CameraStatusStreamResolverTest {
         var locator = locator("FIXTURE");
         var config = json.createObjectNode().put("profileToken", "Profile-A");
         URI expected = URI.create("rtsp://192.0.2.10:554/fixture");
-        when(adapter.resolve(locator, config, context)).thenReturn(expected);
+        when(adapter.resolve("FIXTURE", config, context)).thenReturn(expected);
 
         assertThat(resolver.supports("FIXTURE")).isTrue();
         assertThat(resolver.supports("UNKNOWN")).isFalse();
         assertThat(resolver.configuredUri(locator, config, context)).isEqualTo(expected);
-        verify(adapter).resolve(locator, config, context);
+        verify(adapter).resolve("FIXTURE", config, context);
     }
 
     @ParameterizedTest
@@ -55,7 +55,7 @@ class CameraStatusStreamResolverTest {
         var config = json.createObjectNode();
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
         Runnable checkActive = mock(Runnable.class);
-        when(adapter.resolve(eq(locator), eq(config), any()))
+        when(adapter.resolve(eq("ONVIF"), eq(config), any()))
                 .thenAnswer(
                         invocation -> {
                             CameraAccessContext execution = invocation.getArgument(2);

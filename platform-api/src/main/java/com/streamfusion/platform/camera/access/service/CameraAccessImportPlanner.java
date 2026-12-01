@@ -1,23 +1,23 @@
 package com.streamfusion.platform.camera.access.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import com.streamfusion.platform.camera.access.adapter.CameraAccessAdapterRegistry;
-import com.streamfusion.platform.camera.access.adapter.CameraAccessCatalog;
-import com.streamfusion.platform.camera.access.pojo.CameraConnection;
-import com.streamfusion.platform.camera.access.pojo.ImportSelection;
-import com.streamfusion.platform.camera.mapper.CameraChannelMapper;
-import com.streamfusion.platform.camera.mapper.CameraDeviceGroupMapper;
-import com.streamfusion.platform.camera.mapper.CameraDeviceMapper;
-import com.streamfusion.platform.camera.mapper.CameraProfileMapper;
-import com.streamfusion.platform.camera.mapper.CameraSourceBindingMapper;
-import com.streamfusion.platform.camera.pojo.entity.CameraChannelEntity;
-import com.streamfusion.platform.camera.pojo.entity.CameraProfileEntity;
-import com.streamfusion.platform.camera.service.CameraAccessService;
-import com.streamfusion.platform.camera.service.CameraAccessService.Actor;
-import com.streamfusion.platform.camera.service.CameraCryptoService;
-import com.streamfusion.platform.camera.service.CameraSourceRules;
-import com.streamfusion.platform.camera.service.CameraSourceService;
-import com.streamfusion.platform.camera.service.CameraStreamClassification;
+import com.streamfusion.platform.camera.access.model.CameraConnection;
+import com.streamfusion.platform.camera.access.model.ImportSelection;
+import com.streamfusion.platform.camera.device.entity.CameraChannelEntity;
+import com.streamfusion.platform.camera.device.entity.CameraProfileEntity;
+import com.streamfusion.platform.camera.device.mapper.CameraChannelMapper;
+import com.streamfusion.platform.camera.device.mapper.CameraDeviceGroupMapper;
+import com.streamfusion.platform.camera.device.mapper.CameraDeviceMapper;
+import com.streamfusion.platform.camera.device.mapper.CameraProfileMapper;
+import com.streamfusion.platform.camera.driver.profile.CameraStreamClassification;
+import com.streamfusion.platform.camera.driver.registry.CameraAccessAdapterRegistry;
+import com.streamfusion.platform.camera.driver.spi.CameraAccessCatalog;
+import com.streamfusion.platform.camera.scope.CameraAccessService;
+import com.streamfusion.platform.camera.scope.CameraAccessService.Actor;
+import com.streamfusion.platform.camera.source.CameraCryptoService;
+import com.streamfusion.platform.camera.source.CameraSourceRules;
+import com.streamfusion.platform.camera.source.CameraSourceService;
+import com.streamfusion.platform.camera.source.mapper.CameraSourceBindingMapper;
 import com.streamfusion.platform.common.exception.BusinessException;
 import com.streamfusion.platform.common.exception.ErrorCode;
 import com.streamfusion.platform.common.validation.DecimalInput;
@@ -50,6 +50,7 @@ class CameraAccessImportPlanner {
     private final CameraSourceBindingMapper bindings;
     private final CameraAccessService access;
     private final CameraCryptoService crypto;
+    private final CameraStreamClassification classification;
 
     record Selected(
             int index,
@@ -63,7 +64,8 @@ class CameraAccessImportPlanner {
             Map<String, CameraChannelEntity> existing,
             Map<Long, List<CameraProfileEntity>> profiles,
             String proof,
-            int newCount,
+            int deviceCount,
+            int newDeviceCount,
             int unresolvedCount,
             Long targetDeviceId) {}
 
@@ -77,8 +79,8 @@ class CameraAccessImportPlanner {
             var profile = found.get(i);
             if ("MAIN"
                     .equals(
-                            CameraStreamClassification.classify(
-                                            profile.usageHint(), "UNKNOWN", profile.name())
+                            classification
+                                    .classify(profile.usageHint(), "UNKNOWN", profile.name())
                                     .usageHint())) {
                 defaultProfile = "p" + i;
                 break;
@@ -128,37 +130,56 @@ class CameraAccessImportPlanner {
         Long targetDeviceId = bindExplicitTarget(sourceId, input.target(), selected, existing);
         loadExistingProfiles(sourceId, existing, existingProfiles);
         int unresolved = 0;
-        int newCount = 0;
+        Map<String, Long> sourceDevices = new TreeMap<>();
+        Set<Long> localDevices = new HashSet<>();
+        Set<String> newDevices = new HashSet<>();
         for (var item : selected) {
-            var observed = catalog.deviceFor(item.channel());
+            var observed = catalog.deviceForImport(item.channel());
             var previous = existing.get(item.channel().externalKey());
-            if (sourceId != null && observed != null) {
-                Long mapped = bindings.deviceId(sourceId, opaque(observed.externalKey(), 512));
-                Long owner =
-                        targetDeviceId == null && previous != null
-                                ? previous.getDeviceId()
-                                : targetDeviceId;
-                if (mapped != null && owner != null && !mapped.equals(owner))
-                    throw BusinessException.error(ErrorCode.CONFLICT);
-                if (mapped == null && owner != null && targetDeviceId == null)
-                    throw BusinessException.error(ErrorCode.CONFLICT);
+            Long owner =
+                    targetDeviceId != null || previous == null
+                            ? targetDeviceId
+                            : previous.getDeviceId();
+            Long mapped = null;
+            if (observed != null) {
+                String key = opaque(observed.externalKey(), 512);
+                if (sourceId != null) {
+                    if (!sourceDevices.containsKey(key))
+                        sourceDevices.put(key, bindings.deviceId(sourceId, key));
+                    mapped = sourceDevices.get(key);
+                    if (owner != null
+                            && (mapped != null && !mapped.equals(owner)
+                                    || mapped == null && targetDeviceId == null))
+                        throw BusinessException.error(ErrorCode.CONFLICT);
+                }
             }
-            if (targetDeviceId == null
-                    && previous == null
-                    && catalog.needsDeviceBinding(item.channel())) {
+            if (owner == null && catalog.needsDeviceBinding(item.channel())) {
                 unresolved++;
-            } else if (previous == null) {
-                newCount++;
+            } else if (owner != null) {
+                localDevices.add(owner);
+            } else if (mapped != null) {
+                localDevices.add(mapped);
+            } else if (observed != null) {
+                newDevices.add(observed.externalKey());
             }
         }
-        String proof = signProof(connection, catalog, input, selected, existing, existingProfiles);
+        String proof =
+                signProof(
+                        connection,
+                        catalog,
+                        input,
+                        selected,
+                        existing,
+                        existingProfiles,
+                        sourceDevices);
         return new Prepared(
                 selected,
                 group,
                 existing,
                 existingProfiles,
                 proof,
-                newCount,
+                localDevices.size() + newDevices.size(),
+                newDevices.size(),
                 unresolved,
                 targetDeviceId);
     }
@@ -322,7 +343,8 @@ class CameraAccessImportPlanner {
             ImportSelection input,
             List<Selected> selected,
             Map<String, CameraChannelEntity> existing,
-            Map<Long, List<CameraProfileEntity>> existingProfiles) {
+            Map<Long, List<CameraProfileEntity>> existingProfiles,
+            Map<String, Long> sourceDevices) {
         var normalized =
                 selected.stream()
                         .map(
@@ -356,7 +378,12 @@ class CameraAccessImportPlanner {
                                                 .toList())));
         return crypto.sign(
                 "camera-access-import-selection",
-                List.of(connection, catalog, input.withoutConfirmation(normalized), existingState));
+                List.of(
+                        connection,
+                        catalog,
+                        input.withoutConfirmation(normalized),
+                        existingState,
+                        sourceDevices));
     }
 
     private static int localIndex(String value, char prefix, int max) {

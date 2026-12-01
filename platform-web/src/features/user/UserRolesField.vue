@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { ElOption, ElSelect } from 'element-plus'
-import type { RoleOption } from '../../api/roles/types'
+import type { RoleOption } from '../role/api/types'
 import { protectedRoleSelection, roleChoices } from './roleSelection'
 
 const props = defineProps<{

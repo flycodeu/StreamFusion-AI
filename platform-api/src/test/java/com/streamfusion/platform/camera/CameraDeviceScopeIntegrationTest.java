@@ -340,34 +340,69 @@ class CameraDeviceScopeIntegrationTest extends CameraTestSupport {
     }
 
     @Test
-    void addingADevicePlacementInvalidatesAPreparedChannelMove() throws Exception {
+    void addingDeviceMembershipInvalidatesPreparedChannelLifecycleWithoutChangingGroups()
+            throws Exception {
         var auth = admin();
         var fixture = fixture(auth);
-        String destination = group(auth, "新位置", null), user = user(auth, "PreparedDeviceViewer");
-        save(auth, user, "0", List.of(fixture.right()), List.of());
         jdbc.update(
                 "DELETE FROM camera_device_group WHERE device_id=7000 AND group_id=?",
                 fixture.left());
-        var preview =
-                write(
-                        post("/cameras/" + fixture.first() + "/move-preview"),
-                        auth,
-                        Map.of("cameraVersion", "0", "targetGroupId", destination),
-                        200);
+        String channel = "/cameras/" + fixture.first();
+        var input = Map.of("cameraVersion", "0", "targetLifecycle", "DISABLED");
+        var old = write(post(channel + "/lifecycle-preview"), auth, input, 200);
         addFixtureGroup(7000L, fixture.left());
         write(
-                put("/cameras/" + fixture.first()),
+                put(channel),
                 auth,
                 Map.of(
                         "version",
                         "0",
-                        "groupId",
-                        destination,
                         "lifecycle",
-                        "ENABLED",
+                        "DISABLED",
                         "confirmation",
-                        preview.path("confirmation").asText()),
+                        old.path("confirmation").asText()),
                 409);
+        var prepared = write(post(channel + "/lifecycle-preview"), auth, input, 200);
+        String sibling = "/cameras/" + fixture.second();
+        var siblingPreview = write(post(sibling + "/lifecycle-preview"), auth, input, 200);
+        write(
+                put(sibling),
+                auth,
+                Map.of(
+                        "version",
+                        "0",
+                        "lifecycle",
+                        "DISABLED",
+                        "confirmation",
+                        siblingPreview.path("confirmation").asText()),
+                200);
+        write(
+                put(channel),
+                auth,
+                Map.of(
+                        "version",
+                        "0",
+                        "lifecycle",
+                        "DISABLED",
+                        "confirmation",
+                        prepared.path("confirmation").asText()),
+                409);
+        var fresh = write(post(channel + "/lifecycle-preview"), auth, input, 200);
+        var disabled =
+                write(
+                        put(channel),
+                        auth,
+                        Map.of(
+                                "version",
+                                "0",
+                                "lifecycle",
+                                "DISABLED",
+                                "confirmation",
+                                fresh.path("confirmation").asText()),
+                        200);
+        assertThat(disabled.path("lifecycle").asText()).isEqualTo("DISABLED");
+        assertThat(read("/camera-devices/7000/groups", auth).path("groupIds").toString())
+                .contains(fixture.left(), fixture.right());
     }
 
     private record Fixture(

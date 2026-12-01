@@ -1,8 +1,8 @@
 package com.streamfusion.platform.system.auth.guard;
 
+import com.streamfusion.platform.audit.pojo.dto.AuditContextDto;
 import com.streamfusion.platform.common.exception.BusinessException;
 import com.streamfusion.platform.common.exception.ErrorCode;
-import com.streamfusion.platform.monitor.audit.pojo.dto.AuditContextDto;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.function.Supplier;
 import lombok.RequiredArgsConstructor;

@@ -5,11 +5,11 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
 
-import com.streamfusion.platform.camera.pojo.entity.CameraChannelEntity;
-import com.streamfusion.platform.camera.pojo.entity.CameraProfileEntity;
-import com.streamfusion.platform.camera.service.CameraRtspTargetService;
+import com.streamfusion.platform.camera.device.entity.CameraChannelEntity;
+import com.streamfusion.platform.camera.device.entity.CameraProfileEntity;
 import com.streamfusion.platform.camera.status.probe.CameraMediaEvidence;
 import com.streamfusion.platform.camera.status.probe.CameraProbeResult;
+import com.streamfusion.platform.camera.status.probe.CameraRtspTargetService;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDateTime;

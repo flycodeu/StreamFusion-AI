@@ -1,9 +1,9 @@
 package com.streamfusion.platform.camera.locator;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import com.streamfusion.platform.camera.access.adapter.CameraAdapterException;
-import com.streamfusion.platform.camera.pojo.entity.CameraLocatorEntity;
-import com.streamfusion.platform.camera.service.CameraCryptoService;
+import com.streamfusion.platform.camera.driver.spi.CameraAdapterException;
+import com.streamfusion.platform.camera.locator.entity.CameraLocatorEntity;
+import com.streamfusion.platform.camera.source.CameraCryptoService;
 import com.streamfusion.platform.common.exception.BusinessException;
 
 /** The database envelope binds the configuration to its source, profile and driver. */

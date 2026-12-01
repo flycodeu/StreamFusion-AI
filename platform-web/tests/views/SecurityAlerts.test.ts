@@ -8,7 +8,7 @@ import { securityAdmin, securityAlert, securityFeed } from '../support/securityA
 import { sessionState } from '../../src/session/state'
 
 const getSecurityAlerts = vi.hoisted(() => vi.fn())
-vi.mock('../../src/api/security/alerts', async (original) => ({
+vi.mock('../../src/features/security/api/alerts', async (original) => ({
   ...(await original<object>()),
   getSecurityAlerts,
 }))

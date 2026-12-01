@@ -1,11 +1,14 @@
 package com.streamfusion.platform.camera;
 
+import static com.streamfusion.platform.support.AccessDriverFixtures.profileClassification;
 import static org.assertj.core.api.Assertions.assertThat;
 
-import com.streamfusion.platform.camera.service.CameraStreamClassification;
+import com.streamfusion.platform.camera.driver.profile.CameraStreamClassification;
 import org.junit.jupiter.api.Test;
 
 class CameraStreamClassificationTest {
+    private static final CameraStreamClassification CLASSIFICATION = profileClassification();
+
     @Test
     void recognizesKnownNamesWithoutTreatingNamesAsIdentities() {
         assertThat(hint("mainStream")).isEqualTo("MAIN");
@@ -17,17 +20,13 @@ class CameraStreamClassificationTest {
         assertThat(hint("MainStreamForAnotherView")).isEqualTo("UNKNOWN");
         assertThat(hint("Profile_1")).isEqualTo("UNKNOWN");
         assertThat(hint(null)).isEqualTo("UNKNOWN");
-        assertThat(
-                        CameraStreamClassification.classify("CUSTOM", "MANUAL", "mainStream")
-                                .usageHint())
+        assertThat(CLASSIFICATION.classify("CUSTOM", "MANUAL", "mainStream").usageHint())
                 .isEqualTo("CUSTOM");
-        assertThat(
-                        CameraStreamClassification.classify("SUB", "DEVICE_REPORTED", "mainStream")
-                                .usageHint())
+        assertThat(CLASSIFICATION.classify("SUB", "DEVICE_REPORTED", "mainStream").usageHint())
                 .isEqualTo("SUB");
     }
 
     private String hint(String name) {
-        return CameraStreamClassification.classify("UNKNOWN", "UNKNOWN", name).usageHint();
+        return CLASSIFICATION.classify("UNKNOWN", "UNKNOWN", name).usageHint();
     }
 }

@@ -1,6 +1,6 @@
 package com.streamfusion.platform.camera.status.query;
 
-import com.streamfusion.platform.camera.pojo.vo.CameraAddressVo;
+import com.streamfusion.platform.camera.device.vo.CameraAddressVo;
 import io.swagger.v3.oas.annotations.media.Schema;
 import java.time.Instant;
 import java.util.List;

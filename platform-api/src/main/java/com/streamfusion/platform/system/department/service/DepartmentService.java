@@ -1,6 +1,6 @@
 package com.streamfusion.platform.system.department.service;
 
-import com.streamfusion.platform.monitor.audit.pojo.dto.AuditContextDto;
+import com.streamfusion.platform.audit.pojo.dto.AuditContextDto;
 import com.streamfusion.platform.system.department.pojo.dto.DepartmentTreeQueryDto;
 import com.streamfusion.platform.system.department.pojo.dto.DepartmentUpdateDto;
 import com.streamfusion.platform.system.department.pojo.dto.DepartmentWriteDto;

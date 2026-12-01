@@ -8,24 +8,24 @@ import { clearIdentity } from '../../src/session/state'
 import CameraManage from '../../src/views/camera/Manage.vue'
 import CameraGroupManage from '../../src/views/camera-group/Manage.vue'
 import ScopeManage from '../../src/views/camera-scope/Manage.vue'
-import CreateDialog from '../../src/features/camera/CreateDialog.vue'
-import DetailDialog from '../../src/features/camera/DetailDialog.vue'
-import PlanDialog from '../../src/features/camera-status/PlanDialog.vue'
-import PlanCameraPicker from '../../src/features/camera-status/PlanCameraPicker.vue'
-import DeviceDetailPanel from '../../src/features/camera/DeviceDetailPanel.vue'
-import DeviceMoveDialog from '../../src/features/camera/DeviceMoveDialog.vue'
-import DeviceEditor from '../../src/features/camera/DeviceEditor.vue'
-import ProfileEditor from '../../src/features/camera/ProfileEditor.vue'
-import PlacementDialog from '../../src/features/camera/PlacementDialog.vue'
-import ManualCreateDialog from '../../src/features/camera/ManualCreateDialog.vue'
-import ScanDialog from '../../src/features/camera-access/ScanDialog.vue'
-import SourceEditor from '../../src/features/camera-sources/SourceEditor.vue'
-import CandidateSelection from '../../src/features/camera-access/CandidateSelection.vue'
-import ConnectionForm from '../../src/features/camera-access/ConnectionForm.vue'
-import { newConnection } from '../../src/features/camera-access/form'
-import BulkImportPanel from '../../src/features/camera-access/BulkImportPanel.vue'
-import ImportTasksDialog from '../../src/features/camera-access/ImportTasksDialog.vue'
-import PlatformDirectory from '../../src/features/camera-access/PlatformDirectory.vue'
+import CreateDialog from '../../src/features/camera/access/CreateDialog.vue'
+import DetailDialog from '../../src/features/camera/device/DetailDialog.vue'
+import PlanDialog from '../../src/features/camera/status/PlanDialog.vue'
+import PlanCameraPicker from '../../src/features/camera/status/PlanCameraPicker.vue'
+import DeviceDetailPanel from '../../src/features/camera/device/DeviceDetailPanel.vue'
+import DeviceMoveDialog from '../../src/features/camera/device/DeviceMoveDialog.vue'
+import DeviceEditor from '../../src/features/camera/device/DeviceEditor.vue'
+import ProfileEditor from '../../src/features/camera/device/ProfileEditor.vue'
+import ChannelLifecycleDialog from '../../src/features/camera/device/ChannelLifecycleDialog.vue'
+import ManualCreateDialog from '../../src/features/camera/device/ManualCreateDialog.vue'
+import ScanDialog from '../../src/features/camera/access/ScanDialog.vue'
+import SourceEditor from '../../src/features/camera/source/SourceEditor.vue'
+import CandidateSelection from '../../src/features/camera/access/CandidateSelection.vue'
+import ConnectionForm from '../../src/features/camera/access/ConnectionForm.vue'
+import { newConnection } from '../../src/features/camera/access/form'
+import BulkImportPanel from '../../src/features/camera/access/BulkImportPanel.vue'
+import ImportTasksDialog from '../../src/features/camera/access/ImportTasksDialog.vue'
+import PlatformDirectory from '../../src/features/camera/access/PlatformDirectory.vue'
 import { ApiRequestError } from '../../src/lib/http/error'
 
 const api = vi.hoisted(() => ({
@@ -80,7 +80,6 @@ const api = vi.hoisted(() => ({
   createGroup: vi.fn(),
   updateGroup: vi.fn(),
   deleteGroup: vi.fn(),
-  previewCameraMove: vi.fn(),
   previewCameraLifecycle: vi.fn(),
   confirm: vi.fn(),
   success: vi.fn(),
@@ -91,14 +90,14 @@ const api = vi.hoisted(() => ({
   resumeStatusPlan: vi.fn(),
   inspectPlanTargets: vi.fn(),
 }))
-vi.mock('../../src/api/camera/api', () => api)
-vi.mock('../../src/api/camera-status/plans', () => api)
-vi.mock('../../src/api/camera-status/api', () => api)
-vi.mock('../../src/api/camera-status/planTargets', () => api)
-vi.mock('../../src/api/camera-access/api', () => api)
-vi.mock('../../src/api/camera-sources/api', () => api)
-vi.mock('../../src/api/camera-scopes/api', () => api)
-vi.mock('../../src/api/camera-groups/api', () => api)
+vi.mock('../../src/features/camera/device/api/api', () => api)
+vi.mock('../../src/features/camera/status/api/plans', () => api)
+vi.mock('../../src/features/camera/status/api/api', () => api)
+vi.mock('../../src/features/camera/status/api/planTargets', () => api)
+vi.mock('../../src/features/camera/access/api/api', () => api)
+vi.mock('../../src/features/camera/source/api/api', () => api)
+vi.mock('../../src/features/camera/scope/api/api', () => api)
+vi.mock('../../src/features/camera/groups/api/api', () => api)
 vi.mock('../../src/components/table/ColumnPicker.vue', () => ({ default: { render: () => null } }))
 vi.mock('element-plus', async () => {
   const { defineComponent, h, inject, provide } = await import('vue')
@@ -549,7 +548,8 @@ beforeEach(() => {
     confirmation: 'import-proof',
     groupPath: '厂区',
     affectedUserCount: 2,
-    cameraCount: 1,
+    deviceCount: 1,
+    selectedChannelCount: 1,
     unresolvedCount: 0,
   })
   api.importCandidates.mockResolvedValue({
@@ -635,7 +635,6 @@ beforeEach(() => {
     },
   ])
   api.getScopeCameras.mockResolvedValue({ items: [], total: 0, page: 1, size: 20 })
-  api.previewCameraMove.mockResolvedValue(impact)
   api.previewCameraLifecycle.mockResolvedValue(impact)
   api.confirm.mockResolvedValue('confirm')
   api.deleteCamera.mockResolvedValue(undefined)
@@ -3400,25 +3399,15 @@ describe('camera management interaction boundaries', () => {
     await click(root, '读取主动接入配置')
     expect(text(root)).toContain('无法读取主动接入配置')
   })
-  it('requires impact preview and explicit confirmation before assigning a camera', async () => {
-    api.getCamera.mockResolvedValue({
-      ...camera,
-      groupId: null,
-      groupPath: null,
-      lifecycle: 'PENDING_ASSIGNMENT',
-    })
-    const root = await mount(PlacementDialog, { cameraId: '10', action: 'move' })
-    const select = nodes(root).find((item) => item.type === 'ElTreeSelect')!
-    ;(select.props['onUpdate:modelValue'] as (value: string) => void)('30')
-    await nextTick()
+  it('requires impact preview before updating a channel lifecycle', async () => {
+    const root = await mount(ChannelLifecycleDialog, { cameraId: '10', action: 'disable' })
     await click(root, '查看影响')
     expect(api.updateCamera).not.toHaveBeenCalled()
-    expect(api.previewCameraMove).toHaveBeenCalledWith('10', '3', '30')
+    expect(api.previewCameraLifecycle).toHaveBeenCalledWith('10', '3', 'DISABLED')
     await click(root, '确认并应用')
     expect(api.updateCamera).toHaveBeenCalledWith('10', {
       version: '3',
-      groupId: '30',
-      lifecycle: 'ENABLED',
+      lifecycle: 'DISABLED',
       confirmation: 'proof',
     })
   })
@@ -3544,7 +3533,8 @@ describe('camera management interaction boundaries', () => {
       confirmation: 'signed-original-group',
       groupPath: '原目标',
       affectedUserCount: 1,
-      cameraCount: 1,
+      deviceCount: 1,
+      selectedChannelCount: 1,
       unresolvedCount: 0,
     })
     await pending

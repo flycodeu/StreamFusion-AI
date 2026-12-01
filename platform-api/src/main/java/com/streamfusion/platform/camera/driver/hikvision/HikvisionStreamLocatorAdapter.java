@@ -1,9 +1,8 @@
 package com.streamfusion.platform.camera.driver.hikvision;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import com.streamfusion.platform.camera.access.adapter.CameraAccessContext;
-import com.streamfusion.platform.camera.locator.StreamLocatorAdapter;
-import com.streamfusion.platform.camera.pojo.entity.CameraLocatorEntity;
+import com.streamfusion.platform.camera.driver.spi.CameraAccessContext;
+import com.streamfusion.platform.camera.driver.spi.StreamLocatorAdapter;
 import java.net.URI;
 import org.springframework.stereotype.Component;
 
@@ -20,7 +19,7 @@ public class HikvisionStreamLocatorAdapter implements StreamLocatorAdapter {
     }
 
     @Override
-    public URI resolve(CameraLocatorEntity locator, JsonNode config, CameraAccessContext context) {
+    public URI resolve(String locatorKind, JsonNode config, CameraAccessContext context) {
         return HikvisionRtsp.uri(context, config.path("profileToken").textValue());
     }
 }

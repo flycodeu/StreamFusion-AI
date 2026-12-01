@@ -1,11 +1,11 @@
 package com.streamfusion.platform.media.preview.node;
 
+import com.streamfusion.platform.audit.pojo.dto.AuditContextDto;
+import com.streamfusion.platform.audit.service.AuditService;
 import com.streamfusion.platform.common.exception.BusinessException;
 import com.streamfusion.platform.common.exception.ErrorCode;
-import com.streamfusion.platform.monitor.audit.pojo.dto.AuditContextDto;
-import com.streamfusion.platform.monitor.audit.service.AuditService;
-import com.streamfusion.platform.system.access.mapper.AccessMapper;
 import com.streamfusion.platform.system.access.service.AccessService;
+import com.streamfusion.platform.system.access.service.AccessWriteLock;
 import com.streamfusion.platform.system.auth.service.CurrentUserService;
 import java.util.Map;
 import java.util.function.Supplier;
@@ -20,7 +20,7 @@ public final class PreviewNodeAdministration {
     private final OpsPreviewCatalog ops;
     private final CurrentUserService current;
     private final AccessService access;
-    private final AccessMapper coordination;
+    private final AccessWriteLock coordination;
     private final AuditService audit;
     private final TransactionTemplate transactions;
 
@@ -29,7 +29,7 @@ public final class PreviewNodeAdministration {
             OpsPreviewCatalog ops,
             CurrentUserService current,
             AccessService access,
-            AccessMapper coordination,
+            AccessWriteLock coordination,
             AuditService audit,
             PlatformTransactionManager transactions) {
         this.manager = manager;
@@ -135,7 +135,7 @@ public final class PreviewNodeAdministration {
         synchronized (manager) {
             transactions.executeWithoutResult(
                     status -> {
-                        if (coordination.lockSuperAdminRole() == null)
+                        if (!coordination.acquire())
                             throw BusinessException.error(ErrorCode.FORBIDDEN);
                         long actor = administrator();
                         manager.policy(checked);
@@ -163,7 +163,7 @@ public final class PreviewNodeAdministration {
         synchronized (manager) {
             return transactions.execute(
                     status -> {
-                        if (coordination.lockSuperAdminRole() == null)
+                        if (!coordination.acquire())
                             throw BusinessException.error(ErrorCode.FORBIDDEN);
                         long actor = administrator();
                         var result = mutation.get();

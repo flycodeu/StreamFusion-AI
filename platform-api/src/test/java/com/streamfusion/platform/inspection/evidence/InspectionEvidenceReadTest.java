@@ -10,12 +10,12 @@ import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-import com.streamfusion.platform.camera.mapper.CameraScopeMapper;
-import com.streamfusion.platform.camera.service.CameraAccessService;
+import com.streamfusion.platform.camera.scope.CameraAccessService;
 import com.streamfusion.platform.common.exception.BusinessException;
 import com.streamfusion.platform.common.exception.ErrorCode;
-import com.streamfusion.platform.storage.StorageConfigurationService;
-import com.streamfusion.platform.storage.entity.StorageInstance;
+import com.streamfusion.platform.storage.configuration.StorageConfigurationService;
+import com.streamfusion.platform.storage.configuration.entity.StorageInstance;
+import com.streamfusion.platform.storage.objects.StorageEvidenceReader;
 import com.streamfusion.platform.storage.s3.StorageHttpTransport;
 import com.streamfusion.platform.storage.s3.StorageS3Client;
 import com.streamfusion.platform.system.access.service.AccessService;
@@ -42,7 +42,6 @@ import org.mockito.junit.jupiter.MockitoExtension;
 class InspectionEvidenceReadTest {
     @Mock InspectionEvidenceMapper evidence;
     @Mock CameraAccessService cameras;
-    @Mock CameraScopeMapper cameraScopes;
     @Mock CurrentUserService current;
     @Mock UserService users;
     @Mock AccessService access;
@@ -55,7 +54,12 @@ class InspectionEvidenceReadTest {
     void setup() {
         reads =
                 new InspectionEvidenceReadService(
-                        evidence, cameras, cameraScopes, current, users, access, storage, s3);
+                        evidence,
+                        cameras,
+                        current,
+                        users,
+                        access,
+                        new StorageEvidenceReader(storage, s3));
         row = new InspectionEvidence();
         row.setId(17L);
         row.setEvidenceId("evidence-a");
@@ -226,7 +230,7 @@ class InspectionEvidenceReadTest {
         when(users.getById(1L)).thenReturn(user);
         when(current.hasModuleAccess(1L, "camera")).thenReturn(true);
         when(evidence.selectById(17L)).thenReturn(row);
-        when(cameraScopes.visibleCamera(eq(23L), any())).thenReturn(0L);
+        when(cameras.visible(eq(23L), any())).thenReturn(false);
         var response = reads.content("evidence-a", "inline", null);
         assertThatThrownBy(() -> response.getBody().writeTo(new ByteArrayOutputStream()))
                 .isInstanceOf(IOException.class)

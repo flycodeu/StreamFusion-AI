@@ -1,5 +1,5 @@
-import type { SecurityAlert, SecurityFeed } from '../../src/api/security/alerts'
-import type { AuthUser } from '../../src/api/auth/types'
+import type { SecurityAlert, SecurityFeed } from '../../src/features/security/api/alerts'
+import type { AuthUser } from '../../src/features/auth/api/types'
 
 export const securityFeed = (revision = 0): SecurityFeed => ({
   enabled: true,

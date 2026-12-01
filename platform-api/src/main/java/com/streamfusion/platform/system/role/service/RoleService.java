@@ -1,7 +1,7 @@
 package com.streamfusion.platform.system.role.service;
 
+import com.streamfusion.platform.audit.pojo.dto.AuditContextDto;
 import com.streamfusion.platform.common.pojo.vo.PageResultVo;
-import com.streamfusion.platform.monitor.audit.pojo.dto.AuditContextDto;
 import com.streamfusion.platform.system.role.pojo.dto.RoleCreateDto;
 import com.streamfusion.platform.system.role.pojo.dto.RoleMenusUpdateDto;
 import com.streamfusion.platform.system.role.pojo.dto.RoleQueryDto;

@@ -7,20 +7,20 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import com.streamfusion.platform.camera.access.adapter.CameraAdapterException;
-import com.streamfusion.platform.camera.mapper.CameraChannelMapper;
-import com.streamfusion.platform.camera.mapper.CameraProfileMapper;
-import com.streamfusion.platform.camera.service.CameraAccessService;
-import com.streamfusion.platform.camera.service.CameraCryptoService;
-import com.streamfusion.platform.camera.service.CameraRtspTargetService;
+import com.streamfusion.platform.camera.device.mapper.CameraChannelMapper;
+import com.streamfusion.platform.camera.device.mapper.CameraProfileMapper;
+import com.streamfusion.platform.camera.driver.spi.CameraAdapterException;
+import com.streamfusion.platform.camera.scope.CameraAccessService;
+import com.streamfusion.platform.camera.source.CameraCryptoService;
 import com.streamfusion.platform.camera.status.CameraStatusLayer;
 import com.streamfusion.platform.camera.status.CameraStatusProperties;
 import com.streamfusion.platform.camera.status.plan.CameraStatusPlanMapper;
 import com.streamfusion.platform.camera.status.probe.CameraMediaEvidence;
 import com.streamfusion.platform.camera.status.probe.CameraProbeResult;
+import com.streamfusion.platform.camera.status.probe.CameraRtspTargetService;
 import com.streamfusion.platform.support.CameraTestSupport;
-import com.streamfusion.platform.system.access.mapper.AccessMapper;
 import com.streamfusion.platform.system.access.service.AccessService;
+import com.streamfusion.platform.system.access.service.AccessWriteLock;
 import com.streamfusion.platform.system.auth.service.CurrentUserService;
 import com.streamfusion.platform.system.user.service.UserService;
 import java.time.Clock;
@@ -96,7 +96,7 @@ class CameraStatusServiceIntegrationTest extends CameraTestSupport {
                                 repositoryProvider,
                                 bean(CameraStatusPlanMapper.class),
                                 clock),
-                        bean(AccessMapper.class),
+                        bean(AccessWriteLock.class),
                         bean(PlatformTransactionManager.class),
                         clock,
                         bean(CameraStatusPlanMapper.class),
@@ -853,25 +853,7 @@ class CameraStatusServiceIntegrationTest extends CameraTestSupport {
                 write(post("/camera-groups"), auth, Map.of("name", "状态验收组"), 201)
                         .path("groupId")
                         .asText();
-        var preview =
-                write(
-                        post("/cameras/" + id + "/move-preview"),
-                        auth,
-                        Map.of("cameraVersion", "0", "targetGroupId", group),
-                        200);
-        write(
-                put("/cameras/" + id),
-                auth,
-                Map.of(
-                        "version",
-                        "0",
-                        "groupId",
-                        group,
-                        "lifecycle",
-                        "ENABLED",
-                        "confirmation",
-                        preview.path("confirmation").asText()),
-                200);
+        placeChannelDevice(auth, id, group);
         var saved = new MapSession(auth.session().getId());
         saved.setAttribute(
                 HttpSessionSecurityContextRepository.SPRING_SECURITY_CONTEXT_KEY,

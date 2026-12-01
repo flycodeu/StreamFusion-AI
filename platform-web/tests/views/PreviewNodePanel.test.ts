@@ -4,9 +4,9 @@ import { nextTick } from 'vue'
 import type { App } from 'vue'
 import { node, nodes, renderer, text } from '../support/renderer'
 import type { Host } from '../support/renderer'
-import Panel from '../../src/features/preview/PreviewNodePanel.vue'
+import Panel from '../../src/features/preview/nodes/PreviewNodePanel.vue'
 import { sessionState } from '../../src/session/state'
-import type { DirectZlmInstances, PreviewCluster } from '../../src/api/preview-node/api'
+import type { DirectZlmInstances, PreviewCluster } from '../../src/features/preview/nodes/api/api'
 import { ApiRequestError } from '../../src/lib/http/error'
 const api = vi.hoisted(() => ({
   getPreviewNodes: vi.fn(),
@@ -27,12 +27,12 @@ const api = vi.hoisted(() => ({
   previewMaintenance: vi.fn(),
   getMediaRuntime: vi.fn(),
 }))
-vi.mock('../../src/api/preview-node/api', () => api)
+vi.mock('../../src/features/preview/nodes/api/api', () => api)
 vi.mock('vue', async () => {
   const actual = await vi.importActual<typeof import('vue')>('vue')
   return { ...actual, vModelText: {} }
 })
-vi.mock('../../src/api/media-runtime/api', () => ({
+vi.mock('../../src/features/preview/runtime/api/api', () => ({
   getMediaRuntime: api.getMediaRuntime,
 }))
 vi.mock('vue-router', async () => {

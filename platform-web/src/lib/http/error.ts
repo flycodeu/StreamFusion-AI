@@ -44,9 +44,6 @@ export function invalidResponse(context: ErrorContext = {}): ApiRequestError {
   )
 }
 
-export const isTraceId = (value: unknown): value is string =>
-  typeof value === 'string' && /^[a-f0-9]{32}$/.test(value)
-
 export function isUtcTimestamp(value: unknown): value is string {
   if (
     typeof value !== 'string' ||

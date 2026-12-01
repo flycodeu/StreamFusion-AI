@@ -2,7 +2,7 @@
 import { computed, ref, defineAsyncComponent } from 'vue'
 import { ElButton, ElDialog } from 'element-plus'
 import { sessionState } from '../../session/state'
-import { normalizedTraceId } from '../audit/presentation'
+import { normalizedTraceId } from '../../lib/http/traceId'
 
 const props = defineProps<{
   traceId: string | null
@@ -10,7 +10,7 @@ const props = defineProps<{
   planId?: string | null
   buttonStyle?: 'link' | 'secondary'
 }>()
-const Diagnostics = defineAsyncComponent(() => import('../../views/monitor/Diagnostics.vue'))
+const Diagnostics = defineAsyncComponent(() => import('./DiagnosticsPage.vue'))
 const open = ref(false)
 const context = computed(() => {
   const traceId = normalizedTraceId(props.traceId ?? '')

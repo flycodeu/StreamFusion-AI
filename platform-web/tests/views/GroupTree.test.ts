@@ -1,8 +1,8 @@
 // @vitest-environment vue-renderer
 import { describe, expect, it, vi } from 'vitest'
 import { node, renderer, text } from '../support/renderer'
-import GroupTree from '../../src/features/camera-groups/GroupTree.vue'
-import type { CameraGroup } from '../../src/api/camera-groups/types'
+import GroupTree from '../../src/features/camera/groups/GroupTree.vue'
+import type { CameraGroup } from '../../src/features/camera/groups/api/types'
 
 vi.mock('element-plus', async () => {
   const { defineComponent, h } = await import('vue')
@@ -27,7 +27,7 @@ vi.mock('element-plus', async () => {
   }
 })
 
-vi.mock('../../src/features/camera-groups/GroupNodeActions.vue', async () => {
+vi.mock('../../src/features/camera/groups/GroupNodeActions.vue', async () => {
   const { defineComponent, h } = await import('vue')
   return {
     default: defineComponent({

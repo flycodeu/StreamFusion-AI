@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { AuthUser } from '../api/auth/types'
+import type { AuthUser } from '../features/auth/api/types'
 
 const auth = vi.hoisted(() => ({
   getCsrf: vi.fn(),
@@ -10,7 +10,7 @@ const auth = vi.hoisted(() => ({
 }))
 const signal = vi.hoisted(() => ({ notify: vi.fn() }))
 const captcha = { captchaId: '0123456789abcdef0123456789abcdef', captchaAnswer: 'A2B3C' }
-vi.mock('../api/auth/api', () => auth)
+vi.mock('../features/auth/api/api', () => auth)
 vi.mock('./crossTab', () => ({ notifyOtherTabs: signal.notify }))
 vi.mock('./rememberedLogin', () => ({
   forgetRememberedLogin: vi.fn().mockResolvedValue(undefined),

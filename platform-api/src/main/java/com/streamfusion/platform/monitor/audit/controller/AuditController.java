@@ -1,12 +1,12 @@
 package com.streamfusion.platform.monitor.audit.controller;
 
+import com.streamfusion.platform.audit.pojo.dto.AuditQueryDto;
+import com.streamfusion.platform.audit.pojo.vo.AuditDetailVo;
+import com.streamfusion.platform.audit.pojo.vo.AuditEntryVo;
+import com.streamfusion.platform.audit.service.AuditQueryService;
 import com.streamfusion.platform.common.pojo.vo.PageResultVo;
 import com.streamfusion.platform.common.response.R;
 import com.streamfusion.platform.common.security.ModuleAccess;
-import com.streamfusion.platform.monitor.audit.pojo.dto.AuditQueryDto;
-import com.streamfusion.platform.monitor.audit.pojo.vo.AuditDetailVo;
-import com.streamfusion.platform.monitor.audit.pojo.vo.AuditEntryVo;
-import com.streamfusion.platform.monitor.audit.service.AuditQueryService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;

@@ -1,13 +1,12 @@
 package com.streamfusion.platform.inspection.evidence;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import com.streamfusion.platform.camera.mapper.CameraScopeMapper;
-import com.streamfusion.platform.camera.service.CameraAccessService;
+import com.streamfusion.platform.camera.scope.CameraAccessService;
 import com.streamfusion.platform.common.exception.BusinessException;
 import com.streamfusion.platform.common.exception.ErrorCode;
-import com.streamfusion.platform.storage.StorageConfigurationService;
-import com.streamfusion.platform.storage.s3.StorageHttpTransport;
-import com.streamfusion.platform.storage.s3.StorageS3Client;
+import com.streamfusion.platform.storage.objects.StorageEvidenceReader;
+import com.streamfusion.platform.storage.objects.StorageObjectLocation;
+import com.streamfusion.platform.storage.objects.StorageRange;
 import com.streamfusion.platform.system.access.service.AccessService;
 import com.streamfusion.platform.system.auth.service.CurrentUserService;
 import com.streamfusion.platform.system.user.pojo.enums.UserStatus;
@@ -35,12 +34,10 @@ import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBo
 public class InspectionEvidenceReadService {
     private final InspectionEvidenceMapper evidence;
     private final CameraAccessService cameraAccess;
-    private final CameraScopeMapper cameraScopes;
     private final CurrentUserService current;
     private final UserService users;
     private final AccessService access;
-    private final StorageConfigurationService storage;
-    private final StorageS3Client s3;
+    private final StorageEvidenceReader storage;
 
     public Map<String, Object> detail(String evidenceId) {
         var actor = cameraAccess.readActor();
@@ -68,30 +65,19 @@ public class InspectionEvidenceReadService {
             String evidenceId, String disposition, String range) {
         if (!Set.of("inline", "attachment").contains(disposition))
             throw BusinessException.error(ErrorCode.VALIDATION_ERROR);
-        if (range != null
-                && (!range.matches("bytes=(?:[0-9]+-[0-9]*|-[0-9]+)") || range.length() > 80))
-            throw BusinessException.error(ErrorCode.STORAGE_RANGE_INVALID);
+        StorageRange.requireSyntax(range);
         var actor = cameraAccess.readActor();
         var row = committed(evidenceId);
         cameraAccess.requireVisible(row.getCameraId(), actor);
-        var instance = storage.require(row.getInstanceId());
-        var object = s3.head(instance, row.getBucket(), row.getObjectKey());
-        if (object.size() != row.getSizeBytes()
-                || !row.getContentType().equals(object.contentType())
-                || !row.getEtag().equals(object.etag())
-                || row.getObjectVersionId() != null
-                        && !row.getObjectVersionId().equals(object.objectVersionId()))
-            throw BusinessException.error(ErrorCode.STORAGE_OBJECT_CHANGED);
-        StorageHttpTransport.Response remote = s3.content(instance, row.getBucket(), object, range);
-        if ((range != null && !validRangeResponse(remote, row.getSizeBytes(), range))
-                || (range == null
-                        && (remote.status() != 200
-                                || remote.headers().containsKey("content-range")
-                                || !Long.toString(row.getSizeBytes())
-                                        .equals(remote.headers().get("content-length"))))) {
-            remote.close();
-            throw BusinessException.error(ErrorCode.STORAGE_RANGE_INVALID);
-        }
+        var remote =
+                storage.openCommitted(
+                        new StorageObjectLocation(
+                                row.getInstanceId(), row.getBucket(), row.getObjectKey()),
+                        row.getSizeBytes(),
+                        row.getContentType(),
+                        row.getEtag(),
+                        row.getObjectVersionId(),
+                        range);
         try {
             String type = row.getContentType().toLowerCase(Locale.ROOT);
             boolean inline =
@@ -164,46 +150,6 @@ public class InspectionEvidenceReadService {
         }
     }
 
-    private static boolean validRangeResponse(
-            StorageHttpTransport.Response response, long totalSize, String requested) {
-        if (response.status() != 206) return false;
-        String header = response.headers().get("content-range");
-        if (header == null) return false;
-        var matched =
-                java.util.regex.Pattern.compile("bytes ([0-9]+)-([0-9]+)/([0-9]+)").matcher(header);
-        if (!matched.matches()) return false;
-        try {
-            long start = Long.parseLong(matched.group(1));
-            long end = Long.parseLong(matched.group(2));
-            long total = Long.parseLong(matched.group(3));
-            String[] parts = requested.substring(6).split("-", -1);
-            long wantedStart;
-            long wantedEnd;
-            if (parts[0].isEmpty()) {
-                long suffix = Long.parseLong(parts[1]);
-                if (suffix < 1) return false;
-                wantedStart = Math.max(0, totalSize - suffix);
-                wantedEnd = totalSize - 1;
-            } else {
-                wantedStart = Long.parseLong(parts[0]);
-                wantedEnd =
-                        parts[1].isEmpty()
-                                ? totalSize - 1
-                                : Math.min(totalSize - 1, Long.parseLong(parts[1]));
-            }
-            String length = response.headers().get("content-length");
-            String contentLength = response.headers().get("content-length");
-            if (contentLength == null) return false;
-            return total == totalSize
-                    && start == wantedStart
-                    && end == wantedEnd
-                    && start <= end
-                    && Long.parseLong(contentLength) == end - start + 1;
-        } catch (NumberFormatException ex) {
-            return false;
-        }
-    }
-
     private boolean stillVisible(long userId, long cameraId, long evidenceRowId) {
         var user = users.getById(userId);
         var row = evidence.selectById(evidenceRowId);
@@ -213,12 +159,9 @@ public class InspectionEvidenceReadService {
                 && current.hasModuleAccess(userId, "camera")
                 && row != null
                 && "COMMITTED".equals(row.getState())
-                && cameraScopes.visibleCamera(
-                                cameraId,
-                                cameraAccess.visibility(
-                                        new CameraAccessService.Actor(
-                                                userId, access.isSuperAdmin(userId))))
-                        == 1;
+                && cameraAccess.visible(
+                        cameraId,
+                        new CameraAccessService.Actor(userId, access.isSuperAdmin(userId)));
     }
 
     private InspectionEvidence committed(String evidenceId) {

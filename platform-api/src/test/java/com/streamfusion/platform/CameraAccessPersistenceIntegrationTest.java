@@ -4,11 +4,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import com.streamfusion.platform.camera.access.adapter.CameraAccessCatalog;
 import com.streamfusion.platform.camera.access.service.CameraAccessJobsService;
 import com.streamfusion.platform.camera.access.service.CameraAccessWorker;
 import com.streamfusion.platform.camera.access.service.CameraJobActor;
-import com.streamfusion.platform.camera.service.CameraCryptoService;
+import com.streamfusion.platform.camera.driver.spi.CameraAccessCatalog;
+import com.streamfusion.platform.camera.source.CameraCryptoService;
 import com.streamfusion.platform.support.CameraTestSupport;
 import java.net.URI;
 import java.util.*;
@@ -172,7 +172,9 @@ class CameraAccessPersistenceIntegrationTest extends CameraTestSupport {
         String cameraId = imported.path("cameras").get(0).path("cameraId").asText();
         var asset = read("/cameras/" + cameraId, auth);
         assertThat(asset.path("lifecycle").asText()).isEqualTo("ENABLED");
-        assertThat(asset.path("groupId").asText()).isEqualTo(groupId);
+        var groupsPath = "/camera-devices/" + deviceOfChannel(cameraId) + "/groups";
+        assertThat(read(groupsPath, auth).path("groupIds"))
+                .containsExactly(json.getNodeFactory().textNode(groupId));
         String profileId = asset.path("profiles").get(0).path("streamProfileId").asText();
         var local = new LinkedHashMap<String, Object>();
         local.put("version", "0");
@@ -191,7 +193,8 @@ class CameraAccessPersistenceIntegrationTest extends CameraTestSupport {
         assertThat(replay.path("existingCount").asInt()).isOne();
         var current = read("/cameras/" + cameraId, auth);
         assertThat(current.path("name").asText()).isEqualTo("本地名称");
-        assertThat(current.path("groupId").asText()).isEqualTo(groupId);
+        assertThat(read(groupsPath, auth).path("groupIds"))
+                .containsExactly(json.getNodeFactory().textNode(groupId));
         assertThat(
                         jdbc.queryForObject(
                                 "SELECT default_preview_profile_id FROM camera_channel WHERE id=?",

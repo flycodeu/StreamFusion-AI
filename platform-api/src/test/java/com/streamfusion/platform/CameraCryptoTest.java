@@ -4,8 +4,8 @@ import static org.assertj.core.api.Assertions.*;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.streamfusion.platform.camera.config.CameraProperties;
-import com.streamfusion.platform.camera.service.CameraCryptoService;
-import com.streamfusion.platform.camera.service.CameraSourceRules;
+import com.streamfusion.platform.camera.network.CameraNetworkPolicy;
+import com.streamfusion.platform.camera.source.CameraCryptoService;
 import com.streamfusion.platform.common.exception.BusinessException;
 import java.util.Base64;
 import java.util.List;
@@ -73,7 +73,7 @@ class CameraCryptoTest {
 
     @Test
     void destinationValidationNeverResolvesNamesOrAcceptsUrlSyntax() {
-        var rules = new CameraSourceRules(properties());
+        var rules = new CameraNetworkPolicy(properties());
         assertThat(rules.host("10.1.2.3", "test")).isEqualTo("10.1.2.3");
         assertThat(rules.host("CAMERA.EXAMPLE", "test")).isEqualTo("camera.example");
         assertThat(rules.host("2001:db8::1", "test")).contains("2001:db8");

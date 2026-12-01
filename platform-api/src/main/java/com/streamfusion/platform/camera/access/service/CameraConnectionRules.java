@@ -1,11 +1,12 @@
 package com.streamfusion.platform.camera.access.service;
 
-import com.streamfusion.platform.camera.access.adapter.CameraAccessAdapterRegistry;
-import com.streamfusion.platform.camera.access.adapter.CameraAccessCatalog;
-import com.streamfusion.platform.camera.access.adapter.CameraStreamProtocol;
-import com.streamfusion.platform.camera.access.pojo.CameraConnection;
+import com.streamfusion.platform.camera.access.model.CameraConnection;
 import com.streamfusion.platform.camera.config.CameraProperties;
-import com.streamfusion.platform.camera.service.CameraSourceRules;
+import com.streamfusion.platform.camera.driver.registry.CameraAccessAdapterRegistry;
+import com.streamfusion.platform.camera.driver.spi.CameraAccessCatalog;
+import com.streamfusion.platform.camera.network.CameraNetworkPolicy;
+import com.streamfusion.platform.camera.protocol.CameraStreamProtocol;
+import com.streamfusion.platform.camera.source.CameraSourceRules;
 import java.net.URI;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
@@ -21,7 +22,7 @@ import org.springframework.stereotype.Component;
 public class CameraConnectionRules {
     private final CameraProperties properties;
     private final CameraAccessAdapterRegistry adapters;
-    private final CameraSourceRules rules;
+    private final CameraNetworkPolicy rules;
 
     public CameraConnection normalize(CameraConnection input) {
         if (input == null || input.method() == null || !adapters.methods().contains(input.method()))
@@ -47,7 +48,7 @@ public class CameraConnectionRules {
         String username = secret(input.username(), 128), password = secret(input.password(), 512);
         String name = CameraSourceRules.text(input.name(), 100, false);
         int rtspPort = input.rtspPort() == null ? 554 : input.rtspPort();
-        CameraSourceRules.port(rtspPort);
+        CameraNetworkPolicy.port(rtspPort);
         if (CameraStreamProtocol.supports(input.method())) {
             boolean rtsp = "RTSP".equals(input.method());
             var protocol = CameraStreamProtocol.valueOf(input.method());
@@ -66,7 +67,7 @@ public class CameraConnectionRules {
                 URI uri = protocol.parse(text);
                 String nextHost = rules.host(unbracket(uri.getHost()), policy);
                 int nextPort = protocol.port(uri);
-                CameraSourceRules.port(nextPort);
+                CameraNetworkPolicy.port(nextPort);
                 if (host != null
                         && (!host.equals(nextHost)
                                 || port != nextPort
@@ -127,7 +128,7 @@ public class CameraConnectionRules {
         if (!List.of("http", "https").contains(scheme)) throw CameraSourceRules.invalid();
         String host = rules.host(input.host(), policy);
         int port = input.port() == null ? ("https".equals(scheme) ? 443 : 80) : input.port();
-        CameraSourceRules.port(port);
+        CameraNetworkPolicy.port(port);
         credentials(username, password);
         adapters.validateCredentials(input.method(), username, password);
         return new CameraConnection(
@@ -224,7 +225,8 @@ public class CameraConnectionRules {
         return value == null
                 ? null
                 : CameraSourceRules.secret(
-                        new com.streamfusion.platform.camera.pojo.dto.SecretWrite("REPLACE", value),
+                        new com.streamfusion.platform.camera.source.dto.SecretWrite(
+                                "REPLACE", value),
                         null,
                         max,
                         false);

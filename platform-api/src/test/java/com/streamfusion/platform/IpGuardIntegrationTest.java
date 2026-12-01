@@ -11,7 +11,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.streamfusion.platform.monitor.audit.pojo.dto.AuditContextDto;
+import com.streamfusion.platform.audit.pojo.dto.AuditContextDto;
 import com.streamfusion.platform.support.IdentitySchema;
 import com.streamfusion.platform.system.auth.guard.IpBlockService;
 import com.streamfusion.platform.system.auth.guard.LoginGuardStore;

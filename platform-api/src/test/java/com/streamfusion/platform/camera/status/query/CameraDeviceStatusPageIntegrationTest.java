@@ -8,12 +8,12 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import com.streamfusion.platform.camera.mapper.CameraChannelMapper;
-import com.streamfusion.platform.camera.mapper.CameraProfileMapper;
-import com.streamfusion.platform.camera.service.CameraRtspTargetService;
+import com.streamfusion.platform.camera.device.mapper.CameraChannelMapper;
+import com.streamfusion.platform.camera.device.mapper.CameraProfileMapper;
 import com.streamfusion.platform.camera.status.execution.CameraStatusSnapshotEntity;
 import com.streamfusion.platform.camera.status.execution.CameraStatusSnapshotMapper;
 import com.streamfusion.platform.camera.status.execution.CameraStatusWorker;
+import com.streamfusion.platform.camera.status.probe.CameraRtspTargetService;
 import com.streamfusion.platform.support.CameraTestSupport;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
@@ -141,7 +141,7 @@ class CameraDeviceStatusPageIntegrationTest extends CameraTestSupport {
                         .asLong();
         setChannelPlacement(cameras.get(2).path("cameraId").asLong(), otherGroup, null);
         var visibility =
-                new com.streamfusion.platform.camera.service.CameraAccessService.Visibility(
+                new com.streamfusion.platform.camera.scope.CameraAccessService.Visibility(
                         true, 0, List.of());
         assertThat(
                         channels.statusRepresentatives(null, List.of(otherGroup), visibility, 2001)
@@ -157,7 +157,7 @@ class CameraDeviceStatusPageIntegrationTest extends CameraTestSupport {
                         channels.statusRepresentatives(
                                         List.of(7000L),
                                         null,
-                                        new com.streamfusion.platform.camera.service
+                                        new com.streamfusion.platform.camera.scope
                                                 .CameraAccessService.Visibility(true, 0, List.of()),
                                         2001)
                                 .getFirst()

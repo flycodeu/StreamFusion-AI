@@ -1,7 +1,7 @@
 package com.streamfusion.platform.camera.access.service;
 
-import com.streamfusion.platform.camera.access.adapter.CameraAdapterException;
-import com.streamfusion.platform.system.access.mapper.AccessMapper;
+import com.streamfusion.platform.camera.driver.spi.CameraAdapterException;
+import com.streamfusion.platform.system.access.service.AccessService;
 import com.streamfusion.platform.system.auth.pojo.dto.SessionPrincipalDto;
 import com.streamfusion.platform.system.auth.service.CurrentUserService;
 import com.streamfusion.platform.system.user.service.UserService;
@@ -20,7 +20,7 @@ public class CameraJobActor {
     private final ObjectProvider<SessionRepository<? extends Session>> repositories;
     private final CurrentUserService current;
     private final UserService users;
-    private final AccessMapper access;
+    private final AccessService access;
 
     public void check(long userId, String sessionId) {
         var repository = repositories.getIfAvailable();

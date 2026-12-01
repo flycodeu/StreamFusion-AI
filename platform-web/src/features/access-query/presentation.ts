@@ -1,4 +1,4 @@
-import type { Blocker } from '../../api/access-query/types'
+import type { Blocker } from './api/types'
 import { labelOf } from '../../utils/display'
 
 const reasons = {

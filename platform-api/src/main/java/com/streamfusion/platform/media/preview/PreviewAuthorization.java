@@ -1,6 +1,6 @@
 package com.streamfusion.platform.media.preview;
 
-import com.streamfusion.platform.camera.service.CameraAccessService;
+import com.streamfusion.platform.camera.scope.CameraAccessService;
 import com.streamfusion.platform.common.exception.BusinessException;
 import com.streamfusion.platform.system.access.service.AccessService;
 import com.streamfusion.platform.system.auth.pojo.dto.SessionPrincipalDto;

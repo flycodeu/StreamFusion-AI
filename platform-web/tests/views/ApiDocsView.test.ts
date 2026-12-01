@@ -8,7 +8,7 @@ import { clearIdentity } from '../../src/session/state'
 import ApiDocsView from '../../src/views/monitor/ApiDocs.vue'
 
 const api = vi.hoisted(() => ({ status: vi.fn(), document: vi.fn() }))
-vi.mock('../../src/api/api-docs/api', () => ({
+vi.mock('../../src/features/api-docs/api/api', () => ({
   apiDocsFrameUrl: () => '/api-docs.html',
   getApiDocsStatus: api.status,
   getOpenApiDocument: api.document,

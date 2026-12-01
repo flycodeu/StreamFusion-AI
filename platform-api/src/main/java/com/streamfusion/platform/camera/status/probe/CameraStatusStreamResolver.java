@@ -1,12 +1,12 @@
 package com.streamfusion.platform.camera.status.probe;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import com.streamfusion.platform.camera.access.adapter.CameraAccessContext;
-import com.streamfusion.platform.camera.access.adapter.CameraAdapterException;
-import com.streamfusion.platform.camera.access.adapter.CameraCatalogSupport;
-import com.streamfusion.platform.camera.locator.PlatformStatusAdapter;
-import com.streamfusion.platform.camera.locator.StreamLocatorAdapterRegistry;
-import com.streamfusion.platform.camera.pojo.entity.CameraLocatorEntity;
+import com.streamfusion.platform.camera.driver.registry.StreamLocatorAdapterRegistry;
+import com.streamfusion.platform.camera.driver.spi.CameraAccessContext;
+import com.streamfusion.platform.camera.driver.spi.CameraAdapterException;
+import com.streamfusion.platform.camera.driver.spi.PlatformStatusAdapter;
+import com.streamfusion.platform.camera.locator.entity.CameraLocatorEntity;
+import com.streamfusion.platform.camera.protocol.CameraRtspUri;
 import com.streamfusion.platform.camera.status.execution.CameraStatusWorker;
 import java.net.URI;
 import java.util.List;
@@ -44,17 +44,19 @@ public class CameraStatusStreamResolver {
 
     public URI configuredUri(
             CameraLocatorEntity locator, JsonNode config, CameraAccessContext context) {
-        var adapter = adapters.required(locator.getLocatorKind());
+        String kind = locator.getLocatorKind();
+        var adapter = adapters.required(kind);
         if (adapter.requiresLiveResolution()) {
             adapter.validateConfiguration(config, context);
-            return CameraCatalogSupport.rtsp(context, "/", null);
+            return CameraRtspUri.build(context, "/", null);
         }
-        return adapter.resolve(locator, config, context);
+        return adapter.resolve(kind, config, context);
     }
 
     public CameraStatusWorker.TargetResolver deferred(
             CameraLocatorEntity locator, JsonNode config, CameraAccessContext context) {
-        var adapter = adapters.required(locator.getLocatorKind());
+        String kind = locator.getLocatorKind();
+        var adapter = adapters.required(kind);
         if (!adapter.requiresLiveResolution()) return null;
         return (deadline, checkActive) -> {
             checkActive.run();
@@ -69,7 +71,7 @@ public class CameraStatusStreamResolver {
                             deadline);
             URI uri;
             try {
-                uri = adapter.resolve(locator, config, execution);
+                uri = adapter.resolve(kind, config, execution);
                 validateRtsp(uri);
             } catch (CameraAdapterException ex) {
                 throw new CameraAdapterException(resolutionReason(ex.reasonCode()));

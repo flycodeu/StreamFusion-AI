@@ -1,9 +1,9 @@
+import { normalizedTraceId } from '../../lib/http/traceId'
 import { describe, expect, it } from 'vitest'
-import { parseAuditDetail, parseAuditReference } from '../../api/audit/types'
+import { parseAuditDetail, parseAuditReference } from './api/types'
 import {
   auditChanges,
   auditReason,
-  normalizedTraceId,
   referenceName,
   referenceSource,
   traceDiagnostic,

@@ -2,15 +2,15 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 import type { App } from 'vue'
-import type { AuthUser } from '../../src/api/auth/types'
+import type { AuthUser } from '../../src/features/auth/api/types'
 import { sessionState } from '../../src/session/state'
 import {
   readSavedViews,
   savedViewsKey,
   writeSavedViews,
   type SavedView,
-} from '../../src/features/preview/saved-views'
-import Panel from '../../src/features/preview/PreviewSavedViews.vue'
+} from '../../src/features/preview/workspace/saved-views'
+import Panel from '../../src/features/preview/workspace/PreviewSavedViews.vue'
 import { node, nodes, renderer, text, type Host } from '../support/renderer'
 
 vi.mock('element-plus', async () => {

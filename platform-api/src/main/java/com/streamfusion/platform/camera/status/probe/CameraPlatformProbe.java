@@ -1,14 +1,17 @@
 package com.streamfusion.platform.camera.status.probe;
 
-import com.streamfusion.platform.camera.access.adapter.*;
-import com.streamfusion.platform.camera.access.pojo.CameraConnection;
+import com.streamfusion.platform.camera.access.model.CameraConnection;
 import com.streamfusion.platform.camera.access.service.CameraConnectionRules;
+import com.streamfusion.platform.camera.device.entity.CameraProfileEntity;
+import com.streamfusion.platform.camera.driver.registry.StreamLocatorAdapterRegistry;
+import com.streamfusion.platform.camera.driver.spi.CameraAccessContext;
+import com.streamfusion.platform.camera.driver.spi.CameraAdapterException;
+import com.streamfusion.platform.camera.driver.spi.PlatformStatusAdapter;
 import com.streamfusion.platform.camera.locator.CameraLocatorConfiguration;
-import com.streamfusion.platform.camera.locator.PlatformStatusAdapter;
-import com.streamfusion.platform.camera.locator.StreamLocatorAdapterRegistry;
-import com.streamfusion.platform.camera.mapper.*;
-import com.streamfusion.platform.camera.pojo.entity.CameraProfileEntity;
-import com.streamfusion.platform.camera.service.*;
+import com.streamfusion.platform.camera.locator.mapper.CameraLocatorMapper;
+import com.streamfusion.platform.camera.source.CameraCryptoService;
+import com.streamfusion.platform.camera.source.CameraSourceService;
+import com.streamfusion.platform.camera.source.mapper.CameraSourceMapper;
 import java.util.*;
 import java.util.concurrent.TimeUnit;
 import lombok.RequiredArgsConstructor;

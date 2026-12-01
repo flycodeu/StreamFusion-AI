@@ -3,28 +3,28 @@ package com.streamfusion.platform.camera.status.execution;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.incrementer.DefaultIdentifierGenerator;
-import com.streamfusion.platform.camera.access.adapter.CameraAdapterException;
-import com.streamfusion.platform.camera.mapper.CameraChannelMapper;
-import com.streamfusion.platform.camera.mapper.CameraProfileMapper;
-import com.streamfusion.platform.camera.pojo.entity.CameraChannelEntity;
-import com.streamfusion.platform.camera.pojo.entity.CameraProfileEntity;
-import com.streamfusion.platform.camera.service.CameraAccessService;
-import com.streamfusion.platform.camera.service.CameraCryptoService;
-import com.streamfusion.platform.camera.service.CameraRequestKey;
-import com.streamfusion.platform.camera.service.CameraRtspTargetService;
+import com.streamfusion.platform.camera.device.entity.CameraChannelEntity;
+import com.streamfusion.platform.camera.device.entity.CameraProfileEntity;
+import com.streamfusion.platform.camera.device.mapper.CameraChannelMapper;
+import com.streamfusion.platform.camera.device.mapper.CameraProfileMapper;
+import com.streamfusion.platform.camera.driver.spi.CameraAdapterException;
+import com.streamfusion.platform.camera.request.CameraRequestKey;
+import com.streamfusion.platform.camera.scope.CameraAccessService;
+import com.streamfusion.platform.camera.source.CameraCryptoService;
 import com.streamfusion.platform.camera.status.CameraStatusLayer;
 import com.streamfusion.platform.camera.status.CameraStatusProperties;
 import com.streamfusion.platform.camera.status.plan.CameraStatusPlanEntity;
 import com.streamfusion.platform.camera.status.plan.CameraStatusPlanMapper;
 import com.streamfusion.platform.camera.status.plan.CameraStatusPlanTargetEntity;
 import com.streamfusion.platform.camera.status.probe.CameraProbeResult;
+import com.streamfusion.platform.camera.status.probe.CameraRtspTargetService;
 import com.streamfusion.platform.camera.status.query.CameraStatusCheckVo;
 import com.streamfusion.platform.common.exception.BusinessException;
 import com.streamfusion.platform.common.exception.ErrorCode;
 import com.streamfusion.platform.common.util.PlatformTime;
 import com.streamfusion.platform.common.validation.DecimalInput;
 import com.streamfusion.platform.monitor.diagnostics.DiagnosticLog;
-import com.streamfusion.platform.system.access.mapper.AccessMapper;
+import com.streamfusion.platform.system.access.service.AccessWriteLock;
 import java.security.MessageDigest;
 import java.time.Clock;
 import java.time.Duration;
@@ -63,7 +63,7 @@ public class CameraStatusService {
     private final CameraStatusWorker worker;
     private final CameraStatusProperties properties;
     private final CameraStatusExecutionGuard guard;
-    private final AccessMapper coordination;
+    private final AccessWriteLock coordination;
     private final PlatformTransactionManager manager;
     private final Clock clock;
     private final CameraStatusPlanMapper plans;
@@ -295,7 +295,7 @@ public class CameraStatusService {
         String token =
                 transaction(
                         () -> {
-                            coordination.lockSuperAdminRole();
+                            coordination.acquire();
                             var prior = checks.selectById(id);
                             if (prior == null) return null;
                             if (prior.getPlanId() != null) plans.lock(prior.getPlanId());
@@ -368,7 +368,7 @@ public class CameraStatusService {
     public void complete(long id, String claim, String sessionId, CameraProbeResult result) {
         transaction(
                 () -> {
-                    coordination.lockSuperAdminRole();
+                    coordination.acquire();
                     var prior = checks.selectById(id);
                     if (prior == null) return null;
                     if (prior.getPlanId() != null) plans.lock(prior.getPlanId());
@@ -514,7 +514,7 @@ public class CameraStatusService {
     private void skipQueued(long id, String reason) {
         transaction(
                 () -> {
-                    coordination.lockSuperAdminRole();
+                    coordination.acquire();
                     var check = checks.lock(id);
                     if (check != null && "QUEUED".equals(check.getExecutionState()))
                         finish(check, "SKIPPED", safeReason(reason), null);
@@ -607,7 +607,7 @@ public class CameraStatusService {
             recovered =
                     transaction(
                             () -> {
-                                coordination.lockSuperAdminRole();
+                                coordination.acquire();
                                 var ids = checks.activeBefore(cutoff);
                                 if (ids.isEmpty()) return 0;
                                 checks.update(
@@ -649,7 +649,7 @@ public class CameraStatusService {
             worker.cancel(id);
             transaction(
                     () -> {
-                        coordination.lockSuperAdminRole();
+                        coordination.acquire();
                         var check = checks.lock(id);
                         if (check != null
                                 && ("QUEUED".equals(check.getExecutionState())

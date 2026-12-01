@@ -3,24 +3,22 @@ package com.streamfusion.platform.system.auth.guard;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.incrementer.IdentifierGenerator;
+import com.streamfusion.platform.audit.pojo.dto.AuditContextDto;
+import com.streamfusion.platform.audit.pojo.vo.AuditReferenceVo;
+import com.streamfusion.platform.audit.service.AuditQueryService;
+import com.streamfusion.platform.audit.service.AuditService;
 import com.streamfusion.platform.common.exception.BusinessException;
 import com.streamfusion.platform.common.exception.ErrorCode;
 import com.streamfusion.platform.common.pojo.vo.PageResultVo;
-import com.streamfusion.platform.common.security.ModuleAuthorizationService;
 import com.streamfusion.platform.common.util.PlatformTime;
 import com.streamfusion.platform.common.validation.DecimalInput;
-import com.streamfusion.platform.monitor.audit.mapper.AuditReadMapper;
-import com.streamfusion.platform.monitor.audit.pojo.dto.AuditContextDto;
-import com.streamfusion.platform.monitor.audit.pojo.vo.AuditReferenceVo;
-import com.streamfusion.platform.monitor.audit.service.AuditChanges;
-import com.streamfusion.platform.monitor.audit.service.AuditReferences;
-import com.streamfusion.platform.monitor.audit.service.AuditService;
 import com.streamfusion.platform.system.access.mapper.AccessMapper;
 import com.streamfusion.platform.system.access.service.AccessService;
 import com.streamfusion.platform.system.auth.guard.mapper.IpBlockMapper;
 import com.streamfusion.platform.system.auth.guard.pojo.dto.IpBlockQueryDto;
 import com.streamfusion.platform.system.auth.guard.pojo.entity.IpBlockEntity;
 import com.streamfusion.platform.system.auth.guard.pojo.vo.IpBlockVo;
+import com.streamfusion.platform.system.auth.security.ModuleAuthorizationService;
 import com.streamfusion.platform.system.auth.service.CurrentUserService;
 import java.time.Clock;
 import java.util.LinkedHashMap;
@@ -39,9 +37,7 @@ public class IpBlockService {
     private final IdentifierGenerator ids;
     private final IpGuardProperties properties;
     private final AuditService audit;
-    private final AuditReadMapper auditReader;
-    private final AuditChanges auditChanges;
-    private final AuditReferences references;
+    private final AuditQueryService auditQuery;
     private final Clock clock;
     private final CurrentUserService current;
     private final AccessService access;
@@ -163,35 +159,8 @@ public class IpBlockService {
         rows.stream()
                 .filter(row -> row.getUnblockedBy() != null)
                 .forEach(row -> releasedBy.put(row.getId(), row.getUnblockedBy()));
-        Map<Long, AuditReferenceVo> snapshots = new LinkedHashMap<>();
-        if (!releasedBy.isEmpty()) {
-            for (var release : auditReader.latestIpReleases(List.copyOf(releasedBy.keySet()))) {
-                Long expectedActor = releasedBy.get(release.getTargetId());
-                // Never attach another actor's or an earlier release's name to the current row.
-                if (expectedActor != null && expectedActor.equals(release.getActorId())) {
-                    snapshots.put(
-                            release.getTargetId(), auditChanges.read(release.getChanges()).actor());
-                }
-            }
-        }
-        var currentNames =
-                references.current(
-                        releasedBy.values().stream()
-                                .map(id -> new AuditReferences.Request("USER", id.toString()))
-                                .toList());
-        return rows.stream()
-                .map(
-                        row ->
-                                view(
-                                        row,
-                                        references.resolve(
-                                                "USER",
-                                                row.getUnblockedBy() == null
-                                                        ? null
-                                                        : row.getUnblockedBy().toString(),
-                                                snapshots.get(row.getId()),
-                                                currentNames)))
-                .toList();
+        var releaseActors = auditQuery.ipReleaseActors(releasedBy);
+        return rows.stream().map(row -> view(row, releaseActors.get(row.getId()))).toList();
     }
 
     private static IpBlockVo view(IpBlockEntity row, AuditReferenceVo unblockedByReference) {

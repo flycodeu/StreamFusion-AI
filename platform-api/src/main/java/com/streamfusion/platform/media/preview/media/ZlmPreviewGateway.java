@@ -1,29 +1,21 @@
 package com.streamfusion.platform.media.preview.media;
 
+import static com.streamfusion.platform.media.preview.media.ZlmPreviewResponses.VHOST;
+
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.streamfusion.platform.media.preview.PreviewDeadline;
 import com.streamfusion.platform.media.preview.PreviewFailure;
 import com.streamfusion.platform.media.preview.PreviewModels;
 import com.streamfusion.platform.media.runtime.service.MediaRuntimeService.ActiveZlm;
-import java.io.ByteArrayOutputStream;
 import java.net.URI;
-import java.net.URLEncoder;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
-import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
-import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionStage;
-import java.util.concurrent.Flow;
 import java.util.concurrent.TimeUnit;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -32,15 +24,10 @@ import org.springframework.stereotype.Component;
 @Component
 public class ZlmPreviewGateway implements PreviewMediaGateway {
     private static final Logger LOG = LoggerFactory.getLogger(ZlmPreviewGateway.class);
-    private static final String VHOST = "__defaultVhost__";
+
     private static final Duration MIN_START_REMAINING = Duration.ofSeconds(10);
     private static final Duration RECOVERY_BUDGET = Duration.ofMillis(500);
-    private final HttpClient http =
-            HttpClient.newBuilder()
-                    .connectTimeout(Duration.ofSeconds(3))
-                    .followRedirects(HttpClient.Redirect.NEVER)
-                    .build();
-    private final ObjectMapper json;
+    private final ZlmPreviewClient client;
     private final com.streamfusion.platform.media.preview.execution.PreviewRuntimeProvider runtimes;
     private final PreviewTranscodeRegistry registry;
     private final PreviewProcessInspector processes;
@@ -63,7 +50,7 @@ public class ZlmPreviewGateway implements PreviewMediaGateway {
             PreviewTranscodeRegistry registry,
             PreviewProcessInspector processes,
             HttpMediaRelay relay) {
-        this.json = json;
+        this.client = new ZlmPreviewClient(json);
         this.runtimes = runtimes;
         this.registry = registry;
         this.processes = processes;
@@ -109,7 +96,7 @@ public class ZlmPreviewGateway implements PreviewMediaGateway {
         var params = tuple(upstream.app(), upstream.id());
         params.put("schema", "rtsp");
         return PreviewAudioTracks.requiresNormalization(
-                call(upstream.runtime(), "getMediaList", params, deadline).path("data"));
+                client.call(upstream.runtime(), "getMediaList", params, deadline).path("data"));
     }
 
     private Stream openOwnedExit(
@@ -147,7 +134,7 @@ public class ZlmPreviewGateway implements PreviewMediaGateway {
         params.put("schema", "rtsp");
         try {
             return PreviewAudioTracks.compatible(
-                    call(
+                    client.call(
                                     source.runtime(),
                                     "getMediaList",
                                     params,
@@ -160,7 +147,7 @@ public class ZlmPreviewGateway implements PreviewMediaGateway {
     }
 
     private JsonNode proxyConfig(ActiveZlm runtime, PreviewDeadline deadline, boolean observation) {
-        JsonNode configs = call(runtime, "getServerConfig", Map.of(), deadline).path("data");
+        JsonNode configs = client.call(runtime, "getServerConfig", Map.of(), deadline).path("data");
         if (!configs.isArray()
                 || configs.isEmpty()
                 || !"0".equals(configs.get(0).path("rtsp.directProxy").asText())
@@ -227,7 +214,7 @@ public class ZlmPreviewGateway implements PreviewMediaGateway {
         uncertainOpens.put(identity, System.nanoTime() + TimeUnit.SECONDS.toNanos(30));
         JsonNode result;
         try {
-            result = call(runtime, "addStreamProxy", params, deadline);
+            result = client.call(runtime, "addStreamProxy", params, deadline);
         } catch (PreviewFailure rejected) {
             // A definite ZLM rejection cannot publish a late proxy. Keep the fence only for
             // timeout/transport ambiguity, where a request may still complete after our call.
@@ -261,7 +248,7 @@ public class ZlmPreviewGateway implements PreviewMediaGateway {
 
     private JsonNode encodingConfig(Stream source, PreviewDeadline deadline) {
         JsonNode configs =
-                call(source.runtime(), "getServerConfig", Map.of(), deadline).path("data");
+                client.call(source.runtime(), "getServerConfig", Map.of(), deadline).path("data");
         if (!configs.isArray() || configs.isEmpty())
             throw new PreviewFailure("TRANSCODE_NOT_CONFIGURED");
         return configs.get(0);
@@ -354,7 +341,7 @@ public class ZlmPreviewGateway implements PreviewMediaGateway {
         registry.register(source, reference);
         try {
             var result =
-                    call(
+                    client.call(
                             source.runtime(),
                             "addFFmpegSource",
                             Map.of(
@@ -394,69 +381,20 @@ public class ZlmPreviewGateway implements PreviewMediaGateway {
     @Override
     public RawVideo observeRawVideo(Stream source, PreviewDeadline deadline) {
         var proxy =
-                call(source.runtime(), "getProxyInfo", Map.of("key", source.proxyKey()), deadline)
+                client.call(
+                                source.runtime(),
+                                "getProxyInfo",
+                                Map.of("key", source.proxyKey()),
+                                deadline)
                         .path("data");
         var media =
-                call(source.runtime(), "getMediaList", tuple(source.app(), source.id()), deadline)
+                client.call(
+                                source.runtime(),
+                                "getMediaList",
+                                tuple(source.app(), source.id()),
+                                deadline)
                         .path("data");
-        if (!proxy.isObject()
-                || !proxy.path("status").isIntegralNumber()
-                || proxy.path("status").asInt(-1) != 0
-                || !proxy.path("rePullCount").isIntegralNumber()
-                || proxy.path("rePullCount").asLong(-1) != 0
-                || !media.isArray()) throw new PreviewFailure("MEDIA_EVIDENCE_INSUFFICIENT");
-        var src = proxy.path("src");
-        if (!source.app().equals(src.path("app").asText())
-                || !source.id().equals(src.path("stream").asText())
-                || !VHOST.equals(src.path("vhost").asText()))
-            throw new PreviewFailure("MEDIA_EVIDENCE_INSUFFICIENT");
-        JsonNode rtsp = null;
-        for (var item : media) {
-            if (!"rtsp".equals(item.path("schema").asText())) continue;
-            if (rtsp != null
-                    || !source.app().equals(item.path("app").asText())
-                    || !source.id().equals(item.path("stream").asText())
-                    || !VHOST.equals(item.path("vhost").asText()))
-                throw new PreviewFailure("MEDIA_EVIDENCE_INSUFFICIENT");
-            rtsp = item;
-        }
-        if (rtsp == null
-                || !rtsp.path("createStamp").isIntegralNumber()
-                || !rtsp.path("createStamp").canConvertToLong()
-                || rtsp.path("createStamp").asLong(0) <= 0)
-            throw new PreviewFailure("MEDIA_EVIDENCE_INSUFFICIENT");
-        JsonNode video = null;
-        for (var track : proxy.path("tracks")) {
-            if (track.path("codec_type").asInt(-1) != 0) continue;
-            if (video != null) throw new PreviewFailure("MEDIA_EVIDENCE_INSUFFICIENT");
-            video = track;
-        }
-        if (video == null
-                || !video.path("ready").asBoolean(false)
-                || !video.path("frames").isIntegralNumber()
-                || !video.path("frames").canConvertToLong()
-                || video.path("frames").asLong(-1) < 0
-                || !video.path("codec_id").isIntegralNumber()
-                || video.path("codec_id_name").asText().isBlank()
-                || video.path("width").asInt(0) < 1
-                || video.path("height").asInt(0) < 1)
-            throw new PreviewFailure("MEDIA_EVIDENCE_INSUFFICIENT");
-        String identity =
-                video.path("codec_id").asInt()
-                        + ":"
-                        + video.path("codec_id_name").asText()
-                        + ":"
-                        + video.path("width").asInt()
-                        + "x"
-                        + video.path("height").asInt()
-                        + (video.path("index").isIntegralNumber()
-                                ? ":" + video.path("index").asLong()
-                                : "");
-        return new RawVideo(
-                source.proxyKey() + ":" + rtsp.path("createStamp").asLong(),
-                identity,
-                video.path("frames").asLong(),
-                Instant.now());
+        return ZlmPreviewResponses.rawVideo(source, proxy, media);
     }
 
     @Override
@@ -466,45 +404,8 @@ public class ZlmPreviewGateway implements PreviewMediaGateway {
         if (httpFailure != null) throw new PreviewFailure(httpFailure);
         var params = tuple(source.app(), outputId);
         params.put("schema", "rtsp");
-        var values = call(source.runtime(), "getMediaList", params, deadline).path("data");
-        if (!values.isArray() || values.isEmpty())
-            return new PreviewModels.Stats(
-                    "UNAVAILABLE", null, null, null, null, null, null, Instant.now());
-        JsonNode media = values.get(0), video = null;
-        for (var track : media.path("tracks")) {
-            if (track.path("codec_type").asInt(-1) == 0 && track.path("ready").asBoolean(false)) {
-                video = track;
-                break;
-            }
-        }
-        if (video == null)
-            return new PreviewModels.Stats(
-                    "UNAVAILABLE", null, null, null, null, null, null, Instant.now());
-        return new PreviewModels.Stats(
-                "READY",
-                normalizeCodec(video.path("codec_id_name").asText()),
-                integer(video, "width"),
-                integer(video, "height"),
-                decimal(video, "fps"),
-                media.has("bytesSpeed") ? media.path("bytesSpeed").asDouble() * 8 / 1000 : null,
-                integer(media, "totalReaderCount"),
-                Instant.now());
-    }
-
-    static String normalizeCodec(String codec) {
-        return switch (codec.toUpperCase(java.util.Locale.ROOT).replace(".", "")) {
-            case "H264", "AVC" -> "H264";
-            case "H265", "HEVC" -> "H265";
-            default -> codec.toUpperCase(java.util.Locale.ROOT);
-        };
-    }
-
-    private static Integer integer(JsonNode value, String key) {
-        return value.has(key) ? value.path(key).asInt() : null;
-    }
-
-    private static Double decimal(JsonNode value, String key) {
-        return value.has(key) ? value.path(key).asDouble() : null;
+        var values = client.call(source.runtime(), "getMediaList", params, deadline).path("data");
+        return ZlmPreviewResponses.stats(values);
     }
 
     @Override
@@ -518,7 +419,8 @@ public class ZlmPreviewGateway implements PreviewMediaGateway {
         var params = tuple(source.app(), outputId);
         params.put("type", "play");
         var result =
-                request(source.runtime(), "webrtc", params, sdp, "application/sdp", true, deadline);
+                client.request(
+                        source.runtime(), "webrtc", params, sdp, "application/sdp", true, deadline);
         if (!result.path("sdp").isTextual() || !"answer".equals(result.path("type").asText()))
             throw new PreviewFailure("ZLM_INVALID_RESPONSE");
         return new PreviewModels.Answer(result.path("sdp").asText(), "answer");
@@ -558,13 +460,15 @@ public class ZlmPreviewGateway implements PreviewMediaGateway {
         RuntimeException failure = null;
         try {
             if (output != null)
-                call(source.runtime(), "delFFmpegSource", Map.of("key", output.key()), deadline);
+                client.call(
+                        source.runtime(), "delFFmpegSource", Map.of("key", output.key()), deadline);
         } catch (RuntimeException ex) {
             cleanupFailed("delFFmpegSource", source, ex);
             failure = ex;
         }
         try {
-            call(source.runtime(), "delStreamProxy", Map.of("key", source.proxyKey()), deadline);
+            client.call(
+                    source.runtime(), "delStreamProxy", Map.of("key", source.proxyKey()), deadline);
         } catch (RuntimeException ex) {
             cleanupFailed("delStreamProxy", source, ex);
             if (failure == null) failure = ex;
@@ -572,7 +476,7 @@ public class ZlmPreviewGateway implements PreviewMediaGateway {
         try {
             var params = tuple(source.app(), source.id());
             params.put("force", "1");
-            call(source.runtime(), "close_streams", params, deadline);
+            client.call(source.runtime(), "close_streams", params, deadline);
         } catch (RuntimeException ex) {
             cleanupFailed("closeSource", source, ex);
             if (failure == null) failure = ex;
@@ -581,7 +485,7 @@ public class ZlmPreviewGateway implements PreviewMediaGateway {
             try {
                 var params = tuple(source.app(), output.id());
                 params.put("force", "1");
-                call(source.runtime(), "close_streams", params, deadline);
+                client.call(source.runtime(), "close_streams", params, deadline);
             } catch (RuntimeException ex) {
                 cleanupFailed("closeOutput", source, ex);
                 if (failure == null) failure = ex;
@@ -632,7 +536,7 @@ public class ZlmPreviewGateway implements PreviewMediaGateway {
 
     private boolean hasMedia(Stream source, String id, PreviewDeadline deadline) {
         JsonNode values =
-                call(source.runtime(), "getMediaList", tuple(source.app(), id), deadline)
+                client.call(source.runtime(), "getMediaList", tuple(source.app(), id), deadline)
                         .path("data");
         if (values.isMissingNode() || values.isNull()) return false;
         if (!values.isArray()) throw new PreviewFailure("CLEANUP_PENDING");
@@ -645,13 +549,15 @@ public class ZlmPreviewGateway implements PreviewMediaGateway {
         params.put("schema", "rtsp");
         // This deployed ZLM omits getMediaList.data for an empty result. Use its explicit
         // presence flag instead of treating missing JSON as either absence or corruption.
-        var online = call(stream.runtime(), "isMediaOnline", params, deadline).path("online");
+        var online =
+                client.call(stream.runtime(), "isMediaOnline", params, deadline).path("online");
         if (!online.isBoolean()) throw new PreviewFailure("ZLM_INVALID_RESPONSE");
         return online.booleanValue();
     }
 
     private void verifyTranscodeTarget(Stream source, Transcode output, PreviewDeadline deadline) {
-        JsonNode jobs = call(source.runtime(), "listFFmpegSource", Map.of(), deadline).path("data");
+        JsonNode jobs =
+                client.call(source.runtime(), "listFFmpegSource", Map.of(), deadline).path("data");
         if (jobs.isNull() || jobs.isMissingNode()) return;
         if (!jobs.isArray()) throw new PreviewFailure("CLEANUP_PENDING");
         for (JsonNode job : jobs) {
@@ -708,7 +614,7 @@ public class ZlmPreviewGateway implements PreviewMediaGateway {
     }
 
     private java.util.Set<String> ffmpegKeys(ActiveZlm runtime, PreviewDeadline deadline) {
-        var result = call(runtime, "listFFmpegSource", Map.of(), deadline);
+        var result = client.call(runtime, "listFFmpegSource", Map.of(), deadline);
         JsonNode values = result.path("data");
         if (values.isMissingNode() || values.isNull()) return new java.util.HashSet<>();
         if (!values.isArray()) throw new PreviewFailure("TRANSCODE_RECOVERY_REQUIRED");
@@ -724,132 +630,5 @@ public class ZlmPreviewGateway implements PreviewMediaGateway {
 
     private static LinkedHashMap<String, String> tuple(String app, String stream) {
         return new LinkedHashMap<>(Map.of("vhost", VHOST, "app", app, "stream", stream));
-    }
-
-    private JsonNode call(
-            ActiveZlm runtime, String api, Map<String, String> values, PreviewDeadline deadline) {
-        var params = new LinkedHashMap<>(values);
-        params.put("secret", runtime.secret());
-        return request(
-                runtime,
-                api,
-                Map.of(),
-                form(params),
-                "application/x-www-form-urlencoded",
-                false,
-                deadline);
-    }
-
-    private JsonNode request(
-            ActiveZlm runtime,
-            String api,
-            Map<String, String> query,
-            String body,
-            String contentType,
-            boolean signal,
-            PreviewDeadline deadline) {
-        URI endpoint =
-                runtime.apiBase()
-                        .resolve("/index/api/" + api + (query.isEmpty() ? "" : "?" + form(query)));
-        Duration remaining = deadline.remaining();
-        Duration timeout =
-                remaining.compareTo(Duration.ofSeconds(12)) < 0
-                        ? remaining
-                        : Duration.ofSeconds(12);
-        HttpRequest request =
-                HttpRequest.newBuilder(endpoint)
-                        .timeout(timeout)
-                        .header("Content-Type", contentType)
-                        .POST(HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8))
-                        .build();
-        var future = http.sendAsync(request, ignored -> new LimitedBody());
-        try {
-            HttpResponse<byte[]> response;
-            while (true) {
-                long slice =
-                        Math.min(
-                                TimeUnit.MILLISECONDS.toNanos(100), deadline.remaining().toNanos());
-                try {
-                    response = future.get(slice, TimeUnit.NANOSECONDS);
-                    break;
-                } catch (java.util.concurrent.TimeoutException waiting) {
-                    deadline.check();
-                }
-            }
-            if (response.statusCode() != 200) throw new PreviewFailure("ZLM_UNAVAILABLE");
-            JsonNode value = json.readTree(response.body());
-            if (value == null || !value.has("code") || value.path("code").asInt(-1) != 0) {
-                LOG.warn(
-                        "Preview media request rejected action={} responseCode={}",
-                        api,
-                        value == null ? -1 : value.path("code").asInt(-1));
-                throw new PreviewFailure(signal ? "SIGNAL_REJECTED" : "ZLM_REQUEST_FAILED");
-            }
-            return value;
-        } catch (InterruptedException ex) {
-            Thread.currentThread().interrupt();
-            throw new PreviewFailure("CANCELLED");
-        } catch (java.util.concurrent.ExecutionException | java.io.IOException ex) {
-            deadline.check();
-            if (ex instanceof java.net.http.HttpTimeoutException
-                    || ex.getCause() instanceof java.net.http.HttpTimeoutException)
-                throw new PreviewFailure("PREVIEW_TIMEOUT");
-            throw new PreviewFailure("ZLM_UNAVAILABLE");
-        } finally {
-            future.cancel(true);
-        }
-    }
-
-    private static String form(Map<String, String> params) {
-        return params.entrySet().stream()
-                .map(
-                        e ->
-                                URLEncoder.encode(e.getKey(), StandardCharsets.UTF_8)
-                                        + "="
-                                        + URLEncoder.encode(e.getValue(), StandardCharsets.UTF_8))
-                .collect(java.util.stream.Collectors.joining("&"));
-    }
-
-    /** Cancels transfer before accumulating an unbounded response, including non-JSON bodies. */
-    private static final class LimitedBody implements HttpResponse.BodySubscriber<byte[]> {
-        private final CompletableFuture<byte[]> result = new CompletableFuture<>();
-        private final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
-        private Flow.Subscription subscription;
-
-        @Override
-        public CompletionStage<byte[]> getBody() {
-            return result;
-        }
-
-        @Override
-        public void onSubscribe(Flow.Subscription subscription) {
-            this.subscription = subscription;
-            subscription.request(1);
-        }
-
-        @Override
-        public void onNext(List<ByteBuffer> buffers) {
-            for (var buffer : buffers) {
-                if (bytes.size() + buffer.remaining() > 1_048_576) {
-                    subscription.cancel();
-                    result.completeExceptionally(new PreviewFailure("ZLM_RESPONSE_TOO_LARGE"));
-                    return;
-                }
-                byte[] chunk = new byte[buffer.remaining()];
-                buffer.get(chunk);
-                bytes.writeBytes(chunk);
-            }
-            subscription.request(1);
-        }
-
-        @Override
-        public void onError(Throwable throwable) {
-            result.completeExceptionally(throwable);
-        }
-
-        @Override
-        public void onComplete() {
-            result.complete(bytes.toByteArray());
-        }
     }
 }

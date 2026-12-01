@@ -3,7 +3,7 @@ package com.streamfusion.platform.monitor.diagnostics;
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
-import com.streamfusion.platform.monitor.audit.service.AuditService;
+import com.streamfusion.platform.audit.service.AuditService;
 import com.streamfusion.platform.system.access.service.AccessService;
 import com.streamfusion.platform.system.auth.pojo.dto.SessionPrincipalDto;
 import com.streamfusion.platform.system.auth.service.CurrentUserService;

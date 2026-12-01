@@ -2,6 +2,7 @@ package com.streamfusion.platform.support;
 
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -178,6 +179,26 @@ public abstract class CameraTestSupport extends SecureLoginSupport {
 
     protected JsonNode camera(Csrf auth, String sourceId, String name) throws Exception {
         return write(post("/cameras"), auth, cameraBody(sourceId, name, requestId()), 201);
+    }
+
+    protected void placeChannelDevice(Csrf auth, String channelId, String groupId)
+            throws Exception {
+        String path = "/camera-devices/" + deviceOfChannel(channelId) + "/groups";
+        String version = read(path, auth).path("version").asText();
+        var preview =
+                write(
+                        post(path + "/preview"),
+                        auth,
+                        Map.of("version", version, "groupIds", List.of(groupId)),
+                        200);
+        write(
+                put(path),
+                auth,
+                Map.of(
+                        "version", version,
+                        "groupIds", List.of(groupId),
+                        "confirmation", preview.path("confirmation").asText()),
+                200);
     }
 
     protected String deviceOfChannel(String channelId) {

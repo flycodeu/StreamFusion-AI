@@ -8,8 +8,8 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fasterxml.jackson.databind.JsonNode;
-import com.streamfusion.platform.camera.pojo.entity.CameraLocatorEntity;
-import com.streamfusion.platform.camera.service.CameraSourceRules;
+import com.streamfusion.platform.camera.locator.entity.CameraLocatorEntity;
+import com.streamfusion.platform.camera.network.CameraNetworkPolicy;
 import com.streamfusion.platform.camera.status.execution.CameraStatusCheckMapper;
 import com.streamfusion.platform.camera.status.execution.CameraStatusSnapshotMapper;
 import com.streamfusion.platform.camera.status.plan.CameraStatusPlanService;
@@ -46,9 +46,9 @@ class CameraStatusNetworkIntegrationTest extends CameraTestSupport {
     @Autowired CameraStatusPlanService scheduler;
     @Autowired CameraStatusCheckMapper checks;
     @Autowired CameraStatusSnapshotMapper snapshots;
-    @MockitoSpyBean CameraSourceRules rules;
-    @Autowired com.streamfusion.platform.camera.service.CameraCryptoService crypto;
-    @Autowired com.streamfusion.platform.camera.mapper.CameraLocatorMapper locators;
+    @MockitoSpyBean CameraNetworkPolicy rules;
+    @Autowired com.streamfusion.platform.camera.source.CameraCryptoService crypto;
+    @Autowired com.streamfusion.platform.camera.locator.mapper.CameraLocatorMapper locators;
 
     @BeforeEach
     void allowFixtureOnly() {

@@ -21,7 +21,7 @@ import {
   runRetention,
   type RetentionPolicy,
   type RetentionPreview,
-} from '../../api/audit/maintenance'
+} from './api/maintenance'
 import RequestError from '../../components/feedback/RequestError.vue'
 import { usePageScope } from '../../composables/usePageScope'
 import { formatDateTime } from '../../utils/dateTime'

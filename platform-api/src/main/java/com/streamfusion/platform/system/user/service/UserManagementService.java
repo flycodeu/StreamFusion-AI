@@ -1,7 +1,7 @@
 package com.streamfusion.platform.system.user.service;
 
+import com.streamfusion.platform.audit.pojo.dto.AuditContextDto;
 import com.streamfusion.platform.common.pojo.vo.PageResultVo;
-import com.streamfusion.platform.monitor.audit.pojo.dto.AuditContextDto;
 import com.streamfusion.platform.system.user.pojo.dto.UserCreateDto;
 import com.streamfusion.platform.system.user.pojo.dto.UserManagementUpdateDto;
 import com.streamfusion.platform.system.user.pojo.dto.UserQueryDto;

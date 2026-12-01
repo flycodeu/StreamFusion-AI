@@ -1,19 +1,28 @@
 package com.streamfusion.platform.camera.access.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import com.streamfusion.platform.camera.access.adapter.*;
+import com.streamfusion.platform.audit.pojo.dto.AuditContextDto;
+import com.streamfusion.platform.camera.access.entity.CameraAccessImportItemEntity;
+import com.streamfusion.platform.camera.access.entity.CameraAccessJobEntity;
 import com.streamfusion.platform.camera.access.mapper.CameraAccessImportItemMapper;
-import com.streamfusion.platform.camera.access.pojo.*;
-import com.streamfusion.platform.camera.mapper.CameraAccessJobMapper;
-import com.streamfusion.platform.camera.mapper.CameraChannelMapper;
-import com.streamfusion.platform.camera.pojo.entity.CameraChannelEntity;
-import com.streamfusion.platform.camera.service.*;
+import com.streamfusion.platform.camera.access.mapper.CameraAccessJobMapper;
+import com.streamfusion.platform.camera.access.model.CameraConnection;
+import com.streamfusion.platform.camera.device.entity.CameraChannelEntity;
+import com.streamfusion.platform.camera.device.mapper.CameraChannelMapper;
+import com.streamfusion.platform.camera.driver.registry.CameraAccessAdapterRegistry;
+import com.streamfusion.platform.camera.driver.spi.CameraAccessCatalog;
+import com.streamfusion.platform.camera.driver.spi.CameraAdapterException;
+import com.streamfusion.platform.camera.group.CameraGroupService;
+import com.streamfusion.platform.camera.request.CameraRequestKey;
+import com.streamfusion.platform.camera.scope.CameraAccessService;
+import com.streamfusion.platform.camera.source.CameraCryptoService;
+import com.streamfusion.platform.camera.source.CameraSourceRules;
+import com.streamfusion.platform.camera.source.CameraSourceService;
 import com.streamfusion.platform.common.exception.*;
 import com.streamfusion.platform.common.pojo.vo.PageResultVo;
 import com.streamfusion.platform.common.util.PlatformTime;
 import com.streamfusion.platform.common.validation.DecimalInput;
-import com.streamfusion.platform.monitor.audit.pojo.dto.AuditContextDto;
-import com.streamfusion.platform.system.access.mapper.AccessMapper;
+import com.streamfusion.platform.system.access.service.AccessWriteLock;
 import java.security.MessageDigest;
 import java.time.*;
 import java.util.*;
@@ -36,7 +45,7 @@ public class CameraBulkImportService {
     private final CameraSourceService sources;
     private final CameraGroupService groups;
     private final CameraAccessService access;
-    private final AccessMapper coordination;
+    private final AccessWriteLock coordination;
     private final CameraAccessAdapterRegistry adapters;
     private final CameraCryptoService crypto;
     private final Clock clock;
@@ -60,10 +69,9 @@ public class CameraBulkImportService {
                                 job.getId(),
                                 job.getVersion(),
                                 group,
-                                1,
+                                true,
                                 proof(payload, group)));
         result.put("declaredTotal", payload.catalog().page().total());
-        result.put("cameraCount", payload.catalog().page().total());
         result.put("maxItems", MAX_ITEMS);
         result.put("pageSize", PAGE_SIZE);
         return result;
@@ -188,7 +196,7 @@ public class CameraBulkImportService {
      */
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public void checkWork(CameraAccessJobsService.Work work) {
-        coordination.lockSuperAdminRole();
+        coordination.acquire();
         guarded(work);
     }
 
@@ -211,7 +219,7 @@ public class CameraBulkImportService {
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public CameraAccessJobsService.Work beginPage(
             CameraAccessJobsService.Work work, CameraAccessCatalog page) {
-        coordination.lockSuperAdminRole();
+        coordination.acquire();
         var job = guarded(work);
         var meta = page.page();
         if (meta == null
@@ -239,7 +247,7 @@ public class CameraBulkImportService {
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public CameraAccessJobsService.Work importItem(
             CameraAccessJobsService.Work work, CameraAccessCatalog page, int index) {
-        coordination.lockSuperAdminRole();
+        coordination.acquire();
         var job = guarded(work);
         if (job.getBulkProcessedCount() >= MAX_ITEMS)
             throw new CameraAdapterException("IMPORT_LIMIT_REACHED");
@@ -280,7 +288,7 @@ public class CameraBulkImportService {
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public CameraAccessJobsService.Work failedItem(
             CameraAccessJobsService.Work work, CameraAccessCatalog page, int index, String reason) {
-        coordination.lockSuperAdminRole();
+        coordination.acquire();
         var job = guarded(work);
         if (known(job.getId(), page.channels().get(index).externalKey())) {
             job.setBulkDuplicateCount(job.getBulkDuplicateCount() + 1);
@@ -335,7 +343,7 @@ public class CameraBulkImportService {
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public CameraAccessJobsService.Work finishPage(
             CameraAccessJobsService.Work work, CameraAccessCatalog page) {
-        coordination.lockSuperAdminRole();
+        coordination.acquire();
         var job = guarded(work);
         job.setBulkNextPage(page.page().pageNumber() + 1);
         if (!page.page().hasMore()

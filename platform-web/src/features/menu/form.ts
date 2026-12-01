@@ -1,5 +1,5 @@
-import type { MenuWrite } from '../../api/menus/api'
-import type { MenuNode } from '../../api/menus/types'
+import type { MenuWrite } from './api/api'
+import type { MenuNode } from './api/types'
 import { treeIds } from '../../utils/tree'
 
 export type MenuForm = Omit<MenuWrite, 'componentKey' | 'moduleKey'>

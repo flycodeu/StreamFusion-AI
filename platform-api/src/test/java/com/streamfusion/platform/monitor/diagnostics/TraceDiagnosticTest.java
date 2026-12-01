@@ -7,9 +7,10 @@ import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
+import com.streamfusion.platform.bootstrap.web.TraceFilter;
 import com.streamfusion.platform.common.logging.SqlLogContext;
 import com.streamfusion.platform.common.security.ModuleRegistry;
-import com.streamfusion.platform.common.web.TraceFilter;
+import com.streamfusion.platform.common.web.RequestDiagnostics;
 import com.streamfusion.platform.monitor.security.SecurityMonitor;
 import jakarta.servlet.FilterChain;
 import java.util.concurrent.atomic.AtomicReference;
@@ -86,7 +87,7 @@ class TraceDiagnosticTest {
                     warnReq,
                     new MockHttpServletResponse(),
                     (req, res) -> {
-                        req.setAttribute(DiagnosticLog.ERROR_CODE, "UNAUTHORIZED");
+                        req.setAttribute(RequestDiagnostics.ERROR_CODE, "UNAUTHORIZED");
                         ((jakarta.servlet.http.HttpServletResponse) res).setStatus(401);
                     });
 

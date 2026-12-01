@@ -3,9 +3,12 @@ package com.streamfusion.platform.camera;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.*;
 
-import com.streamfusion.platform.camera.access.adapter.*;
-import com.streamfusion.platform.camera.access.pojo.CameraConnection;
+import com.streamfusion.platform.camera.access.model.CameraConnection;
 import com.streamfusion.platform.camera.access.service.*;
+import com.streamfusion.platform.camera.driver.registry.CameraAccessAdapterRegistry;
+import com.streamfusion.platform.camera.driver.spi.CameraAccessCatalog;
+import com.streamfusion.platform.camera.driver.spi.CameraAccessContext;
+import com.streamfusion.platform.camera.driver.spi.CameraAdapterException;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;

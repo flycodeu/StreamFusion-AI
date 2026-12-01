@@ -1,14 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { effectScope } from 'vue'
 import type { EffectScope } from 'vue'
-import type { CaptchaChallenge } from '../../api/auth/captcha'
+import type { CaptchaChallenge } from './api/captcha'
 import { useLoginCaptcha } from './useLoginCaptcha'
 import { clearIdentity, sessionState } from '../../session/state'
 import { ApiRequestError } from '../../lib/http/error'
 
 const api = vi.hoisted(() => ({ create: vi.fn(), csrf: vi.fn() }))
-vi.mock('../../api/auth/captcha', async (actual) => ({
-  ...(await actual<typeof import('../../api/auth/captcha')>()),
+vi.mock('./api/captcha', async (actual) => ({
+  ...(await actual<typeof import('./api/captcha')>()),
   createLoginCaptcha: api.create,
 }))
 vi.mock('../../session/session', () => ({ refreshCsrf: api.csrf }))

@@ -1,8 +1,9 @@
 package com.streamfusion.platform.camera.access.service;
 
-import com.streamfusion.platform.camera.access.adapter.CameraHttpTransport;
-import com.streamfusion.platform.camera.access.pojo.CameraScanRequest;
-import com.streamfusion.platform.camera.service.CameraSourceRules;
+import com.streamfusion.platform.camera.access.model.CameraScanRequest;
+import com.streamfusion.platform.camera.network.CameraNetworkPolicy;
+import com.streamfusion.platform.camera.source.CameraSourceRules;
+import com.streamfusion.platform.camera.transport.http.CameraHttpTransport;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -14,7 +15,7 @@ import org.springframework.stereotype.Component;
 @Component
 @RequiredArgsConstructor
 public class CameraNetworkScan {
-    private final CameraSourceRules rules;
+    private final CameraNetworkPolicy rules;
     private final CameraHttpTransport transport;
 
     public record Plan(String networkPolicyKey, List<String> hosts, List<Integer> ports) {}
@@ -35,7 +36,7 @@ public class CameraNetworkScan {
         rules.policy(input.networkPolicyKey());
         for (Integer port : input.ports()) {
             if (port == null) throw CameraSourceRules.invalid();
-            CameraSourceRules.port(port);
+            CameraNetworkPolicy.port(port);
         }
         long start, end;
         if (input.cidr() != null) {

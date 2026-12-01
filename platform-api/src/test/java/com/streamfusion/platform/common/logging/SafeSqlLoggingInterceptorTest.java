@@ -69,7 +69,7 @@ class SafeSqlLoggingInterceptorTest {
             // 1. Background SQL -> sql.bg.<SimpleMapper>, silent at INFO
             invokeQuery(
                     interceptor,
-                    "com.streamfusion.platform.storage.mapper.StorageTaskMapper.selectList",
+                    "com.streamfusion.platform.storage.tasks.mapper.StorageTaskMapper.selectList",
                     "SELECT id FROM storage_task WHERE status = ?",
                     List.of("status"),
                     Map.of("status", "QUEUED"),
@@ -117,7 +117,7 @@ class SafeSqlLoggingInterceptorTest {
                         List.of("target-user"));
                 invokeQuery(
                         interceptor,
-                        "com.streamfusion.platform.camera.mapper.CameraDeviceMapper.selectPage",
+                        "com.streamfusion.platform.camera.device.mapper.CameraDeviceMapper.selectPage",
                         "SELECT id, name\nFROM camera_device\nWHERE status = ?\nORDER BY id DESC LIMIT ?",
                         List.of("status", "limit"),
                         Map.of("status", "ACTIVE", "limit", 20),
@@ -186,7 +186,7 @@ class SafeSqlLoggingInterceptorTest {
             // blanket-redacted!)
             invokeQuery(
                     interceptor,
-                    "com.streamfusion.platform.camera.mapper.CameraCredentialMapper.selectByIds",
+                    "com.streamfusion.platform.camera.source.mapper.CameraCredentialMapper.selectByIds",
                     "SELECT id, source_id, purpose, secret_ciphertext FROM camera_source_credential WHERE id IN ( ? , ? )",
                     List.of("id1", "id2"),
                     Map.of("id1", 101L, "id2", 102L),
@@ -213,7 +213,7 @@ class SafeSqlLoggingInterceptorTest {
             // 3. Sensitive property name + embedded RTSP URL + byte[] + literal '?' inside REGEXP
             invokeQuery(
                     interceptor,
-                    "com.streamfusion.platform.camera.mapper.CameraProfileMapper.statusRepresentatives",
+                    "com.streamfusion.platform.camera.device.mapper.CameraProfileMapper.statusRepresentatives",
                     "SELECT id FROM camera_stream_profile WHERE label REGEXP '(^|[^a-z])sub[ -]?stream([^a-z]|$)' AND endpoint = ? AND api_token = ? AND digest = ? AND channel_id = ?",
                     List.of("endpoint", "apiToken", "digest", "channelId"),
                     Map.of(
@@ -308,7 +308,7 @@ class SafeSqlLoggingInterceptorTest {
             var normalInterceptor = new SafeSqlLoggingInterceptor(SqlLoggingProperties.defaults());
             invokeQuery(
                     normalInterceptor,
-                    "com.streamfusion.platform.camera.mapper.CameraChannelMapper.pageDeviceGroups",
+                    "com.streamfusion.platform.camera.device.mapper.CameraChannelMapper.pageDeviceGroups",
                     longSelect,
                     List.of("lifecycle", "limit"),
                     Map.of("lifecycle", "ENABLED", "limit", 20),
@@ -332,7 +332,7 @@ class SafeSqlLoggingInterceptorTest {
                             new SqlLoggingProperties(true, 1L, true, 2048, 256));
             invokeSlowQuery(
                     slowInterceptor,
-                    "com.streamfusion.platform.storage.mapper.StorageTaskMapper.selectList",
+                    "com.streamfusion.platform.storage.tasks.mapper.StorageTaskMapper.selectList",
                     longSelect,
                     List.of("lifecycle", "limit"),
                     Map.of("lifecycle", "ENABLED", "limit", 20),
@@ -350,7 +350,7 @@ class SafeSqlLoggingInterceptorTest {
                             () ->
                                     invokeFailingUpdate(
                                             slowInterceptor,
-                                            "com.streamfusion.platform.storage.mapper.StorageTaskMapper.insert",
+                                            "com.streamfusion.platform.storage.tasks.mapper.StorageTaskMapper.insert",
                                             "INSERT INTO storage_task (id) VALUES (?)",
                                             List.of("id"),
                                             Map.of("id", 99L),

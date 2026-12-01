@@ -6,8 +6,8 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.*;
 
-import com.streamfusion.platform.camera.access.adapter.CameraAdapterException;
-import com.streamfusion.platform.camera.service.CameraSourceRules;
+import com.streamfusion.platform.camera.driver.spi.CameraAdapterException;
+import com.streamfusion.platform.camera.network.CameraNetworkPolicy;
 import com.streamfusion.platform.camera.status.execution.CameraStatusWorker;
 import java.net.URI;
 import java.net.UnknownHostException;
@@ -31,7 +31,7 @@ class CameraStatusWorkerTest {
                         .mapToObj(
                                 id -> {
                                     var profile =
-                                            new com.streamfusion.platform.camera.pojo.entity
+                                            new com.streamfusion.platform.camera.device.entity
                                                     .CameraProfileEntity();
                                     profile.setId(id);
                                     profile.setSourceId(1L);
@@ -58,7 +58,7 @@ class CameraStatusWorkerTest {
         try (var worker =
                 new CameraStatusWorker(
                         mock(RtspDescribeProbe.class),
-                        mock(CameraMediaProbe.class),
+                        mock(MediaStatusProbe.class),
                         platform,
                         new CameraStatusWorker.Limits(2, 1, Duration.ZERO))) {
             var batch = worker.trySubmitBatch(requests);
@@ -91,10 +91,10 @@ class CameraStatusWorkerTest {
     @Test
     void failedBatchClaimDoesNotDiscardHealthyMembers() throws Exception {
         var platform = mock(CameraPlatformProbe.class);
-        var first = new com.streamfusion.platform.camera.pojo.entity.CameraProfileEntity();
+        var first = new com.streamfusion.platform.camera.device.entity.CameraProfileEntity();
         first.setId(1L);
         first.setSourceId(1L);
-        var second = new com.streamfusion.platform.camera.pojo.entity.CameraProfileEntity();
+        var second = new com.streamfusion.platform.camera.device.entity.CameraProfileEntity();
         second.setId(2L);
         second.setSourceId(1L);
         when(platform.executeBatch(anyList()))
@@ -108,7 +108,7 @@ class CameraStatusWorkerTest {
         try (var worker =
                 new CameraStatusWorker(
                         mock(RtspDescribeProbe.class),
-                        mock(CameraMediaProbe.class),
+                        mock(MediaStatusProbe.class),
                         platform,
                         new CameraStatusWorker.Limits(1, 1, Duration.ZERO))) {
             var batch =
@@ -144,9 +144,9 @@ class CameraStatusWorkerTest {
     @Test
     void mediaUsesTheSharedSourceGateUntilOwnedPullCleanupCompletes() throws Exception {
         var control = mock(RtspDescribeProbe.class);
-        var media = mock(CameraMediaProbe.class);
+        var media = mock(MediaStatusProbe.class);
         var stopped = new java.util.concurrent.CompletableFuture<Void>();
-        var profile = new com.streamfusion.platform.camera.pojo.entity.CameraProfileEntity();
+        var profile = new com.streamfusion.platform.camera.device.entity.CameraProfileEntity();
         profile.setId(1L);
         profile.setSourceId(2L);
         when(media.execute(anyLong(), anyString(), any(), any(), anyLong(), any()))
@@ -198,7 +198,14 @@ class CameraStatusWorkerTest {
                                     .get(2, TimeUnit.SECONDS)
                                     .reasonCode())
                     .isEqualTo("RTSP_ACCESSIBLE");
-            verify(media).execute(eq(1L), eq("trace1"), same(profile), any(), anyLong(), any());
+            verify(media)
+                    .execute(
+                            eq(1L),
+                            eq("trace1"),
+                            eq(profile.streamProfile()),
+                            any(),
+                            anyLong(),
+                            any());
         }
     }
 
@@ -212,7 +219,7 @@ class CameraStatusWorkerTest {
         try (var worker =
                 new CameraStatusWorker(
                         probe,
-                        org.mockito.Mockito.mock(CameraMediaProbe.class),
+                        org.mockito.Mockito.mock(MediaStatusProbe.class),
                         new CameraStatusWorker.Limits(2, 1, Duration.ZERO))) {
             try {
                 var submitted =
@@ -266,7 +273,7 @@ class CameraStatusWorkerTest {
         try (var worker =
                 new CameraStatusWorker(
                         probe,
-                        org.mockito.Mockito.mock(CameraMediaProbe.class),
+                        org.mockito.Mockito.mock(MediaStatusProbe.class),
                         new CameraStatusWorker.Limits(1, 1, Duration.ZERO))) {
             var submitted =
                     worker.trySubmit(
@@ -334,7 +341,7 @@ class CameraStatusWorkerTest {
         try (var worker =
                 new CameraStatusWorker(
                         probe,
-                        org.mockito.Mockito.mock(CameraMediaProbe.class),
+                        org.mockito.Mockito.mock(MediaStatusProbe.class),
                         new CameraStatusWorker.Limits(1, 1, Duration.ZERO))) {
             try {
                 var first = worker.trySubmit(request(1, 1, 1));
@@ -373,7 +380,7 @@ class CameraStatusWorkerTest {
         try (var worker =
                 new CameraStatusWorker(
                         probe,
-                        org.mockito.Mockito.mock(CameraMediaProbe.class),
+                        org.mockito.Mockito.mock(MediaStatusProbe.class),
                         new CameraStatusWorker.Limits(1, 1, Duration.ZERO))) {
             try {
                 var input = request(1, 1, 1);
@@ -403,7 +410,7 @@ class CameraStatusWorkerTest {
         try (var worker =
                 new CameraStatusWorker(
                         probe,
-                        org.mockito.Mockito.mock(CameraMediaProbe.class),
+                        org.mockito.Mockito.mock(MediaStatusProbe.class),
                         new CameraStatusWorker.Limits(1, 1, Duration.ZERO))) {
             try {
                 var base = request(1, 1, 1);
@@ -461,7 +468,7 @@ class CameraStatusWorkerTest {
         try (var worker =
                 new CameraStatusWorker(
                         probe,
-                        org.mockito.Mockito.mock(CameraMediaProbe.class),
+                        org.mockito.Mockito.mock(MediaStatusProbe.class),
                         new CameraStatusWorker.Limits(1, 1, Duration.ZERO))) {
             var base = request(1, 1, 1);
             var input =
@@ -490,7 +497,7 @@ class CameraStatusWorkerTest {
         try (var worker =
                 new CameraStatusWorker(
                         probe,
-                        org.mockito.Mockito.mock(CameraMediaProbe.class),
+                        org.mockito.Mockito.mock(MediaStatusProbe.class),
                         new CameraStatusWorker.Limits(2, 1, Duration.ZERO))) {
             try {
                 var first = worker.trySubmit(request(1, 1, 1));
@@ -520,7 +527,7 @@ class CameraStatusWorkerTest {
         try (var worker =
                 new CameraStatusWorker(
                         probe,
-                        org.mockito.Mockito.mock(CameraMediaProbe.class),
+                        org.mockito.Mockito.mock(MediaStatusProbe.class),
                         new CameraStatusWorker.Limits(2, 2, Duration.ZERO))) {
             try {
                 var first = worker.trySubmit(request(1, 1, 1));
@@ -549,7 +556,7 @@ class CameraStatusWorkerTest {
     }
 
     private static void retainedDnsTargetGates(boolean cancel) throws Exception {
-        var rules = mock(CameraSourceRules.class);
+        var rules = mock(CameraNetworkPolicy.class);
         when(rules.host(any(), any())).thenAnswer(call -> call.getArgument(0));
         var entered = new CountDownLatch(1);
         var release = new CountDownLatch(1);
@@ -577,7 +584,7 @@ class CameraStatusWorkerTest {
         var worker =
                 new CameraStatusWorker(
                         probe,
-                        org.mockito.Mockito.mock(CameraMediaProbe.class),
+                        org.mockito.Mockito.mock(MediaStatusProbe.class),
                         new CameraStatusWorker.Limits(2, 2, Duration.ZERO));
         try {
             var first = worker.trySubmit(request(1, 1, 1, Duration.ofMillis(cancel ? 1500 : 150)));
@@ -635,7 +642,7 @@ class CameraStatusWorkerTest {
         try (var worker =
                 new CameraStatusWorker(
                         probe,
-                        org.mockito.Mockito.mock(CameraMediaProbe.class),
+                        org.mockito.Mockito.mock(MediaStatusProbe.class),
                         new CameraStatusWorker.Limits(1, 1, Duration.ZERO))) {
             try {
                 var first = worker.trySubmit(request(1, 1, 1));
@@ -664,7 +671,7 @@ class CameraStatusWorkerTest {
         try (var worker =
                 new CameraStatusWorker(
                         probe,
-                        org.mockito.Mockito.mock(CameraMediaProbe.class),
+                        org.mockito.Mockito.mock(MediaStatusProbe.class),
                         new CameraStatusWorker.Limits(1, 1, Duration.ZERO))) {
             try {
                 var first = worker.trySubmit(request(1, 1, 1));
@@ -691,7 +698,7 @@ class CameraStatusWorkerTest {
         try (var worker =
                 new CameraStatusWorker(
                         probe,
-                        org.mockito.Mockito.mock(CameraMediaProbe.class),
+                        org.mockito.Mockito.mock(MediaStatusProbe.class),
                         new CameraStatusWorker.Limits(1, 1, Duration.ofSeconds(10)))) {
             worker.trySubmit(request(1, 1, 1)).completion().get(2, TimeUnit.SECONDS);
             var result = worker.trySubmit(request(2, 2, 2)).completion().get(2, TimeUnit.SECONDS);
@@ -709,7 +716,7 @@ class CameraStatusWorkerTest {
         try (var worker =
                 new CameraStatusWorker(
                         probe,
-                        org.mockito.Mockito.mock(CameraMediaProbe.class),
+                        org.mockito.Mockito.mock(MediaStatusProbe.class),
                         new CameraStatusWorker.Limits(1, 1, Duration.ZERO))) {
             var result = worker.trySubmit(request(1, 1, 1)).completion().get(2, TimeUnit.SECONDS);
             assertThat(result.outcome()).isEqualTo(CameraProbeResult.Outcome.NOT_EXECUTED);
@@ -737,7 +744,7 @@ class CameraStatusWorkerTest {
         var worker =
                 new CameraStatusWorker(
                         probe,
-                        org.mockito.Mockito.mock(CameraMediaProbe.class),
+                        org.mockito.Mockito.mock(MediaStatusProbe.class),
                         new CameraStatusWorker.Limits(1, 1, Duration.ZERO));
         try {
             var running = worker.trySubmit(request(1, 1, 1));
@@ -765,7 +772,7 @@ class CameraStatusWorkerTest {
             var worker =
                     new CameraStatusWorker(
                             probe,
-                            org.mockito.Mockito.mock(CameraMediaProbe.class),
+                            org.mockito.Mockito.mock(MediaStatusProbe.class),
                             new CameraStatusWorker.Limits(1, 1, Duration.ZERO));
             var start = new CountDownLatch(1);
             var receipt = new AtomicReference<CameraStatusWorker.Submission>();

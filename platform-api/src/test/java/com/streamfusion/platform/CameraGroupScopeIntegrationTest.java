@@ -85,8 +85,8 @@ class CameraGroupScopeIntegrationTest extends CameraTestSupport {
         String first = camera(auth, sourceId, "既有授权").path("cameraId").asText();
         String second = camera(auth, sourceId, "未曾授权").path("cameraId").asText();
         String group = group(auth, "安全区域", null);
-        archive(auth, first, group);
-        archive(auth, second, group);
+        placeChannelDevice(auth, first, group);
+        placeChannelDevice(auth, second, group);
         String user =
                 write(post("/user"), auth, Map.of("username", "ScopeWorker"), 201)
                         .path("id")
@@ -162,20 +162,27 @@ class CameraGroupScopeIntegrationTest extends CameraTestSupport {
     }
 
     @Test
-    void authorizationChangeInvalidatesPreparedCameraAssignment() throws Exception {
+    void authorizationChangeInvalidatesPreparedDevicePlacement() throws Exception {
         Csrf auth = admin();
         String sourceId = source(auth).path("sourceId").asText();
         String camera = camera(auth, sourceId, "待归档").path("cameraId").asText();
         String group = group(auth, "影响范围", null);
+        String groupsPath = "/camera-devices/" + deviceOfChannel(camera) + "/groups";
+        write(
+                post("/cameras/" + camera + "/move-preview"),
+                auth,
+                Map.of("cameraVersion", "0", "targetGroupId", group),
+                403);
+        write(put("/cameras/" + camera), auth, Map.of("version", "0", "groupId", group), 400);
         String user =
                 write(post("/user"), auth, Map.of("username", "FutureViewer"), 201)
                         .path("id")
                         .asText();
         JsonNode old =
                 write(
-                        post("/cameras/" + camera + "/move-preview"),
+                        post(groupsPath + "/preview"),
                         auth,
-                        Map.of("cameraVersion", "0", "targetGroupId", group),
+                        Map.of("version", "0", "groupIds", List.of(group)),
                         200);
         write(
                 put("/camera-scopes/users/" + user),
@@ -183,15 +190,13 @@ class CameraGroupScopeIntegrationTest extends CameraTestSupport {
                 Map.of("version", "0", "groupIds", List.of(group), "deviceIds", List.of()),
                 200);
         write(
-                put("/cameras/" + camera),
+                put(groupsPath),
                 auth,
                 Map.of(
                         "version",
                         "0",
-                        "groupId",
-                        group,
-                        "lifecycle",
-                        "ENABLED",
+                        "groupIds",
+                        List.of(group),
                         "confirmation",
                         old.path("confirmation").asText()),
                 409);
@@ -199,24 +204,24 @@ class CameraGroupScopeIntegrationTest extends CameraTestSupport {
                 .isEqualTo("PENDING_ASSIGNMENT");
         JsonNode fresh =
                 write(
-                        post("/cameras/" + camera + "/move-preview"),
+                        post(groupsPath + "/preview"),
                         auth,
-                        Map.of("cameraVersion", "0", "targetGroupId", group),
+                        Map.of("version", "0", "groupIds", List.of(group)),
                         200);
-        assertThat(fresh.path("authorizationImpact").path("gainedUserCount").asLong()).isOne();
+        assertThat(fresh.path("gainedUserCount").asLong()).isOne();
         write(
-                put("/cameras/" + camera),
+                put(groupsPath),
                 auth,
                 Map.of(
                         "version",
                         "0",
-                        "groupId",
-                        group,
-                        "lifecycle",
-                        "ENABLED",
+                        "groupIds",
+                        List.of(group),
                         "confirmation",
                         fresh.path("confirmation").asText()),
                 200);
+        assertThat(read("/cameras/" + camera, auth).path("lifecycle").asText())
+                .isEqualTo("ENABLED");
     }
 
     @Test
@@ -233,7 +238,7 @@ class CameraGroupScopeIntegrationTest extends CameraTestSupport {
                         Map.of("version", "0", "targetParentId", destination),
                         200);
         String camera = camera(auth, sourceId, "新增影响通道").path("cameraId").asText();
-        archive(auth, camera, child);
+        placeChannelDevice(auth, camera, child);
         write(
                 put("/camera-groups/" + child),
                 auth,
@@ -363,28 +368,6 @@ class CameraGroupScopeIntegrationTest extends CameraTestSupport {
                         .andReturn()
                         .getResponse();
         return json.readTree(response.getContentAsByteArray()).path("data");
-    }
-
-    private void archive(Csrf auth, String camera, String group) throws Exception {
-        JsonNode preview =
-                write(
-                        post("/cameras/" + camera + "/move-preview"),
-                        auth,
-                        Map.of("cameraVersion", "0", "targetGroupId", group),
-                        200);
-        write(
-                put("/cameras/" + camera),
-                auth,
-                Map.of(
-                        "version",
-                        "0",
-                        "groupId",
-                        group,
-                        "lifecycle",
-                        "ENABLED",
-                        "confirmation",
-                        preview.path("confirmation").asText()),
-                200);
     }
 
     private void disable(Csrf auth, String camera) throws Exception {

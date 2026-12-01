@@ -1,10 +1,10 @@
 package com.streamfusion.platform.camera.status.plan;
 
+import com.streamfusion.platform.audit.pojo.dto.AuditContextDto;
 import com.streamfusion.platform.common.pojo.vo.PageResultVo;
 import com.streamfusion.platform.common.response.R;
 import com.streamfusion.platform.common.security.ModuleAccess;
 import com.streamfusion.platform.common.web.VersionHeader;
-import com.streamfusion.platform.monitor.audit.pojo.dto.AuditContextDto;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.tags.Tag;

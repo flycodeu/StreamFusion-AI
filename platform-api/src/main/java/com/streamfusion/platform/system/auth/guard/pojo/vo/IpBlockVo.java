@@ -1,6 +1,6 @@
 package com.streamfusion.platform.system.auth.guard.pojo.vo;
 
-import com.streamfusion.platform.monitor.audit.pojo.vo.AuditReferenceVo;
+import com.streamfusion.platform.audit.pojo.vo.AuditReferenceVo;
 import io.swagger.v3.oas.annotations.media.Schema;
 import java.time.Instant;
 

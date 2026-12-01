@@ -5,7 +5,7 @@ import { node, nodes, renderer, text } from '../support/renderer'
 import { clearIdentity, setIdentity } from '../../src/session/state'
 import HomeView from '../../src/pages/home/HomeView.vue'
 import { ApiRequestError } from '../../src/lib/http/error'
-import type { MenuRoute } from '../../src/api/auth/types'
+import type { MenuRoute } from '../../src/features/auth/api/types'
 
 const api = vi.hoisted(() => ({
   getHealth: vi.fn(),
@@ -25,12 +25,14 @@ vi.mock('vue-router', async () => {
     }),
   }
 })
-vi.mock('../../src/api/health/api', () => ({ getHealth: api.getHealth }))
-vi.mock('../../src/api/preview/api', () => ({
+vi.mock('../../src/features/health/api/api', () => ({ getHealth: api.getHealth }))
+vi.mock('../../src/features/preview/api/api', () => ({
   getPreviewCapacity: api.getPreviewCapacity,
 }))
-vi.mock('../../src/api/camera/api', () => ({ getCameraDevices: api.getCameraDevices }))
-vi.mock('../../src/api/camera-status/api', () => ({ getStatusPage: api.getStatusPage }))
+vi.mock('../../src/features/camera/device/api/api', () => ({
+  getCameraDevices: api.getCameraDevices,
+}))
+vi.mock('../../src/features/camera/status/api/api', () => ({ getStatusPage: api.getStatusPage }))
 vi.mock('element-plus', async () => {
   const { defineComponent, h } = await import('vue')
   return {

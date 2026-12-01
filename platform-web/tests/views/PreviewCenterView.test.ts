@@ -2,14 +2,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick, reactive } from 'vue'
 import type { App } from 'vue'
-import type { PreviewChannel, PreviewDevice } from '../../src/api/preview/types'
+import type { PreviewChannel, PreviewDevice } from '../../src/features/preview/api/types'
 import { ApiRequestError } from '../../src/lib/http/error'
 import { node, nodes, renderer, text } from '../support/renderer'
 import type { Host } from '../support/renderer'
 import Center from '../../src/views/preview/Center.vue'
 import { sessionState } from '../../src/session/state'
-import type { AuthUser } from '../../src/api/auth/types'
-import type { SavedView } from '../../src/features/preview/saved-views'
+import type { AuthUser } from '../../src/features/auth/api/types'
+import type { SavedView } from '../../src/features/preview/workspace/saved-views'
 
 const api = vi.hoisted(() => ({
   catalog: vi.fn(),
@@ -23,12 +23,12 @@ vi.mock('vue-router', () => ({
   useRoute: () => ({ query: api.query }),
   useRouter: () => ({ push: vi.fn(), back: vi.fn() }),
 }))
-vi.mock('../../src/api/preview/api', () => ({
+vi.mock('../../src/features/preview/api/api', () => ({
   getPreviewDevices: api.catalog,
   getPreviewDeviceChannels: api.children,
   getPreviewChannel: api.camera,
 }))
-vi.mock('../../src/features/preview/player', () => ({
+vi.mock('../../src/features/preview/player/player', () => ({
   createPreviewPlayer: (events: { lease: (lease: unknown) => void }) => ({
     connect: async (input: unknown) => {
       api.connect(input)
@@ -59,7 +59,7 @@ vi.mock('element-plus', async () => {
     ElMessage: { info: vi.fn() },
   }
 })
-vi.mock('../../src/features/preview/PreviewCameraTree.vue', async () => {
+vi.mock('../../src/features/preview/catalog/PreviewCameraTree.vue', async () => {
   const { defineComponent, h } = await import('vue')
   return {
     default: defineComponent({
@@ -85,10 +85,10 @@ vi.mock('../../src/features/preview/PreviewCameraTree.vue', async () => {
     }),
   }
 })
-vi.mock('../../src/features/preview/PreviewCapacity.vue', () => ({
+vi.mock('../../src/features/preview/workspace/PreviewCapacity.vue', () => ({
   default: { render: () => null },
 }))
-vi.mock('../../src/features/preview/PreviewLayoutPicker.vue', () => ({
+vi.mock('../../src/features/preview/workspace/PreviewLayoutPicker.vue', () => ({
   default: { render: () => null },
 }))
 const savedView: SavedView = {
@@ -101,7 +101,7 @@ const savedView: SavedView = {
     { index: 35, cameraId: '2', profileId: '21' },
   ],
 }
-vi.mock('../../src/features/preview/PreviewSavedViews.vue', async () => {
+vi.mock('../../src/features/preview/workspace/PreviewSavedViews.vue', async () => {
   const { defineComponent, h } = await import('vue')
   return {
     default: defineComponent({
@@ -116,7 +116,7 @@ vi.mock('../../src/features/preview/PreviewSavedViews.vue', async () => {
     }),
   }
 })
-vi.mock('../../src/features/preview/PreviewSlotMenu.vue', async () => {
+vi.mock('../../src/features/preview/workspace/PreviewSlotMenu.vue', async () => {
   const { defineComponent, h } = await import('vue')
   return {
     default: defineComponent({
@@ -131,7 +131,7 @@ vi.mock('../../src/features/preview/PreviewSlotMenu.vue', async () => {
     }),
   }
 })
-vi.mock('../../src/features/preview/PreviewDiagnosticsDialog.vue', async () => {
+vi.mock('../../src/features/preview/workspace/PreviewDiagnosticsDialog.vue', async () => {
   const { defineComponent, h } = await import('vue')
   return {
     default: defineComponent({

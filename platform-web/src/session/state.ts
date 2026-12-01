@@ -1,6 +1,6 @@
 import { reactive } from 'vue'
 import type { CsrfToken } from '../lib/http/types'
-import type { AuthUser } from '../api/auth/types'
+import type { AuthUser } from '../features/auth/api/types'
 
 export const sessionState = reactive({
   csrf: null as CsrfToken | null,

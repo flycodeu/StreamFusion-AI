@@ -2,7 +2,7 @@ package com.streamfusion.platform.monitor.security;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.streamfusion.platform.common.config.PlatformProperties;
-import com.streamfusion.platform.monitor.diagnostics.DiagnosticLog;
+import com.streamfusion.platform.common.web.RequestDiagnostics;
 import com.streamfusion.platform.system.auth.guard.ClientIpResolver;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
@@ -25,7 +25,6 @@ import org.springframework.stereotype.Service;
 @Service
 @EnableConfigurationProperties(SecurityMonitorProperties.class)
 public class SecurityMonitor {
-    public static final String ACTOR_ATTRIBUTE = SecurityMonitor.class.getName() + ".actor";
     private static final Logger LOG = LoggerFactory.getLogger(SecurityMonitor.class);
     private static final int MAX_SOURCES = 2048;
     private static final int MAX_EVENTS = 128;
@@ -88,7 +87,7 @@ public class SecurityMonitor {
         try {
             String path = request.getRequestURI().substring(request.getContextPath().length());
             if (PASSIVE.contains(path)) return;
-            Object code = request.getAttribute(DiagnosticLog.ERROR_CODE);
+            Object code = request.getAttribute(RequestDiagnostics.ERROR_CODE);
             SecurityAlert.Category category;
             if ("/auth/login/secure".equals(path)
                     && ("LOGIN_FAILED".equals(code) || "CAPTCHA_INVALID".equals(code))) {
@@ -110,7 +109,7 @@ public class SecurityMonitor {
                                             .digest(
                                                     path.substring(0, Math.min(512, path.length()))
                                                             .getBytes(StandardCharsets.UTF_8)));
-            Object actor = request.getAttribute(ACTOR_ATTRIBUTE);
+            Object actor = request.getAttribute(RequestDiagnostics.AUTHENTICATED_ACTOR);
             Object trace = request.getAttribute("traceId");
             String traceId =
                     trace instanceof String value && value.matches("[a-f0-9]{32}") ? value : null;

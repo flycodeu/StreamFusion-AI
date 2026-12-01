@@ -1,14 +1,13 @@
 package com.streamfusion.platform.camera.driver.onvif;
 
-import static com.streamfusion.platform.camera.access.adapter.CameraXml.*;
 import static com.streamfusion.platform.camera.driver.onvif.OnvifCameraAccessAdapter.*;
+import static com.streamfusion.platform.camera.transport.http.CameraXml.*;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import com.streamfusion.platform.camera.access.adapter.CameraAccessContext;
-import com.streamfusion.platform.camera.access.adapter.CameraAdapterException;
-import com.streamfusion.platform.camera.access.adapter.CameraHttpTransport;
-import com.streamfusion.platform.camera.locator.StreamLocatorAdapter;
-import com.streamfusion.platform.camera.pojo.entity.CameraLocatorEntity;
+import com.streamfusion.platform.camera.driver.spi.CameraAccessContext;
+import com.streamfusion.platform.camera.driver.spi.CameraAdapterException;
+import com.streamfusion.platform.camera.driver.spi.StreamLocatorAdapter;
+import com.streamfusion.platform.camera.transport.http.CameraHttpTransport;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
@@ -34,7 +33,7 @@ public class OnvifStreamLocatorAdapter implements StreamLocatorAdapter {
     }
 
     @Override
-    public URI resolve(CameraLocatorEntity locator, JsonNode config, CameraAccessContext context) {
+    public URI resolve(String locatorKind, JsonNode config, CameraAccessContext context) {
         String namespace = config.path("serviceNamespace").asText();
         URI endpoint = endpoint(config, context);
         String token = config.path("profileToken").asText();

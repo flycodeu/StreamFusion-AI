@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { parsePasswordPolicy } from '../../api/auth/passwordPolicy'
+import { parsePasswordPolicy } from '../auth/api/passwordPolicy'
 import { newPasswordError, passwordChecks } from './password'
 
 const policy = {

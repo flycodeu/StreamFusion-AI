@@ -2,8 +2,8 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { nextTick, type App } from 'vue'
 import { node, nodes, renderer, text, type Host } from '../support/renderer'
-import Sync from '../../src/features/preview/PreviewOpsSync.vue'
-import type { PreviewNodeStatus, OpsSyncReview } from '../../src/api/preview-node/api'
+import Sync from '../../src/features/preview/nodes/PreviewOpsSync.vue'
+import type { PreviewNodeStatus, OpsSyncReview } from '../../src/features/preview/nodes/api/api'
 import { sessionState } from '../../src/session/state'
 
 const api = vi.hoisted(() => ({
@@ -11,7 +11,7 @@ const api = vi.hoisted(() => ({
   getOpsZlmInstances: vi.fn(),
   synchronizeOpsNode: vi.fn(),
 }))
-vi.mock('../../src/api/preview-node/api', () => api)
+vi.mock('../../src/features/preview/nodes/api/api', () => api)
 vi.mock('vue', async () => {
   const actual = await vi.importActual<typeof import('vue')>('vue')
   return { ...actual, vModelSelect: {} }

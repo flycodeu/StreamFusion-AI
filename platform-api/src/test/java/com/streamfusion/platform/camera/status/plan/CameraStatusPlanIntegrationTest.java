@@ -5,10 +5,14 @@ import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import com.streamfusion.platform.camera.access.adapter.CameraAccessCatalog;
-import com.streamfusion.platform.camera.access.adapter.CameraStreamProtocol;
-import com.streamfusion.platform.camera.mapper.*;
-import com.streamfusion.platform.camera.service.*;
+import com.streamfusion.platform.camera.device.mapper.CameraChannelMapper;
+import com.streamfusion.platform.camera.device.mapper.CameraProfileMapper;
+import com.streamfusion.platform.camera.driver.spi.CameraAccessCatalog;
+import com.streamfusion.platform.camera.group.CameraGroupService;
+import com.streamfusion.platform.camera.locator.CameraLocatorService;
+import com.streamfusion.platform.camera.protocol.CameraStreamProtocol;
+import com.streamfusion.platform.camera.scope.CameraAccessService;
+import com.streamfusion.platform.camera.source.CameraCryptoService;
 import com.streamfusion.platform.camera.status.CameraStatusLayer;
 import com.streamfusion.platform.camera.status.CameraStatusProperties;
 import com.streamfusion.platform.camera.status.execution.CameraStatusCheckMapper;
@@ -20,10 +24,11 @@ import com.streamfusion.platform.camera.status.execution.CameraStatusWorker;
 import com.streamfusion.platform.camera.status.probe.CameraMediaEvidence;
 import com.streamfusion.platform.camera.status.probe.CameraPlatformProbe;
 import com.streamfusion.platform.camera.status.probe.CameraProbeResult;
+import com.streamfusion.platform.camera.status.probe.CameraRtspTargetService;
 import com.streamfusion.platform.camera.status.probe.RtspDescribeProbe;
 import com.streamfusion.platform.support.CameraTestSupport;
-import com.streamfusion.platform.system.access.mapper.AccessMapper;
 import com.streamfusion.platform.system.access.service.AccessService;
+import com.streamfusion.platform.system.access.service.AccessWriteLock;
 import com.streamfusion.platform.system.auth.service.CurrentUserService;
 import com.streamfusion.platform.system.user.service.UserService;
 import java.net.URI;
@@ -44,7 +49,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 class CameraStatusPlanIntegrationTest extends CameraTestSupport {
     @Autowired ApplicationContext context;
     @MockitoBean CameraStatusWorker worker;
-    @MockitoBean com.streamfusion.platform.camera.access.adapter.HikPlatformApi platformApi;
+    @MockitoBean com.streamfusion.platform.camera.driver.hikplatform.HikPlatformApi platformApi;
     final Map<Long, CameraStatusWorker.Request> submitted = new HashMap<>();
     final Map<Long, CompletableFuture<CameraProbeResult>> futures = new HashMap<>();
     MutableClock clock;
@@ -80,7 +85,7 @@ class CameraStatusPlanIntegrationTest extends CameraTestSupport {
                                 mock(ObjectProvider.class),
                                 bean(CameraStatusPlanMapper.class),
                                 clock),
-                        bean(AccessMapper.class),
+                        bean(AccessWriteLock.class),
                         bean(PlatformTransactionManager.class),
                         clock,
                         bean(CameraStatusPlanMapper.class),
@@ -92,14 +97,14 @@ class CameraStatusPlanIntegrationTest extends CameraTestSupport {
                         bean(CameraChannelMapper.class),
                         bean(CameraProfileMapper.class),
                         bean(CameraAccessService.class),
-                        bean(AccessMapper.class),
+                        bean(AccessWriteLock.class),
                         bean(CameraCryptoService.class),
                         bean(CameraRtspTargetService.class),
                         background,
                         bean(CameraStatusProperties.class),
                         bean(PlatformTransactionManager.class),
                         clock,
-                        bean(com.streamfusion.platform.monitor.audit.service.AuditService.class),
+                        bean(com.streamfusion.platform.audit.service.AuditService.class),
                         bean(CameraGroupService.class),
                         bean(CameraStatusPlanTargetsService.class));
         when(worker.trySubmit(any())).thenAnswer(call -> recordSubmission(call.getArgument(0)));
@@ -1087,7 +1092,10 @@ class CameraStatusPlanIntegrationTest extends CameraTestSupport {
                         .path("groupId")
                         .asLong();
         setChannelPlacement(camera.path("cameraId").asLong(), group, "ENABLED");
-        return read("/cameras/" + camera.path("cameraId").asText(), auth);
+        var detail =
+                (com.fasterxml.jackson.databind.node.ObjectNode)
+                        read("/cameras/" + camera.path("cameraId").asText(), auth);
+        return detail.put("groupId", group);
     }
 
     @Test
@@ -1277,7 +1285,7 @@ class CameraStatusPlanIntegrationTest extends CameraTestSupport {
                                                 7002,
                                                 "camera-A",
                                                 "platform-main",
-                                                new com.streamfusion.platform.camera.access.adapter
+                                                new com.streamfusion.platform.camera.driver.spi
                                                         .CameraAccessCatalog.Locator(
                                                         "HIK_PLATFORM", null, "camera-A", 0),
                                                 554));
@@ -1414,12 +1422,12 @@ class CameraStatusPlanIntegrationTest extends CameraTestSupport {
                             var results =
                                     new HashMap<
                                             String,
-                                            com.streamfusion.platform.camera.access.adapter
+                                            com.streamfusion.platform.camera.driver.hikplatform
                                                     .HikPlatformApi.OnlineStatus>();
                             for (int i = 0; i < codes.size() - 1; i++)
                                 results.put(
                                         codes.get(i),
-                                        new com.streamfusion.platform.camera.access.adapter
+                                        new com.streamfusion.platform.camera.driver.hikplatform
                                                 .HikPlatformApi.OnlineStatus(i % 2, null));
                             return results;
                         });
@@ -1521,7 +1529,7 @@ class CameraStatusPlanIntegrationTest extends CameraTestSupport {
             if (futures.get(old.checkId()).isDone()) continue;
             assertThatThrownBy(() -> old.beforeProbe().run())
                     .isInstanceOf(
-                            com.streamfusion.platform.camera.access.adapter.CameraAdapterException
+                            com.streamfusion.platform.camera.driver.spi.CameraAdapterException
                                     .class);
             futures.get(old.checkId())
                     .complete(
@@ -1595,14 +1603,14 @@ class CameraStatusPlanIntegrationTest extends CameraTestSupport {
         when(platformApi.onlineBatch(any(), anyList()))
                 .thenAnswer(
                         call -> {
-                            com.streamfusion.platform.camera.access.adapter.CameraAccessContext
+                            com.streamfusion.platform.camera.driver.spi.CameraAccessContext
                                     context = call.getArgument(0);
                             assertThat(context.deadlineNanos()).isEqualTo(live);
                             context.checkAuthorization().run();
                             List<String> codes = call.getArgument(1);
                             return Map.of(
                                     codes.getFirst(),
-                                    new com.streamfusion.platform.camera.access.adapter
+                                    new com.streamfusion.platform.camera.driver.hikplatform
                                             .HikPlatformApi.OnlineStatus(1, null));
                         });
         var results = bean(CameraPlatformProbe.class).executeBatch(targetList);
@@ -1717,7 +1725,7 @@ class CameraStatusPlanIntegrationTest extends CameraTestSupport {
                                                 profile,
                                                 code,
                                                 "main",
-                                                new com.streamfusion.platform.camera.access.adapter
+                                                new com.streamfusion.platform.camera.driver.spi
                                                         .CameraAccessCatalog.Locator(
                                                         "HIK_PLATFORM", null, code, 0),
                                                 554);
@@ -2158,8 +2166,7 @@ class CameraStatusPlanIntegrationTest extends CameraTestSupport {
                         .orElseThrow();
         assertThatThrownBy(waiting.beforeProbe()::run)
                 .isInstanceOf(
-                        com.streamfusion.platform.camera.access.adapter.CameraAdapterException
-                                .class);
+                        com.streamfusion.platform.camera.driver.spi.CameraAdapterException.class);
         futures.get(active.checkId())
                 .complete(
                         new CameraProbeResult(

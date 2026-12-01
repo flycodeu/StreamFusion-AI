@@ -6,16 +6,16 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.streamfusion.platform.camera.device.mapper.CameraChannelMapper;
+import com.streamfusion.platform.camera.device.mapper.CameraProfileMapper;
 import com.streamfusion.platform.camera.locator.CameraLocatorConfiguration;
-import com.streamfusion.platform.camera.mapper.CameraChannelMapper;
-import com.streamfusion.platform.camera.mapper.CameraProfileMapper;
-import com.streamfusion.platform.camera.pojo.entity.CameraLocatorEntity;
-import com.streamfusion.platform.camera.service.CameraRtspTargetService;
+import com.streamfusion.platform.camera.locator.entity.CameraLocatorEntity;
 import com.streamfusion.platform.camera.status.execution.CameraStatusCheckEntity;
 import com.streamfusion.platform.camera.status.execution.CameraStatusCheckMapper;
 import com.streamfusion.platform.camera.status.execution.CameraStatusSnapshotEntity;
 import com.streamfusion.platform.camera.status.execution.CameraStatusSnapshotMapper;
 import com.streamfusion.platform.camera.status.execution.CameraStatusWorker;
+import com.streamfusion.platform.camera.status.probe.CameraRtspTargetService;
 import com.streamfusion.platform.support.CameraTestSupport;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
@@ -33,8 +33,8 @@ class CameraStatusPageIntegrationTest extends CameraTestSupport {
     @MockitoSpyBean private CameraStatusSnapshotMapper snapshots;
     @MockitoSpyBean private CameraStatusCheckMapper checks;
     @Autowired private CameraChannelMapper channels;
-    @Autowired private com.streamfusion.platform.camera.mapper.CameraLocatorMapper locators;
-    @Autowired private com.streamfusion.platform.camera.service.CameraCryptoService crypto;
+    @Autowired private com.streamfusion.platform.camera.locator.mapper.CameraLocatorMapper locators;
+    @Autowired private com.streamfusion.platform.camera.source.CameraCryptoService crypto;
     @MockitoSpyBean private CameraProfileMapper profiles;
     @MockitoSpyBean private CameraRtspTargetService targets;
 
@@ -651,7 +651,7 @@ class CameraStatusPageIntegrationTest extends CameraTestSupport {
                         .mapToObj(
                                 index -> {
                                     var profile =
-                                            new com.streamfusion.platform.camera.pojo.entity
+                                            new com.streamfusion.platform.camera.device.entity
                                                     .CameraProfileEntity();
                                     profile.setId(10_000L + index);
                                     profile.setChannelId(camera.path("cameraId").asLong());
@@ -695,25 +695,7 @@ class CameraStatusPageIntegrationTest extends CameraTestSupport {
                 write(post("/camera-groups"), auth, Map.of("name", "状态组 " + id), 201)
                         .path("groupId")
                         .asText();
-        var preview =
-                write(
-                        post("/cameras/" + id + "/move-preview"),
-                        auth,
-                        Map.of("cameraVersion", "0", "targetGroupId", group),
-                        200);
-        write(
-                put("/cameras/" + id),
-                auth,
-                Map.of(
-                        "version",
-                        "0",
-                        "groupId",
-                        group,
-                        "lifecycle",
-                        "ENABLED",
-                        "confirmation",
-                        preview.path("confirmation").asText()),
-                200);
+        placeChannelDevice(auth, id, group);
     }
 
     private void addFact(JsonNode camera, int index, String value, boolean stale) {

@@ -1,8 +1,9 @@
-import type { AuditDetail, AuditReference } from '../../api/audit/types'
-import { usageLabels } from '../camera/streamLabels'
-import { lifecycleLabels } from '../camera/presentation'
-import { planStateLabels } from '../camera-status/presentation'
-import { previewNodeLabels, previewMaintenanceLabels } from '../preview/nodePresentation'
+import { normalizedTraceId } from '../../lib/http/traceId'
+import type { AuditDetail, AuditReference } from './api/types'
+import { usageLabels } from '../camera/model/streamLabels'
+import { lifecycleLabels } from '../camera/model/presentation'
+import { planStateLabels } from '../camera/status/presentation'
+import { previewNodeLabels, previewMaintenanceLabels } from '../preview/nodes/nodePresentation'
 import { retentionModeLabels } from './maintenancePresentation'
 import { labelOf } from '../../utils/display'
 
@@ -118,11 +119,6 @@ function changeValue(key: string, value: string | string[] | null, module?: stri
   }
   if (field === 'state' && module && module !== 'CAMERA_STATUS_PLAN') return value
   return Object.hasOwn(changeEnums, field) ? labelOf(changeEnums[field]!, value) : value
-}
-
-export function normalizedTraceId(value: string): string | null {
-  const normalized = value.trim().toLowerCase()
-  return /^[a-f0-9]{32}$/.test(normalized) ? normalized : null
 }
 
 export function traceDiagnostic(traceId: string): string | null {

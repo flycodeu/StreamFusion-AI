@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { onUnmounted, ref, watch } from 'vue'
 import { ElButton, ElTable, ElTableColumn, ElTag, vLoading } from 'element-plus'
-import { getLoginRecords } from '../../api/login-records/api'
-import type { LoginRecord } from '../../api/login-records/types'
+import { getLoginRecords } from './api/api'
+import type { LoginRecord } from './api/types'
 import TablePanel from '../../components/table/TablePanel.vue'
 import ColumnPicker from '../../components/table/ColumnPicker.vue'
 import StandardPagination from '../../components/table/StandardPagination.vue'

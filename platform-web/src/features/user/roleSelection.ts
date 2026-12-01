@@ -1,4 +1,4 @@
-import type { RoleOption } from '../../api/roles/types'
+import type { RoleOption } from '../role/api/types'
 
 export interface RoleChoice extends RoleOption {
   available: boolean

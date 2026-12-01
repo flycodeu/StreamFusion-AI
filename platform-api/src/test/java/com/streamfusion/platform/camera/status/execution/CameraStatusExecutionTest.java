@@ -6,10 +6,10 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
-import com.streamfusion.platform.camera.service.CameraSourceRules;
-import com.streamfusion.platform.camera.status.probe.CameraMediaProbe;
+import com.streamfusion.platform.camera.network.CameraNetworkPolicy;
 import com.streamfusion.platform.camera.status.probe.CameraProbeResult;
 import com.streamfusion.platform.camera.status.probe.RtspDescribeProbe;
+import com.streamfusion.platform.media.observation.CameraMediaProbe;
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.net.InetAddress;
@@ -26,7 +26,7 @@ import org.junit.jupiter.api.Test;
 class CameraStatusExecutionTest {
     @Test
     void workerAndProbeShareEndpointGateAcrossSourcesAndProfilePaths() throws Exception {
-        var rules = mock(CameraSourceRules.class);
+        var rules = mock(CameraNetworkPolicy.class);
         when(rules.host(anyString(), eq("fixture"))).thenAnswer(call -> call.getArgument(0));
         var limits = new RtspDescribeProbe.Limits(2, 1, 2, 4096, 4096, 1024, 8);
         var received = new CountDownLatch(1);

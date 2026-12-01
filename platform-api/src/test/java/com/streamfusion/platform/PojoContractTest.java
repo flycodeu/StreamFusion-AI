@@ -6,12 +6,12 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.streamfusion.platform.monitor.audit.mapper.AuditReferenceMapper;
-import com.streamfusion.platform.monitor.audit.mapper.OperationLogMapper;
-import com.streamfusion.platform.monitor.audit.pojo.entity.OperationLogEntity;
-import com.streamfusion.platform.monitor.audit.service.AuditChanges;
-import com.streamfusion.platform.monitor.audit.service.AuditReferences;
-import com.streamfusion.platform.monitor.audit.service.impl.AuditServiceImpl;
+import com.streamfusion.platform.audit.mapper.AuditReferenceMapper;
+import com.streamfusion.platform.audit.mapper.OperationLogMapper;
+import com.streamfusion.platform.audit.pojo.entity.OperationLogEntity;
+import com.streamfusion.platform.audit.service.AuditChanges;
+import com.streamfusion.platform.audit.service.AuditReferences;
+import com.streamfusion.platform.audit.service.impl.AuditServiceImpl;
 import com.streamfusion.platform.system.auth.pojo.dto.LoginDto;
 import com.streamfusion.platform.system.auth.pojo.dto.PasswordChangeDto;
 import com.streamfusion.platform.system.user.pojo.entity.UserEntity;

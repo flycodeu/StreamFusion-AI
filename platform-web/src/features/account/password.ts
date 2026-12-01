@@ -1,4 +1,4 @@
-import type { PasswordPolicy } from '../../api/auth/passwordPolicy'
+import type { PasswordPolicy } from '../auth/api/passwordPolicy'
 export function passwordChecks(value: string, policy: PasswordPolicy) {
   const length = Array.from(value).length
   return [

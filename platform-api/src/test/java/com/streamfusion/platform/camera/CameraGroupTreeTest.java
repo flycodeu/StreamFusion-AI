@@ -2,8 +2,8 @@ package com.streamfusion.platform.camera;
 
 import static org.assertj.core.api.Assertions.*;
 
-import com.streamfusion.platform.camera.pojo.entity.CameraGroupEntity;
-import com.streamfusion.platform.camera.service.CameraGroupTree;
+import com.streamfusion.platform.camera.group.CameraGroupTree;
+import com.streamfusion.platform.camera.group.entity.CameraGroupEntity;
 import com.streamfusion.platform.common.exception.BusinessException;
 import java.util.ArrayList;
 import java.util.List;

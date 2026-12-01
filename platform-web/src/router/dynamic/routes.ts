@@ -1,5 +1,5 @@
 import type { RouteRecordRaw } from 'vue-router'
-import type { MenuRoute } from '../../api/auth/types'
+import type { MenuRoute } from '../../features/auth/api/types'
 import { normalizeViewPath, resolvePage, securityAlertsComponentPath } from './views'
 import { fixedPaths } from '../fixed'
 

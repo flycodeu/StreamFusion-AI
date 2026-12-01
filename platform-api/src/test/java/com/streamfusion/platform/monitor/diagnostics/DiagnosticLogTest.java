@@ -6,6 +6,7 @@ import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.streamfusion.platform.common.web.RequestDiagnostics;
 import java.time.Clock;
 import org.junit.jupiter.api.Test;
 import org.slf4j.LoggerFactory;
@@ -35,7 +36,7 @@ class DiagnosticLogTest {
             request.setAttribute("traceId", "a".repeat(32));
             request.setAttribute(HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE, "/camera/{id}");
             request.setAttribute(
-                    DiagnosticLog.EXCEPTION,
+                    RequestDiagnostics.EXCEPTION,
                     new RuntimeException("rtsp://user:exception-secret@host/path"));
             log.request(request, 500, 12);
             String output = capture.list.getFirst().getFormattedMessage();

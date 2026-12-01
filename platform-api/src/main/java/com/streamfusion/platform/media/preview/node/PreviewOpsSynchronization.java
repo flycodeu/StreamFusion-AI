@@ -1,14 +1,14 @@
 package com.streamfusion.platform.media.preview.node;
 
+import com.streamfusion.platform.audit.pojo.dto.AuditContextDto;
+import com.streamfusion.platform.audit.service.AuditService;
 import com.streamfusion.platform.common.exception.BusinessException;
 import com.streamfusion.platform.common.exception.ErrorCode;
 import com.streamfusion.platform.media.preview.PreviewDeadline;
 import com.streamfusion.platform.media.preview.PreviewFailure;
 import com.streamfusion.platform.media.preview.control.PreviewBudget;
 import com.streamfusion.platform.media.preview.node.zlm.ZlmDirectService;
-import com.streamfusion.platform.monitor.audit.pojo.dto.AuditContextDto;
-import com.streamfusion.platform.monitor.audit.service.AuditService;
-import com.streamfusion.platform.system.access.mapper.AccessMapper;
+import com.streamfusion.platform.system.access.service.AccessWriteLock;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -66,7 +66,7 @@ public final class PreviewOpsSynchronization {
     private final OpsPreviewCatalog ops;
     private final ZlmDirectService zlm;
     private final ZlmDirectGateway gateway;
-    private final AccessMapper coordination;
+    private final AccessWriteLock coordination;
     private final AuditService audit;
     private final TransactionTemplate transactions;
 
@@ -78,7 +78,7 @@ public final class PreviewOpsSynchronization {
             OpsPreviewCatalog ops,
             ZlmDirectService zlm,
             ZlmDirectGateway gateway,
-            AccessMapper coordination,
+            AccessWriteLock coordination,
             AuditService audit,
             PlatformTransactionManager transactions) {
         this.nodes = nodes;
@@ -122,7 +122,7 @@ public final class PreviewOpsSynchronization {
             synchronized (manager) {
                 transactions.executeWithoutResult(
                         status -> {
-                            if (coordination.lockSuperAdminRole() == null)
+                            if (!coordination.acquire())
                                 throw BusinessException.error(ErrorCode.FORBIDDEN);
                             long actor = administration.administrator();
                             var current = requireIdle(id, input);

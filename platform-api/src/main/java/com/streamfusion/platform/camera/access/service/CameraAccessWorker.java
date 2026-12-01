@@ -1,6 +1,9 @@
 package com.streamfusion.platform.camera.access.service;
 
-import com.streamfusion.platform.camera.access.adapter.*;
+import com.streamfusion.platform.camera.driver.registry.CameraAccessAdapterRegistry;
+import com.streamfusion.platform.camera.driver.spi.CameraAccessContext;
+import com.streamfusion.platform.camera.driver.spi.CameraAdapterException;
+import com.streamfusion.platform.camera.protocol.CameraStreamProtocol;
 import jakarta.annotation.PreDestroy;
 import java.util.concurrent.*;
 import lombok.RequiredArgsConstructor;

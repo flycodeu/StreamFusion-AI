@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import type { MenuRoute } from '../../api/auth/types'
+import type { MenuRoute } from '../../features/auth/api/types'
 import { buildMenuRoutes, fixedPaths, isSecurityAlertsPage, validMenuPath } from './routes'
 import { createPageResolver } from './views'
 import type { PageLoader } from './views'

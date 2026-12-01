@@ -476,8 +476,8 @@ class ZlmPreviewGatewayTest {
 
     @Test
     void codecsHaveStableNames() {
-        assertThat(ZlmPreviewGateway.normalizeCodec("H.264")).isEqualTo("H264");
-        assertThat(ZlmPreviewGateway.normalizeCodec("hevc")).isEqualTo("H265");
+        assertThat(ZlmPreviewResponses.normalizeCodec("H.264")).isEqualTo("H264");
+        assertThat(ZlmPreviewResponses.normalizeCodec("hevc")).isEqualTo("H265");
     }
 
     @Test

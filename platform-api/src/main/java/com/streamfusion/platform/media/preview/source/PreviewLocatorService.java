@@ -1,12 +1,12 @@
 package com.streamfusion.platform.media.preview.source;
 
-import com.streamfusion.platform.camera.access.adapter.CameraAdapterException;
-import com.streamfusion.platform.camera.access.adapter.CameraStreamProtocol;
-import com.streamfusion.platform.camera.ingress.CameraIngressService;
+import com.streamfusion.platform.camera.device.CameraStreamProfile;
+import com.streamfusion.platform.camera.driver.spi.CameraAdapterException;
 import com.streamfusion.platform.camera.locator.CameraStreamLocator;
-import com.streamfusion.platform.camera.pojo.entity.CameraProfileEntity;
-import com.streamfusion.platform.camera.service.CameraSourceRules;
+import com.streamfusion.platform.camera.network.CameraNetworkPolicy;
+import com.streamfusion.platform.camera.protocol.CameraStreamProtocol;
 import com.streamfusion.platform.common.exception.BusinessException;
+import com.streamfusion.platform.media.ingress.CameraIngressService;
 import com.streamfusion.platform.media.preview.PreviewDeadline;
 import com.streamfusion.platform.media.preview.PreviewFailure;
 import jakarta.annotation.PreDestroy;
@@ -23,7 +23,7 @@ import org.springframework.stereotype.Service;
 @RequiredArgsConstructor
 public class PreviewLocatorService {
     private final CameraStreamLocator streams;
-    private final CameraSourceRules rules;
+    private final CameraNetworkPolicy rules;
     private final CameraIngressService ingress;
     private final ThreadPoolExecutor dns =
             new ThreadPoolExecutor(
@@ -54,7 +54,7 @@ public class PreviewLocatorService {
         }
     }
 
-    public String connectionKey(CameraProfileEntity profile) {
+    public String connectionKey(CameraStreamProfile profile) {
         try {
             return streams.connectionKey(profile);
         } catch (CameraAdapterException ex) {
@@ -64,12 +64,12 @@ public class PreviewLocatorService {
 
     /** Resolve a one-off status observation without a shared connection reservation. */
     public Resolved resolve(
-            CameraProfileEntity profile, Runnable authorization, PreviewDeadline deadline) {
+            CameraStreamProfile profile, Runnable authorization, PreviewDeadline deadline) {
         return resolve(profile, null, authorization, deadline);
     }
 
     public Resolved resolve(
-            CameraProfileEntity profile,
+            CameraStreamProfile profile,
             String expectedConnectionKey,
             Runnable authorization,
             PreviewDeadline deadline) {
@@ -100,7 +100,7 @@ public class PreviewLocatorService {
                                             ? 80
                                             : "rtmp".equals(uri.getScheme()) ? 1935 : 554)
                             : uri.getPort();
-            CameraSourceRules.port(port);
+            CameraNetworkPolicy.port(port);
             URI authenticated =
                     URI.create(
                             uri.getScheme()

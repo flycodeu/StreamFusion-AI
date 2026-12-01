@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { AuditReference } from '../../api/audit/types'
+import type { AuditReference } from './api/types'
 import { referenceName, referenceSource } from './presentation'
 defineProps<{ references: AuditReference[] }>()
 </script>

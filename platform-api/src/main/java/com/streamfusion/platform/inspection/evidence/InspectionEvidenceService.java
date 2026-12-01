@@ -5,33 +5,14 @@ import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.toolkit.IdWorker;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.streamfusion.platform.camera.mapper.CameraChannelMapper;
-import com.streamfusion.platform.camera.mapper.CameraProfileMapper;
-import com.streamfusion.platform.camera.mapper.CameraScopeMapper;
-import com.streamfusion.platform.camera.pojo.entity.CameraChannelEntity;
-import com.streamfusion.platform.camera.pojo.entity.CameraProfileEntity;
-import com.streamfusion.platform.camera.service.CameraAccessService;
-import com.streamfusion.platform.camera.status.plan.CameraStatusPlanEntity;
-import com.streamfusion.platform.camera.status.plan.CameraStatusPlanMapper;
+import com.streamfusion.platform.camera.status.plan.CameraEvidencePlanAccess;
 import com.streamfusion.platform.common.exception.BusinessException;
 import com.streamfusion.platform.common.exception.ErrorCode;
 import com.streamfusion.platform.common.validation.DecimalInput;
-import com.streamfusion.platform.storage.StorageConfigurationService;
-import com.streamfusion.platform.storage.entity.StorageDefault;
-import com.streamfusion.platform.storage.entity.StorageInstance;
-import com.streamfusion.platform.storage.entity.StorageScope;
-import com.streamfusion.platform.storage.mapper.StorageDefaultMapper;
-import com.streamfusion.platform.storage.mapper.StorageInstanceMapper;
-import com.streamfusion.platform.storage.mapper.StorageScopeMapper;
-import com.streamfusion.platform.storage.s3.StorageNetwork;
-import com.streamfusion.platform.storage.s3.StorageS3Client;
-import com.streamfusion.platform.system.access.mapper.AccessMapper;
-import com.streamfusion.platform.system.access.service.AccessService;
-import com.streamfusion.platform.system.auth.service.CurrentUserService;
-import com.streamfusion.platform.system.user.pojo.enums.UserStatus;
-import com.streamfusion.platform.system.user.service.UserService;
-import java.io.InputStream;
-import java.security.MessageDigest;
+import com.streamfusion.platform.storage.configuration.StorageEvidenceDestination;
+import com.streamfusion.platform.storage.objects.StorageEvidenceWriter;
+import com.streamfusion.platform.storage.objects.StorageObjectLocation;
+import com.streamfusion.platform.system.access.service.AccessWriteLock;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
@@ -55,21 +36,10 @@ public class InspectionEvidenceService {
     private final InspectionEvidenceMapper evidence;
     private final InspectionRunMapper runs;
     private final InspectionControlMapper controls;
-    private final CameraStatusPlanMapper plans;
-    private final CameraChannelMapper channels;
-    private final CameraProfileMapper profiles;
-    private final CameraScopeMapper cameraScopes;
-    private final CameraAccessService cameraAccess;
-    private final AccessMapper coordination;
-    private final AccessService access;
-    private final CurrentUserService current;
-    private final UserService users;
-    private final StorageDefaultMapper defaults;
-    private final StorageInstanceMapper instances;
-    private final StorageScopeMapper scopes;
-    private final StorageConfigurationService storage;
-    private final StorageS3Client s3;
-    private final StorageNetwork network;
+    private final AccessWriteLock coordination;
+    private final CameraEvidencePlanAccess cameraPlans;
+    private final StorageEvidenceDestination destinations;
+    private final StorageEvidenceWriter objects;
     private final ObjectMapper json;
     private final TransactionTemplate transactions;
 
@@ -86,40 +56,21 @@ public class InspectionEvidenceService {
                     }
                     if (properties.getMaxAccountedBytesPerScope() == 0)
                         throw unavailable("EVIDENCE_BUDGET_UNCONFIGURED");
-                    StorageDefault selected = storage.defaultRow();
-                    if (selected.getScopeId() == null)
-                        throw unavailable("EVIDENCE_STORE_NOT_SELECTED");
-                    StorageScope candidate = storage.scope(selected.getScopeId());
-                    StorageInstance instance = storage.lock(candidate.getInstanceId());
-                    StorageDefault currentDefault =
-                            defaults.selectOne(
-                                    new LambdaQueryWrapper<StorageDefault>()
-                                            .eq(StorageDefault::getId, 1L)
-                                            .last("FOR UPDATE"));
-                    if (currentDefault == null
-                            || !candidate.getId().equals(currentDefault.getScopeId()))
-                        throw conflict("EVIDENCE_STORE_CHANGED");
-                    StorageScope scope =
-                            scopes.selectOne(
-                                    new LambdaQueryWrapper<StorageScope>()
-                                            .eq(StorageScope::getId, candidate.getId())
-                                            .last("FOR UPDATE"));
-                    if (scope == null || !scope.getInstanceId().equals(instance.getId()))
-                        throw conflict("EVIDENCE_SCOPE_CHANGED");
+                    var destination = destinations.lockDefault();
                     var concurrent = latest(input.evidenceId(), true);
                     if (concurrent != null) {
                         validateIdempotent(concurrent, input);
                         return grant(concurrent, input.traceId());
                     }
-                    if (!Boolean.TRUE.equals(instance.getWriteEnabled())
+                    if (!destination.writeEnabled()
                             || !"https"
                                     .equalsIgnoreCase(
                                             java.net
                                                     .URI
-                                                    .create(instance.getEndpoint())
+                                                    .create(destination.endpoint())
                                                     .getScheme()))
                         throw unavailable("EVIDENCE_STORE_NOT_WRITABLE");
-                    long used = accounted(scope.getId());
+                    long used = accounted(destination.scopeId());
                     if (used > properties.getMaxAccountedBytesPerScope() - input.sizeBytes())
                         throw unavailable("EVIDENCE_APPLICATION_BUDGET_EXCEEDED");
                     Instant now = Instant.now().truncatedTo(ChronoUnit.SECONDS);
@@ -132,9 +83,9 @@ public class InspectionEvidenceService {
                     row.setProfileId(bound.profileId());
                     row.setKind(input.kind());
                     row.setPlacementRevision(1);
-                    row.setInstanceId(instance.getId());
-                    row.setScopeId(scope.getId());
-                    row.setBucket(scope.getBucket());
+                    row.setInstanceId(destination.instanceId());
+                    row.setScopeId(destination.scopeId());
+                    row.setBucket(destination.bucket());
                     String suffix =
                             input.kind().equals("IMAGE")
                                     ? input.contentType().equals("image/png") ? ".png" : ".jpg"
@@ -142,7 +93,7 @@ public class InspectionEvidenceService {
                                             ? ".mkv"
                                             : ".mp4";
                     row.setObjectKey(
-                            scope.getPrefix()
+                            destination.prefix()
                                     + "inspections/"
                                     + input.runId()
                                     + "/"
@@ -159,7 +110,7 @@ public class InspectionEvidenceService {
                                                     part.isEmpty()
                                                             || part.equals(".")
                                                             || part.equals(".."))) throw invalid();
-                    row.setEndpointRevision(instance.getVersion() + 1);
+                    row.setEndpointRevision(destination.endpointRevision());
                     row.setSizeBytes(input.sizeBytes());
                     row.setContentType(input.contentType());
                     row.setSha256(hex(input.checksumBase64()));
@@ -202,19 +153,18 @@ public class InspectionEvidenceService {
                         });
         if ("COMMITTED".equals(row.getState())) return completion(row, "CONFIRMED");
         String reason = "REMOTE_UNVERIFIED";
-        StorageS3Client.ObjectInfo object = null;
+        StorageEvidenceWriter.VerifiedObject object = null;
         try {
-            var instance = storage.require(row.getInstanceId());
-            object = s3.head(instance, row.getBucket(), row.getObjectKey());
-            if (object.size() != row.getSizeBytes()
-                    || !row.getContentType().equals(object.contentType())
-                    || input.etag() != null && !input.etag().equals(object.etag())
-                    || input.objectVersion() != null
-                            && !input.objectVersion().equals(object.objectVersionId())
-                    || !sameBytes(instance, row, object)) {
-                object = null;
-                reason = "EVIDENCE_REMOTE_MISMATCH";
-            }
+            object =
+                    objects.verify(
+                            location(row),
+                            row.getSizeBytes(),
+                            row.getContentType(),
+                            input.etag(),
+                            input.objectVersion(),
+                            row.getSha256(),
+                            MAX_OBJECT_BYTES);
+            if (object == null) reason = "EVIDENCE_REMOTE_MISMATCH";
         } catch (RuntimeException ex) {
             object = null;
             reason =
@@ -222,7 +172,7 @@ public class InspectionEvidenceService {
                             ? "EVIDENCE_NOT_SENT"
                             : "EVIDENCE_REMOTE_UNAVAILABLE";
         }
-        final StorageS3Client.ObjectInfo confirmed = object;
+        final StorageEvidenceWriter.VerifiedObject confirmed = object;
         final String unresolved = reason;
         return transactions.execute(
                 ignored -> {
@@ -252,21 +202,13 @@ public class InspectionEvidenceService {
                 java.time.Duration.between(now, row.getExpiresAt().toInstant(ZoneOffset.UTC))
                         .getSeconds();
         if (seconds < 1) throw conflict("EVIDENCE_GRANT_EXPIRED");
-        var instance = storage.require(row.getInstanceId());
-        if (!Boolean.TRUE.equals(instance.getWriteEnabled())
-                || instance.getVersion() + 1 != row.getEndpointRevision())
-            throw unavailable("EVIDENCE_STORE_NOT_WRITABLE");
-        network.validateEndpoint(java.net.URI.create(instance.getEndpoint()));
-        String checksum =
-                Base64.getEncoder().encodeToString(HexFormat.of().parseHex(row.getSha256()));
         var signed =
-                s3.presignedPut(
-                        instance,
-                        row.getBucket(),
-                        row.getObjectKey(),
+                objects.grant(
+                        location(row),
+                        row.getEndpointRevision(),
                         row.getSizeBytes(),
                         row.getContentType(),
-                        checksum,
+                        row.getSha256(),
                         (int) Math.min(900, seconds),
                         now);
         return new InspectionEvidenceCommands.Grant(
@@ -284,9 +226,13 @@ public class InspectionEvidenceService {
                 row.getSizeBytes(),
                 row.getContentType(),
                 "SHA256",
-                checksum,
+                signed.checksumBase64(),
                 signed.url(),
                 signed.headers());
+    }
+
+    private static StorageObjectLocation location(InspectionEvidence row) {
+        return new StorageObjectLocation(row.getInstanceId(), row.getBucket(), row.getObjectKey());
     }
 
     private InspectionEvidenceCommands.Completion completion(
@@ -312,7 +258,7 @@ public class InspectionEvidenceService {
     private Bound boundRun(String nodeId, String runId, Integer epoch, boolean requireActive) {
         // Camera grants and plan STOP use this same coordination lock. Take it before any
         // non-locking read so authorization observes their committed state.
-        coordination.lockSuperAdminRole();
+        coordination.acquire();
         var run = runs.selectById(runId);
         if (nodeId == null
                 || run == null
@@ -355,43 +301,8 @@ public class InspectionEvidenceService {
         long profileId = numeric(spec.path("profileId").asText(null));
         if (!Long.toString(planId).equals(control.getPlanId()))
             throw conflict("EVIDENCE_PLAN_MISMATCH");
-        CameraStatusPlanEntity plan = plans.lock(planId);
-        if (plan == null || plan.getActorUserId() == null)
-            throw BusinessException.error(ErrorCode.NOT_FOUND);
-        if (requireActive && !"ACTIVE".equals(plan.getState()))
-            throw conflict("EVIDENCE_PLAN_INACTIVE");
-        var owner = users.lockById(plan.getActorUserId());
-        if (owner == null
-                || owner.getStatus() != UserStatus.NORMAL.getCode()
-                || CurrentUserService.requiresPasswordChange(owner)
-                || !current.hasModuleAccess(owner.getId(), "camera"))
-            throw BusinessException.error(ErrorCode.FORBIDDEN);
-        CameraChannelEntity camera =
-                channels.selectOne(
-                        new LambdaQueryWrapper<CameraChannelEntity>()
-                                .eq(CameraChannelEntity::getId, cameraId)
-                                .last("FOR UPDATE"));
-        CameraProfileEntity profile =
-                profiles.selectOne(
-                        new LambdaQueryWrapper<CameraProfileEntity>()
-                                .eq(CameraProfileEntity::getId, profileId)
-                                .last("FOR UPDATE"));
-        if (camera == null
-                || !"ENABLED".equals(camera.getLifecycle())
-                || profile == null
-                || !Boolean.TRUE.equals(profile.getEnabled())
-                || !cameraIdEquals(profile.getChannelId(), cameraId)
-                || cameraScopes.visibleCamera(
-                                cameraId,
-                                cameraAccess.visibility(
-                                        new CameraAccessService.Actor(
-                                                owner.getId(), access.isSuperAdmin(owner.getId()))))
-                        != 1) throw BusinessException.error(ErrorCode.FORBIDDEN);
+        cameraPlans.requireEvidenceTarget(planId, cameraId, profileId, requireActive);
         return new Bound(cameraId, profileId);
-    }
-
-    private static boolean cameraIdEquals(Long id, long expected) {
-        return id != null && id == expected;
     }
 
     private InspectionEvidence latest(String id, boolean lock) {
@@ -430,26 +341,6 @@ public class InspectionEvidenceService {
                                         .eq("scope_id", scopeId))
                         .getFirst();
         return ((Number) value).longValue();
-    }
-
-    private boolean sameBytes(
-            StorageInstance instance, InspectionEvidence row, StorageS3Client.ObjectInfo object) {
-        try (var response = s3.content(instance, row.getBucket(), object, null)) {
-            MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            InputStream stream = response.body();
-            byte[] buffer = new byte[65536];
-            long count = 0;
-            for (int n; (n = stream.read(buffer)) != -1; ) {
-                count += n;
-                if (count > MAX_OBJECT_BYTES || count > row.getSizeBytes()) return false;
-                digest.update(buffer, 0, n);
-            }
-            return count == row.getSizeBytes()
-                    && MessageDigest.isEqual(
-                            digest.digest(), HexFormat.of().parseHex(row.getSha256()));
-        } catch (Exception ex) {
-            return false;
-        }
     }
 
     private static void validate(InspectionEvidenceCommands.Authorize input) {

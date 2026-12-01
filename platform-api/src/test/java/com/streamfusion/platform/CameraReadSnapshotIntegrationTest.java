@@ -7,9 +7,9 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import com.streamfusion.platform.camera.mapper.CameraGroupMapper;
-import com.streamfusion.platform.camera.mapper.CameraScopeMapper;
-import com.streamfusion.platform.camera.service.CameraGroupService;
+import com.streamfusion.platform.camera.group.CameraGroupService;
+import com.streamfusion.platform.camera.group.mapper.CameraGroupMapper;
+import com.streamfusion.platform.camera.scope.mapper.CameraScopeMapper;
 import com.streamfusion.platform.camera.status.execution.CameraStatusWorker;
 import com.streamfusion.platform.support.CameraTestSupport;
 import java.util.List;

@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import { parseEvent } from '../../api/diagnostics/api'
+import { parseEvent } from './api/api'
 import { eventReason, eventResult } from './presentation'
 import { moduleNames, actionNames } from '../audit/labels'
 import { changeNames, auditChanges } from '../audit/presentation'
-import { reasonLabel } from '../camera-status/model'
+import { reasonLabel } from '../camera/status/model'
 
 const base = {
   occurredAt: '2026-10-14T12:00:00Z',

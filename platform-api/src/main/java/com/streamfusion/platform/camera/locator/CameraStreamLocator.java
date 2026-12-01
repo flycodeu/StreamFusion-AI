@@ -2,19 +2,20 @@ package com.streamfusion.platform.camera.locator;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fasterxml.jackson.databind.JsonNode;
-import com.streamfusion.platform.camera.access.adapter.CameraAccessContext;
-import com.streamfusion.platform.camera.access.adapter.CameraAdapterException;
-import com.streamfusion.platform.camera.access.adapter.CameraStreamProtocol;
-import com.streamfusion.platform.camera.mapper.CameraCredentialMapper;
-import com.streamfusion.platform.camera.mapper.CameraEndpointMapper;
-import com.streamfusion.platform.camera.mapper.CameraLocatorMapper;
-import com.streamfusion.platform.camera.mapper.CameraSourceMapper;
-import com.streamfusion.platform.camera.pojo.entity.CameraCredentialEntity;
-import com.streamfusion.platform.camera.pojo.entity.CameraEndpointEntity;
-import com.streamfusion.platform.camera.pojo.entity.CameraLocatorEntity;
-import com.streamfusion.platform.camera.pojo.entity.CameraProfileEntity;
-import com.streamfusion.platform.camera.pojo.entity.CameraSourceEntity;
-import com.streamfusion.platform.camera.service.CameraCryptoService;
+import com.streamfusion.platform.camera.device.CameraStreamProfile;
+import com.streamfusion.platform.camera.driver.registry.StreamLocatorAdapterRegistry;
+import com.streamfusion.platform.camera.driver.spi.CameraAccessContext;
+import com.streamfusion.platform.camera.driver.spi.CameraAdapterException;
+import com.streamfusion.platform.camera.locator.entity.CameraLocatorEntity;
+import com.streamfusion.platform.camera.locator.mapper.CameraLocatorMapper;
+import com.streamfusion.platform.camera.protocol.CameraStreamProtocol;
+import com.streamfusion.platform.camera.source.CameraCryptoService;
+import com.streamfusion.platform.camera.source.entity.CameraCredentialEntity;
+import com.streamfusion.platform.camera.source.entity.CameraEndpointEntity;
+import com.streamfusion.platform.camera.source.entity.CameraSourceEntity;
+import com.streamfusion.platform.camera.source.mapper.CameraCredentialMapper;
+import com.streamfusion.platform.camera.source.mapper.CameraEndpointMapper;
+import com.streamfusion.platform.camera.source.mapper.CameraSourceMapper;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
@@ -35,18 +36,18 @@ public class CameraStreamLocator {
     private final StreamLocatorAdapterRegistry adapters;
 
     /** Stable local configuration identity, independent of expiring vendor URLs. */
-    public String connectionKey(CameraProfileEntity profile) {
+    public String connectionKey(CameraStreamProfile profile) {
         return connectionKey(profile, readConfiguration(profile));
     }
 
     private String connectionKey(
-            CameraProfileEntity profile, ConnectionConfiguration configuration) {
+            CameraStreamProfile profile, ConnectionConfiguration configuration) {
         var source = configuration.source();
         var snapshot = new LinkedHashMap<String, Object>();
-        snapshot.put("profileId", profile.getId());
-        snapshot.put("sourceId", profile.getSourceId());
-        snapshot.put("channelId", profile.getChannelId());
-        snapshot.put("profileVersion", profile.getVersion());
+        snapshot.put("profileId", profile.id());
+        snapshot.put("sourceId", profile.sourceId());
+        snapshot.put("channelId", profile.channelId());
+        snapshot.put("profileVersion", profile.version());
         snapshot.put("sourceVersion", source.getVersion());
         snapshot.put("networkPolicy", source.getNetworkPolicyKey());
         snapshot.put("rtspPort", source.getRtspPort());
@@ -60,7 +61,7 @@ public class CameraStreamLocator {
 
     /** Resolve stored configuration, checking its identity when a connection was reserved. */
     public Target resolve(
-            CameraProfileEntity profile,
+            CameraStreamProfile profile,
             String expectedConnectionKey,
             Runnable authorization,
             LongSupplier deadlineNanos) {
@@ -82,12 +83,7 @@ public class CameraStreamLocator {
         if (credential != null) {
             JsonNode secret =
                     crypto.decrypt(
-                            "camera_source_credential/"
-                                    + credential.getSourceId()
-                                    + "/"
-                                    + credential.getId()
-                                    + "/"
-                                    + credential.getPurpose(),
+                            CameraCryptoService.credentialAad(credential),
                             new CameraCryptoService.Envelope(
                                     credential.getEncryptionKeyId(),
                                     credential.getSecretNonce(),
@@ -119,7 +115,7 @@ public class CameraStreamLocator {
                             },
                             deadlineNanos.getAsLong());
             JsonNode config = CameraLocatorConfiguration.read(crypto, locator);
-            URI uri = adapter.resolve(locator, config, context);
+            URI uri = adapter.resolve(kind, config, context);
             deadlineNanos.getAsLong();
             if (uri == null
                     || !(CameraStreamProtocol.supports(kind)
@@ -146,17 +142,17 @@ public class CameraStreamLocator {
         }
     }
 
-    private ConnectionConfiguration readConfiguration(CameraProfileEntity profile) {
-        var locator = locators.selectById(profile.getId());
-        var source = sources.selectById(profile.getSourceId());
+    private ConnectionConfiguration readConfiguration(CameraStreamProfile profile) {
+        var locator = locators.selectById(profile.id());
+        var source = sources.selectById(profile.sourceId());
         if (locator == null || source == null || !Boolean.TRUE.equals(source.getEnabled()))
             throw new CameraAdapterException("LOCATOR_NOT_CONFIGURED");
         var driver = adapters.required(locator.getLocatorKind());
         if (!driver.acceptsEndpoint(locator.getEndpointPurpose())
                 || !source.getAdapterType().equals(locator.getLocatorKind())
-                || !profile.getSourceId().equals(locator.getSourceId()))
+                || !profile.sourceId().equals(locator.getSourceId()))
             throw new CameraAdapterException("LOCATOR_INVALID");
-        var endpoint = endpoint(profile.getSourceId(), locator);
+        var endpoint = endpoint(profile.sourceId(), locator);
         return new ConnectionConfiguration(locator, source, endpoint, credential(source, endpoint));
     }
 

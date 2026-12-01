@@ -3,27 +3,28 @@ package com.streamfusion.platform.camera.access.service;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.incrementer.IdentifierGenerator;
-import com.streamfusion.platform.camera.access.adapter.CameraAccessAdapterRegistry;
-import com.streamfusion.platform.camera.access.adapter.CameraAccessCatalog;
-import com.streamfusion.platform.camera.access.adapter.CameraAdapterException;
-import com.streamfusion.platform.camera.access.pojo.CameraAccessJobEntity;
-import com.streamfusion.platform.camera.access.pojo.CameraConnection;
-import com.streamfusion.platform.camera.access.pojo.CameraScanRequest;
-import com.streamfusion.platform.camera.access.pojo.ImportSelection;
+import com.streamfusion.platform.audit.pojo.dto.AuditContextDto;
+import com.streamfusion.platform.camera.access.catalog.CameraPlatformOptions;
+import com.streamfusion.platform.camera.access.entity.CameraAccessJobEntity;
+import com.streamfusion.platform.camera.access.mapper.CameraAccessJobMapper;
+import com.streamfusion.platform.camera.access.model.CameraConnection;
+import com.streamfusion.platform.camera.access.model.CameraScanRequest;
+import com.streamfusion.platform.camera.access.model.ImportSelection;
 import com.streamfusion.platform.camera.config.CameraProperties;
-import com.streamfusion.platform.camera.mapper.CameraAccessJobMapper;
-import com.streamfusion.platform.camera.mapper.CameraSourceMapper;
-import com.streamfusion.platform.camera.service.CameraAccessService;
-import com.streamfusion.platform.camera.service.CameraCryptoService;
-import com.streamfusion.platform.camera.service.CameraRequestKey;
-import com.streamfusion.platform.camera.service.CameraSourceRules;
+import com.streamfusion.platform.camera.driver.registry.CameraAccessAdapterRegistry;
+import com.streamfusion.platform.camera.driver.spi.CameraAccessCatalog;
+import com.streamfusion.platform.camera.driver.spi.CameraAdapterException;
+import com.streamfusion.platform.camera.request.CameraRequestKey;
+import com.streamfusion.platform.camera.scope.CameraAccessService;
+import com.streamfusion.platform.camera.source.CameraCryptoService;
+import com.streamfusion.platform.camera.source.CameraSourceRules;
+import com.streamfusion.platform.camera.source.mapper.CameraSourceMapper;
 import com.streamfusion.platform.common.exception.BusinessException;
 import com.streamfusion.platform.common.exception.ErrorCode;
 import com.streamfusion.platform.common.util.PlatformTime;
 import com.streamfusion.platform.common.validation.DecimalInput;
 import com.streamfusion.platform.common.validation.VersionCounter;
-import com.streamfusion.platform.monitor.audit.pojo.dto.AuditContextDto;
-import com.streamfusion.platform.system.access.mapper.AccessMapper;
+import com.streamfusion.platform.system.access.service.AccessWriteLock;
 import java.security.MessageDigest;
 import java.time.Clock;
 import java.time.Instant;
@@ -47,7 +48,7 @@ public class CameraAccessJobsService {
     private static final Set<String> ACTIVE = Set.of("QUEUED", "RUNNING");
     private final CameraAccessJobMapper jobs;
     private final CameraSourceMapper sources;
-    private final AccessMapper coordination;
+    private final AccessWriteLock coordination;
     private final CameraAccessService access;
     private final CameraCryptoService crypto;
     private final CameraProperties properties;
@@ -108,7 +109,7 @@ public class CameraAccessJobsService {
                 "adapters",
                 adapters.descriptors(),
                 "platformPresets",
-                adapters.platformPresets(),
+                CameraPlatformOptions.list(adapters),
                 "networkPolicies",
                 properties.networkPolicyOptions(),
                 "diagnostics",
@@ -298,7 +299,7 @@ public class CameraAccessJobsService {
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public Work claim(long id) {
-        coordination.lockSuperAdminRole();
+        coordination.acquire();
         var job = jobs.selectById(id);
         if (job == null || !"QUEUED".equals(job.getStatus())) return null;
         expire(job);
@@ -338,7 +339,7 @@ public class CameraAccessJobsService {
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public void complete(Work work, CameraAccessCatalog catalog) {
-        coordination.lockSuperAdminRole();
+        coordination.acquire();
         checkWork(work);
         var job = jobs.selectById(work.id());
         encrypt(
@@ -354,7 +355,7 @@ public class CameraAccessJobsService {
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public void completeScan(Work work, CameraNetworkScan.Result result) {
-        coordination.lockSuperAdminRole();
+        coordination.acquire();
         checkWork(work);
         var job = jobs.selectById(work.id());
         encrypt(
@@ -366,7 +367,7 @@ public class CameraAccessJobsService {
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public void fail(long id, Long version, String reason) {
-        coordination.lockSuperAdminRole();
+        coordination.acquire();
         var job = jobs.selectById(id);
         if (job == null
                 || !ACTIVE.contains(job.getStatus())
@@ -377,7 +378,7 @@ public class CameraAccessJobsService {
     /** Queue rejection cannot terminate an already claimed worker. */
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public void failQueued(long id, String reason) {
-        coordination.lockSuperAdminRole();
+        coordination.acquire();
         var job = jobs.selectById(id);
         if (job != null && "QUEUED".equals(job.getStatus())) finishFailed(job, reason);
     }
@@ -391,7 +392,7 @@ public class CameraAccessJobsService {
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public void maintenance(boolean restarting) {
-        coordination.lockSuperAdminRole();
+        coordination.acquire();
         if (restarting)
             jobs.update(
                     null,

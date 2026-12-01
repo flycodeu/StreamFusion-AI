@@ -1,16 +1,12 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { ElButton, ElEmpty, ElMessage, ElOption, ElSelect, ElTag, vLoading } from 'element-plus'
-import {
-  detectMediaRuntime,
-  getMediaRuntime,
-  selectMediaRuntime,
-} from '../../api/media-runtime/api'
+import { detectMediaRuntime, getMediaRuntime, selectMediaRuntime } from '../preview/runtime/api/api'
 import type {
   MediaRuntimeCandidate,
   MediaRuntimeSnapshot,
   RuntimeSelection,
-} from '../../api/media-runtime/types'
+} from '../preview/runtime/api/types'
 import RequestError from '../../components/feedback/RequestError.vue'
 import PageHeader from '../../components/ui/PageHeader.vue'
 import { usePageScope } from '../../composables/usePageScope'

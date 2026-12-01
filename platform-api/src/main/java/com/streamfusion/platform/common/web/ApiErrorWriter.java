@@ -3,7 +3,6 @@ package com.streamfusion.platform.common.web;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.streamfusion.platform.common.exception.ErrorCode;
 import com.streamfusion.platform.common.response.R;
-import com.streamfusion.platform.monitor.diagnostics.DiagnosticLog;
 import jakarta.servlet.RequestDispatcher;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -19,7 +18,8 @@ import org.springframework.stereotype.Component;
  */
 @Component
 public final class ApiErrorWriter {
-    static final String MODULE_REQUEST_ATTRIBUTE = ApiErrorWriter.class.getName() + ".module";
+    public static final String MODULE_REQUEST_ATTRIBUTE =
+            ApiErrorWriter.class.getName() + ".module";
     private final ObjectMapper mapper;
 
     public ApiErrorWriter(ObjectMapper mapper) {
@@ -49,7 +49,7 @@ public final class ApiErrorWriter {
             ErrorCode code,
             Object details,
             HttpHeaders headers) {
-        request.setAttribute(DiagnosticLog.ERROR_CODE, code.name());
+        request.setAttribute(RequestDiagnostics.ERROR_CODE, code.name());
         HttpHeaders resultHeaders = new HttpHeaders();
         resultHeaders.putAll(headers);
         resultHeaders.setContentType(MediaType.APPLICATION_JSON);

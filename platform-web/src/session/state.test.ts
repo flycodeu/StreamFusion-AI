@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import type { AuthUser } from '../api/auth/types'
+import type { AuthUser } from '../features/auth/api/types'
 import { clearIdentity, sessionState, setIdentity } from './state'
 
 afterEach(() => {

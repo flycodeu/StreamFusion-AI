@@ -1,5 +1,6 @@
 package com.streamfusion.platform.media.preview;
 
+import com.streamfusion.platform.camera.device.CameraPreviewCatalog;
 import com.streamfusion.platform.common.pojo.vo.PageResultVo;
 import com.streamfusion.platform.common.response.R;
 import com.streamfusion.platform.common.security.ModuleAccess;
@@ -23,7 +24,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/preview")
 @ModuleAccess("camera")
 public class PreviewController {
-    private final PreviewCatalogService catalog;
+    private final CameraPreviewCatalog catalog;
     private final PreviewLeaseService leases;
 
     @GetMapping("/capacity")
@@ -34,20 +35,21 @@ public class PreviewController {
 
     @GetMapping("/devices")
     @Operation(summary = "按设备分页读取预览目录")
-    public R<PreviewModels.DevicePage> devices(@ModelAttribute PreviewModels.CatalogQuery query) {
-        return R.success(catalog.devices(query));
+    public R<CameraPreviewCatalog.DevicePage> devices(
+            @ModelAttribute PreviewModels.CatalogQuery query) {
+        return R.success(catalog.devices(query, query.getName()));
     }
 
     @GetMapping("/devices/{deviceId}/channels")
     @Operation(summary = "读取一台设备的可预览通道")
-    public R<PageResultVo<PreviewModels.Channel>> channels(
+    public R<PageResultVo<CameraPreviewCatalog.Channel>> channels(
             @PathVariable String deviceId, @ModelAttribute PreviewModels.CatalogQuery query) {
         return R.success(catalog.channels(deviceId, query));
     }
 
     @GetMapping("/channels/{channelId}")
     @Operation(summary = "复核指定通道的预览资料")
-    public R<PreviewModels.Channel> channel(@PathVariable String channelId) {
+    public R<CameraPreviewCatalog.Channel> channel(@PathVariable String channelId) {
         return R.success(catalog.channel(channelId));
     }
 

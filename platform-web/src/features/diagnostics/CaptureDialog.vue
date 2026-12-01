@@ -12,13 +12,7 @@ import {
   ElSwitch,
   ElTag,
 } from 'element-plus'
-import {
-  getCapture,
-  captureRoutes,
-  startCapture,
-  stopCapture,
-  type CaptureWindow,
-} from '../../api/diagnostics/api'
+import { getCapture, captureRoutes, startCapture, stopCapture, type CaptureWindow } from './api/api'
 import RequestError from '../../components/feedback/RequestError.vue'
 import { usePageScope } from '../../composables/usePageScope'
 import { formatDateTime } from '../../utils/dateTime'

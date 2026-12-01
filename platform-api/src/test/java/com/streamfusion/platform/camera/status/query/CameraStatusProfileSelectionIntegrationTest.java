@@ -5,12 +5,12 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import com.streamfusion.platform.camera.mapper.CameraChannelMapper;
-import com.streamfusion.platform.camera.mapper.CameraProfileMapper;
-import com.streamfusion.platform.camera.service.CameraRtspTargetService;
+import com.streamfusion.platform.camera.device.mapper.CameraChannelMapper;
+import com.streamfusion.platform.camera.device.mapper.CameraProfileMapper;
 import com.streamfusion.platform.camera.status.execution.CameraStatusSnapshotEntity;
 import com.streamfusion.platform.camera.status.execution.CameraStatusSnapshotMapper;
 import com.streamfusion.platform.camera.status.execution.CameraStatusWorker;
+import com.streamfusion.platform.camera.status.probe.CameraRtspTargetService;
 import com.streamfusion.platform.support.CameraTestSupport;
 import java.time.LocalDateTime;
 import java.time.ZoneId;

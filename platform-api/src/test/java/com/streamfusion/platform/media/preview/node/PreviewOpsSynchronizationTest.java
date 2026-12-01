@@ -5,16 +5,16 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 
+import com.streamfusion.platform.audit.pojo.dto.AuditContextDto;
+import com.streamfusion.platform.audit.service.AuditService;
 import com.streamfusion.platform.common.exception.BusinessException;
 import com.streamfusion.platform.common.exception.ErrorCode;
 import com.streamfusion.platform.media.preview.PreviewFailure;
 import com.streamfusion.platform.media.preview.control.PreviewBudget;
 import com.streamfusion.platform.media.preview.control.PreviewControl;
 import com.streamfusion.platform.media.preview.node.zlm.ZlmDirectService;
-import com.streamfusion.platform.monitor.audit.pojo.dto.AuditContextDto;
-import com.streamfusion.platform.monitor.audit.service.AuditService;
 import com.streamfusion.platform.support.IdentitySchema;
-import com.streamfusion.platform.system.access.mapper.AccessMapper;
+import com.streamfusion.platform.system.access.service.AccessWriteLock;
 import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -38,7 +38,7 @@ class PreviewOpsSynchronizationTest {
     OpsPreviewCatalog ops = mock(OpsPreviewCatalog.class);
     ZlmDirectService zlm = mock(ZlmDirectService.class);
     ZlmDirectGateway gateway = mock(ZlmDirectGateway.class);
-    AccessMapper access = mock(AccessMapper.class);
+    AccessWriteLock access = mock(AccessWriteLock.class);
     AuditService audit = mock(AuditService.class);
     PreviewOpsSynchronization service;
     PreviewBudget budget = PreviewBudget.defaults(8, 1);
@@ -60,7 +60,7 @@ class PreviewOpsSynchronizationTest {
         nodes.policy("node-a", "DRAINING", 27, budget, 0);
         nodes.attachOpsSource("node-a", source("release-a"), 1);
         when(administration.administrator()).thenReturn(1L);
-        when(access.lockSuperAdminRole()).thenReturn(1L);
+        when(access.acquire()).thenReturn(true);
         when(ledger.usage("node-a")).thenReturn(PreviewBudget.Usage.empty());
         when(ops.prepare(any(), any()))
                 .thenAnswer(

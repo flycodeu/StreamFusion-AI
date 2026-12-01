@@ -6,20 +6,20 @@ import static org.mockito.Mockito.*;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.streamfusion.platform.camera.config.CameraProperties;
+import com.streamfusion.platform.camera.device.entity.CameraProfileEntity;
+import com.streamfusion.platform.camera.driver.registry.StreamLocatorAdapterRegistry;
+import com.streamfusion.platform.camera.driver.spi.StreamLocatorAdapter;
 import com.streamfusion.platform.camera.locator.CameraStreamLocator;
-import com.streamfusion.platform.camera.locator.StreamLocatorAdapter;
-import com.streamfusion.platform.camera.locator.StreamLocatorAdapterRegistry;
-import com.streamfusion.platform.camera.mapper.CameraCredentialMapper;
-import com.streamfusion.platform.camera.mapper.CameraEndpointMapper;
-import com.streamfusion.platform.camera.mapper.CameraLocatorMapper;
-import com.streamfusion.platform.camera.mapper.CameraSourceMapper;
-import com.streamfusion.platform.camera.pojo.entity.CameraCredentialEntity;
-import com.streamfusion.platform.camera.pojo.entity.CameraEndpointEntity;
-import com.streamfusion.platform.camera.pojo.entity.CameraLocatorEntity;
-import com.streamfusion.platform.camera.pojo.entity.CameraProfileEntity;
-import com.streamfusion.platform.camera.pojo.entity.CameraSourceEntity;
-import com.streamfusion.platform.camera.service.CameraCryptoService;
-import com.streamfusion.platform.camera.service.CameraSourceRules;
+import com.streamfusion.platform.camera.locator.entity.CameraLocatorEntity;
+import com.streamfusion.platform.camera.locator.mapper.CameraLocatorMapper;
+import com.streamfusion.platform.camera.network.CameraNetworkPolicy;
+import com.streamfusion.platform.camera.source.CameraCryptoService;
+import com.streamfusion.platform.camera.source.entity.CameraCredentialEntity;
+import com.streamfusion.platform.camera.source.entity.CameraEndpointEntity;
+import com.streamfusion.platform.camera.source.entity.CameraSourceEntity;
+import com.streamfusion.platform.camera.source.mapper.CameraCredentialMapper;
+import com.streamfusion.platform.camera.source.mapper.CameraEndpointMapper;
+import com.streamfusion.platform.camera.source.mapper.CameraSourceMapper;
 import com.streamfusion.platform.media.preview.source.PreviewLocatorService;
 import java.time.Duration;
 import java.time.LocalDateTime;
@@ -35,7 +35,7 @@ class PreviewConnectionKeyTest {
     private final CameraSourceMapper sources = mock(CameraSourceMapper.class);
     private final CameraEndpointMapper endpoints = mock(CameraEndpointMapper.class);
     private final CameraCredentialMapper credentials = mock(CameraCredentialMapper.class);
-    private final CameraSourceRules rules = mock(CameraSourceRules.class);
+    private final CameraNetworkPolicy rules = mock(CameraNetworkPolicy.class);
     private final StreamLocatorAdapter adapter = mock(StreamLocatorAdapter.class);
     private final CameraProfileEntity profile = new CameraProfileEntity();
     private final CameraSourceEntity source = new CameraSourceEntity();
@@ -114,8 +114,8 @@ class PreviewConnectionKeyTest {
 
     @Test
     void identicalConfigurationReturnsAStableOpaqueKeyWithoutResolvingPlayback() {
-        String first = service.connectionKey(profile);
-        assertThat(service.connectionKey(profile)).isEqualTo(first);
+        String first = service.connectionKey(profile.streamProfile());
+        assertThat(service.connectionKey(profile.streamProfile())).isEqualTo(first);
         assertThat(first)
                 .matches("testkey\\.[A-Za-z0-9_-]{43}")
                 .doesNotContain(
@@ -140,13 +140,13 @@ class PreviewConnectionKeyTest {
 
     @Test
     void credentialsRotatedAfterReservationAreRejectedBeforeContactingTheSource() {
-        String reservedKey = service.connectionKey(profile);
+        String reservedKey = service.connectionKey(profile.streamProfile());
         setCredentialSecret("replacement-password");
 
         assertThatThrownBy(
                         () ->
                                 service.resolve(
-                                        profile,
+                                        profile.streamProfile(),
                                         reservedKey,
                                         () -> {},
                                         PreviewDeadline.after(Duration.ofSeconds(2))))
@@ -200,11 +200,11 @@ class PreviewConnectionKeyTest {
     @Test
     void disabledOrMissingSourceNeverGetsAReusableKey() {
         source.setEnabled(false);
-        assertThatThrownBy(() -> service.connectionKey(profile))
+        assertThatThrownBy(() -> service.connectionKey(profile.streamProfile()))
                 .isInstanceOf(PreviewFailure.class)
                 .hasMessage("LOCATOR_NOT_CONFIGURED");
         when(sources.selectById(30L)).thenReturn(null);
-        assertThatThrownBy(() -> service.connectionKey(profile))
+        assertThatThrownBy(() -> service.connectionKey(profile.streamProfile()))
                 .hasMessage("LOCATOR_NOT_CONFIGURED");
         verifyNoInteractions(endpoints, credentials);
     }
@@ -212,34 +212,36 @@ class PreviewConnectionKeyTest {
     @Test
     void missingOrForeignCredentialsAreRejectedRatherThanSharingAnUnauthenticatedKey() {
         when(credentials.selectById(40L)).thenReturn(null);
-        assertThatThrownBy(() -> service.connectionKey(profile))
+        assertThatThrownBy(() -> service.connectionKey(profile.streamProfile()))
                 .isInstanceOf(PreviewFailure.class)
                 .hasMessage("LOCATOR_INVALID");
         credential.setSourceId(99L);
         when(credentials.selectById(40L)).thenReturn(credential);
-        assertThatThrownBy(() -> service.connectionKey(profile)).hasMessage("LOCATOR_INVALID");
+        assertThatThrownBy(() -> service.connectionKey(profile.streamProfile()))
+                .hasMessage("LOCATOR_INVALID");
     }
 
     @Test
     void missingLocatorEndpointAndForeignLocatorFailClosed() {
         when(locators.selectById(20L)).thenReturn(null);
-        assertThatThrownBy(() -> service.connectionKey(profile))
+        assertThatThrownBy(() -> service.connectionKey(profile.streamProfile()))
                 .hasMessage("LOCATOR_NOT_CONFIGURED");
         when(locators.selectById(20L)).thenReturn(locator);
         locator.setSourceId(99L);
-        assertThatThrownBy(() -> service.connectionKey(profile)).hasMessage("LOCATOR_INVALID");
+        assertThatThrownBy(() -> service.connectionKey(profile.streamProfile()))
+                .hasMessage("LOCATOR_INVALID");
         locator.setSourceId(30L);
         when(endpoints.selectOne(any())).thenReturn(null);
-        assertThatThrownBy(() -> service.connectionKey(profile))
+        assertThatThrownBy(() -> service.connectionKey(profile.streamProfile()))
                 .hasMessage("LOCATOR_NOT_CONFIGURED");
     }
 
     private void assertChanges(Runnable mutation) {
-        String before = service.connectionKey(profile);
+        String before = service.connectionKey(profile.streamProfile());
         mutation.run();
-        String after = service.connectionKey(profile);
+        String after = service.connectionKey(profile.streamProfile());
         assertThat(after).isNotEqualTo(before);
-        assertThat(service.connectionKey(profile)).isEqualTo(after);
+        assertThat(service.connectionKey(profile.streamProfile())).isEqualTo(after);
     }
 
     private void setCredentialSecret(String password) {

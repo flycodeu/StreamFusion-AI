@@ -5,8 +5,9 @@ import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import com.streamfusion.platform.camera.access.adapter.*;
 import com.streamfusion.platform.camera.access.service.*;
+import com.streamfusion.platform.camera.driver.spi.CameraAccessCatalog;
+import com.streamfusion.platform.camera.driver.spi.CameraAdapterException;
 import com.streamfusion.platform.support.CameraTestSupport;
 import java.net.URI;
 import java.util.*;
@@ -369,6 +370,8 @@ class CameraAccessIntegrationTest extends CameraTestSupport {
                                 "p0")));
         String route = "/camera-access/jobs/" + job.path("jobId").asText();
         var preview = write(post(route + "/import-preview"), auth, command, 200);
+        assertThat(preview.path("deviceCount").asInt()).isOne();
+        assertThat(preview.path("selectedChannelCount").asInt()).isEqualTo(2);
         command.put("confirmation", preview.path("confirmation").asText());
         command.put("clientRequestId", requestId());
         return write(post(route + "/import"), auth, command, 200);

@@ -4,12 +4,12 @@ import { nextTick } from 'vue'
 import type { App, Component } from 'vue'
 import { node, renderer } from '../support/renderer'
 import type { Host as HostNode } from '../support/renderer'
-import type { Department } from '../../src/api/departments/types'
-import type { MenuNode } from '../../src/api/menus/types'
-import type { Role, RoleMenus } from '../../src/api/roles/types'
-import type { UserCredentialResult, UserDetail } from '../../src/api/user/types'
-import type { AuditDetail, AuditEntry } from '../../src/api/audit/types'
-import type { IpBlock } from '../../src/api/security/types'
+import type { Department } from '../../src/features/department/api/types'
+import type { MenuNode } from '../../src/features/menu/api/types'
+import type { Role, RoleMenus } from '../../src/features/role/api/types'
+import type { UserCredentialResult, UserDetail } from '../../src/features/user/api/types'
+import type { AuditDetail, AuditEntry } from '../../src/features/audit/api/types'
+import type { IpBlock } from '../../src/features/security/api/types'
 import { clearIdentity, setIdentity } from '../../src/session/state'
 import DepartmentView from '../../src/views/system/Department.vue'
 import MenuView from '../../src/views/system/Menu.vue'
@@ -53,13 +53,13 @@ const api = vi.hoisted(() => ({
   refreshIdentity: vi.fn(),
   replaceRoute: vi.fn(),
 }))
-vi.mock('../../src/api/departments/api', () => api)
-vi.mock('../../src/api/menus/api', () => api)
-vi.mock('../../src/api/roles/api', () => api)
-vi.mock('../../src/api/user/api', () => api)
-vi.mock('../../src/api/audit/api', () => api)
-vi.mock('../../src/api/login-records/api', () => api)
-vi.mock('../../src/api/security/api', () => api)
+vi.mock('../../src/features/department/api/api', () => api)
+vi.mock('../../src/features/menu/api/api', () => api)
+vi.mock('../../src/features/role/api/api', () => api)
+vi.mock('../../src/features/user/api/api', () => api)
+vi.mock('../../src/features/audit/api/api', () => api)
+vi.mock('../../src/features/login-records/api/api', () => api)
+vi.mock('../../src/features/security/api/api', () => api)
 vi.mock('../../src/session/session', () => ({ refreshIdentity: api.refreshIdentity }))
 vi.mock('vue-router', async (importOriginal) => ({
   ...(await importOriginal<typeof import('vue-router')>()),

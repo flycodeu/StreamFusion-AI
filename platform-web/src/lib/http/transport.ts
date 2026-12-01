@@ -1,4 +1,5 @@
-import { ApiRequestError, isTraceId } from './error'
+import { isTraceId } from './traceId'
+import { ApiRequestError } from './error'
 import { browserApiPrefix, isTransportApiPath } from './path'
 import type { RawHttpResponse, TransportOptions } from './types'
 

@@ -2,6 +2,7 @@ package com.streamfusion.platform.monitor.diagnostics;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.streamfusion.platform.common.web.RequestDiagnostics;
 import jakarta.servlet.http.HttpServletRequest;
 import java.time.Clock;
 import java.util.Arrays;
@@ -17,9 +18,6 @@ import org.springframework.web.servlet.HandlerMapping;
 @Component
 @RequiredArgsConstructor
 public class DiagnosticLog {
-    public static final String ERROR_CODE = DiagnosticLog.class.getName() + ".code";
-    public static final String REASON = DiagnosticLog.class.getName() + ".reason";
-    public static final String EXCEPTION = DiagnosticLog.class.getName() + ".exception";
     private static final Logger EVENTS = LoggerFactory.getLogger("diagnostic.events");
     private static final Logger LOG = LoggerFactory.getLogger(DiagnosticLog.class);
     private final ObjectMapper json;
@@ -29,7 +27,10 @@ public class DiagnosticLog {
 
     public void request(HttpServletRequest request, int status, long durationMs) {
         Object route = request.getAttribute(HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE);
-        Throwable failure = request.getAttribute(EXCEPTION) instanceof Throwable ex ? ex : null;
+        Throwable failure =
+                request.getAttribute(RequestDiagnostics.EXCEPTION) instanceof Throwable ex
+                        ? ex
+                        : null;
         Throwable root = failure;
         for (int depth = 0;
                 root != null && root.getCause() != null && root.getCause() != root && depth < 5;
@@ -45,10 +46,10 @@ public class DiagnosticLog {
                         .route(route instanceof String pattern ? pattern : "<unmatched>")
                         .status(status)
                         .durationMs(Math.max(0, durationMs))
-                        .errorCode(code(request.getAttribute(ERROR_CODE)))
+                        .errorCode(code(request.getAttribute(RequestDiagnostics.ERROR_CODE)))
                         .request(payload == null ? null : payload.requestDetails(request, status))
                         .response(payload == null ? null : payload.responseDetails(request, status))
-                        .reasonCode(code(request.getAttribute(REASON)))
+                        .reasonCode(code(request.getAttribute(RequestDiagnostics.REASON)))
                         .exceptionType(failure == null ? null : failure.getClass().getName())
                         .rootExceptionType(root == null ? null : root.getClass().getName())
                         .stack(

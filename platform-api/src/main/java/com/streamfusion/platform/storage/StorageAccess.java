@@ -1,7 +1,7 @@
 package com.streamfusion.platform.storage;
 
 import com.streamfusion.platform.common.exception.*;
-import com.streamfusion.platform.common.security.ModuleAuthorizationService;
+import com.streamfusion.platform.system.auth.security.ModuleAuthorizationService;
 import com.streamfusion.platform.system.auth.service.CurrentUserService;
 import com.streamfusion.platform.system.user.pojo.enums.UserStatus;
 import com.streamfusion.platform.system.user.service.UserService;

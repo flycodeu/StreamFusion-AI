@@ -6,7 +6,7 @@ import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import com.streamfusion.platform.camera.mapper.CameraEndpointMapper;
+import com.streamfusion.platform.camera.source.mapper.CameraEndpointMapper;
 import com.streamfusion.platform.camera.status.execution.CameraStatusWorker;
 import com.streamfusion.platform.support.CameraTestSupport;
 import java.util.List;

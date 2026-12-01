@@ -3,7 +3,7 @@ package com.streamfusion.platform.media.preview;
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
-import com.streamfusion.platform.camera.service.CameraAccessService;
+import com.streamfusion.platform.camera.scope.CameraAccessService;
 import com.streamfusion.platform.common.exception.BusinessException;
 import com.streamfusion.platform.common.exception.ErrorCode;
 import com.streamfusion.platform.system.access.service.AccessService;

@@ -1,6 +1,6 @@
 import { computed, onScopeDispose, ref, shallowRef } from 'vue'
-import { createLoginCaptcha, captchaImageSource } from '../../api/auth/captcha'
-import type { CaptchaChallenge, LoginCaptchaAnswer } from '../../api/auth/captcha'
+import { createLoginCaptcha, captchaImageSource } from './api/captcha'
+import type { CaptchaChallenge, LoginCaptchaAnswer } from './api/captcha'
 import { ApiRequestError } from '../../lib/http/error'
 import { refreshCsrf } from '../../session/session'
 import { sessionState } from '../../session/state'

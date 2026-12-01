@@ -3,12 +3,12 @@ package com.streamfusion.platform.camera.access.service;
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
-import com.streamfusion.platform.camera.access.adapter.CameraAccessContext;
-import com.streamfusion.platform.camera.access.adapter.CameraAdapterDescriptor;
-import com.streamfusion.platform.camera.access.adapter.CameraPlatformAccessAdapter;
-import com.streamfusion.platform.camera.access.pojo.CameraConnection;
-import com.streamfusion.platform.camera.service.CameraAccessService;
-import com.streamfusion.platform.camera.service.CameraSourceService;
+import com.streamfusion.platform.camera.access.model.CameraConnection;
+import com.streamfusion.platform.camera.driver.spi.CameraAccessContext;
+import com.streamfusion.platform.camera.driver.spi.CameraAdapterDescriptor;
+import com.streamfusion.platform.camera.driver.spi.CameraPlatformAccessAdapter;
+import com.streamfusion.platform.camera.scope.CameraAccessService;
+import com.streamfusion.platform.camera.source.CameraSourceService;
 import com.streamfusion.platform.support.AccessDriverFixtures;
 import java.net.URI;
 import java.util.List;

@@ -1,5 +1,6 @@
 package com.streamfusion.platform.media.preview.media;
 
+import static com.streamfusion.platform.support.AccessDriverFixtures.profileClassification;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
@@ -8,21 +9,21 @@ import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.streamfusion.platform.camera.mapper.CameraChannelMapper;
-import com.streamfusion.platform.camera.mapper.CameraProfileMapper;
-import com.streamfusion.platform.camera.pojo.entity.CameraChannelEntity;
-import com.streamfusion.platform.camera.pojo.entity.CameraProfileEntity;
-import com.streamfusion.platform.camera.status.probe.CameraMediaProbe;
-import com.streamfusion.platform.camera.status.probe.CameraMediaPullRegistry;
+import com.streamfusion.platform.camera.device.CameraPlaybackProfiles;
+import com.streamfusion.platform.camera.device.entity.CameraChannelEntity;
+import com.streamfusion.platform.camera.device.entity.CameraProfileEntity;
+import com.streamfusion.platform.camera.device.mapper.CameraChannelMapper;
+import com.streamfusion.platform.camera.device.mapper.CameraProfileMapper;
 import com.streamfusion.platform.camera.status.probe.CameraProbeResult;
 import com.streamfusion.platform.camera.status.probe.RtspDescribeProbe;
 import com.streamfusion.platform.common.config.PlatformProperties;
+import com.streamfusion.platform.media.observation.CameraMediaProbe;
+import com.streamfusion.platform.media.observation.CameraMediaPullRegistry;
 import com.streamfusion.platform.media.preview.PreviewAuthorization;
 import com.streamfusion.platform.media.preview.PreviewDeadline;
 import com.streamfusion.platform.media.preview.PreviewFailure;
 import com.streamfusion.platform.media.preview.PreviewLeaseService;
 import com.streamfusion.platform.media.preview.PreviewModels;
-import com.streamfusion.platform.media.preview.PreviewProfileSelector;
 import com.streamfusion.platform.media.preview.PreviewProperties;
 import com.streamfusion.platform.media.preview.execution.LocalPreviewExecutor;
 import com.streamfusion.platform.media.preview.execution.PreviewRecoveryCoordinator;
@@ -107,7 +108,7 @@ class ZlmPreviewRealMediaTest {
         String sourceApp =
                 "sf_media_" + UUID.randomUUID().toString().replace("-", "").substring(0, 12);
         when(locator.resolve(
-                        org.mockito.ArgumentMatchers.eq(profile),
+                        org.mockito.ArgumentMatchers.eq(profile.streamProfile()),
                         org.mockito.ArgumentMatchers.any(),
                         org.mockito.ArgumentMatchers.any()))
                 .thenReturn(
@@ -228,7 +229,7 @@ class ZlmPreviewRealMediaTest {
                         probe.execute(
                                 1001L + attempt,
                                 "media-real-" + attempt,
-                                profile,
+                                profile.streamProfile(),
                                 () -> {},
                                 System.nanoTime() + TimeUnit.SECONDS.toNanos(18),
                                 new RtspDescribeProbe.Cancellation());
@@ -863,7 +864,8 @@ class ZlmPreviewRealMediaTest {
                         org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyLong()))
                 .thenReturn(true);
         when(runtimes.activeZlm()).thenReturn(Optional.of(runtime));
-        when(locators.connectionKey(profile)).thenReturn("real-shared-configuration");
+        when(locators.connectionKey(profile.streamProfile()))
+                .thenReturn("real-shared-configuration");
         when(locators.resolve(
                         org.mockito.ArgumentMatchers.any(),
                         org.mockito.ArgumentMatchers.eq("real-shared-configuration"),
@@ -877,7 +879,7 @@ class ZlmPreviewRealMediaTest {
             var leases =
                     new PreviewLeaseService(
                             authorization,
-                            new PreviewProfileSelector(channels, profiles),
+                            new CameraPlaybackProfiles(channels, profiles, profileClassification()),
                             locators,
                             new LocalPreviewExecutor(
                                     gateway,

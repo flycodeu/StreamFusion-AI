@@ -1,8 +1,8 @@
 package com.streamfusion.platform.camera.status.query;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import com.streamfusion.platform.camera.mapper.CameraProfileMapper;
-import com.streamfusion.platform.camera.service.CameraAccessService;
+import com.streamfusion.platform.camera.device.mapper.CameraProfileMapper;
+import com.streamfusion.platform.camera.scope.CameraAccessService;
 import com.streamfusion.platform.camera.status.CameraStatusLayer;
 import com.streamfusion.platform.camera.status.execution.CameraStatusCheckEntity;
 import com.streamfusion.platform.camera.status.execution.CameraStatusCheckMapper;

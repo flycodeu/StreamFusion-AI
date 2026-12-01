@@ -1,4 +1,4 @@
-import type { MenuRoute } from '../api/auth/types'
+import type { MenuRoute } from '../features/auth/api/types'
 
 export function findMenuPagePath(
   routes: readonly MenuRoute[],
@@ -16,4 +16,8 @@ export function findMenuPagePath(
     if (child) return child
   }
   return null
+}
+
+export function findPreviewPath(routes: readonly MenuRoute[]): string | null {
+  return findMenuPagePath(routes, '/preview/Center', 'camera')
 }

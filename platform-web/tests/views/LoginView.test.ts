@@ -18,8 +18,8 @@ const api = vi.hoisted(() => ({
   forget: vi.fn(),
   warning: vi.fn(),
 }))
-vi.mock('../../src/api/auth/captcha', async (actual) => ({
-  ...(await actual<typeof import('../../src/api/auth/captcha')>()),
+vi.mock('../../src/features/auth/api/captcha', async (actual) => ({
+  ...(await actual<typeof import('../../src/features/auth/api/captcha')>()),
   createLoginCaptcha: api.create,
 }))
 vi.mock('../../src/session/session', () => ({ signIn: api.login, refreshCsrf: api.csrf }))

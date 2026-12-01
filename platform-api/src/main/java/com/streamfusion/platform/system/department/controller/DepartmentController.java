@@ -1,9 +1,9 @@
 package com.streamfusion.platform.system.department.controller;
 
+import com.streamfusion.platform.audit.pojo.dto.AuditContextDto;
 import com.streamfusion.platform.common.response.R;
 import com.streamfusion.platform.common.security.ModuleAccess;
 import com.streamfusion.platform.common.web.VersionHeader;
-import com.streamfusion.platform.monitor.audit.pojo.dto.AuditContextDto;
 import com.streamfusion.platform.system.department.pojo.dto.DepartmentTreeQueryDto;
 import com.streamfusion.platform.system.department.pojo.dto.DepartmentUpdateDto;
 import com.streamfusion.platform.system.department.pojo.dto.DepartmentWriteDto;

@@ -13,8 +13,8 @@ import {
   ElTag,
   vLoading,
 } from 'element-plus'
-import { getIpBlocks, unblockIp } from '../../api/security/api'
-import type { IpBlock, IpBlockStatus } from '../../api/security/types'
+import { getIpBlocks, unblockIp } from './api/api'
+import type { IpBlock, IpBlockStatus } from './api/types'
 import RequestError from '../../components/feedback/RequestError.vue'
 import ColumnPicker from '../../components/table/ColumnPicker.vue'
 import TableActions from '../../components/table/TableActions.vue'

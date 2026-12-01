@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { AuthUser, MenuRoute } from '../api/auth/types'
+import type { AuthUser, MenuRoute } from '../features/auth/api/types'
 
 const session = vi.hoisted(() => ({
   state: { ready: true, me: null as AuthUser | null },
@@ -23,7 +23,7 @@ vi.mock('../pages/auth/ChangePasswordView.vue', () => ({ default: { render: () =
 vi.mock('../pages/error/ForbiddenView.vue', () => ({ default: { render: () => null } }))
 vi.mock('../pages/error/UnavailableView.vue', () => ({ default: { render: () => null } }))
 vi.mock('../pages/error/RouteUnavailableView.vue', () => ({ default: { render: () => null } }))
-vi.mock('../views/monitor/SecurityAlerts.vue', () => ({ default: { render: () => null } }))
+vi.mock('../features/security/SecurityAlertsPage.vue', () => ({ default: { render: () => null } }))
 
 function identity(): AuthUser {
   return {

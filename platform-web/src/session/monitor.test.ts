@@ -3,7 +3,7 @@ import { effectScope, nextTick } from 'vue'
 import type { EffectScope } from 'vue'
 import { useSessionMonitor } from './monitor'
 import { sessionState } from './state'
-import type { AuthUser } from '../api/auth/types'
+import type { AuthUser } from '../features/auth/api/types'
 
 const request = vi.hoisted(() => vi.fn())
 vi.mock('../api/client', () => ({ request }))

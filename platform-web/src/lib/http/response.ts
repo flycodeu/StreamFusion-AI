@@ -1,4 +1,5 @@
-import { ApiRequestError, invalidResponse, isTraceId, isUtcTimestamp } from './error'
+import { isTraceId } from './traceId'
+import { ApiRequestError, invalidResponse, isUtcTimestamp } from './error'
 import type { ErrorContext } from './error'
 import type { ApiResult, RawHttpResponse } from './types'
 

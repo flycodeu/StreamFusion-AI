@@ -1,17 +1,17 @@
 package com.streamfusion.platform.system.user.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.streamfusion.platform.audit.pojo.dto.AuditContextDto;
+import com.streamfusion.platform.audit.service.AuditService;
 import com.streamfusion.platform.common.exception.BusinessException;
 import com.streamfusion.platform.common.exception.ErrorCode;
 import com.streamfusion.platform.common.pojo.vo.PageResultVo;
-import com.streamfusion.platform.common.security.ModuleAuthorizationService;
 import com.streamfusion.platform.common.util.PlatformTime;
-import com.streamfusion.platform.monitor.audit.pojo.dto.AuditContextDto;
-import com.streamfusion.platform.monitor.audit.service.AuditService;
 import com.streamfusion.platform.monitor.loginrecord.service.LoginRecordService;
 import com.streamfusion.platform.system.access.mapper.AccessMapper;
 import com.streamfusion.platform.system.access.pojo.vo.RoleVo;
 import com.streamfusion.platform.system.access.service.AccessService;
+import com.streamfusion.platform.system.auth.security.ModuleAuthorizationService;
 import com.streamfusion.platform.system.auth.service.CurrentUserService;
 import com.streamfusion.platform.system.auth.service.PasswordService;
 import com.streamfusion.platform.system.department.pojo.dto.UserDepartmentsUpdateDto;

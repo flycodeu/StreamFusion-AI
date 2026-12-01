@@ -1,30 +1,32 @@
 package com.streamfusion.platform.camera.access.service;
 
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
-import com.streamfusion.platform.camera.access.adapter.CameraAccessCatalog;
-import com.streamfusion.platform.camera.access.adapter.CameraStreamProtocol;
-import com.streamfusion.platform.camera.access.pojo.CameraConnection;
-import com.streamfusion.platform.camera.access.pojo.CameraImportResult;
-import com.streamfusion.platform.camera.access.pojo.ImportSelection;
+import com.streamfusion.platform.audit.pojo.dto.AuditContextDto;
+import com.streamfusion.platform.audit.service.AuditService;
+import com.streamfusion.platform.camera.access.model.CameraConnection;
+import com.streamfusion.platform.camera.access.model.CameraImportResult;
+import com.streamfusion.platform.camera.access.model.ImportSelection;
 import com.streamfusion.platform.camera.access.service.CameraAccessImportPlanner.Prepared;
-import com.streamfusion.platform.camera.mapper.CameraChannelMapper;
-import com.streamfusion.platform.camera.mapper.CameraDeviceGroupMapper;
-import com.streamfusion.platform.camera.mapper.CameraDeviceMapper;
-import com.streamfusion.platform.camera.mapper.CameraProfileMapper;
-import com.streamfusion.platform.camera.mapper.CameraSourceBindingMapper;
-import com.streamfusion.platform.camera.pojo.entity.CameraChannelEntity;
-import com.streamfusion.platform.camera.pojo.entity.CameraDeviceEntity;
-import com.streamfusion.platform.camera.pojo.entity.CameraProfileEntity;
-import com.streamfusion.platform.camera.service.CameraAccessService.Actor;
-import com.streamfusion.platform.camera.service.CameraGroupService;
-import com.streamfusion.platform.camera.service.CameraLocatorService;
-import com.streamfusion.platform.camera.service.CameraSourceRules;
-import com.streamfusion.platform.camera.service.CameraSourceService;
+import com.streamfusion.platform.camera.device.entity.CameraChannelEntity;
+import com.streamfusion.platform.camera.device.entity.CameraDeviceEntity;
+import com.streamfusion.platform.camera.device.entity.CameraProfileEntity;
+import com.streamfusion.platform.camera.device.mapper.CameraChannelMapper;
+import com.streamfusion.platform.camera.device.mapper.CameraDeviceGroupMapper;
+import com.streamfusion.platform.camera.device.mapper.CameraDeviceMapper;
+import com.streamfusion.platform.camera.device.mapper.CameraProfileMapper;
+import com.streamfusion.platform.camera.driver.registry.CameraAccessAdapterRegistry;
+import com.streamfusion.platform.camera.driver.spi.CameraAccessCatalog;
+import com.streamfusion.platform.camera.driver.spi.CameraProfileEvidence;
+import com.streamfusion.platform.camera.group.CameraGroupService;
+import com.streamfusion.platform.camera.locator.CameraLocatorService;
+import com.streamfusion.platform.camera.protocol.CameraStreamProtocol;
+import com.streamfusion.platform.camera.scope.CameraAccessService.Actor;
+import com.streamfusion.platform.camera.source.CameraSourceRules;
+import com.streamfusion.platform.camera.source.CameraSourceService;
+import com.streamfusion.platform.camera.source.mapper.CameraSourceBindingMapper;
 import com.streamfusion.platform.common.exception.BusinessException;
 import com.streamfusion.platform.common.exception.ErrorCode;
 import com.streamfusion.platform.common.util.PlatformTime;
-import com.streamfusion.platform.monitor.audit.pojo.dto.AuditContextDto;
-import com.streamfusion.platform.monitor.audit.service.AuditService;
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.LocalDateTime;
@@ -50,6 +52,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class CameraAccessImportService {
     private final CameraSourceService sources;
     private final CameraAccessImportPlanner planner;
+    private final CameraAccessAdapterRegistry adapters;
     private final CameraLocatorService locators;
     private final CameraChannelMapper channels;
     private final CameraProfileMapper profiles;
@@ -80,9 +83,10 @@ public class CameraAccessImportService {
                                 jobId,
                                 version,
                                 prepared.groupId(),
-                                prepared.newCount(),
+                                prepared.newDeviceCount() > 0,
                                 prepared.proof()));
-        result.put("cameraCount", prepared.selected().size());
+        result.put("deviceCount", prepared.deviceCount());
+        result.put("selectedChannelCount", prepared.selected().size());
         result.put("unresolvedCount", prepared.unresolvedCount());
         return result;
     }
@@ -136,6 +140,7 @@ public class CameraAccessImportService {
             Prepared prepared) {
         if (prepared.unresolvedCount() > 0) throw invalid();
         var source = sources.createImported(connection, catalog.adapterType(), actor, context);
+        var profileEvidence = adapters.profileEvidence(catalog.adapterType());
         LocalDateTime observedAt =
                 catalog.observedAt() == null
                         ? null
@@ -147,18 +152,7 @@ public class CameraAccessImportService {
         List<CameraImportResult.ImportedCamera> results = new ArrayList<>();
         int created = 0;
         for (var selected : prepared.selected()) {
-            var observedDevice = catalog.deviceFor(selected.channel());
-            if (observedDevice == null && CameraStreamProtocol.supports(catalog.adapterType())) {
-                observedDevice =
-                        new CameraAccessCatalog.Device(
-                                selected.channel().externalKey(),
-                                selected.channel().name(),
-                                null,
-                                null,
-                                null,
-                                null);
-            }
-            var observation = observedDevice;
+            var observation = catalog.deviceForImport(selected.channel());
             Long deviceId =
                     observation == null
                             ? prepared.targetDeviceId()
@@ -217,7 +211,7 @@ public class CameraAccessImportService {
                             source.getId(),
                             camera,
                             selected,
-                            catalog.adapterType(),
+                            profileEvidence,
                             connection,
                             prepared,
                             actor,
@@ -318,7 +312,7 @@ public class CameraAccessImportService {
             long sourceId,
             CameraChannelEntity camera,
             CameraAccessImportPlanner.Selected selected,
-            String adapterType,
+            CameraProfileEvidence profileEvidence,
             CameraConnection connection,
             Prepared prepared,
             Actor actor,
@@ -335,7 +329,7 @@ public class CameraAccessImportService {
             if (profile == null) {
                 profile =
                         insertProfile(
-                                sourceId, camera.getId(), item, adapterType, actor, observedAt);
+                                sourceId, camera.getId(), item, profileEvidence, actor, observedAt);
                 locators.createImported(
                         sourceId,
                         profile.getId(),
@@ -352,7 +346,7 @@ public class CameraAccessImportService {
                         null,
                         context,
                         Map.of("label", profile.getLabel()));
-            } else if (!CameraStreamProtocol.supports(adapterType)) {
+            } else if (profileEvidence.refreshesParameters()) {
                 refreshProfile(profile, item, observedAt);
             }
             if (Objects.equals(selected.defaultIndex(), index)) defaultId = profile.getId();
@@ -445,7 +439,7 @@ public class CameraAccessImportService {
             long sourceId,
             long cameraId,
             CameraAccessCatalog.Profile item,
-            String adapterType,
+            CameraProfileEvidence profileEvidence,
             Actor actor,
             LocalDateTime observedAt) {
         var row = new CameraProfileEntity();
@@ -457,17 +451,14 @@ public class CameraAccessImportService {
         String usage = item.usageHint() == null ? "UNKNOWN" : item.usageHint();
         if (!Set.of("MAIN", "SUB", "THIRD", "CUSTOM", "UNKNOWN").contains(usage)) throw invalid();
         row.setUsageHint(usage);
-        row.setUsageOrigin(
-                "HIK_PLATFORM".equals(adapterType) || "UNKNOWN".equals(usage)
-                        ? "UNKNOWN"
-                        : "DEVICE_REPORTED");
+        row.setUsageOrigin(profileEvidence.usageOrigin(usage));
         row.setEnabled(true);
         row.setVideoCodec(optionalText(item.codec(), 32));
         row.setWidth(positive(item.width()));
         row.setHeight(positive(item.height()));
         row.setBitrateKbps(item.bitrateKbps() == null ? null : (long) positive(item.bitrateKbps()));
         row.setFrameRate(frameRate(item.frameRate()));
-        if (!CameraStreamProtocol.supports(adapterType) && !"HIK_PLATFORM".equals(adapterType)) {
+        if (profileEvidence.observedParametersOnCreate()) {
             row.setParametersOrigin("CATALOG");
             row.setParametersObservedAt(observedAt);
         }

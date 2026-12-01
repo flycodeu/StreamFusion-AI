@@ -17,8 +17,8 @@ import {
   removeExport,
   downloadExport,
   type ExportJob,
-} from '../../api/audit/maintenance'
-import { getAuditPage, type AuditQuery } from '../../api/audit/api'
+} from './api/maintenance'
+import { getAuditPage, type AuditQuery } from './api/api'
 import RequestError from '../../components/feedback/RequestError.vue'
 import TableActions from '../../components/table/TableActions.vue'
 import { usePageScope } from '../../composables/usePageScope'

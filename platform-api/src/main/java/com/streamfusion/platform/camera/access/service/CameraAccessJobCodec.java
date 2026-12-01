@@ -3,12 +3,12 @@ package com.streamfusion.platform.camera.access.service;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.streamfusion.platform.camera.access.adapter.CameraAccessCatalog;
-import com.streamfusion.platform.camera.access.pojo.CameraAccessJobEntity;
+import com.streamfusion.platform.camera.access.entity.CameraAccessJobEntity;
+import com.streamfusion.platform.camera.access.mapper.CameraAccessJobMapper;
 import com.streamfusion.platform.camera.access.service.CameraAccessJobsService.Payload;
-import com.streamfusion.platform.camera.mapper.CameraAccessJobMapper;
-import com.streamfusion.platform.camera.service.CameraCryptoService;
-import com.streamfusion.platform.camera.service.CameraStreamClassification;
+import com.streamfusion.platform.camera.driver.profile.CameraStreamClassification;
+import com.streamfusion.platform.camera.driver.spi.CameraAccessCatalog;
+import com.streamfusion.platform.camera.source.CameraCryptoService;
 import com.streamfusion.platform.common.exception.BusinessException;
 import com.streamfusion.platform.common.exception.ErrorCode;
 import com.streamfusion.platform.common.util.PlatformTime;
@@ -30,6 +30,7 @@ class CameraAccessJobCodec {
     private final CameraAccessJobMapper jobs;
     private final CameraCryptoService crypto;
     private final ObjectMapper json;
+    private final CameraStreamClassification classification;
 
     void clearSecret(CameraAccessJobEntity job) {
         jobs.update(
@@ -164,7 +165,7 @@ class CameraAccessJobCodec {
                 safe(catalog.device().serialNumber()));
     }
 
-    private static List<Map<String, Object>> candidateViews(
+    private List<Map<String, Object>> candidateViews(
             CameraAccessCatalog catalog, Set<String> reusableChannels) {
         var candidates = new ArrayList<Map<String, Object>>();
         if (catalog == null) return candidates;
@@ -179,7 +180,7 @@ class CameraAccessJobCodec {
                 v.put("usageHint", profile.usageHint());
                 v.put(
                         "classification",
-                        CameraStreamClassification.classify(
+                        classification.classify(
                                 profile.usageHint(),
                                 "UNKNOWN".equals(profile.usageHint())
                                         ? "UNKNOWN"

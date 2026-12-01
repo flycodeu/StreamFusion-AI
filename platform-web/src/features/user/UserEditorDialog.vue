@@ -10,10 +10,10 @@ import {
   ElSelect,
   ElTreeSelect,
 } from 'element-plus'
-import * as api from '../../api/user/api'
-import type { DepartmentOption } from '../../api/departments/types'
-import type { RoleOption } from '../../api/roles/types'
-import type { UserCredentialResult, UserDetail } from '../../api/user/types'
+import * as api from './api/api'
+import type { DepartmentOption } from '../department/api/types'
+import type { RoleOption } from '../role/api/types'
+import type { UserCredentialResult, UserDetail } from './api/types'
 import RequestError from '../../components/feedback/RequestError.vue'
 import { usePageScope } from '../../composables/usePageScope'
 import { sessionState } from '../../session/state'

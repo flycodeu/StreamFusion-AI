@@ -5,7 +5,7 @@ import type { App } from 'vue'
 import { node, nodes, renderer, text } from '../support/renderer'
 import type { Host } from '../support/renderer'
 import RuntimePanel from '../../src/features/media-runtime/RuntimePanel.vue'
-import type { MediaRuntimeSnapshot } from '../../src/api/media-runtime/types'
+import type { MediaRuntimeSnapshot } from '../../src/features/preview/runtime/api/types'
 
 const api = vi.hoisted(() => ({
   getMediaRuntime: vi.fn(),
@@ -13,7 +13,7 @@ const api = vi.hoisted(() => ({
   selectMediaRuntime: vi.fn(),
   success: vi.fn(),
 }))
-vi.mock('../../src/api/media-runtime/api', () => api)
+vi.mock('../../src/features/preview/runtime/api/api', () => api)
 vi.mock('element-plus', async () => {
   const { defineComponent, h } = await import('vue')
   return {

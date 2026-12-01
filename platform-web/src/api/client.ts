@@ -20,7 +20,7 @@ export const request = createApiClient({
       if (globalThis.location && globalThis.location.pathname !== '/login') {
         if (error.code === 'SESSION_REPLACED' || error.code === 'SESSION_FORCED_LOGOUT') {
           const clearedEpoch = sessionState.epoch
-          void import('../router')
+          void import('../router/index')
             .then(({ router }) => {
               if (sessionState.epoch === clearedEpoch) return router.replace('/login')
             })
@@ -34,7 +34,7 @@ export const request = createApiClient({
     } else if (error.code === 'CSRF_INVALID') {
       sessionState.csrf = null
       if (path === '/auth/captcha') return
-      void import('./auth/api')
+      void import('../features/auth/api/api')
         .then(async ({ getCsrf }) => {
           const token = await getCsrf()
           if (sessionState.epoch === epoch) sessionState.csrf = token

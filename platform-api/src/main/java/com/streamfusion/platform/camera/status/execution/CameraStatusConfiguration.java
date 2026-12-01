@@ -1,9 +1,9 @@
 package com.streamfusion.platform.camera.status.execution;
 
-import com.streamfusion.platform.camera.service.CameraSourceRules;
+import com.streamfusion.platform.camera.network.CameraNetworkPolicy;
 import com.streamfusion.platform.camera.status.CameraStatusProperties;
-import com.streamfusion.platform.camera.status.probe.CameraMediaProbe;
 import com.streamfusion.platform.camera.status.probe.CameraPlatformProbe;
+import com.streamfusion.platform.camera.status.probe.MediaStatusProbe;
 import com.streamfusion.platform.camera.status.probe.RtspDescribeProbe;
 import java.time.Duration;
 import org.springframework.context.annotation.Bean;
@@ -13,7 +13,7 @@ import org.springframework.context.annotation.Configuration;
 public class CameraStatusConfiguration {
     @Bean(destroyMethod = "close")
     public RtspDescribeProbe cameraStatusProbe(
-            CameraSourceRules rules, CameraStatusProperties properties) {
+            CameraNetworkPolicy rules, CameraStatusProperties properties) {
         properties.validate();
         return new RtspDescribeProbe(
                 rules,
@@ -30,7 +30,7 @@ public class CameraStatusConfiguration {
     @Bean(destroyMethod = "close")
     public CameraStatusWorker cameraStatusWorker(
             RtspDescribeProbe probe,
-            CameraMediaProbe mediaProbe,
+            MediaStatusProbe mediaProbe,
             CameraPlatformProbe platformProbe,
             CameraStatusProperties properties) {
         return new CameraStatusWorker(

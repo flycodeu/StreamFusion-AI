@@ -8,11 +8,11 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
-import com.streamfusion.platform.camera.access.adapter.CameraHttpTransport;
 import com.streamfusion.platform.camera.config.CameraProperties;
-import com.streamfusion.platform.camera.pojo.dto.CameraCreateDto;
-import com.streamfusion.platform.camera.pojo.dto.CameraSourceWriteDto;
-import com.streamfusion.platform.camera.service.CameraCryptoService;
+import com.streamfusion.platform.camera.device.dto.CameraCreateDto;
+import com.streamfusion.platform.camera.source.CameraCryptoService;
+import com.streamfusion.platform.camera.source.dto.CameraSourceWriteDto;
+import com.streamfusion.platform.camera.transport.http.CameraHttpTransport;
 import com.streamfusion.platform.support.CameraTestSupport;
 import java.util.LinkedHashMap;
 import java.util.List;

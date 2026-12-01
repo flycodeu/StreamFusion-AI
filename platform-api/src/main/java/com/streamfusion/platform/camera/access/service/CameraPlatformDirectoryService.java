@@ -1,8 +1,12 @@
 package com.streamfusion.platform.camera.access.service;
 
-import com.streamfusion.platform.camera.access.adapter.*;
-import com.streamfusion.platform.camera.access.pojo.CameraConnection;
-import com.streamfusion.platform.camera.service.*;
+import com.streamfusion.platform.camera.access.model.CameraConnection;
+import com.streamfusion.platform.camera.driver.registry.CameraAccessAdapterRegistry;
+import com.streamfusion.platform.camera.driver.spi.CameraAccessContext;
+import com.streamfusion.platform.camera.driver.spi.CameraAdapterException;
+import com.streamfusion.platform.camera.scope.CameraAccessService;
+import com.streamfusion.platform.camera.source.CameraSourceRules;
+import com.streamfusion.platform.camera.source.CameraSourceService;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;

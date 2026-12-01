@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import type { PreviewChannel } from '../../api/preview/types'
-import { defaultPlaybackProfile, selectProfile, previewReason } from './model'
-import { deviceLayout, layoutCount, MAX_PREVIEW_SLOTS } from './layouts'
+import type { PreviewChannel } from './api/types'
+import { defaultPlaybackProfile, selectProfile } from './model'
+import { previewReason } from '../../lib/media/previewReason'
+import { deviceLayout, layoutCount, MAX_PREVIEW_SLOTS } from './workspace/layouts'
 
 const channel = (cameraId: string): PreviewChannel => ({
   channelId: cameraId,

@@ -4,8 +4,8 @@ import static org.assertj.core.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
-import com.streamfusion.platform.camera.access.adapter.CameraAdapterException;
-import com.streamfusion.platform.camera.service.CameraSourceRules;
+import com.streamfusion.platform.camera.driver.spi.CameraAdapterException;
+import com.streamfusion.platform.camera.network.CameraNetworkPolicy;
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
@@ -43,14 +43,14 @@ class RtspDescribeProbeTest {
                     + "m=video 0 RTP/AVP 96\r\na=rtpmap:96 H264/90000\r\n";
     private static final RtspDescribeProbe.Limits LIMITS =
             new RtspDescribeProbe.Limits(2, 1, 2, 8192, 16384, 2048, 8);
-    private CameraSourceRules rules;
+    private CameraNetworkPolicy rules;
     private final List<RtspDescribeProbe> probes = new ArrayList<>();
     private final List<Fixture> fixtures = new ArrayList<>();
     private ExecutorService calls;
 
     @BeforeEach
     void start() {
-        rules = mock(CameraSourceRules.class);
+        rules = mock(CameraNetworkPolicy.class);
         // Production network policy remains unchanged; only fixture mocks allow loopback.
         when(rules.host(anyString(), anyString())).thenAnswer(call -> call.getArgument(0));
         calls = Executors.newFixedThreadPool(2);

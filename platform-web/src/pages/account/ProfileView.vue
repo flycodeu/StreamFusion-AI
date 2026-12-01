@@ -15,9 +15,9 @@ import {
   ElTabs,
   ElTabPane,
 } from 'element-plus'
-import { saveProfile } from '../../api/auth/api'
+import { saveProfile } from '../../features/auth/api/api'
 import { sessionState, setIdentity } from '../../session/state'
-import type { UserProfile } from '../../api/auth/types'
+import type { UserProfile } from '../../features/auth/api/types'
 import RequestError from '../../components/feedback/RequestError.vue'
 import UserAvatar from '../../components/avatar/UserAvatar.vue'
 import AvatarPicker from '../../features/account/AvatarPicker.vue'

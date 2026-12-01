@@ -4,10 +4,11 @@ import static org.assertj.core.api.Assertions.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import com.streamfusion.platform.camera.access.adapter.*;
-import com.streamfusion.platform.camera.access.pojo.*;
+import com.streamfusion.platform.camera.access.model.CameraConnection;
+import com.streamfusion.platform.camera.access.model.ImportSelection;
 import com.streamfusion.platform.camera.access.service.*;
-import com.streamfusion.platform.camera.service.CameraCryptoService;
+import com.streamfusion.platform.camera.driver.spi.CameraAccessCatalog;
+import com.streamfusion.platform.camera.source.CameraCryptoService;
 import com.streamfusion.platform.support.CameraTestSupport;
 import java.util.*;
 import org.junit.jupiter.api.Test;

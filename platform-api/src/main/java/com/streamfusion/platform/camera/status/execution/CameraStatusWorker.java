@@ -1,13 +1,13 @@
 package com.streamfusion.platform.camera.status.execution;
 
-import com.streamfusion.platform.camera.access.adapter.CameraAdapterException;
-import com.streamfusion.platform.camera.locator.PlatformStatusAdapter;
-import com.streamfusion.platform.camera.pojo.entity.CameraProfileEntity;
+import com.streamfusion.platform.camera.device.entity.CameraProfileEntity;
+import com.streamfusion.platform.camera.driver.spi.CameraAdapterException;
+import com.streamfusion.platform.camera.driver.spi.PlatformStatusAdapter;
 import com.streamfusion.platform.camera.status.CameraStatusLayer;
-import com.streamfusion.platform.camera.status.probe.CameraMediaProbe;
 import com.streamfusion.platform.camera.status.probe.CameraPlatformProbe;
 import com.streamfusion.platform.camera.status.probe.CameraProbeResult;
 import com.streamfusion.platform.camera.status.probe.CameraProbeResult.Outcome;
+import com.streamfusion.platform.camera.status.probe.MediaStatusProbe;
 import com.streamfusion.platform.camera.status.probe.RtspDescribeProbe;
 import java.time.Duration;
 import java.util.List;
@@ -31,7 +31,7 @@ import org.slf4j.MDC;
 public final class CameraStatusWorker implements AutoCloseable {
     private static final Logger LOG = LoggerFactory.getLogger(CameraStatusWorker.class);
     private final RtspDescribeProbe probe;
-    private final CameraMediaProbe mediaProbe;
+    private final MediaStatusProbe mediaProbe;
     private final CameraPlatformProbe platformProbe;
     private final ThreadPoolExecutor executor;
     private final Semaphore capacity;
@@ -221,13 +221,13 @@ public final class CameraStatusWorker implements AutoCloseable {
     public record Submission(
             boolean accepted, String reasonCode, CompletableFuture<CameraProbeResult> completion) {}
 
-    public CameraStatusWorker(RtspDescribeProbe probe, CameraMediaProbe mediaProbe, Limits limits) {
+    public CameraStatusWorker(RtspDescribeProbe probe, MediaStatusProbe mediaProbe, Limits limits) {
         this(probe, mediaProbe, null, limits);
     }
 
     public CameraStatusWorker(
             RtspDescribeProbe probe,
-            CameraMediaProbe mediaProbe,
+            MediaStatusProbe mediaProbe,
             CameraPlatformProbe platformProbe,
             Limits limits) {
         this.probe = Objects.requireNonNull(probe);
@@ -503,7 +503,7 @@ public final class CameraStatusWorker implements AutoCloseable {
                 return mediaProbe.execute(
                         request.checkId(),
                         request.traceId(),
-                        request.mediaProfile(),
+                        request.mediaProfile().streamProfile(),
                         request.authorization(),
                         deadline,
                         cancellation);

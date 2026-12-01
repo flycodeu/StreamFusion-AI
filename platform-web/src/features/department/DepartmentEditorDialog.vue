@@ -10,8 +10,8 @@ import {
   ElOption,
   ElSelect,
 } from 'element-plus'
-import * as api from '../../api/departments/api'
-import type { Department } from '../../api/departments/types'
+import * as api from './api/api'
+import type { Department } from './api/types'
 import RequestError from '../../components/feedback/RequestError.vue'
 import { usePageScope } from '../../composables/usePageScope'
 import { flattenTree, treeIds } from '../../utils/tree'

@@ -5,7 +5,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import com.streamfusion.platform.storage.mapper.StorageInstanceMapper;
+import com.streamfusion.platform.storage.configuration.mapper.StorageInstanceMapper;
 import com.streamfusion.platform.storage.s3.StorageRemoteException;
 import com.streamfusion.platform.storage.s3.StorageS3Client;
 import com.streamfusion.platform.support.CameraTestSupport;

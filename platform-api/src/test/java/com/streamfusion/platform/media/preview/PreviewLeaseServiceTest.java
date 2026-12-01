@@ -1,14 +1,16 @@
 package com.streamfusion.platform.media.preview;
 
+import static com.streamfusion.platform.support.AccessDriverFixtures.profileClassification;
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
-import com.streamfusion.platform.camera.mapper.CameraChannelMapper;
-import com.streamfusion.platform.camera.mapper.CameraProfileMapper;
-import com.streamfusion.platform.camera.pojo.entity.CameraChannelEntity;
-import com.streamfusion.platform.camera.pojo.entity.CameraProfileEntity;
-import com.streamfusion.platform.camera.service.CameraAccessService;
+import com.streamfusion.platform.camera.device.CameraPlaybackProfiles;
+import com.streamfusion.platform.camera.device.entity.CameraChannelEntity;
+import com.streamfusion.platform.camera.device.entity.CameraProfileEntity;
+import com.streamfusion.platform.camera.device.mapper.CameraChannelMapper;
+import com.streamfusion.platform.camera.device.mapper.CameraProfileMapper;
+import com.streamfusion.platform.camera.scope.CameraAccessService;
 import com.streamfusion.platform.common.exception.BusinessException;
 import com.streamfusion.platform.common.exception.ErrorCode;
 import com.streamfusion.platform.media.preview.execution.LocalPreviewExecutor;
@@ -138,7 +140,7 @@ class PreviewLeaseServiceTest {
         service =
                 new PreviewLeaseService(
                         authorization,
-                        new PreviewProfileSelector(channels, profiles),
+                        new CameraPlaybackProfiles(channels, profiles, profileClassification()),
                         locators,
                         new LocalPreviewExecutor(
                                 media,
@@ -218,7 +220,8 @@ class PreviewLeaseServiceTest {
         var created = service.create(input("MAIN"));
         doAnswer(
                         call -> {
-                            when(locators.connectionKey(main)).thenReturn("connection-2");
+                            when(locators.connectionKey(main.streamProfile()))
+                                    .thenReturn("connection-2");
                             return null;
                         })
                 .when(executor)
@@ -248,7 +251,7 @@ class PreviewLeaseServiceTest {
                         })
                 .when(executor)
                 .prepare(anyString(), any(), anyList(), any());
-        when(locators.connectionKey(main))
+        when(locators.connectionKey(main.streamProfile()))
                 .thenAnswer(
                         call -> {
                             service.reap();
@@ -267,7 +270,7 @@ class PreviewLeaseServiceTest {
         service =
                 new PreviewLeaseService(
                         authorization,
-                        new PreviewProfileSelector(channels, profiles),
+                        new CameraPlaybackProfiles(channels, profiles, profileClassification()),
                         locators,
                         executor,
                         clock,
@@ -304,7 +307,7 @@ class PreviewLeaseServiceTest {
         var second = service.create(input("MAIN"));
         assertThat(second.leaseId()).isNotEqualTo(first.leaseId());
         assertThat(service.capacity().occupiedSessions()).isEqualTo(2);
-        verify(locators).resolve(same(main), eq("connection-1"), any(), any());
+        verify(locators).resolve(eq(main.streamProfile()), eq("connection-1"), any(), any());
         var root = org.mockito.ArgumentCaptor.forClass(PreviewMediaGateway.Stream.class);
         verify(media, times(2)).openViewer(root.capture(), anyString(), anyString(), any());
         assertThat(root.getAllValues().get(0)).isSameAs(root.getAllValues().get(1));
@@ -339,7 +342,7 @@ class PreviewLeaseServiceTest {
             service =
                     new PreviewLeaseService(
                             authorization,
-                            new PreviewProfileSelector(channels, profiles),
+                            new CameraPlaybackProfiles(channels, profiles, profileClassification()),
                             locators,
                             new LocalPreviewExecutor(
                                     media,
@@ -878,7 +881,7 @@ class PreviewLeaseServiceTest {
         service =
                 new PreviewLeaseService(
                         authorization,
-                        new PreviewProfileSelector(channels, profiles),
+                        new CameraPlaybackProfiles(channels, profiles, profileClassification()),
                         locators,
                         new LocalPreviewExecutor(
                                 media,
@@ -894,8 +897,8 @@ class PreviewLeaseServiceTest {
     void managementSelectsSubAndCenterSelectsMainWithoutChangingProfiles() {
         assertThat(service.create(input("SUB")).streamProfileId()).isEqualTo("21");
         assertThat(service.create(input("MAIN")).streamProfileId()).isEqualTo("20");
-        verify(locators).resolve(eq(sub), eq("connection-1"), any(), any());
-        verify(locators).resolve(eq(main), eq("connection-1"), any(), any());
+        verify(locators).resolve(eq(sub.streamProfile()), eq("connection-1"), any(), any());
+        verify(locators).resolve(eq(main.streamProfile()), eq("connection-1"), any(), any());
     }
 
     @Test
@@ -1201,7 +1204,7 @@ class PreviewLeaseServiceTest {
         service =
                 new PreviewLeaseService(
                         actualAuthorization,
-                        new PreviewProfileSelector(channels, profiles),
+                        new CameraPlaybackProfiles(channels, profiles, profileClassification()),
                         locators,
                         new LocalPreviewExecutor(
                                 media,

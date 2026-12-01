@@ -9,11 +9,11 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.streamfusion.platform.bootstrap.security.ModuleAuthorizationInterceptor;
 import com.streamfusion.platform.common.exception.BusinessException;
 import com.streamfusion.platform.common.exception.ErrorCode;
 import com.streamfusion.platform.common.exception.details.ValidationDetails;
 import com.streamfusion.platform.common.response.R;
-import com.streamfusion.platform.common.security.ModuleAuthorizationInterceptor;
 import com.streamfusion.platform.common.web.ApiErrorWriter;
 import com.streamfusion.platform.common.web.ApiExceptionHandler;
 import jakarta.servlet.DispatcherType;

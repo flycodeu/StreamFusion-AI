@@ -3,9 +3,11 @@ package com.streamfusion.platform.storage;
 import static org.assertj.core.api.Assertions.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 
-import com.streamfusion.platform.storage.mapper.StorageInstanceMapper;
+import com.streamfusion.platform.storage.configuration.mapper.StorageInstanceMapper;
 import com.streamfusion.platform.storage.s3.StorageRemoteException;
 import com.streamfusion.platform.storage.s3.StorageS3Client;
+import com.streamfusion.platform.storage.tasks.StorageTaskService;
+import com.streamfusion.platform.storage.tasks.StorageWorker;
 import com.streamfusion.platform.support.CameraTestSupport;
 import java.nio.file.*;
 import java.util.*;

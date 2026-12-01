@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
 import com.streamfusion.platform.common.security.ModuleRegistry;
 import com.streamfusion.platform.system.access.mapper.AccessMapper;
 import com.streamfusion.platform.system.access.pojo.dto.AccessSnapshotDto;
+import com.streamfusion.platform.system.access.pojo.dto.UserRoleAssignmentDto;
 import com.streamfusion.platform.system.access.pojo.vo.RoleVo;
 import com.streamfusion.platform.system.access.service.AccessService;
 import com.streamfusion.platform.system.role.pojo.entity.RoleEntity;
@@ -38,6 +39,11 @@ public class AccessServiceImpl extends ServiceImpl<AccessMapper, RoleEntity>
     @Override
     public boolean isSuperAdmin(long userId) {
         return baseMapper.isSuperAdmin(userId);
+    }
+
+    @Override
+    public List<UserRoleAssignmentDto> findRolesForUsers(List<Long> userIds) {
+        return baseMapper.findRolesForUsers(userIds);
     }
 
     @Override

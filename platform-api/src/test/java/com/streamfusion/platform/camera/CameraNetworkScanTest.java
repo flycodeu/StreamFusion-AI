@@ -4,11 +4,11 @@ import static org.assertj.core.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
-import com.streamfusion.platform.camera.access.adapter.CameraHttpTransport;
-import com.streamfusion.platform.camera.access.pojo.CameraScanRequest;
+import com.streamfusion.platform.camera.access.model.CameraScanRequest;
 import com.streamfusion.platform.camera.access.service.CameraNetworkScan;
 import com.streamfusion.platform.camera.config.CameraProperties;
-import com.streamfusion.platform.camera.service.CameraSourceRules;
+import com.streamfusion.platform.camera.network.CameraNetworkPolicy;
+import com.streamfusion.platform.camera.transport.http.CameraHttpTransport;
 import java.net.ServerSocket;
 import java.util.List;
 import java.util.Map;
@@ -24,7 +24,7 @@ class CameraNetworkScanTest {
         properties.setNetworkPolicies(Map.of("test", policy));
         var scan =
                 new CameraNetworkScan(
-                        new CameraSourceRules(properties), mock(CameraHttpTransport.class));
+                        new CameraNetworkPolicy(properties), mock(CameraHttpTransport.class));
         assertThat(scan.prepare(input("10.0.1.0/25", null, null, List.of(80, 443))).hosts())
                 .hasSize(128);
         assertThat(scan.prepare(input(null, "10.0.1.1", "10.0.1.3", List.of(80))).hosts())
@@ -43,7 +43,7 @@ class CameraNetworkScanTest {
 
     @Test
     void scanConnectsWithoutProtocolBytesAndStopsOnRevokedActor() throws Exception {
-        var rules = mock(CameraSourceRules.class);
+        var rules = mock(CameraNetworkPolicy.class);
         when(rules.host(anyString(), anyString())).thenAnswer(i -> i.getArgument(0));
         var transport = new CameraHttpTransport(rules);
         try (var server = new ServerSocket(0, 1, java.net.InetAddress.getByName("127.0.0.1"))) {

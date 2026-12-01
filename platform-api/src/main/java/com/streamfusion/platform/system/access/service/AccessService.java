@@ -2,8 +2,10 @@ package com.streamfusion.platform.system.access.service;
 
 import com.baomidou.mybatisplus.spring.service.IService;
 import com.streamfusion.platform.system.access.pojo.dto.AccessSnapshotDto;
+import com.streamfusion.platform.system.access.pojo.dto.UserRoleAssignmentDto;
 import com.streamfusion.platform.system.role.pojo.entity.RoleEntity;
 import java.time.LocalDateTime;
+import java.util.List;
 
 public interface AccessService extends IService<RoleEntity> {
     AccessSnapshotDto snapshot(long userId);
@@ -12,6 +14,8 @@ public interface AccessService extends IService<RoleEntity> {
     boolean hasModuleAccess(long userId, String module);
 
     boolean isSuperAdmin(long userId);
+
+    List<UserRoleAssignmentDto> findRolesForUsers(List<Long> userIds);
 
     /** 为内置超级管理员补齐现有页面关联，重复调用不新增重复关系。 */
     void bindAllPages(long roleId, LocalDateTime now);

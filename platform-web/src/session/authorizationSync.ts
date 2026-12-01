@@ -1,4 +1,4 @@
-import type { AuthUser } from '../api/auth/types'
+import type { AuthUser } from '../features/auth/api/types'
 import { buildMenuRoutes, fixedPaths } from '../router/dynamic/routes'
 import { refreshIdentity } from './session'
 import { sessionState } from './state'
@@ -15,7 +15,7 @@ export async function synchronizeAuthorization(epoch: number): Promise<void> {
   }
   if (!synchronizedIdentity) return
 
-  const { router } = await import('../router')
+  const { router } = await import('../router/index')
   const identity = sessionState.me
   if (!identity || sessionState.epoch !== epoch || identity !== synchronizedIdentity) return
   const route = router.currentRoute.value

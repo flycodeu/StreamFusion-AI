@@ -2,15 +2,15 @@ package com.streamfusion.platform.camera.status.plan;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
-import com.streamfusion.platform.camera.access.adapter.CameraAdapterException;
-import com.streamfusion.platform.camera.locator.PlatformStatusAdapter;
-import com.streamfusion.platform.camera.mapper.CameraProfileMapper;
-import com.streamfusion.platform.camera.service.CameraRtspTargetService;
+import com.streamfusion.platform.camera.device.mapper.CameraProfileMapper;
+import com.streamfusion.platform.camera.driver.spi.CameraAdapterException;
+import com.streamfusion.platform.camera.driver.spi.PlatformStatusAdapter;
 import com.streamfusion.platform.camera.status.CameraStatusProperties;
 import com.streamfusion.platform.camera.status.execution.CameraStatusService;
+import com.streamfusion.platform.camera.status.probe.CameraRtspTargetService;
 import com.streamfusion.platform.common.exception.BusinessException;
 import com.streamfusion.platform.common.util.PlatformTime;
-import com.streamfusion.platform.system.access.mapper.AccessMapper;
+import com.streamfusion.platform.system.access.service.AccessWriteLock;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.LocalDateTime;
@@ -34,7 +34,7 @@ public class CameraStatusPlanScheduler {
     private final CameraStatusPlanTargetMapper targets;
     private final CameraProfileMapper profiles;
     private final CameraRtspTargetService rtsp;
-    private final AccessMapper coordination;
+    private final AccessWriteLock coordination;
     private final CameraStatusService status;
     private final CameraStatusProperties properties;
     private final PlatformTransactionManager manager;
@@ -107,7 +107,7 @@ public class CameraStatusPlanScheduler {
 
     /** The plan/target lock makes the persisted connection-to-video hand-off single-use. */
     private Long prepareVideo(CameraStatusPlanTargetEntity candidate) {
-        coordination.lockSuperAdminRole();
+        coordination.acquire();
         var plan = plans.lock(candidate.getPlanId());
         if (plan == null
                 || !"ACTIVE".equals(plan.getState())
@@ -142,7 +142,7 @@ public class CameraStatusPlanScheduler {
             CameraStatusPlanTargetEntity seed,
             List<CameraStatusPlanTargetEntity> candidates,
             boolean batched) {
-        coordination.lockSuperAdminRole();
+        coordination.acquire();
         var plan = plans.lock(seed.getPlanId());
         if (plan == null
                 || !"ACTIVE".equals(plan.getState())

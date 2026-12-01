@@ -6,25 +6,24 @@ import static org.mockito.Mockito.*;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.streamfusion.platform.camera.config.CameraProperties;
+import com.streamfusion.platform.camera.device.entity.CameraChannelEntity;
+import com.streamfusion.platform.camera.device.entity.CameraDeviceEntity;
+import com.streamfusion.platform.camera.device.entity.CameraProfileEntity;
+import com.streamfusion.platform.camera.device.mapper.CameraDeviceMapper;
 import com.streamfusion.platform.camera.driver.dahua.DahuaStreamLocatorAdapter;
 import com.streamfusion.platform.camera.driver.hikvision.HikvisionStreamLocatorAdapter;
 import com.streamfusion.platform.camera.driver.onvif.OnvifStreamLocatorAdapter;
-import com.streamfusion.platform.camera.locator.StreamLocatorAdapterRegistry;
-import com.streamfusion.platform.camera.mapper.CameraCredentialMapper;
-import com.streamfusion.platform.camera.mapper.CameraDeviceMapper;
-import com.streamfusion.platform.camera.mapper.CameraEndpointMapper;
-import com.streamfusion.platform.camera.mapper.CameraLocatorMapper;
-import com.streamfusion.platform.camera.mapper.CameraSourceMapper;
-import com.streamfusion.platform.camera.pojo.entity.CameraChannelEntity;
-import com.streamfusion.platform.camera.pojo.entity.CameraCredentialEntity;
-import com.streamfusion.platform.camera.pojo.entity.CameraDeviceEntity;
-import com.streamfusion.platform.camera.pojo.entity.CameraEndpointEntity;
-import com.streamfusion.platform.camera.pojo.entity.CameraLocatorEntity;
-import com.streamfusion.platform.camera.pojo.entity.CameraProfileEntity;
-import com.streamfusion.platform.camera.pojo.entity.CameraSourceEntity;
-import com.streamfusion.platform.camera.service.CameraCryptoService;
-import com.streamfusion.platform.camera.service.CameraRtspTargetService;
-import com.streamfusion.platform.camera.service.CameraSourceRules;
+import com.streamfusion.platform.camera.driver.registry.StreamLocatorAdapterRegistry;
+import com.streamfusion.platform.camera.locator.entity.CameraLocatorEntity;
+import com.streamfusion.platform.camera.locator.mapper.CameraLocatorMapper;
+import com.streamfusion.platform.camera.network.CameraNetworkPolicy;
+import com.streamfusion.platform.camera.source.CameraCryptoService;
+import com.streamfusion.platform.camera.source.entity.CameraCredentialEntity;
+import com.streamfusion.platform.camera.source.entity.CameraEndpointEntity;
+import com.streamfusion.platform.camera.source.entity.CameraSourceEntity;
+import com.streamfusion.platform.camera.source.mapper.CameraCredentialMapper;
+import com.streamfusion.platform.camera.source.mapper.CameraEndpointMapper;
+import com.streamfusion.platform.camera.source.mapper.CameraSourceMapper;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
@@ -81,12 +80,12 @@ class CameraRtspTargetServiceTest {
                         endpoints,
                         credentials,
                         crypto,
-                        new CameraSourceRules(properties),
+                        new CameraNetworkPolicy(properties),
                         properties,
                         new CameraStatusStreamResolver(
                                 new StreamLocatorAdapterRegistry(
                                         List.of(
-                                                new com.streamfusion.platform.camera.locator
+                                                new com.streamfusion.platform.camera.driver.rtsp
                                                         .RtspStreamLocatorAdapter(),
                                                 onvif,
                                                 new HikvisionStreamLocatorAdapter(),
@@ -437,7 +436,7 @@ class CameraRtspTargetServiceTest {
         when(onvif.resolve(any(), any(), any()))
                 .thenAnswer(
                         call -> {
-                            com.streamfusion.platform.camera.access.adapter.CameraAccessContext
+                            com.streamfusion.platform.camera.driver.spi.CameraAccessContext
                                     context = call.getArgument(2);
                             assertThat(context.deadlineNanos()).isEqualTo(deadline);
                             assertThat(context.checkAuthorization()).isSameAs(active);

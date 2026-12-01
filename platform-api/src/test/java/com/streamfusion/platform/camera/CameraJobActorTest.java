@@ -3,9 +3,8 @@ package com.streamfusion.platform.camera;
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
-import com.streamfusion.platform.camera.access.adapter.CameraAdapterException;
 import com.streamfusion.platform.camera.access.service.CameraJobActor;
-import com.streamfusion.platform.system.access.mapper.AccessMapper;
+import com.streamfusion.platform.camera.driver.spi.CameraAdapterException;
 import com.streamfusion.platform.system.access.service.AccessService;
 import com.streamfusion.platform.system.auth.config.AuthProperties;
 import com.streamfusion.platform.system.auth.pojo.dto.SessionPrincipalDto;
@@ -28,7 +27,7 @@ class CameraJobActorTest {
     private UserEntity user;
     private MapSession session;
     private MapSessionRepository repository;
-    private AccessMapper access;
+    private AccessService access;
 
     @BeforeEach
     @SuppressWarnings("unchecked")
@@ -37,7 +36,7 @@ class CameraJobActorTest {
         ObjectProvider<SessionRepository<? extends Session>> provider = mock(ObjectProvider.class);
         doReturn(repository).when(provider).getIfAvailable();
         var users = mock(UserService.class);
-        access = mock(AccessMapper.class);
+        access = mock(AccessService.class);
         var properties = mock(AuthProperties.class);
         when(properties.absoluteTimeout()).thenReturn(Duration.ofHours(12));
         var current =

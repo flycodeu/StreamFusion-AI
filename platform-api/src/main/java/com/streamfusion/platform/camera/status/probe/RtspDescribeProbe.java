@@ -1,9 +1,9 @@
 package com.streamfusion.platform.camera.status.probe;
 
-import com.streamfusion.platform.camera.access.adapter.CameraAdapterException;
-import com.streamfusion.platform.camera.access.adapter.CameraRequestAuthentication;
-import com.streamfusion.platform.camera.service.CameraSourceRules;
+import com.streamfusion.platform.camera.driver.spi.CameraAdapterException;
+import com.streamfusion.platform.camera.network.CameraNetworkPolicy;
 import com.streamfusion.platform.camera.status.probe.CameraProbeResult.Outcome;
+import com.streamfusion.platform.camera.transport.http.CameraRequestAuthentication;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -116,7 +116,9 @@ public final class RtspDescribeProbe implements AutoCloseable {
             resourcesStopped.thenRun(action);
         }
 
-        synchronized boolean claimResources(CompletableFuture<Void> stopped, Runnable onCancel) {
+        /** Gives the active probe exclusive ownership of target resource cancellation. */
+        public synchronized boolean claimResources(
+                CompletableFuture<Void> stopped, Runnable onCancel) {
             if (cancelled || !claimed.compareAndSet(false, true)) return false;
             resourcesStopped = java.util.Objects.requireNonNull(stopped);
             cancelAction = java.util.Objects.requireNonNull(onCancel);
@@ -160,7 +162,7 @@ public final class RtspDescribeProbe implements AutoCloseable {
         InetAddress[] resolve(String host) throws IOException;
     }
 
-    private final CameraSourceRules rules;
+    private final CameraNetworkPolicy rules;
     private final Limits limits;
     private final Resolver resolver;
     private final Semaphore slots;
@@ -171,12 +173,12 @@ public final class RtspDescribeProbe implements AutoCloseable {
     private final Set<Execution> active = ConcurrentHashMap.newKeySet();
     private final Set<String> endpoints = ConcurrentHashMap.newKeySet();
 
-    public RtspDescribeProbe(CameraSourceRules rules, Limits limits) {
+    public RtspDescribeProbe(CameraNetworkPolicy rules, Limits limits) {
         this(rules, limits, InetAddress::getAllByName);
     }
 
     /** Narrow DNS hook for deterministic cancellation fixtures, not a protocol registry. */
-    RtspDescribeProbe(CameraSourceRules rules, Limits limits, Resolver resolver) {
+    RtspDescribeProbe(CameraNetworkPolicy rules, Limits limits, Resolver resolver) {
         this.rules = java.util.Objects.requireNonNull(rules);
         this.limits = java.util.Objects.requireNonNull(limits);
         this.resolver = java.util.Objects.requireNonNull(resolver);

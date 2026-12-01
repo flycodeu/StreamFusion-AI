@@ -12,8 +12,8 @@ import {
   ElSwitch,
   ElTreeSelect,
 } from 'element-plus'
-import * as api from '../../api/menus/api'
-import type { MenuNode } from '../../api/menus/types'
+import * as api from './api/api'
+import type { MenuNode } from './api/types'
 import RequestError from '../../components/feedback/RequestError.vue'
 import IconPicker from '../../components/icons/IconPicker.vue'
 import { usePageScope } from '../../composables/usePageScope'

@@ -1,9 +1,9 @@
 package com.streamfusion.platform.system.auth.service;
 
+import com.streamfusion.platform.audit.service.AuditService;
 import com.streamfusion.platform.common.exception.BusinessException;
 import com.streamfusion.platform.common.exception.ErrorCode;
 import com.streamfusion.platform.common.util.PlatformTime;
-import com.streamfusion.platform.monitor.audit.service.AuditService;
 import com.streamfusion.platform.system.access.mapper.AccessMapper;
 import com.streamfusion.platform.system.access.service.AccessService;
 import com.streamfusion.platform.system.department.mapper.DepartmentMapper;

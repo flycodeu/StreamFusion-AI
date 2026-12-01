@@ -1,8 +1,10 @@
 package com.streamfusion.platform.media.preview;
 
+import com.streamfusion.platform.camera.device.CameraPlaybackProfiles;
+import com.streamfusion.platform.camera.device.CameraStreamProfile;
+import com.streamfusion.platform.camera.driver.spi.CameraAdapterException;
 import com.streamfusion.platform.common.exception.BusinessException;
 import com.streamfusion.platform.common.exception.ErrorCode;
-import com.streamfusion.platform.common.validation.DecimalInput;
 import com.streamfusion.platform.media.preview.execution.PreviewExecutor;
 import com.streamfusion.platform.media.preview.source.PreviewLocatorService;
 import com.streamfusion.platform.system.auth.pojo.dto.SessionPrincipalDto;
@@ -13,13 +15,10 @@ import java.time.Instant;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ArrayBlockingQueue;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ThreadPoolExecutor;
@@ -42,10 +41,9 @@ public class PreviewLeaseService {
     private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(10);
     private static final Duration CLEANUP_TIMEOUT = Duration.ofSeconds(12);
     private static final int MAX_LEASES = 64;
-    private static final int MAX_PENDING_REQUESTS = 4096;
     private static final int MAX_CLEANUP_ATTEMPTS = 6;
     private final PreviewAuthorization authorization;
-    private final PreviewProfileSelector profileSelector;
+    private final CameraPlaybackProfiles playbackProfiles;
     private final PreviewLocatorService locators;
     private final PreviewExecutor executor;
     private final Clock clock;
@@ -54,7 +52,7 @@ public class PreviewLeaseService {
             new java.util.concurrent.Semaphore(4, true);
     private final Object guard = new Object();
     private final Map<String, Lease> leases = new HashMap<>();
-    private final Map<RequestKey, RequestEntry> requests = new HashMap<>();
+    private final PreviewCreateRequests requests = new PreviewCreateRequests();
     private volatile boolean shuttingDown;
     private volatile boolean recoveryEnabled;
     private String lastRecoveryFailure;
@@ -81,13 +79,13 @@ public class PreviewLeaseService {
 
     public PreviewLeaseService(
             PreviewAuthorization authorization,
-            PreviewProfileSelector profileSelector,
+            CameraPlaybackProfiles playbackProfiles,
             PreviewLocatorService locators,
             PreviewExecutor executor,
             Clock clock,
             PreviewProperties limits) {
         this.authorization = authorization;
-        this.profileSelector = profileSelector;
+        this.playbackProfiles = playbackProfiles;
         this.locators = locators;
         this.executor = executor;
         this.clock = clock;
@@ -96,73 +94,49 @@ public class PreviewLeaseService {
     }
 
     public PreviewModels.LeaseView create(PreviewModels.CreateLease input) {
-        validate(input);
-        long cameraId = DecimalInput.id(input.channelId(), "channelId");
+        long cameraId = PreviewCreateRequests.channelId(input);
         var owner = authorization.principal(cameraId);
-        var key =
-                new RequestKey(owner.getUserId(), input.clientRequestId().toLowerCase(Locale.ROOT));
+        var key = PreviewCreateRequests.key(owner.getUserId(), input);
         Lease lease;
-        RequestEntry entry;
+        PreviewCreateRequests.Entry entry;
         boolean existing;
         synchronized (guard) {
             if (shuttingDown) throw new PreviewFailure("PREVIEW_UNAVAILABLE");
-            requests.entrySet()
-                    .removeIf(
-                            e ->
-                                    e.getValue().expiresAt.isBefore(now())
-                                            && e.getValue().result.isDone());
-            entry = requests.get(key);
+            requests.removeExpired(clock);
+            entry = requests.find(key, input);
             existing = entry != null;
             if (existing) {
-                if (!samePayload(entry.input, input))
-                    throw BusinessException.error(ErrorCode.CONFLICT);
                 lease = null;
             } else {
                 if (leases.size() >= executor.sessionLimit(limits.maxSessions()))
                     throw BusinessException.error(ErrorCode.RATE_LIMITED)
                             .diagnosed("PREVIEW_CAPACITY_EXCEEDED");
-                if (requests.size() >= MAX_PENDING_REQUESTS)
-                    throw BusinessException.error(ErrorCode.RATE_LIMITED);
+                requests.requireCapacity();
                 String id = UUID.randomUUID().toString();
                 lease = new Lease(id, owner, cameraId, input, now().plus(TTL), MDC.get("traceId"));
                 leases.put(id, lease);
-                entry = new RequestEntry(input, lease.expiresAt, lease.createDeadline);
-                requests.put(key, entry);
+                entry = requests.add(key, input, lease.expiresAt, lease.createDeadline);
             }
         }
         if (existing) {
-            try {
-                var result =
-                        entry.result.isDone()
-                                ? entry.result.get()
-                                : entry.result.get(
-                                        entry.deadline.remaining().toNanos(), TimeUnit.NANOSECONDS);
-                if (result.leaseId() != null) {
-                    var active = owned(result.leaseId());
-                    requireEnabled(active);
-                    synchronized (active) {
-                        checkReady(active);
-                        return view(active);
-                    }
+            var result = entry.await();
+            if (result.leaseId() != null) {
+                var active = owned(result.leaseId());
+                requireEnabled(active);
+                synchronized (active) {
+                    checkReady(active);
+                    return view(active);
                 }
-                return result;
-            } catch (InterruptedException ex) {
-                Thread.currentThread().interrupt();
-                throw new PreviewFailure("CANCELLED");
-            } catch (ExecutionException ex) {
-                if (ex.getCause() instanceof RuntimeException failure) throw failure;
-                throw new PreviewFailure("PREVIEW_UNAVAILABLE");
-            } catch (java.util.concurrent.TimeoutException ex) {
-                throw new PreviewFailure("PREVIEW_PENDING");
             }
+            return result;
         }
         try {
             var result = initialize(lease);
-            entry.result.complete(result);
+            entry.complete(result);
             return result;
         } catch (BusinessException ex) {
             closeLater(lease);
-            entry.result.completeExceptionally(ex);
+            entry.fail(ex);
             throw ex;
         } catch (RuntimeException ex) {
             String reason =
@@ -175,7 +149,7 @@ public class PreviewLeaseService {
                                     ? input.streamProfileId()
                                     : lease.profileId.toString(),
                             reason);
-            entry.result.complete(result);
+            entry.complete(result);
             return result;
         }
     }
@@ -235,16 +209,19 @@ public class PreviewLeaseService {
     private PreviewModels.LeaseView initialize(Lease lease, PreviewDeadline deadline) {
         deadline.check();
         executor.requireRecovered();
-        var profile =
-                profileSelector.select(
-                        lease.cameraId, lease.input.streamProfileId(), lease.input.usage());
+        CameraStreamProfile profile;
+        try {
+            profile =
+                    playbackProfiles.select(
+                            lease.cameraId, lease.input.streamProfileId(), lease.input.usage());
+        } catch (CameraAdapterException ex) {
+            throw new PreviewFailure(ex.reasonCode());
+        }
         if (profile == null) throw new PreviewFailure("PROFILE_NOT_FOUND");
-        lease.profileId = profile.getId();
-        if (!Boolean.TRUE.equals(profile.getEnabled()))
-            throw new PreviewFailure("PROFILE_DISABLED");
+        lease.profileId = profile.id();
+        if (!profile.enabled()) throw new PreviewFailure("PROFILE_DISABLED");
         authorization.request(lease.owner, lease.cameraId);
-        var source =
-                new PreviewExecutor.SourceKey(profile.getId(), locators.connectionKey(profile));
+        var source = new PreviewExecutor.SourceKey(profile.id(), locators.connectionKey(profile));
         lease.connectionKey = source.connectionKey();
         executor.prepare(lease.id, source, lease.input.videoCodecs(), deadline);
         executor.attachSource(
@@ -432,7 +409,7 @@ public class PreviewLeaseService {
     }
 
     private void requireEnabled(Lease lease) {
-        var profile = profileSelector.enabled(lease.cameraId, lease.profileId);
+        var profile = playbackProfiles.enabled(lease.cameraId, lease.profileId);
         if (profile == null) {
             closeLater(lease);
             throw new PreviewFailure("CAMERA_DISABLED");
@@ -446,29 +423,6 @@ public class PreviewLeaseService {
             closeLater(lease);
             throw failure;
         }
-    }
-
-    private void validate(PreviewModels.CreateLease input) {
-        if (input == null
-                || input.clientRequestId() == null
-                || !input.clientRequestId()
-                        .matches(
-                                "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
-                || input.videoCodecs() == null
-                || input.videoCodecs().isEmpty()
-                || input.videoCodecs().size() > 2
-                || input.videoCodecs().stream()
-                        .anyMatch(codec -> !"H264".equals(codec) && !"H265".equals(codec))
-                || input.usage() != null && !Set.of("MAIN", "SUB").contains(input.usage()))
-            throw BusinessException.error(ErrorCode.VALIDATION_ERROR);
-    }
-
-    private static boolean samePayload(
-            PreviewModels.CreateLease first, PreviewModels.CreateLease second) {
-        return first.channelId().equals(second.channelId())
-                && java.util.Objects.equals(first.streamProfileId(), second.streamProfileId())
-                && java.util.Objects.equals(first.usage(), second.usage())
-                && first.videoCodecs().equals(second.videoCodecs());
     }
 
     private PreviewModels.LeaseView view(Lease lease) {
@@ -576,11 +530,7 @@ public class PreviewLeaseService {
         List<Lease> values;
         synchronized (guard) {
             values = List.copyOf(leases.values());
-            requests.entrySet()
-                    .removeIf(
-                            e ->
-                                    e.getValue().expiresAt.isBefore(now())
-                                            && e.getValue().result.isDone());
+            requests.removeExpired(clock);
         }
         for (var lease : values) {
             if (lease.closing) {
@@ -680,21 +630,6 @@ public class PreviewLeaseService {
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
             cleanupWorkers.shutdownNow();
-        }
-    }
-
-    private record RequestKey(Long owner, String requestId) {}
-
-    private static final class RequestEntry {
-        final PreviewModels.CreateLease input;
-        final Instant expiresAt;
-        final PreviewDeadline deadline;
-        final CompletableFuture<PreviewModels.LeaseView> result = new CompletableFuture<>();
-
-        RequestEntry(PreviewModels.CreateLease input, Instant expiresAt, PreviewDeadline deadline) {
-            this.input = input;
-            this.expiresAt = expiresAt;
-            this.deadline = deadline;
         }
     }
 

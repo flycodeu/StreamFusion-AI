@@ -1,11 +1,11 @@
 package com.streamfusion.platform.system.auth.controller;
 
+import com.streamfusion.platform.audit.pojo.dto.AuditContextDto;
 import com.streamfusion.platform.common.exception.BusinessException;
 import com.streamfusion.platform.common.exception.ErrorCode;
 import com.streamfusion.platform.common.pojo.dto.PageQueryDto;
 import com.streamfusion.platform.common.pojo.vo.PageResultVo;
 import com.streamfusion.platform.common.response.R;
-import com.streamfusion.platform.monitor.audit.pojo.dto.AuditContextDto;
 import com.streamfusion.platform.monitor.loginrecord.pojo.vo.LoginRecordVo;
 import com.streamfusion.platform.monitor.loginrecord.service.LoginRecordService;
 import com.streamfusion.platform.system.auth.captcha.CaptchaService;

@@ -1,9 +1,9 @@
 package com.streamfusion.platform.system.menu.controller;
 
+import com.streamfusion.platform.audit.pojo.dto.AuditContextDto;
 import com.streamfusion.platform.common.response.R;
 import com.streamfusion.platform.common.security.ModuleAccess;
 import com.streamfusion.platform.common.web.VersionHeader;
-import com.streamfusion.platform.monitor.audit.pojo.dto.AuditContextDto;
 import com.streamfusion.platform.system.menu.pojo.dto.MenuTreeQueryDto;
 import com.streamfusion.platform.system.menu.pojo.dto.MenuUpdateDto;
 import com.streamfusion.platform.system.menu.pojo.dto.MenuWriteDto;

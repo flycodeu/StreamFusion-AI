@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { nextTick, ref } from 'vue'
 import { ElButton, ElDialog, ElTree } from 'element-plus'
-import * as api from '../../api/roles/api'
-import type { Role, RoleMenuNode, RoleMenus } from '../../api/roles/types'
+import * as api from './api/api'
+import type { Role, RoleMenuNode, RoleMenus } from './api/types'
 import RequestError from '../../components/feedback/RequestError.vue'
 import { usePageScope } from '../../composables/usePageScope'
 

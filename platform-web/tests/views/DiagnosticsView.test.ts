@@ -10,7 +10,7 @@ const mock = vi.hoisted(() => ({
   route: { query: {} as Record<string, string> },
   getDiagnostics: vi.fn(),
 }))
-vi.mock('../../src/api/diagnostics/api', () => ({ getDiagnostics: mock.getDiagnostics }))
+vi.mock('../../src/features/diagnostics/api/api', () => ({ getDiagnostics: mock.getDiagnostics }))
 vi.mock('vue-router', async (original) => ({
   ...(await original<typeof import('vue-router')>()),
   useRoute: () => mock.route,

@@ -5,20 +5,21 @@ import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.streamfusion.platform.camera.access.adapter.CameraAccessContext;
+import com.streamfusion.platform.camera.device.entity.CameraProfileEntity;
+import com.streamfusion.platform.camera.driver.registry.StreamLocatorAdapterRegistry;
+import com.streamfusion.platform.camera.driver.spi.CameraAccessContext;
+import com.streamfusion.platform.camera.driver.spi.StreamLocatorAdapter;
 import com.streamfusion.platform.camera.locator.CameraStreamLocator;
-import com.streamfusion.platform.camera.locator.StreamLocatorAdapter;
-import com.streamfusion.platform.camera.locator.StreamLocatorAdapterRegistry;
-import com.streamfusion.platform.camera.mapper.CameraCredentialMapper;
-import com.streamfusion.platform.camera.mapper.CameraEndpointMapper;
-import com.streamfusion.platform.camera.mapper.CameraLocatorMapper;
-import com.streamfusion.platform.camera.mapper.CameraSourceMapper;
-import com.streamfusion.platform.camera.pojo.entity.CameraEndpointEntity;
-import com.streamfusion.platform.camera.pojo.entity.CameraLocatorEntity;
-import com.streamfusion.platform.camera.pojo.entity.CameraProfileEntity;
-import com.streamfusion.platform.camera.pojo.entity.CameraSourceEntity;
-import com.streamfusion.platform.camera.service.CameraCryptoService;
-import com.streamfusion.platform.camera.service.CameraSourceRules;
+import com.streamfusion.platform.camera.locator.entity.CameraLocatorEntity;
+import com.streamfusion.platform.camera.locator.mapper.CameraLocatorMapper;
+import com.streamfusion.platform.camera.network.CameraNetworkPolicy;
+import com.streamfusion.platform.camera.source.CameraCryptoService;
+import com.streamfusion.platform.camera.source.CameraSourceRules;
+import com.streamfusion.platform.camera.source.entity.CameraEndpointEntity;
+import com.streamfusion.platform.camera.source.entity.CameraSourceEntity;
+import com.streamfusion.platform.camera.source.mapper.CameraCredentialMapper;
+import com.streamfusion.platform.camera.source.mapper.CameraEndpointMapper;
+import com.streamfusion.platform.camera.source.mapper.CameraSourceMapper;
 import com.streamfusion.platform.media.preview.source.PreviewLocatorService;
 import java.net.URI;
 import java.time.Duration;
@@ -35,7 +36,7 @@ class PreviewLocatorDeadlineTest {
     final CameraEndpointMapper endpoints = mock(CameraEndpointMapper.class);
     final CameraCredentialMapper credentials = mock(CameraCredentialMapper.class);
     final CameraCryptoService crypto = mock(CameraCryptoService.class);
-    final CameraSourceRules rules = mock(CameraSourceRules.class);
+    final CameraNetworkPolicy rules = mock(CameraNetworkPolicy.class);
     final StreamLocatorAdapter adapter = mock(StreamLocatorAdapter.class);
     final Runnable authorization = mock(Runnable.class);
     final CameraProfileEntity profile = new CameraProfileEntity();
@@ -99,7 +100,8 @@ class PreviewLocatorDeadlineTest {
         var endpoint = endpoints.selectOne(null);
         endpoint.setScheme("https");
         endpoint.setCredentialId(40L);
-        var credential = new com.streamfusion.platform.camera.pojo.entity.CameraCredentialEntity();
+        var credential =
+                new com.streamfusion.platform.camera.source.entity.CameraCredentialEntity();
         credential.setId(40L);
         credential.setSourceId(30L);
         credential.setPurpose("PLATFORM_HTTP");
@@ -187,6 +189,6 @@ class PreviewLocatorDeadlineTest {
     }
 
     private PreviewLocatorService.Resolved resolve(PreviewDeadline deadline) {
-        return service.resolve(profile, CONNECTION_KEY, authorization, deadline);
+        return service.resolve(profile.streamProfile(), CONNECTION_KEY, authorization, deadline);
     }
 }

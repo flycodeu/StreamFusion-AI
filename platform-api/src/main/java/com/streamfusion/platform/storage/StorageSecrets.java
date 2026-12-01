@@ -1,8 +1,8 @@
 package com.streamfusion.platform.storage;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import com.streamfusion.platform.camera.service.CameraCryptoService;
-import com.streamfusion.platform.storage.entity.StorageInstance;
+import com.streamfusion.platform.camera.source.CameraCryptoService;
+import com.streamfusion.platform.storage.configuration.entity.StorageInstance;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { AuthUser, MenuRoute } from '../api/auth/types'
+import type { AuthUser, MenuRoute } from '../features/auth/api/types'
 import { buildMenuRoutes } from '../router/dynamic/routes'
 import { clearIdentity, sessionState, setIdentity } from './state'
 import { synchronizeAuthorization } from './authorizationSync'
@@ -10,8 +10,8 @@ const routing = vi.hoisted(() => ({
   currentRoute: { value: { path: '/camera/manage', query: { page: '2' }, hash: '#details' } },
   replace: vi.fn().mockResolvedValue(undefined),
 }))
-vi.mock('../api/auth/api', () => auth)
-vi.mock('../router', () => ({ router: routing }))
+vi.mock('../features/auth/api/api', () => auth)
+vi.mock('../router/index', () => ({ router: routing }))
 
 const camera: MenuRoute = {
   id: '10',

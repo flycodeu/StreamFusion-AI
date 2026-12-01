@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { MenuNode } from '../../api/menus/types'
+import type { MenuNode } from './api/types'
 import { editMenuForm, menuParentOptions, menuWrite, newMenuForm } from './form'
 
 function page(overrides: Partial<NonNullable<MenuNode['page']>> = {}): MenuNode {

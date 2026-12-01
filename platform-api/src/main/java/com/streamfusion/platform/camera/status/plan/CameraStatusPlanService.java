@@ -2,29 +2,29 @@ package com.streamfusion.platform.camera.status.plan;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.incrementer.DefaultIdentifierGenerator;
-import com.streamfusion.platform.camera.access.adapter.CameraStreamProtocol;
-import com.streamfusion.platform.camera.locator.PlatformStatusAdapter;
-import com.streamfusion.platform.camera.mapper.CameraChannelMapper;
-import com.streamfusion.platform.camera.mapper.CameraProfileMapper;
-import com.streamfusion.platform.camera.pojo.entity.CameraChannelEntity;
-import com.streamfusion.platform.camera.pojo.entity.CameraProfileEntity;
-import com.streamfusion.platform.camera.service.CameraAccessService;
-import com.streamfusion.platform.camera.service.CameraAccessService.Actor;
-import com.streamfusion.platform.camera.service.CameraCryptoService;
-import com.streamfusion.platform.camera.service.CameraGroupService;
-import com.streamfusion.platform.camera.service.CameraRequestKey;
-import com.streamfusion.platform.camera.service.CameraRtspTargetService;
+import com.streamfusion.platform.audit.pojo.dto.AuditContextDto;
+import com.streamfusion.platform.audit.service.AuditService;
+import com.streamfusion.platform.camera.device.entity.CameraChannelEntity;
+import com.streamfusion.platform.camera.device.entity.CameraProfileEntity;
+import com.streamfusion.platform.camera.device.mapper.CameraChannelMapper;
+import com.streamfusion.platform.camera.device.mapper.CameraProfileMapper;
+import com.streamfusion.platform.camera.driver.spi.PlatformStatusAdapter;
+import com.streamfusion.platform.camera.group.CameraGroupService;
+import com.streamfusion.platform.camera.protocol.CameraStreamProtocol;
+import com.streamfusion.platform.camera.request.CameraRequestKey;
+import com.streamfusion.platform.camera.scope.CameraAccessService;
+import com.streamfusion.platform.camera.scope.CameraAccessService.Actor;
+import com.streamfusion.platform.camera.source.CameraCryptoService;
 import com.streamfusion.platform.camera.status.CameraStatusLayer;
 import com.streamfusion.platform.camera.status.CameraStatusProperties;
 import com.streamfusion.platform.camera.status.execution.CameraStatusService;
+import com.streamfusion.platform.camera.status.probe.CameraRtspTargetService;
 import com.streamfusion.platform.camera.status.query.CameraStatusPageRow;
 import com.streamfusion.platform.common.exception.BusinessException;
 import com.streamfusion.platform.common.exception.ErrorCode;
 import com.streamfusion.platform.common.util.PlatformTime;
 import com.streamfusion.platform.common.validation.DecimalInput;
-import com.streamfusion.platform.monitor.audit.pojo.dto.AuditContextDto;
-import com.streamfusion.platform.monitor.audit.service.AuditService;
-import com.streamfusion.platform.system.access.mapper.AccessMapper;
+import com.streamfusion.platform.system.access.service.AccessWriteLock;
 import java.security.MessageDigest;
 import java.time.Clock;
 import java.time.Instant;
@@ -105,7 +105,7 @@ public class CameraStatusPlanService {
             CameraChannelMapper channels,
             CameraProfileMapper profiles,
             CameraAccessService access,
-            AccessMapper coordination,
+            AccessWriteLock coordination,
             CameraCryptoService crypto,
             CameraRtspTargetService rtsp,
             CameraStatusService status,

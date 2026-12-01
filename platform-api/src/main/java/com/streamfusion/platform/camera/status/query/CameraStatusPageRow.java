@@ -1,6 +1,6 @@
 package com.streamfusion.platform.camera.status.query;
 
-import com.streamfusion.platform.camera.pojo.entity.CameraChannelEntity;
+import com.streamfusion.platform.camera.device.entity.CameraChannelEntity;
 import lombok.Getter;
 import lombok.Setter;
 

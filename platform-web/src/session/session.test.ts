@@ -1,11 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { AuthUser } from '../api/auth/types'
+import type { AuthUser } from '../features/auth/api/types'
 import { ApiRequestError } from '../lib/http/error'
 import { clearIdentity, sessionState, setIdentity } from './state'
 import { refreshCsrf, refreshIdentity, restoreSession, signOut } from './session'
 
 const auth = vi.hoisted(() => ({ getCsrf: vi.fn(), getMe: vi.fn(), logout: vi.fn() }))
-vi.mock('../api/auth/api', () => auth)
+vi.mock('../features/auth/api/api', () => auth)
 vi.mock('./rememberedLogin', () => ({ forgetRememberedLogin: vi.fn() }))
 
 function identity(version = '0'): AuthUser {

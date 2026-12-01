@@ -1,4 +1,4 @@
-import type { SecurityCategory, SecurityRule } from '../../api/security/alerts'
+import type { SecurityCategory, SecurityRule } from './api/alerts'
 
 export const securityRules = {
   LOGIN_FAILURE_BURST: '登录失败集中出现',

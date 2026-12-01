@@ -10,8 +10,8 @@ import {
   ElTableColumn,
   vLoading,
 } from 'element-plus'
-import { getAuditDetail } from '../../api/audit/api'
-import type { AuditDetail, AuditEntry } from '../../api/audit/types'
+import { getAuditDetail } from './api/api'
+import type { AuditDetail, AuditEntry } from './api/types'
 import RequestError from '../../components/feedback/RequestError.vue'
 import DiagnosticLink from '../diagnostics/DiagnosticLink.vue'
 import { usePageScope } from '../../composables/usePageScope'

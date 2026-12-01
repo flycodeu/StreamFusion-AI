@@ -1,11 +1,9 @@
 package com.streamfusion.platform.media.preview;
 
 import com.fasterxml.jackson.annotation.JsonAnySetter;
-import com.streamfusion.platform.camera.pojo.vo.CameraGroupVo;
 import com.streamfusion.platform.common.exception.BusinessException;
 import com.streamfusion.platform.common.exception.ErrorCode;
 import com.streamfusion.platform.common.pojo.dto.PageQueryDto;
-import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
 import lombok.Getter;
@@ -20,31 +18,6 @@ public final class PreviewModels {
     public static class CatalogQuery extends PageQueryDto {
         private String name;
     }
-
-    public record Profile(
-            String streamProfileId,
-            String label,
-            String usage,
-            boolean enabled,
-            boolean configured,
-            String videoCodec,
-            Integer width,
-            Integer height,
-            BigDecimal frameRate,
-            Long bitrateKbps) {}
-
-    public record Device(String deviceId, String name, long channelCount, List<String> groupIds) {}
-
-    public record DevicePage(
-            List<Device> items, int page, int size, long total, List<CameraGroupVo> groups) {}
-
-    public record Channel(
-            String channelId,
-            String name,
-            String deviceId,
-            String deviceName,
-            String defaultPreviewProfileId,
-            List<Profile> profiles) {}
 
     public record CreateLease(
             String clientRequestId,

@@ -1,11 +1,5 @@
-<script setup lang="ts">
-import PreviewNodePanel from '../../features/preview/PreviewNodePanel.vue'
+<script lang="ts">
+import Page from '../../features/preview/nodes/PreviewNodesPage.vue'
 
-defineOptions({ name: 'PreviewServiceNodes' })
+export default Page
 </script>
-
-<template>
-  <div class="content-page">
-    <PreviewNodePanel management />
-  </div>
-</template>

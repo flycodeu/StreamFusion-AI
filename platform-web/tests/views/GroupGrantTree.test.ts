@@ -4,10 +4,10 @@ import { nextTick } from 'vue'
 import type { App } from 'vue'
 import { node, nodes, renderer } from '../support/renderer'
 import type { Host } from '../support/renderer'
-import GroupGrantTree from '../../src/features/camera-scopes/GroupGrantTree.vue'
+import GroupGrantTree from '../../src/features/camera/scope/GroupGrantTree.vue'
 
 const api = vi.hoisted(() => ({ getScopeGroupTree: vi.fn(), getScopeCameras: vi.fn() }))
-vi.mock('../../src/api/camera-scopes/api', () => api)
+vi.mock('../../src/features/camera/scope/api/api', () => api)
 vi.mock('../../src/composables/usePageScope', () => ({ usePageScope: () => () => () => true }))
 vi.mock('../../src/components/feedback/RequestError.vue', () => ({
   default: { render: () => null },

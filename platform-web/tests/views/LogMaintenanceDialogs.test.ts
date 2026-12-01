@@ -22,9 +22,9 @@ const api = vi.hoisted(() => ({
   startCapture: vi.fn(),
   stopCapture: vi.fn(),
 }))
-vi.mock('../../src/api/audit/maintenance', () => api)
-vi.mock('../../src/api/audit/api', () => ({ getAuditPage: api.getAuditPage }))
-vi.mock('../../src/api/diagnostics/api', () => api)
+vi.mock('../../src/features/audit/api/maintenance', () => api)
+vi.mock('../../src/features/audit/api/api', () => ({ getAuditPage: api.getAuditPage }))
+vi.mock('../../src/features/diagnostics/api/api', () => api)
 vi.mock('element-plus', async () => {
   const { computed, defineComponent, h, inject, provide } = await import('vue')
   return {

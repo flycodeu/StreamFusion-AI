@@ -4,9 +4,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
-import com.streamfusion.platform.camera.mapper.CameraChannelMapper;
-import com.streamfusion.platform.camera.service.CameraAccessService.Visibility;
-import com.streamfusion.platform.camera.service.CameraCryptoService;
+import com.streamfusion.platform.camera.device.mapper.CameraChannelMapper;
+import com.streamfusion.platform.camera.scope.CameraAccessService.Visibility;
+import com.streamfusion.platform.camera.source.CameraCryptoService;
 import com.streamfusion.platform.support.CameraTestSupport;
 import java.util.List;
 import java.util.Map;
@@ -15,7 +15,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 
 class CameraDeviceBrowseIntegrationTest extends CameraTestSupport {
     @Autowired CameraChannelMapper channels;
-    @Autowired com.streamfusion.platform.camera.mapper.CameraDeviceMapper devices;
+    @Autowired com.streamfusion.platform.camera.device.mapper.CameraDeviceMapper devices;
     @Autowired CameraCryptoService crypto;
 
     @Test

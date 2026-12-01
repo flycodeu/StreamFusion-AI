@@ -1,10 +1,10 @@
 package com.streamfusion.platform.camera.status.execution;
 
-import com.streamfusion.platform.camera.pojo.entity.CameraChannelEntity;
-import com.streamfusion.platform.camera.pojo.entity.CameraProfileEntity;
-import com.streamfusion.platform.camera.service.CameraRtspTargetService;
+import com.streamfusion.platform.camera.device.entity.CameraChannelEntity;
+import com.streamfusion.platform.camera.device.entity.CameraProfileEntity;
 import com.streamfusion.platform.camera.status.probe.CameraMediaEvidence;
 import com.streamfusion.platform.camera.status.probe.CameraProbeResult;
+import com.streamfusion.platform.camera.status.probe.CameraRtspTargetService;
 import com.streamfusion.platform.camera.status.query.CameraStatusTimelineVo;
 import com.streamfusion.platform.common.util.PlatformTime;
 import java.security.MessageDigest;
