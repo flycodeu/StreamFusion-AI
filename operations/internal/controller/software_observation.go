@@ -127,7 +127,7 @@ func (h *HTTP) observeSoftware(w http.ResponseWriter, r *http.Request, s *sessio
 		h.fail(w, r, 409, "INSTALLATION_NOT_BOUND", "安装尚无已确认容器，请先查看或核对安装作业")
 		return
 	}
-	release, e := h.waitForObservation(r.Context(), i.HostID)
+	release, e := h.observationGate.Wait(r.Context(), i.HostID)
 	if e != nil {
 		h.fail(w, r, 408, "HOST_CHECK_TIMEOUT", "主机检测等待超时，请稍后重新检查")
 		return

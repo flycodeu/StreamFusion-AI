@@ -8,15 +8,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"os"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/streamfusion-ai/operations/internal/deploy"
+	"github.com/streamfusion-ai/operations/internal/hostprep"
 	"github.com/streamfusion-ai/operations/internal/serviceinstall"
 	"golang.org/x/crypto/ssh"
 )
@@ -162,8 +161,8 @@ func (h *HTTP) latestHostSetupJob(id string, terminal bool) (any, error) {
 		response["includesHostTerminal"] = validSHA256(launcherSHA)
 	}
 	var result struct {
-		Message  string               `json:"message,omitempty"`
-		Transfer *preparationTransfer `json:"transfer,omitempty"`
+		Message  string             `json:"message,omitempty"`
+		Transfer *hostprep.Transfer `json:"transfer,omitempty"`
 	}
 	if json.Unmarshal([]byte(raw), &result) == nil {
 		response["result"] = result
@@ -543,18 +542,18 @@ func (h *HTTP) runHostPreparation(ctx context.Context, actor *session, job strin
 	if err != nil {
 		return "PREPARATION_UPLOAD_FAILED", false
 	}
-	progress := newPreparationTransferReader(archive, info.Size(), func(value preparationTransfer) {
+	progress := hostprep.NewTransferReader(archive, info.Size(), Now(), func(value hostprep.Transfer) {
 		_, _ = h.store.DB.Exec("UPDATE jobs SET result_json=json_set(CASE WHEN json_valid(result_json) THEN result_json ELSE '{}' END,'$.transfer',json(?)) WHERE id=? AND kind='HOST_PREPARE' AND status IN ('RUNNING','UNKNOWN')", jsonText(value), job)
 	})
 	stderr.Reset()
-	watchdog := newPreparationUploadWatchdog(preparationUploadIdleTimeout, preparationUploadTimeout, func() { _ = client.Close() })
-	progress.activity = watchdog.touch
+	watchdog := hostprep.NewUploadWatchdog(preparationUploadIdleTimeout, preparationUploadTimeout, func() { _ = client.Close() })
+	progress.OnActivity(watchdog.Touch)
 	err = runSSHCommand(client, "/bin/sh -c "+shellQuote(command), progress, io.Discard, stderr)
-	uploadCode := watchdog.stop()
-	progress.publish(true)
+	uploadCode := watchdog.Stop()
+	progress.Flush()
 	if err != nil || ctx.Err() != nil || uploadCode != "" {
 		if uploadCode == "" || ctx.Err() != nil {
-			uploadCode = preparationUploadFailure(ctx, err, stderr.String())
+			uploadCode = hostprep.UploadFailure(ctx, err, stderr.String())
 		}
 		h.logPreparationFailure(job, "UPLOADING_EXECUTOR", uploadCode)
 		return uploadCode, false
@@ -626,128 +625,6 @@ func probePreparedTerminal(client *ssh.Client, sha string) string {
 
 // This counts bytes handed to SSH, not a claim that the target verified them.
 // The archive digest is still checked by the privileged installation step.
-type preparationTransfer struct {
-	SentBytes  int64  `json:"sentBytes"`
-	TotalBytes int64  `json:"totalBytes"`
-	StartedAt  string `json:"startedAt"`
-	UpdatedAt  string `json:"updatedAt"`
-}
-
-type preparationTransferReader struct {
-	io.Reader
-	value    preparationTransfer
-	last     time.Time
-	report   func(preparationTransfer)
-	activity func()
-}
-
-func newPreparationTransferReader(reader io.Reader, total int64, report func(preparationTransfer)) *preparationTransferReader {
-	p := &preparationTransferReader{Reader: reader, value: preparationTransfer{TotalBytes: total, StartedAt: Now()}, report: report}
-	p.publish(true)
-	return p
-}
-
-func (p *preparationTransferReader) Read(buf []byte) (int, error) {
-	n, err := p.Reader.Read(buf)
-	p.value.SentBytes += int64(n)
-	if n > 0 && p.activity != nil {
-		p.activity()
-	}
-	p.publish(false)
-	return n, err
-}
-
-// The upload includes the SSH command's exit status after the last local
-// read. Stop both time limits before reusing this connection for installation.
-type preparationUploadWatchdog struct {
-	mu       sync.Mutex
-	timer    *time.Timer
-	last     time.Time
-	deadline time.Time
-	idle     time.Duration
-	stopped  bool
-	code     string
-}
-
-func newPreparationUploadWatchdog(idle, total time.Duration, interrupt func()) *preparationUploadWatchdog {
-	now := time.Now()
-	w := &preparationUploadWatchdog{last: now, deadline: now.Add(total), idle: idle}
-	w.mu.Lock()
-	w.timer = time.AfterFunc(min(idle, total), func() {
-		w.mu.Lock()
-		defer w.mu.Unlock()
-		if w.stopped {
-			return
-		}
-		now := time.Now()
-		if !now.Before(w.deadline) {
-			w.code = "PREPARATION_UPLOAD_TIMEOUT"
-		} else if remaining := w.last.Add(w.idle).Sub(now); remaining > 0 {
-			w.timer.Reset(min(remaining, w.deadline.Sub(now)))
-			return
-		} else {
-			w.code = "PREPARATION_UPLOAD_STALLED"
-		}
-		interrupt()
-	})
-	w.mu.Unlock()
-	return w
-}
-
-func (w *preparationUploadWatchdog) touch() {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	if !w.stopped && w.code == "" {
-		w.last = time.Now()
-	}
-}
-
-func (w *preparationUploadWatchdog) stop() string {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	w.stopped = true
-	w.timer.Stop()
-	if w.code == "" && !time.Now().Before(w.deadline) {
-		w.code = "PREPARATION_UPLOAD_TIMEOUT"
-	}
-	return w.code
-}
-
-func (p *preparationTransferReader) publish(force bool) {
-	now := time.Now()
-	if !force && now.Sub(p.last) < time.Second {
-		return
-	}
-	p.last = now
-	p.value.UpdatedAt = now.UTC().Format(time.RFC3339Nano)
-	p.report(p.value)
-}
-
-func preparationUploadFailure(ctx context.Context, err error, stderr string) string {
-	var network net.Error
-	if errors.Is(ctx.Err(), context.DeadlineExceeded) || errors.As(err, &network) && network.Timeout() {
-		return "PREPARATION_UPLOAD_TIMEOUT"
-	}
-	if errors.Is(ctx.Err(), context.Canceled) {
-		return "PREPARATION_UPLOAD_INTERRUPTED"
-	}
-	var exit *ssh.ExitError
-	if errors.As(err, &exit) {
-		diagnostic := strings.ToLower(stderr)
-		if strings.Contains(diagnostic, "no space left on device") || strings.Contains(diagnostic, "disk quota exceeded") {
-			return "PREPARATION_UPLOAD_NO_SPACE"
-		}
-		if strings.Contains(diagnostic, "permission denied") || strings.Contains(diagnostic, "read-only file system") {
-			return "PREPARATION_UPLOAD_DENIED"
-		}
-	}
-	var missing *ssh.ExitMissingError
-	if errors.As(err, &network) || errors.As(err, &missing) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
-		return "PREPARATION_UPLOAD_INTERRUPTED"
-	}
-	return "PREPARATION_UPLOAD_FAILED"
-}
-
 func (h *HTTP) logPreparationFailure(job, phase, code string) {
 	var trace string
 	_ = h.store.DB.QueryRow("SELECT trace_id FROM jobs WHERE id=?", job).Scan(&trace)
@@ -830,7 +707,7 @@ func (h *HTTP) repairHostPreparation(w http.ResponseWriter, r *http.Request, act
 	}
 	defer os.Remove(archive.Name())
 	defer archive.Close()
-	release, err := h.acquireObservation(r.Context(), id, false)
+	release, err := h.observationGate.Acquire(r.Context(), id, false)
 	if err != nil {
 		h.fail(w, r, 409, "HOST_BUSY", "这台主机正在检查或恢复，请稍后重试。")
 		return

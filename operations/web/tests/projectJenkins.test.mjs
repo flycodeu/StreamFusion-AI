@@ -1,3 +1,5 @@
+import { applicationWebLink } from "../src/lib/navigation/applicationWebLink.ts";
+import { sourceStub } from "./sourceStubs.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
@@ -5,16 +7,15 @@ import * as vue from "vue";
 import ts from "typescript";
 
 const read = name => readFile(new URL(`../src/${name}`, import.meta.url), "utf8");
-const component = (await read("ProjectJenkinsBuild.vue")).split('<script setup lang="ts">')[1].split("</script>")[0];
-const project = load(await read("applicationProjects.ts"));
-const helpers = load(await read("projectJenkins.ts"), { "./applicationProjects": project });
+const component = (await read("features/project-delivery/jenkins/ProjectJenkinsBuild.vue")).split('<script setup lang="ts">')[1].split("</script>")[0];
+const helpers = load(await read("features/project-delivery/jenkins/projectJenkins.ts"), { "./applicationWebLink": { applicationWebLink } });
 const path = "/application-projects/project";
 const jobUrl = "https://jenkins.example/ci/job/team/job/project/";
 
 function load(source, imports = {}, globals = {}) {
   const exports = {};
   const { outputText } = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } });
-  new Function("require", "exports", ...Object.keys(globals), outputText)(name => imports[name], exports, ...Object.values(globals));
+  new Function("require", "exports", ...Object.keys(globals), outputText)(name => sourceStub(imports, name), exports, ...Object.values(globals));
   return exports;
 }
 
@@ -32,7 +33,6 @@ function harness(handler, context = { ...instance, action: "logs" }, stored = ne
       return handler(target, method, data, signal);
     } },
     "./projectJenkins": helpers,
-    "./applicationProjects": project,
   }, { defineProps: () => ({ projectId: "project", monitor: { ...bound, jobUrl }, context }), defineEmits: () => () => {},
     sessionStorage: { getItem: key => stored.get(key) ?? null, setItem: (key, v) => stored.set(key, v), removeItem: key => stored.delete(key) } }).flow);
   return { flow, calls, close() { unmount(); scope.stop(); } };

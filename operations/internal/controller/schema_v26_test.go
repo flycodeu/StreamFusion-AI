@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/streamfusion-ai/operations/internal/projectcatalog"
 )
 
 func TestSchemaTwentySixAddsCodesAndPreservesProjectHistory(t *testing.T) {
@@ -27,7 +28,7 @@ func TestSchemaTwentySixAddsCodesAndPreservesProjectHistory(t *testing.T) {
 			}
 			p := projectDraft28("迁移前项目")
 			p.ID, p.Version, p.CreatedAt, p.UpdatedAt, p.Archived = uuid.NewString(), "7", Now(), Now(), true
-			if err = normalizeApplicationProject(&p); err != nil {
+			if err = projectcatalog.NormalizeProject(&p); err != nil {
 				t.Fatal(err)
 			}
 			tx, err := db.Begin()

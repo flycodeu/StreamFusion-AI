@@ -10,7 +10,7 @@ import {
   ElSelect,
 } from "element-plus";
 import type { useProjectEditor } from "./useProjectEditor";
-import type { ProjectGitAccount } from "../../applicationProjects";
+import type { ProjectGitAccount } from "./applicationProjects";
 const props = defineProps<{
   editor: ReturnType<typeof useProjectEditor>;
   gitAccounts: ProjectGitAccount[];

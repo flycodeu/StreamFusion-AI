@@ -1,6 +1,10 @@
 package controller
 
-import "path"
+import (
+	"path"
+
+	"github.com/streamfusion-ai/operations/internal/projectcatalog"
+)
 
 func streamFusionPlatformAPIDirectory(webDirectory string) string {
 	dir := path.Clean(webDirectory)
@@ -12,7 +16,7 @@ func streamFusionPlatformAPIDirectory(webDirectory string) string {
 
 // A StreamFusion UI is paired with the API beside it in the same repository.
 // Module order breaks ties consistently between the project tree and Jenkins.
-func streamFusionPlatformAPIModule(web applicationModule, modules []applicationModule) string {
+func streamFusionPlatformAPIModule(web projectcatalog.Module, modules []projectcatalog.Module) string {
 	apiDirectory := streamFusionPlatformAPIDirectory(web.Directory)
 	if apiDirectory == "" {
 		return ""
@@ -25,7 +29,7 @@ func streamFusionPlatformAPIModule(web applicationModule, modules []applicationM
 	return ""
 }
 
-func readStreamFusionPlatformAPIModule(q applicationReader, projectID string, web applicationModule) (string, error) {
+func readStreamFusionPlatformAPIModule(q applicationReader, projectID string, web projectcatalog.Module) (string, error) {
 	if web.RepositoryID == "" || streamFusionPlatformAPIDirectory(web.Directory) == "" {
 		return "", nil
 	}
@@ -35,9 +39,9 @@ func readStreamFusionPlatformAPIModule(q applicationReader, projectID string, we
 		return "", err
 	}
 	defer rows.Close()
-	var modules []applicationModule
+	var modules []projectcatalog.Module
 	for rows.Next() {
-		module := applicationModule{RepositoryID: web.RepositoryID}
+		module := projectcatalog.Module{RepositoryID: web.RepositoryID}
 		if err := rows.Scan(&module.ID, &module.Directory); err != nil {
 			return "", err
 		}

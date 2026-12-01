@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/streamfusion-ai/operations/internal/deploy"
 	"github.com/streamfusion-ai/operations/internal/serviceinstall"
+	"github.com/streamfusion-ai/operations/internal/validation"
 )
 
 type installationMaterial struct {
@@ -162,7 +163,7 @@ func (h *HTTP) createInstallationMaterial(w http.ResponseWriter, r *http.Request
 	if mode == "" {
 		mode = "DOCKER"
 	}
-	if !validName(in.Name) || !deploy.Hex.MatchString(in.SHA256) || in.ByteSize < 1 || in.ByteSize > serviceinstall.ArchiveLimit || len(in.Key) < 8 || len(in.Key) > 80 {
+	if !validation.Name(in.Name) || !deploy.Hex.MatchString(in.SHA256) || in.ByteSize < 1 || in.ByteSize > serviceinstall.ArchiveLimit || len(in.Key) < 8 || len(in.Key) > 80 {
 		h.fail(w, r, 400, "INSTALL_MATERIAL_INVALID", "请核对文件名称、SHA-256及大小；单文件最大2GiB")
 		return
 	}

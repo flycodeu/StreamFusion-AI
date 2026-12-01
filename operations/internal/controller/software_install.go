@@ -12,74 +12,9 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/streamfusion-ai/operations/internal/deploy"
+	"github.com/streamfusion-ai/operations/internal/installplan"
 	"github.com/streamfusion-ai/operations/internal/serviceinstall"
 )
-
-type installSource struct {
-	serviceinstall.Source
-	MaterialID string `json:"materialId,omitempty"`
-}
-type installCheck struct {
-	Key     string `json:"key"`
-	Status  string `json:"status"`
-	Message string `json:"message"`
-}
-type installPaths struct {
-	Bin    string `json:"bin"`
-	Logs   string `json:"logs"`
-	Root   string `json:"root"`
-	Data   string `json:"data"`
-	Config string `json:"config"`
-}
-type installPortMapping struct {
-	Address       string `json:"address"`
-	HostPort      int    `json:"hostPort"`
-	ContainerPort int    `json:"containerPort"`
-	Protocol      string `json:"protocol"`
-	Key           string `json:"key,omitempty"`
-}
-type softwareInstallPlan struct {
-	PrepareHostTerminal bool                         `json:"prepareHostTerminal,omitempty"`
-	Node                *serviceinstall.NodeContext  `json:"node,omitempty"`
-	Official            *serviceinstall.OfficialPlan `json:"official,omitempty"`
-	ID                  string                       `json:"id"`
-	TargetID            string                       `json:"targetId"`
-	TargetSnapshot      string                       `json:"-"`
-	HostVersion         string                       `json:"-"`
-	SoftwareID          string                       `json:"-"`
-	DirectoryName       string                       `json:"-"`
-	Definition          serviceinstall.Definition    `json:"definition"`
-	Config              serviceinstall.Config        `json:"config"`
-	Source              installSource                `json:"source"`
-	ExpiresAt           string                       `json:"expiresAt"`
-	Checks              []installCheck               `json:"checks"`
-	Paths               installPaths                 `json:"paths"`
-	PortMappings        []installPortMapping         `json:"portMappings"`
-}
-
-// Plan-private identity is part of the persisted snapshot, never a browser
-// supplied field. The public plan response contains only actionable options.
-type storedInstallPlan struct {
-	softwareInstallPlan
-	Snapshot      string `json:"targetSnapshot"`
-	Version       string `json:"hostVersion"`
-	Software      string `json:"softwareId"`
-	DirectoryName string `json:"directoryName,omitempty"`
-}
-
-func (p softwareInstallPlan) request() *serviceinstall.Request {
-	return &serviceinstall.Request{SoftwareID: p.SoftwareID, DirectoryName: p.DirectoryName, BindingRevision: 1, Definition: p.Definition, Config: p.Config, Source: p.Source.Source, Official: p.Official, Node: p.Node, PrepareHostTerminal: p.PrepareHostTerminal}
-}
-func (p softwareInstallPlan) snapshot() string {
-	return jsonText(storedInstallPlan{softwareInstallPlan: p, Snapshot: p.TargetSnapshot, Version: p.HostVersion, Software: p.SoftwareID, DirectoryName: p.DirectoryName})
-}
-func parseInstallPlan(raw string) (softwareInstallPlan, error) {
-	var stored storedInstallPlan
-	err := deploy.StrictJSON([]byte(raw), &stored)
-	p := stored.softwareInstallPlan
-	p.TargetSnapshot, p.HostVersion, p.SoftwareID, p.DirectoryName = stored.Snapshot, stored.Version, stored.Software, stored.DirectoryName
-	return p, err
-}
 
 func (h *HTTP) softwareInstallRoute(w http.ResponseWriter, r *http.Request, s *session, path string) bool {
 	if h.commandTemplateRoute(w, r, s, path) {
@@ -294,7 +229,7 @@ func (h *HTTP) createSoftwareInstallPlan(w http.ResponseWriter, r *http.Request,
 			return
 		}
 	}
-	source := installSource{Source: serviceinstall.Source{Type: in.Source.Type}, MaterialID: in.Source.MaterialID}
+	source := installplan.Source{Source: serviceinstall.Source{Type: in.Source.Type}, MaterialID: in.Source.MaterialID}
 	if source.Type == "ARCHIVE" || (source.Type == "ONLINE" && in.Config.Mode() == "NATIVE" && source.MaterialID != "") {
 		m, e := h.store.readInstallationMaterial(source.MaterialID)
 		if e != nil || !m.Available || m.RuntimeMode != in.Config.Mode() || !sameMaterialDefinition(m.Definition, d) {
@@ -373,17 +308,17 @@ func (h *HTTP) createSoftwareInstallPlan(w http.ResponseWriter, r *http.Request,
 		dirName = serviceinstall.SuggestDirectoryName(d, in.Config, softwareID, usedDirs)
 		shortDirRequested = true
 	}
-	p := softwareInstallPlan{Node: node, ID: uuid.NewString(), TargetID: t.ID, TargetSnapshot: pluginTargetSnapshot(t), HostVersion: t.Version, SoftwareID: softwareID, DirectoryName: dirName, Definition: d, Config: in.Config, Source: source, ExpiresAt: time.Now().UTC().Add(5 * time.Minute).Format(time.RFC3339), PrepareHostTerminal: in.Config.Mode() == "DOCKER"}
+	p := installplan.Plan{Node: node, ID: uuid.NewString(), TargetID: t.ID, TargetSnapshot: pluginTargetSnapshot(t), HostVersion: t.Version, SoftwareID: softwareID, DirectoryName: dirName, Definition: d, Config: in.Config, Source: source, ExpiresAt: time.Now().UTC().Add(5 * time.Minute).Format(time.RFC3339), PrepareHostTerminal: in.Config.Mode() == "DOCKER"}
 	var preflight serviceinstall.Preflight
-	if err = h.store.callTarget(ctx, t, deploy.Request{Action: "SOFTWARE_INSTALL_CHECK", Installation: p.request()}, "", &preflight); err != nil {
+	if err = h.store.callTarget(ctx, t, deploy.Request{Action: "SOFTWARE_INSTALL_CHECK", Installation: p.Request()}, "", &preflight); err != nil {
 		code, message := installPreflightError(err)
 		h.fail(w, r, 409, code, message)
 		return
 	}
-	if !preflight.Ready && shortDirRequested && hasDirectoryConflictCheck(preflight) && preflight.Root == p.request().InstallRoot(t.InstallRoot) {
+	if !preflight.Ready && shortDirRequested && hasDirectoryConflictCheck(preflight) && preflight.Root == p.Request().InstallRoot(t.InstallRoot) {
 		p.DirectoryName = serviceinstall.DirectoryNameWithShortID(p.DirectoryName, p.SoftwareID)
 		preflight = serviceinstall.Preflight{}
-		if err = h.store.callTarget(ctx, t, deploy.Request{Action: "SOFTWARE_INSTALL_CHECK", Installation: p.request()}, "", &preflight); err != nil {
+		if err = h.store.callTarget(ctx, t, deploy.Request{Action: "SOFTWARE_INSTALL_CHECK", Installation: p.Request()}, "", &preflight); err != nil {
 			code, message := installPreflightError(err)
 			h.fail(w, r, 409, code, message)
 			return
@@ -394,11 +329,11 @@ func (h *HTTP) createSoftwareInstallPlan(w http.ResponseWriter, r *http.Request,
 		h.fail(w, r, 409, code, message)
 		return
 	}
-	if err = validateInstallPreflightPaths(t.InstallRoot, &p, preflight); err != nil {
+	if err = installplan.ValidatePreflightPaths(t.InstallRoot, &p, preflight); err != nil {
 		if shortDirRequested {
 			legacyPlan := p
 			legacyPlan.DirectoryName = ""
-			if validateInstallPreflightPaths(t.InstallRoot, &legacyPlan, preflight) == nil {
+			if installplan.ValidatePreflightPaths(t.InstallRoot, &legacyPlan, preflight) == nil {
 				p = legacyPlan
 				err = nil
 			}
@@ -408,16 +343,16 @@ func (h *HTTP) createSoftwareInstallPlan(w http.ResponseWriter, r *http.Request,
 			return
 		}
 	}
-	p.Paths = installPaths{Root: preflight.Root, Data: preflight.DataDirectory, Config: preflight.ConfigDirectory, Bin: preflight.BinaryDirectory, Logs: preflight.LogsDirectory}
+	p.Paths = installplan.Paths{Root: preflight.Root, Data: preflight.DataDirectory, Config: preflight.ConfigDirectory, Bin: preflight.BinaryDirectory, Logs: preflight.LogsDirectory}
 	for _, mapping := range preflight.PortMappings {
-		p.PortMappings = append(p.PortMappings, installPortMapping{Address: mapping.BindAddress, HostPort: mapping.HostPort, ContainerPort: mapping.ContainerPort, Protocol: mapping.Protocol, Key: mapping.Key})
+		p.PortMappings = append(p.PortMappings, installplan.PortMapping{Address: mapping.BindAddress, HostPort: mapping.HostPort, ContainerPort: mapping.ContainerPort, Protocol: mapping.Protocol, Key: mapping.Key})
 	}
 	for _, check := range preflight.Checks {
 		status := "PASSED"
 		if check.Status != "PASS" {
 			status = "WARNING"
 		}
-		p.Checks = append(p.Checks, installCheck{check.Key, status, check.Message})
+		p.Checks = append(p.Checks, installplan.Check{Key: check.Key, Status: status, Message: check.Message})
 	}
 	available, err := h.confirmedFailedInstallResources(ctx, t, installationResources(t.InstallRoot, p.SoftwareID, p.DirectoryName, d, in.Config))
 	if err != nil {
@@ -487,7 +422,7 @@ func (h *HTTP) createSoftwareInstallPlan(w http.ResponseWriter, r *http.Request,
 		h.fail(w, r, 409, err.Error(), "安装目录、端口或服务与现有软件及待执行操作冲突，请调整后重检")
 		return
 	}
-	_, err = tx.Exec("INSERT INTO software_install_plans(id,actor_id,target_id,material_id,snapshot_json,status,expires_at,created_at) VALUES(?,?,?,nullif(?,''),?,'DRAFT',?,?)", p.ID, s.AdminID, t.ID, source.MaterialID, p.snapshot(), p.ExpiresAt, Now())
+	_, err = tx.Exec("INSERT INTO software_install_plans(id,actor_id,target_id,material_id,snapshot_json,status,expires_at,created_at) VALUES(?,?,?,nullif(?,''),?,'DRAFT',?,?)", p.ID, s.AdminID, t.ID, source.MaterialID, p.Snapshot(), p.ExpiresAt, Now())
 	if err == nil {
 		for _, ref := range installCredentials(in.Config) {
 			_, err = tx.Exec("INSERT OR IGNORE INTO software_install_credentials VALUES(?,?,?)", p.ID, ref.ID, ref.Revision)
@@ -518,36 +453,19 @@ func (h *HTTP) submitSoftwareInstallPlan(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	hash := deploy.Digest(struct{ Plan string }{id})
-	var prior, priorHash, priorInput string
-	err := h.store.DB.QueryRow("SELECT id,request_hash,input_json FROM jobs WHERE actor_id=? AND kind='SOFTWARE_INSTALL' AND idempotency_key=?", s.AdminID, in.Key).Scan(&prior, &priorHash, &priorInput)
-	if err == nil {
-		if priorHash != hash {
-			h.fail(w, r, 409, "IDEMPOTENCY_CONFLICT", "提交标识已用于其他安装计划")
-			return
-		}
-		var req deploy.Request
-		if deploy.StrictJSON([]byte(priorInput), &req) != nil || req.Installation == nil {
-			h.internal(w, r, errors.New("INPUT_DAMAGED"))
-			return
-		}
-		h.success(w, r, map[string]string{"jobId": prior, "softwareInstanceId": req.Installation.SoftwareID})
+	if h.writeInstallReplay(w, r, h.store.DB, s.AdminID, in.Key, hash) {
 		return
 	}
-	if !errors.Is(err, sql.ErrNoRows) {
-		h.internal(w, r, err)
-		return
-	}
-	var raw, state, expiry string
-	if err = h.store.DB.QueryRow("SELECT snapshot_json,status,expires_at FROM software_install_plans WHERE id=? AND actor_id=?", id, s.AdminID).Scan(&raw, &state, &expiry); err != nil {
-		h.opsError(w, r, err)
-		return
-	}
-	p, err := parseInstallPlan(raw)
-	expires, parseErr := time.Parse(time.RFC3339, p.ExpiresAt)
-	if err != nil || parseErr != nil || state != "DRAFT" || expiry != p.ExpiresAt || time.Now().After(expires) || p.request().Validate() != nil {
+	draft, err := installplan.ReadDraft(h.store.DB, id, s.AdminID)
+	if errors.Is(err, installplan.ErrStaleDraft) {
 		h.fail(w, r, 409, "INSTALL_PLAN_STALE", "计划已提交、过期或不匹配当前配方，请重新预检")
 		return
 	}
+	if err != nil {
+		h.opsError(w, r, err)
+		return
+	}
+	p := draft.Plan
 	if p.Config.Mode() == "DOCKER" && !p.PrepareHostTerminal {
 		h.fail(w, r, 409, "INSTALL_PLAN_STALE", "请重新预检，新的 Docker 安装计划会一并准备宿主机终端命令")
 		return
@@ -598,7 +516,7 @@ func (h *HTTP) submitSoftwareInstallPlan(w http.ResponseWriter, r *http.Request,
 		}
 	}
 	var checked serviceinstall.Preflight
-	if err = h.store.callTarget(ctx, t, deploy.Request{Action: "SOFTWARE_INSTALL_CHECK", Installation: p.request()}, "", &checked); err != nil || !checked.Ready {
+	if err = h.store.callTarget(ctx, t, deploy.Request{Action: "SOFTWARE_INSTALL_CHECK", Installation: p.Request()}, "", &checked); err != nil || !checked.Ready {
 		code, message := installPreflightError(err)
 		if err == nil {
 			code, message = h.installPreflightRejection(checked, p.Config)
@@ -610,7 +528,7 @@ func (h *HTTP) submitSoftwareInstallPlan(w http.ResponseWriter, r *http.Request,
 		h.fail(w, r, 409, "OFFICIAL_PLAN_CHANGED", "官方仓库的软件版本或依赖已变化，请重新预检并确认安装命令")
 		return
 	}
-	if err = validateInstallPreflightPaths(t.InstallRoot, &p, checked); err != nil {
+	if err = installplan.ValidatePreflightPaths(t.InstallRoot, &p, checked); err != nil {
 		h.fail(w, r, 409, "INSTALL_PREFLIGHT_MISMATCH", "执行器返回的目标路径不匹配，请重新预检")
 		return
 	}
@@ -628,22 +546,7 @@ func (h *HTTP) submitSoftwareInstallPlan(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	defer tx.Rollback()
-	err = tx.QueryRow("SELECT id,request_hash,input_json FROM jobs WHERE actor_id=? AND kind='SOFTWARE_INSTALL' AND idempotency_key=?", s.AdminID, in.Key).Scan(&prior, &priorHash, &priorInput)
-	if err == nil {
-		if priorHash != hash {
-			h.fail(w, r, 409, "IDEMPOTENCY_CONFLICT", "提交标识已用于其他安装计划")
-			return
-		}
-		var req deploy.Request
-		if deploy.StrictJSON([]byte(priorInput), &req) != nil || req.Installation == nil {
-			h.internal(w, r, errors.New("INPUT_DAMAGED"))
-			return
-		}
-		h.success(w, r, map[string]string{"jobId": prior, "softwareInstanceId": req.Installation.SoftwareID})
-		return
-	}
-	if !errors.Is(err, sql.ErrNoRows) {
-		h.internal(w, r, err)
+	if h.writeInstallReplay(w, r, tx, s.AdminID, in.Key, hash) {
 		return
 	}
 	current, err := scanHost(tx.QueryRow("SELECT "+hostColumns+" FROM targets WHERE id=?", p.TargetID))
@@ -662,13 +565,12 @@ func (h *HTTP) submitSoftwareInstallPlan(w http.ResponseWriter, r *http.Request,
 		h.fail(w, r, 409, "INSTALL_PLAN_STALE", "提交期间主机发生变化，请重新预检")
 		return
 	}
-	var planRaw, planStatus, planExpiry string
-	if err = tx.QueryRow("SELECT snapshot_json,status,expires_at FROM software_install_plans WHERE id=? AND actor_id=?", id, s.AdminID).Scan(&planRaw, &planStatus, &planExpiry); err != nil {
-		h.opsError(w, r, err)
-		return
-	}
-	if planRaw != raw || planStatus != "DRAFT" || planExpiry != p.ExpiresAt || time.Now().After(expires) {
-		h.fail(w, r, 409, "INSTALL_PLAN_STALE", "计划已变化、提交或过期")
+	if err = draft.Verify(tx, s.AdminID); err != nil {
+		if errors.Is(err, installplan.ErrStaleDraft) {
+			h.fail(w, r, 409, "INSTALL_PLAN_STALE", "计划已变化、提交或过期")
+		} else {
+			h.opsError(w, r, err)
+		}
 		return
 	}
 	if err = checkNodeInstallTx(tx, p); err != nil {
@@ -716,32 +618,14 @@ func (h *HTTP) submitSoftwareInstallPlan(w http.ResponseWriter, r *http.Request,
 		h.fail(w, r, 409, err.Error(), "安装资源已被其他软件或待执行操作占用，请重新检查安装条件")
 		return
 	}
-	job, now := uuid.NewString(), Now()
-	req := deploy.Request{ProtocolVersion: 1, ExecutorVersion: deploy.Version, ControllerID: h.storeIDTx(tx), TargetID: p.TargetID, JobID: job, TraceID: r.Context().Value(traceKey{}).(string), Action: "SOFTWARE_INSTALL", SoftwareOperation: "SOFTWARE_INSTALL", Installation: p.request(), DeadlineAt: time.Now().UTC().Add(30 * time.Minute).Format(time.RFC3339)}
-	req.InputHash = deploy.Digest(req)
-	_, err = tx.Exec("INSERT INTO jobs(id,actor_id,kind,target_id,software_plan_id,idempotency_key,request_hash,status,phase,input_json,trace_id,created_at,updated_at) VALUES(?,?,'SOFTWARE_INSTALL',?,?,?,?,'QUEUED','PREFLIGHT',?,?,?,?)", job, s.AdminID, p.TargetID, id, in.Key, hash, jsonText(req), req.TraceID, now, now)
+	trace := r.Context().Value(traceKey{}).(string)
+	receipt, err := installplan.Enqueue(tx, p, installplan.Submission{
+		ActorID: s.AdminID, PlanID: id, Key: in.Key, RequestHash: hash,
+		ControllerID: h.storeIDTx(tx), TraceID: trace, JobID: uuid.NewString(),
+		AcceptedAt: Now(), TargetLocked: locked.ID != "",
+	})
 	if err == nil {
-		_, err = tx.Exec("INSERT INTO operation_locks VALUES(?,?)", "software:"+p.SoftwareID, job)
-	}
-	if err == nil && locked.ID == "" {
-		// Preserve the head of the host's queue. The worker takes the same
-		// lock for subsequent installs only after the preceding ACK.
-		_, err = tx.Exec("INSERT INTO operation_locks SELECT ?,? WHERE NOT EXISTS(SELECT 1 FROM jobs WHERE target_id=? AND status='QUEUED' AND kind='SOFTWARE_INSTALL' AND id<>?)", "target:"+p.TargetID, job, p.TargetID, job)
-	}
-	if err == nil {
-		_, err = tx.Exec("INSERT INTO software_instances(id,name,host_id,software_type,software_version,runtime_kind,locator,management_mode,desired_state,actual_state,binding_revision,last_job_id,data_ownership,install_plan_id,installation_json,installation_status,created_at,updated_at) VALUES(?,?,?,?,?,?,?,'OBSERVE',?,'UNKNOWN',1,?,'OPS',?,?,'INSTALLING',?,?)", p.SoftwareID, p.Config.Name, p.TargetID, strings.ToUpper(p.Definition.Key), p.Definition.Version, installationRuntimeKind(p.Definition, p.Config), "pending:"+p.SoftwareID, installationDesiredState(p.Definition), job, id, jsonText(req.Installation), now, now)
-	}
-	if err == nil && p.Node != nil {
-		_, err = tx.Exec("UPDATE software_instances SET node_environment_id=? WHERE id=?", p.Node.EnvironmentID, p.SoftwareID)
-		if err == nil {
-			_, err = tx.Exec("UPDATE node_environments SET last_job_id=?,updated_at=? WHERE id=?", job, now, p.Node.EnvironmentID)
-		}
-	}
-	if err == nil {
-		_, err = tx.Exec("UPDATE software_install_plans SET status='SUBMITTED' WHERE id=?", id)
-	}
-	if err == nil {
-		err = auditTx(tx, s.Username, "SOFTWARE_INSTALL_ACCEPTED", p.SoftwareID, "SUCCESS", req.TraceID)
+		err = auditTx(tx, s.Username, "SOFTWARE_INSTALL_ACCEPTED", p.SoftwareID, "SUCCESS", trace)
 	}
 	if err == nil {
 		err = tx.Commit()
@@ -750,8 +634,23 @@ func (h *HTTP) submitSoftwareInstallPlan(w http.ResponseWriter, r *http.Request,
 		h.internal(w, r, err)
 		return
 	}
-	w.Header().Set("Location", api+"/jobs/"+job)
-	h.reply(w, r, 202, "SUCCESS", "", map[string]string{"jobId": job, "softwareInstanceId": p.SoftwareID})
+	w.Header().Set("Location", api+"/jobs/"+receipt.JobID)
+	h.reply(w, r, 202, "SUCCESS", "", receipt)
+}
+
+func (h *HTTP) writeInstallReplay(w http.ResponseWriter, r *http.Request, q applicationReader, actorID, key, hash string) bool {
+	receipt, err := installplan.ReadReceipt(q, actorID, key, hash)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return false
+	case errors.Is(err, installplan.ErrReceiptConflict):
+		h.fail(w, r, 409, "IDEMPOTENCY_CONFLICT", "提交标识已用于其他安装计划")
+	case err != nil:
+		h.internal(w, r, err)
+	default:
+		h.success(w, r, receipt)
+	}
+	return true
 }
 
 func installSecretMessage(err error) string {
@@ -905,11 +804,11 @@ UNION ALL SELECT p.snapshot_json FROM software_install_plans p JOIN jobs j ON j.
 		if err = planRows.Scan(&raw); err != nil {
 			return nil, err
 		}
-		plan, parseErr := parseInstallPlan(raw)
+		plan, parseErr := installplan.DecodeSnapshot(raw)
 		if parseErr != nil {
 			continue
 		}
-		root := path.Clean(plan.request().InstallRoot(baseRoot))
+		root := path.Clean(plan.Request().InstallRoot(baseRoot))
 		if path.Dir(root) == parentDir {
 			used[path.Base(root)] = true
 		}

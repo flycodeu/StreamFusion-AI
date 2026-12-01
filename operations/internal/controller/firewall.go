@@ -94,7 +94,7 @@ func (h *HTTP) observeHostFirewall(w http.ResponseWriter, r *http.Request, s *se
 		h.fail(w, r, 409, "HOST_CHANGED", "主机已变化，请刷新")
 		return
 	}
-	release, e := h.waitForObservation(r.Context(), id)
+	release, e := h.observationGate.Wait(r.Context(), id)
 	if e != nil {
 		h.fail(w, r, 408, "HOST_CHECK_TIMEOUT", "主机检测等待超时，请稍后重新检查")
 		return

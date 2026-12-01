@@ -1,8 +1,10 @@
+import { sourceStub } from "./sourceStubs.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import * as vue from "vue";
 import ts from "typescript";
+import * as environmentForm from "../src/features/project-delivery/bindings/environmentForm.ts";
 import { buildEnvironmentPatch } from "../src/features/project-delivery/environmentPatch.ts";
 
 function loadTS(source, imports = {}) {
@@ -10,14 +12,19 @@ function loadTS(source, imports = {}) {
   const code = ts.transpileModule(source, {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
   }).outputText;
-  new Function("require", "exports", code)((name) => imports[name], exports);
+  new Function("require", "exports", code)((name) => sourceStub(imports, name), exports);
   return exports;
 }
+
+const configSource = await readFile(new URL(
+  "../src/features/project-delivery/bindings/useEnvironmentConfigs.ts", import.meta.url,
+), "utf8");
+const configModule = loadTS(configSource, { vue, "element-plus": { ElMessage: { success() {}, info() {} } }, "./environmentForm": environmentForm });
 
 const readSrc = (name) => readFile(new URL(`../src/${name}`, import.meta.url), "utf8");
 
 test("cleanObservedVersionText strips Maven jansi /tmp noexec stack trace and extracts Maven version", async () => {
-  const softwareMod = loadTS(await readSrc("software.ts"), {});
+  const softwareMod = loadTS(await readSrc("features/software/software.ts"), {});
   const noisy = `Failed to load native library:jansi-2.4.2-c540835401c0e949-libjansi.so. The native library file at /tmp/jansi-2.4.2-c540835401c0e949-libjansi.so is not executable
 java.lang.UnsatisfiedLinkError: /tmp/jansi-2.4.2-c540835401c0e949-libjansi.so: failed to map segment from shared object
 Apache Maven 3.9.11 (3e54c93a704957b63ee3494413a2b544fd3d825b)
@@ -35,7 +42,7 @@ test("style.css excludes .el-descriptions__cell from global td nowrap rule", asy
 });
 
 test("saving a pulled YAML draft records only the project draft and credential reference", async () => {
-  const src = (await readSrc("ProjectEnvironmentBinding.vue"))
+  const src = (await readSrc("features/project-delivery/bindings/ProjectEnvironmentBinding.vue"))
     .split('<script setup lang="ts">')[1]
     .split("</script>")[0];
   const calls = [];
@@ -96,14 +103,16 @@ test("saving a pulled YAML draft records only the project draft and credential r
   scope.run(() =>
     new Function("require", "exports", "defineProps", "defineEmits", code)(
       (name) =>
-        ({
+        sourceStub({
           vue: { ...vue, onMounted: (fn) => { startup = fn; }, onUnmounted: (fn) => { unmount = fn; } },
           "./api": { request, ApiError: class extends Error {} },
           "element-plus": { ElMessage: { success() {}, info() {} } },
           "./listPages": { requestAllPages: async () => [] },
           "./applicationProjects": { isProjectBuildService: () => false },
           "./features/project-delivery/environmentPatch": { buildEnvironmentPatch },
-        }[name]),
+    "./environmentForm": environmentForm,
+    "./useEnvironmentConfigs": configModule,
+        }, name),
       exports,
       () => ({ project: fullProject, moduleId: "api" }),
       () => () => {},

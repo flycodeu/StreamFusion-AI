@@ -1,27 +1,27 @@
 <script setup lang="ts">
 import { computed, KeepAlive, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { ElButton, ElDialog, ElEmpty, ElMessage, ElMessageBox, ElTable, ElTableColumn, ElTag } from "element-plus";
-import { ApiError, prepare, request, send, setCSRF } from "./api";
-import OpsWorkspace from "./OpsWorkspace.vue";
-import ApplicationProjects from "./ApplicationProjects.vue";
-import type { ProjectInstanceSource, ProjectReleaseSource } from "./applicationProjects";
-import SoftwareManagement from "./SoftwareManagement.vue";
-import SoftwareCommandTemplates from "./SoftwareCommandTemplates.vue";
-import CredentialsCenter from "./CredentialsCenter.vue";
-import SoftwareLogs from "./SoftwareLogs.vue";
-import SoftwareLogDialog from "./SoftwareLogDialog.vue";
-import type { LogSelection } from "./jobs";
-import HostManagement from "./HostManagement.vue";
-import PortManagement from "./PortManagement.vue";
-import HostOverview from "./HostOverview.vue";
-import ErrorReference from "./ErrorReference.vue";
-import SystemMonitor from "./SystemMonitor.vue";
-import OpsPagination from "./OpsPagination.vue";
-import OpsDiagnosticBanner from "./OpsDiagnosticBanner.vue";
-import OpsLoginView from "./OpsLoginView.vue";
-import OpsControllerDialogs from "./OpsControllerDialogs.vue";
-import { usePagination } from "./pagination";
-import { errorHelp, showErrorHelp } from "./errorHelp";
+import { ApiError, prepare, request, send, setCSRF } from "./lib/http/api";
+import OpsWorkspace from "./features/workspace/OpsWorkspace.vue";
+import ApplicationProjects from "./features/workspace/ApplicationProjects.vue";
+import type { ProjectInstanceSource, ProjectReleaseSource } from "./features/project-catalog/applicationProjects";
+import SoftwareManagement from "./features/workspace/SoftwareManagement.vue";
+import SoftwareCommandTemplates from "./features/software/actions/SoftwareCommandTemplates.vue";
+import CredentialsCenter from "./features/credentials/CredentialsCenter.vue";
+import SoftwareLogs from "./features/software/logs/SoftwareLogs.vue";
+import SoftwareLogDialog from "./features/software/logs/SoftwareLogDialog.vue";
+import type { LogSelection } from "./features/jobs/jobs";
+import HostManagement from "./features/hosts/HostManagement.vue";
+import PortManagement from "./features/hosts/ports/PortManagement.vue";
+import HostOverview from "./features/workspace/HostOverview.vue";
+import ErrorReference from "./features/diagnostics/ErrorReference.vue";
+import SystemMonitor from "./features/observation/SystemMonitor.vue";
+import OpsPagination from "./shared/ui/OpsPagination.vue";
+import OpsDiagnosticBanner from "./features/diagnostics/OpsDiagnosticBanner.vue";
+import OpsLoginView from "./features/auth/OpsLoginView.vue";
+import OpsControllerDialogs from "./features/workspace/OpsControllerDialogs.vue";
+import { usePagination } from "./shared/pagination/pagination";
+import { errorHelp, showErrorHelp } from "./features/diagnostics/errorHelp";
 
 interface Status {
   status: string;

@@ -1,5 +1,5 @@
-import { request } from "../../api";
-import type { moduleEdit, ApplicationProject } from "../../applicationProjects";
+import { request } from "../../lib/http/api";
+import type { moduleEdit, ApplicationProject } from "./applicationProjects";
 
 export interface RepositoryEdit {
   id: string;

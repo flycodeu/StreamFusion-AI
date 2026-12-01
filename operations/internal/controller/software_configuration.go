@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/streamfusion-ai/operations/internal/deploy"
+	"github.com/streamfusion-ai/operations/internal/installplan"
 	"github.com/streamfusion-ai/operations/internal/serviceinstall"
 )
 
@@ -20,9 +21,9 @@ type softwareConfigurationPlan struct {
 	Definition     serviceinstall.Definition `json:"definition"`
 	PreviousConfig serviceinstall.Config     `json:"previousConfig"`
 	Config         serviceinstall.Config     `json:"config"`
-	Paths          installPaths              `json:"paths"`
-	PortMappings   []installPortMapping      `json:"portMappings"`
-	Checks         []installCheck            `json:"checks"`
+	Paths          installplan.Paths         `json:"paths"`
+	PortMappings   []installplan.PortMapping `json:"portMappings"`
+	Checks         []installplan.Check       `json:"checks"`
 	ExpiresAt      string                    `json:"expiresAt"`
 }
 
@@ -145,16 +146,16 @@ func (h *HTTP) createSoftwareConfigurationPlan(w http.ResponseWriter, r *http.Re
 		h.fail(w, r, 409, code, message)
 		return
 	}
-	p := storedConfigurationPlan{softwareConfigurationPlan: softwareConfigurationPlan{ID: uuid.NewString(), SoftwareID: i.ID, TargetID: i.HostID, Definition: i.Installation.Definition, PreviousConfig: i.Installation.Config, Config: in.Config, Paths: installPaths{Root: checked.Root, Data: checked.DataDirectory, Config: checked.ConfigDirectory, Bin: checked.BinaryDirectory, Logs: checked.LogsDirectory}, ExpiresAt: time.Now().UTC().Add(5 * time.Minute).Format(time.RFC3339)}, SoftwareVersion: i.Version, TargetSnapshot: pluginTargetSnapshot(t), Binding: *softwareRequest(i), Previous: *i.Installation}
+	p := storedConfigurationPlan{softwareConfigurationPlan: softwareConfigurationPlan{ID: uuid.NewString(), SoftwareID: i.ID, TargetID: i.HostID, Definition: i.Installation.Definition, PreviousConfig: i.Installation.Config, Config: in.Config, Paths: installplan.Paths{Root: checked.Root, Data: checked.DataDirectory, Config: checked.ConfigDirectory, Bin: checked.BinaryDirectory, Logs: checked.LogsDirectory}, ExpiresAt: time.Now().UTC().Add(5 * time.Minute).Format(time.RFC3339)}, SoftwareVersion: i.Version, TargetSnapshot: pluginTargetSnapshot(t), Binding: *softwareRequest(i), Previous: *i.Installation}
 	for _, v := range checked.PortMappings {
-		p.PortMappings = append(p.PortMappings, installPortMapping{Key: v.Key, Address: v.BindAddress, HostPort: v.HostPort, ContainerPort: v.ContainerPort, Protocol: v.Protocol})
+		p.PortMappings = append(p.PortMappings, installplan.PortMapping{Key: v.Key, Address: v.BindAddress, HostPort: v.HostPort, ContainerPort: v.ContainerPort, Protocol: v.Protocol})
 	}
 	for _, v := range checked.Checks {
 		status := "PASSED"
 		if v.Status != "PASS" {
 			status = "WARNING"
 		}
-		p.Checks = append(p.Checks, installCheck{Key: v.Key, Status: status, Message: v.Message})
+		p.Checks = append(p.Checks, installplan.Check{Key: v.Key, Status: status, Message: v.Message})
 	}
 	h.store.mu.Lock()
 	defer h.store.mu.Unlock()

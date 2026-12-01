@@ -1,3 +1,5 @@
+import { applicationWebLink } from "../src/lib/navigation/applicationWebLink.ts";
+import { sourceStub } from "./sourceStubs.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
@@ -7,14 +9,14 @@ import ts from "typescript";
 function load(source, imports = {}, globals = {}) {
   const exports = {};
   const code = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } }).outputText;
-  new Function("require", "exports", ...Object.keys(globals), code)(name => imports[name], exports, ...Object.values(globals));
+  new Function("require", "exports", ...Object.keys(globals), code)(name => sourceStub(imports, name), exports, ...Object.values(globals));
   return exports;
 }
 
 const read = async name => readFile(new URL(`../src/${name}`, import.meta.url), "utf8");
-const model = load(await read("applicationProjects.ts"));
-const component = (await read("ApplicationProjects.vue")).split('<script setup lang="ts">')[1].split("</script>")[0];
-const projectInspection = await read("features/project-delivery/useProjectInspection.ts");
+const model = load(await read("features/project-catalog/applicationProjects.ts"));
+const component = (await read("features/workspace/ApplicationProjects.vue")).split('<script setup lang="ts">')[1].split("</script>")[0];
+const projectInspection = await read("features/project-catalog/useProjectInspection.ts");
 const catalogSources = Object.fromEntries(await Promise.all(
   ["useProjectEditor", "useModuleEditor", "useRepositorySuggestions", "saveModuleCatalog", "modulePresets"]
     .map(async name => [name, await read(`features/project-catalog/${name}.ts`)]),
@@ -74,7 +76,7 @@ function harness(override = () => undefined) {
       ...base, "./saveModuleCatalog": moduleCatalog,
     }),
     "./features/project-catalog/useRepositorySuggestions": load(catalogSources.useRepositorySuggestions, {
-      ...base, "./saveModuleCatalog": moduleCatalog, "../project-delivery/useProjectInspection": inspection,
+      ...base, "./saveModuleCatalog": moduleCatalog, "./useProjectInspection": inspection,
     }),
     "./features/project-catalog/modulePresets": load(catalogSources.modulePresets, base),
   };
@@ -90,6 +92,7 @@ function harness(override = () => undefined) {
     "element-plus": {},
     "./api": api,
     "./applicationProjects": model,
+    "./applicationWebLink": { applicationWebLink },
     ...editorImports,
   }, { defineProps: () => props, defineEmits: () => (...event) => events.push(event) }).flow);
   return { flow, calls, props, events, close() { cleanup.forEach(fn => fn()); scope.stop(); } };
@@ -154,9 +157,9 @@ test("project list parameters and Jenkins links are safe for browser navigation"
   const url = new URL(model.projectListPath(2, 50, " A&B /项目 ", "all"), "http://ops.test");
   assert.equal(url.searchParams.get("q"), "A&B /项目");
   assert.equal(url.searchParams.get("archived"), "all");
-  assert.equal(model.jenkinsLink("https://jenkins.example/job/team/job/project/"), "https://jenkins.example/job/team/job/project/");
+  assert.equal(applicationWebLink("https://jenkins.example/job/team/job/project/"), "https://jenkins.example/job/team/job/project/");
   for (const value of ["javascript:alert(1)", "https://user:secret@jenkins.example/job/x", "https://jenkins.example/job/x?token=s", "https://jenkins.example/job/x?", "https://jenkins.example/job/x#fragment", "https:jenkins.example"]) {
-    assert.equal(model.jenkinsLink(value), "");
+    assert.equal(applicationWebLink(value), "");
   }
 });
 

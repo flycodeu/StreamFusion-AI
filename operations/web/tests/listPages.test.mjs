@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import ts from "typescript";
 
-const source = await readFile(new URL("../src/listPages.ts", import.meta.url), "utf8");
+const source = await readFile(new URL("../src/shared/pagination/listPages.ts", import.meta.url), "utf8");
 function helper(request) {
   const exports = {};
   new Function("require", "exports", ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText)(() => ({ request }), exports);

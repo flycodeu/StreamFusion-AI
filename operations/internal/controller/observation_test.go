@@ -14,6 +14,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/streamfusion-ai/operations/internal/deploy"
+	"github.com/streamfusion-ai/operations/internal/hosts"
 )
 
 func observationTick(t *testing.T, h *HTTP) {
@@ -397,7 +398,7 @@ func TestObservationSnapshotSurvivesStoreReopen(t *testing.T) {
 	b.login()
 	host := dataOf(t, b.call("POST", "/hosts", map[string]any{"name": "local observation", "kind": "LOCAL"}, 201))
 	target, _ := s.readTarget(host["id"].(string))
-	m, _ := parseHostMetrics(hostMetricFixture)
+	m, _ := hosts.ParseMetrics(Now(), hostMetricFixture)
 	if e := b.h.saveHostObservation(target, m, "persist"); e != nil {
 		t.Fatal(e)
 	}

@@ -1,17 +1,31 @@
+import { sourceStub } from "./sourceStubs.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import * as vue from "vue";
 import ts from "typescript";
+import * as environmentForm from "../src/features/project-delivery/bindings/environmentForm.ts";
 import { buildEnvironmentPatch } from "../src/features/project-delivery/environmentPatch.ts";
+
+const configSource = await readFile(new URL(
+  "../src/features/project-delivery/bindings/useEnvironmentConfigs.ts", import.meta.url,
+), "utf8");
+const configExports = {};
+const configCode = ts.transpileModule(configSource, {
+  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
+}).outputText;
+const configModule = new Function("require", "exports", configCode + "\nreturn exports;")(
+  name => sourceStub({ vue, "element-plus": { ElMessage: { success() {}, info() {} } }, "./environmentForm": environmentForm }, name),
+  configExports,
+);
 
 async function componentScript(name) {
   const file = await readFile(new URL(`../src/${name}.vue`, import.meta.url), "utf8");
   return file.split('<script setup lang="ts">')[1].split("</script>")[0];
 }
 
-const connections = await componentScript("ProjectJenkinsConnection");
-const environments = await componentScript("ProjectEnvironmentBinding");
+const connections = await componentScript("features/project-delivery/jenkins/ProjectJenkinsConnection");
+const environments = await componentScript("features/project-delivery/bindings/ProjectEnvironmentBinding");
 const monitor = { configured: true, hasToken: true, softwareId: "builder", username: "automation", version: "7",
   instances: [{ id: "builder", name: "Jenkins", hostName: "build" }, { id: "other", name: "CI", hostName: "other" }] };
 const project = { id: "app", version: "3", archived: false, modules: [{ id: "api", name: "platform-api" }], environments: [] };
@@ -25,15 +39,39 @@ function mount(source, exposes, props, request, lists = {}) {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
   }).outputText;
   const exports = {};
-  scope.run(() => new Function("require", "exports", "defineProps", "defineEmits", code)(name => ({
+  scope.run(() => new Function("require", "exports", "defineProps", "defineEmits", code)(name => sourceStub({
     vue: { ...vue, onMounted: fn => { startup = fn; }, onUnmounted: fn => { unmount = fn; } },
     "./api": { request, ApiError: class extends Error {} }, "element-plus": { ElMessage: { success() {} } },
     "./listPages": { requestAllPages: async path => lists[path] || [] },
     "./applicationProjects": { isProjectBuildService: () => false },
     "./features/project-delivery/environmentPatch": { buildEnvironmentPatch },
-  }[name]), exports, () => props, () => (...args) => events.push(args)));
+    "./environmentForm": environmentForm,
+    "./useEnvironmentConfigs": configModule,
+  }, name), exports, () => props, () => (...args) => events.push(args)));
   return { flow: exports.flow, startup, events, close() { unmount(); scope.stop(); } };
 }
+
+test("an older config listing cannot write after the selection goes back to the same host", async t => {
+  let completeFirst;
+  let count = 0;
+  const h = mount(environments, "hostId, configFiles, loadRemoteConfigFiles, loadingRemoteConfigs",
+    { project, moduleId: "api" }, path => {
+      assert.match(path, /config-files\?hostId=host-a&environment=test$/);
+      if (++count === 1) return new Promise(resolve => { completeFirst = resolve; });
+      return Promise.resolve({ files: [{ filename: "current.yml" }] });
+    });
+  t.after(h.close);
+  h.flow.hostId.value = "host-a";
+  const first = h.flow.loadRemoteConfigFiles();
+  h.flow.hostId.value = "host-b";
+  h.flow.hostId.value = "host-a";
+  await h.flow.loadRemoteConfigFiles();
+  completeFirst({ files: [{ filename: "obsolete.yml" }] });
+  await first;
+  assert.ok(h.flow.configFiles.value.some(file => file.filename === "current.yml"));
+  assert.ok(h.flow.configFiles.value.every(file => file.filename !== "obsolete.yml"));
+  assert.equal(h.flow.loadingRemoteConfigs.value, false);
+});
 
 test("project Jenkins keeps existing token only for the same account and service, and never fills the secret field", async t => {
   const calls = [];

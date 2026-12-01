@@ -9,15 +9,16 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/streamfusion-ai/operations/internal/projectcatalog"
 )
 
-func projectDraft28(name string) applicationProject {
+func projectDraft28(name string) projectcatalog.Project {
 	repositoryID, moduleID := uuid.NewString(), uuid.NewString()
-	return applicationProject{
+	return projectcatalog.Project{
 		Code: name, Name: name, Description: "同仓前后端项目",
-		Repositories: []applicationRepository{{ID: repositoryID, Name: "主仓库", URL: "https://github.com/example/project.git", Branch: "main"}},
-		Modules:      []applicationModule{{ID: moduleID, Name: "后端", RepositoryID: repositoryID, Directory: "backend", Build: applicationBuild{Kind: "COMMAND", OutputPath: "target/app.jar", Steps: []applicationStep{{Name: "编译", Command: "mvn package"}}}, Runtime: applicationRuntime{Kind: "NATIVE"}}},
-		Environments: []applicationEnvironment{{ID: uuid.NewString(), Name: "QA", Deployments: []applicationDeployment{{ID: uuid.NewString(), ModuleID: moduleID, Logs: applicationLogs{Kind: "FILE", Directory: "/srv/application/logs", Pattern: "*.log", RetentionDays: 30, MaxMiB: 1024}}}}},
+		Repositories: []projectcatalog.Repository{{ID: repositoryID, Name: "主仓库", URL: "https://github.com/example/project.git", Branch: "main"}},
+		Modules:      []projectcatalog.Module{{ID: moduleID, Name: "后端", RepositoryID: repositoryID, Directory: "backend", Build: projectcatalog.Build{Kind: "COMMAND", OutputPath: "target/app.jar", Steps: []projectcatalog.Step{{Name: "编译", Command: "mvn package"}}}, Runtime: projectcatalog.Runtime{Kind: "NATIVE"}}},
+		Environments: []projectcatalog.Environment{{ID: uuid.NewString(), Name: "QA", Deployments: []projectcatalog.Deployment{{ID: uuid.NewString(), ModuleID: moduleID, Logs: projectcatalog.Logs{Kind: "FILE", Directory: "/srv/application/logs", Pattern: "*.log", RetentionDays: 30, MaxMiB: 1024}}}}},
 	}
 }
 
@@ -147,19 +148,19 @@ func TestApplicationProjectCodesAreRequiredUniqueAndSearchable(t *testing.T) {
 	_, b := setup(t)
 	b.login()
 	for _, code := range []string{"", "  ", strings.Repeat("a", 61), "app\ncode"} {
-		b.call("POST", "/application-projects", applicationProject{Name: "无效项目", Code: code}, 400)
+		b.call("POST", "/application-projects", projectcatalog.Project{Name: "无效项目", Code: code}, 400)
 	}
-	p := applicationResponse(t, b.call("POST", "/application-projects", applicationProject{Name: "主要项目", Code: " App-A ", Description: "保留项目说明"}, 200))
+	p := applicationResponse(t, b.call("POST", "/application-projects", projectcatalog.Project{Name: "主要项目", Code: " App-A ", Description: "保留项目说明"}, 200))
 	if p.Code != "App-A" || p.Description != "保留项目说明" {
 		t.Fatal("project code or description was not persisted", p)
 	}
-	response := b.call("POST", "/application-projects", applicationProject{Name: "另一个项目", Code: "app-a"}, 409)
+	response := b.call("POST", "/application-projects", projectcatalog.Project{Name: "另一个项目", Code: "app-a"}, 409)
 	if !strings.Contains(response.Body.String(), "APPLICATION_CODE_DUPLICATED") || !strings.Contains(response.Body.String(), "项目代码已存在") {
 		t.Fatal("duplicate code should have an actionable Chinese error", response.Body.String())
 	}
 	p = applicationResponse(t, b.call("POST", "/application-projects/"+p.ID+"/archive", map[string]string{"version": p.Version}, 200))
-	b.call("POST", "/application-projects", applicationProject{Name: "归档代码不可复用", Code: "APP-A"}, 409)
-	other := applicationResponse(t, b.call("POST", "/application-projects", applicationProject{Name: "第二项目", Code: "项目乙"}, 200))
+	b.call("POST", "/application-projects", projectcatalog.Project{Name: "归档代码不可复用", Code: "APP-A"}, 409)
+	other := applicationResponse(t, b.call("POST", "/application-projects", projectcatalog.Project{Name: "第二项目", Code: "项目乙"}, 200))
 	p.Code = other.Code
 	b.call("PATCH", "/application-projects/"+p.ID, p, 409)
 	loaded := applicationResponse(t, b.call("GET", "/application-projects/"+p.ID, nil, 200))
@@ -183,7 +184,7 @@ func TestApplicationProjectConcurrentDuplicateCodeKeepsOneProject(t *testing.T) 
 	results := make(chan *httptest.ResponseRecorder, 2)
 	start := make(chan struct{})
 	for i, code := range []string{"Concurrent-App", "concurrent-app"} {
-		body, err := json.Marshal(applicationProject{Name: fmt.Sprintf("并发项目%d", i), Code: code})
+		body, err := json.Marshal(projectcatalog.Project{Name: fmt.Sprintf("并发项目%d", i), Code: code})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -220,39 +221,41 @@ func TestApplicationProjectConcurrentDuplicateCodeKeepsOneProject(t *testing.T) 
 func TestApplicationProjectRejectsUnsafeDraftAndSecretValues(t *testing.T) {
 	tests := []struct {
 		name   string
-		change func(*applicationProject)
+		change func(*projectcatalog.Project)
 	}{
-		{"credential in repository", func(p *applicationProject) { p.Repositories[0].URL = "https://user:private-token@github.com/a/b.git" }},
-		{"local repository", func(p *applicationProject) { p.Repositories[0].URL = "file:///etc/passwd" }},
-		{"outside module", func(p *applicationProject) { p.Modules[0].Directory = "../backend" }},
-		{"absolute dockerfile", func(p *applicationProject) { p.Modules[0].Build.Dockerfile = "/etc/Dockerfile" }},
-		{"glob output", func(p *applicationProject) { p.Modules[0].Build.OutputPath = "target/*.jar" }},
-		{"root build account", func(p *applicationProject) { p.Modules[0].Build.Account = "root" }},
-		{"cross project repository", func(p *applicationProject) { p.Modules[0].RepositoryID = uuid.NewString() }},
-		{"duplicate module", func(p *applicationProject) { p.Modules = append(p.Modules, p.Modules[0]) }},
-		{"duplicate environment", func(p *applicationProject) { p.Environments = append(p.Environments, p.Environments[0]) }},
-		{"secret variable", func(p *applicationProject) {
-			p.Environments[0].Deployments[0].Variables = []applicationVariable{{Name: "API_TOKEN", Value: "do-not-store-this"}}
+		{"credential in repository", func(p *projectcatalog.Project) {
+			p.Repositories[0].URL = "https://user:private-token@github.com/a/b.git"
 		}},
-		{"secret URL", func(p *applicationProject) {
-			p.Environments[0].Deployments[0].Variables = []applicationVariable{{Name: "DATABASE_URL", Value: "postgres://user:do-not-store-this@db/project"}}
+		{"local repository", func(p *projectcatalog.Project) { p.Repositories[0].URL = "file:///etc/passwd" }},
+		{"outside module", func(p *projectcatalog.Project) { p.Modules[0].Directory = "../backend" }},
+		{"absolute dockerfile", func(p *projectcatalog.Project) { p.Modules[0].Build.Dockerfile = "/etc/Dockerfile" }},
+		{"glob output", func(p *projectcatalog.Project) { p.Modules[0].Build.OutputPath = "target/*.jar" }},
+		{"root build account", func(p *projectcatalog.Project) { p.Modules[0].Build.Account = "root" }},
+		{"cross project repository", func(p *projectcatalog.Project) { p.Modules[0].RepositoryID = uuid.NewString() }},
+		{"duplicate module", func(p *projectcatalog.Project) { p.Modules = append(p.Modules, p.Modules[0]) }},
+		{"duplicate environment", func(p *projectcatalog.Project) { p.Environments = append(p.Environments, p.Environments[0]) }},
+		{"secret variable", func(p *projectcatalog.Project) {
+			p.Environments[0].Deployments[0].Variables = []projectcatalog.Variable{{Name: "API_TOKEN", Value: "do-not-store-this"}}
 		}},
-		{"secret connection string", func(p *applicationProject) {
-			p.Environments[0].Deployments[0].Variables = []applicationVariable{{Name: "CONNECTION_STRING", Value: "Server=db;Password=do-not-store-this;Database=project"}}
+		{"secret URL", func(p *projectcatalog.Project) {
+			p.Environments[0].Deployments[0].Variables = []projectcatalog.Variable{{Name: "DATABASE_URL", Value: "postgres://user:do-not-store-this@db/project"}}
 		}},
-		{"mixed secret reference", func(p *applicationProject) {
-			p.Environments[0].Deployments[0].Variables = []applicationVariable{{Name: "TOKEN", Value: "plaintext", CredentialID: uuid.NewString(), CredentialRevision: "1"}}
+		{"secret connection string", func(p *projectcatalog.Project) {
+			p.Environments[0].Deployments[0].Variables = []projectcatalog.Variable{{Name: "CONNECTION_STRING", Value: "Server=db;Password=do-not-store-this;Database=project"}}
 		}},
-		{"root mount", func(p *applicationProject) {
-			p.Environments[0].Deployments[0].Mounts = []applicationMount{{Source: "/", Target: "/host"}}
+		{"mixed secret reference", func(p *projectcatalog.Project) {
+			p.Environments[0].Deployments[0].Variables = []projectcatalog.Variable{{Name: "TOKEN", Value: "plaintext", CredentialID: uuid.NewString(), CredentialRevision: "1"}}
 		}},
-		{"unsafe log directory", func(p *applicationProject) { p.Environments[0].Deployments[0].Logs.Directory = "/srv/../etc" }},
+		{"root mount", func(p *projectcatalog.Project) {
+			p.Environments[0].Deployments[0].Mounts = []projectcatalog.Mount{{Source: "/", Target: "/host"}}
+		}},
+		{"unsafe log directory", func(p *projectcatalog.Project) { p.Environments[0].Deployments[0].Logs.Directory = "/srv/../etc" }},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			p := projectDraft28("测试项目")
 			test.change(&p)
-			if err := normalizeApplicationProject(&p); err == nil {
+			if err := projectcatalog.NormalizeProject(&p); err == nil {
 				t.Fatal("unsafe draft accepted")
 			}
 		})
@@ -260,10 +263,10 @@ func TestApplicationProjectRejectsUnsafeDraftAndSecretValues(t *testing.T) {
 	_, b := setup(t)
 	b.login()
 	p := projectDraft28("HTTP校验")
-	p.Environments[0].Deployments[0].Variables = []applicationVariable{{Name: "DB_PASSWORD", Value: "must-not-persist"}}
+	p.Environments[0].Deployments[0].Variables = []projectcatalog.Variable{{Name: "DB_PASSWORD", Value: "must-not-persist"}}
 	b.call("POST", "/application-projects", p, 400)
 	for _, value := range []string{"postgres://user:must-not-persist@host/db", "Server=db;Pwd=must-not-persist;Database=app"} {
-		p.Environments[0].Deployments[0].Variables = []applicationVariable{{Name: "CONNECTION_STRING", Value: value}}
+		p.Environments[0].Deployments[0].Variables = []projectcatalog.Variable{{Name: "CONNECTION_STRING", Value: value}}
 		b.call("POST", "/application-projects", p, 400)
 	}
 	if response := b.call("GET", "/application-projects?archived=all", nil, 200).Body.String(); strings.Contains(response, "must-not-persist") {
@@ -284,7 +287,7 @@ func TestApplicationProjectGitEndpointMatchesAccountWithoutRemoteCalls(t *testin
 		p.Modules[0].Build.HostID = host
 		response := b.call("POST", "/application-projects", p, want)
 		if want == 200 {
-			var envelope struct{ Data applicationProject }
+			var envelope struct{ Data projectcatalog.Project }
 			if err := json.Unmarshal(response.Body.Bytes(), &envelope); err != nil || envelope.Data.ID == "" {
 				t.Fatal("save response invalid", err)
 			}

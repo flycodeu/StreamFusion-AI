@@ -7,12 +7,11 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"regexp"
-	"strings"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/streamfusion-ai/operations/internal/deploy"
+	"github.com/streamfusion-ai/operations/internal/projectdelivery"
 )
 
 func readProjectJobSnapshot(q applicationReader, id string) (snap projectDeploymentSnapshot, err error) {
@@ -59,7 +58,7 @@ func (h *HTTP) enqueueProjectDeployment(actor *session, projectID, id, action, t
 	job := uuid.NewString()
 	var snap projectDeploymentSnapshot
 	var planHash string
-	current, previous, err := readProjectVersions(tx, id)
+	current, previous, err := projectdelivery.ReadVersions(tx, id)
 	if err != nil {
 		return "", err
 	}
@@ -150,7 +149,7 @@ func (h *HTTP) enqueueProjectDeployment(actor *session, projectID, id, action, t
 		host_name,subject_name,build_number,commit_id,release_id,baseline_id,snapshot_json,trace_id,created_at,updated_at,execution_log)
 		VALUES(?,?,?,?,?,'QUEUED','QUEUED',?,?,?,?,?,?,?,?,?,?,?)`, job, id, p.host.ID, actor.AdminID, action,
 		p.host.Name, p.project.Name+" / "+p.env.Name+" / "+p.module.Name, snap.BuildNumber, snap.Artifact.Commit,
-		snap.Spec.ReleaseID, current, jsonText(snap), trace, now, now, projectExecutionLine(now, "QUEUED", ""))
+		snap.Spec.ReleaseID, current, jsonText(snap), trace, now, now, projectdelivery.ExecutionLine(now, "QUEUED", ""))
 	if err == nil && planHash != "" {
 		_, err = tx.Exec(`UPDATE project_deployment_plans SET job_id=?,snapshot_json='{}' WHERE token_hash=?`, job, planHash)
 	}
@@ -183,7 +182,7 @@ func (h *HTTP) enqueueProjectRecovery(tx *sql.Tx, actor *session, id, expectedJo
 	}
 	result, err := tx.Exec(`UPDATE project_deployment_jobs SET status='QUEUED',phase='RECONCILING',updated_at=?,
 		execution_log=substr(execution_log||?,-8192) WHERE id=? AND deployment_id=? AND action<>'VERIFY' AND status='UNKNOWN'`,
-		now, projectExecutionLine(now, "RECONCILING", ""), expectedJob, id)
+		now, projectdelivery.ExecutionLine(now, "RECONCILING", ""), expectedJob, id)
 	if err != nil {
 		return "", err
 	}
@@ -196,13 +195,6 @@ func (h *HTTP) enqueueProjectRecovery(tx *sql.Tx, actor *session, id, expectedJo
 		return "", err
 	}
 	return expectedJob, tx.Commit()
-}
-
-func projectExecutionLine(now, phase, code string) string {
-	if code != "" {
-		return now + "  " + phase + "  " + code + "\n"
-	}
-	return now + "  " + phase + "\n"
 }
 
 func (h *HTTP) runProjectDeployments(ctx context.Context) {
@@ -219,7 +211,7 @@ func (h *HTTP) runProjectDeployments(ctx context.Context) {
 			// Between jobs, RUNNING rows can only be leftovers from an interrupted
 			// worker or a failed terminal write. Retry even without a restart.
 			if sweepNeeded && time.Now().After(retrySweepAt) {
-				if err := h.recoverInterruptedProjectJobs(ctx); err != nil {
+				if err := projectdelivery.RecoverInterruptedJobs(ctx, h.store.DB, Now()); err != nil {
 					h.logger.Print("error=PROJECT_INTERRUPTED_JOB_SWEEP_FAILED")
 					retrySweepAt = time.Now().Add(5 * time.Second)
 				} else {
@@ -230,10 +222,7 @@ func (h *HTTP) runProjectDeployments(ctx context.Context) {
 			if sweepNeeded {
 				continue
 			}
-			job, err := scanProjectJob(h.store.DB.QueryRow(`SELECT ` + projectJobSummaryFields + ` FROM project_deployment_jobs
-				WHERE status='QUEUED' AND (action='VERIFY' OR EXISTS (SELECT 1 FROM targets t
-					WHERE t.id=project_deployment_jobs.target_id AND t.maintenance=0))
-				ORDER BY updated_at,id LIMIT 1`))
+			job, err := projectdelivery.NextQueuedJob(h.store.DB)
 			if err == nil {
 				h.processProjectDeployment(ctx, job)
 				sweepNeeded = true
@@ -242,40 +231,14 @@ func (h *HTTP) runProjectDeployments(ctx context.Context) {
 	}
 }
 
-func (h *HTTP) recoverInterruptedProjectJobs(ctx context.Context) error {
-	now := Now()
-	_, err := h.store.DB.ExecContext(ctx, `UPDATE project_deployment_jobs
-		SET status=CASE WHEN action='VERIFY' OR phase='ARTIFACT_DOWNLOAD' THEN 'FAILED' ELSE 'UNKNOWN' END,
-			error_code='PROJECT_JOB_INTERRUPTED', health='', updated_at=?,execution_log=substr(execution_log||?,-8192)
-		WHERE status='RUNNING'`, now, projectExecutionLine(now, "INTERRUPTED", "PROJECT_JOB_INTERRUPTED"))
-	return err
-}
-
-func (h *HTTP) updateProjectJobPhase(id, phase string) error {
-	now := Now()
-	res, err := h.store.DB.Exec(`UPDATE project_deployment_jobs SET status='RUNNING',phase=?,error_code='',
-		updated_at=?,execution_log=substr(execution_log||?,-8192) WHERE id=? AND status IN ('QUEUED','RUNNING')`,
-		phase, now, projectExecutionLine(now, phase, ""), id)
-	if err == nil {
-		var count int64
-		count, err = res.RowsAffected()
-		if err == nil && count != 1 {
-			err = errors.New("PROJECT_JOB_CHANGED")
-		}
-	}
-	return err
-}
-
-var projectResultCode = regexp.MustCompile(`^[A-Z][A-Z0-9_]{1,79}$`)
-
-func (h *HTTP) processProjectDeployment(ctx context.Context, job projectDeploymentJob) {
+func (h *HTTP) processProjectDeployment(ctx context.Context, job projectdelivery.Job) {
 	snap, err := readProjectJobSnapshot(h.store.DB, job.JobID)
 	if err != nil {
 		h.finishProjectDeployment(job, snap, "FAILED", "PREFLIGHT", "PROJECT_JOB_DAMAGED", "", false)
 		return
 	}
-	action, phase, reconcile := projectJobExecution(job.Action, job.Phase)
-	if err = h.updateProjectJobPhase(job.JobID, phase); err != nil {
+	action, phase, reconcile := projectdelivery.JobExecution(job.Action, job.Phase)
+	if err = projectdelivery.StartPhase(h.store.DB, job.JobID, phase, Now()); err != nil {
 		return
 	}
 	fail := func(code string) {
@@ -297,7 +260,7 @@ func (h *HTTP) processProjectDeployment(ctx context.Context, job projectDeployme
 	archive := ""
 	if action == deploy.ProjectApply {
 		if _, err = h.checkQueuedProjectDeployment(ctx, snap); err != nil {
-			fail(projectWorkerCode(err, "PROJECT_PLAN_CHANGED"))
+			fail(projectdelivery.WorkerCode(err, "PROJECT_PLAN_CHANGED"))
 			return
 		}
 		temp, err := os.CreateTemp(h.store.Dir, "project-flight-")
@@ -320,39 +283,39 @@ func (h *HTTP) processProjectDeployment(ctx context.Context, job projectDeployme
 			if err == nil {
 				err = errJenkinsReleaseMismatch
 			}
-			fail(projectWorkerCode(err, "JENKINS_RELEASE_ARTIFACT_UNAVAILABLE"))
+			fail(projectdelivery.WorkerCode(err, "JENKINS_RELEASE_ARTIFACT_UNAVAILABLE"))
 			return
 		}
 		phase = "TARGET_EXECUTION"
-		if err := h.updateProjectJobPhase(job.JobID, phase); err != nil {
+		if err := projectdelivery.StartPhase(h.store.DB, job.JobID, phase, Now()); err != nil {
 			return
 		}
 	}
 	targetCtx, cancel := context.WithTimeout(ctx, 4*time.Minute+45*time.Second)
 	defer cancel()
 	if err = h.projectTargetCapabilities(targetCtx, host); err != nil {
-		fail(projectWorkerCode(err, "PROJECT_TARGET_UNAVAILABLE"))
+		fail(projectdelivery.WorkerCode(err, "PROJECT_TARGET_UNAVAILABLE"))
 		return
 	}
 	if action == deploy.ProjectApply {
 		// Fence draft/host changes until the signed remote request has finished.
 		// The queued job locks the host; the transaction rechecks draft and dependency identity.
 		if host, err = h.checkQueuedProjectDeployment(ctx, snap); err != nil {
-			fail(projectWorkerCode(err, "PROJECT_PLAN_CHANGED"))
+			fail(projectdelivery.WorkerCode(err, "PROJECT_PLAN_CHANGED"))
 			return
 		}
 	}
 	if action == deploy.ProjectRollback {
 		if err := h.checkQueuedProjectRollback(ctx, snap); err != nil {
-			fail(projectWorkerCode(err, "PROJECT_PLAN_CHANGED"))
+			fail(projectdelivery.WorkerCode(err, "PROJECT_PLAN_CHANGED"))
 			return
 		}
 	}
-	req := projectTargetRequest(action, job.JobID, job.TraceID, snap.Spec)
+	req := projectdelivery.TargetRequest(action, job.JobID, job.TraceID, snap.Spec)
 	var result deploy.ProjectDeployResult
 	err = h.store.callTarget(targetCtx, host, req, archive, &result)
 	if err != nil {
-		code := projectWorkerCode(err, "PROJECT_TARGET_UNAVAILABLE")
+		code := projectdelivery.WorkerCode(err, "PROJECT_TARGET_UNAVAILABLE")
 		if action == deploy.ProjectApply && (code == "PROJECT_CREDENTIAL_UNAVAILABLE" || code == "PROJECT_CREDENTIAL_INVALID" || code == "INSTALL_REQUEST_TOO_LARGE") {
 			fail(code)
 			return
@@ -404,7 +367,7 @@ func (h *HTTP) checkQueuedProjectRollback(ctx context.Context, snap projectDeplo
 	if err != nil {
 		return err
 	}
-	current, previous, err := readProjectVersions(tx, snap.Spec.ID)
+	current, previous, err := projectdelivery.ReadVersions(tx, snap.Spec.ID)
 	if err != nil {
 		return err
 	}
@@ -414,44 +377,17 @@ func (h *HTTP) checkQueuedProjectRollback(ctx context.Context, snap projectDeplo
 	return checkProjectRollback(tx, p, current, snap.Spec)
 }
 
-func projectWorkerCode(err error, fallback string) string {
-	if err != nil && projectResultCode.MatchString(err.Error()) {
-		return err.Error()
-	}
-	return fallback
+func (h *HTTP) recordProjectTargetResult(job projectdelivery.Job, snap projectDeploymentSnapshot, result deploy.ProjectDeployResult, reconcile bool) {
+	outcome := projectdelivery.TargetOutcome(job.Action, snap.Spec, result, reconcile)
+	log := projectdelivery.TargetLog(job.Action, snap.Spec, result, outcome, reconcile, Now())
+	h.finishProjectDeploymentWithLog(job, snap, outcome.Status, outcome.Phase, outcome.Code, outcome.Health, outcome.Promote, log)
 }
 
-func (h *HTTP) recordProjectTargetResult(job projectDeploymentJob, snap projectDeploymentSnapshot, result deploy.ProjectDeployResult, reconcile bool) {
-	outcome := resolveProjectTargetOutcome(job.Action, snap.Spec, result, reconcile)
-	log := ""
-	if outcome.keepTargetLog {
-		if !reconcile && (job.Action == "DEPLOY" || job.Action == "ROLLBACK") && snap.Spec.Kind == "JAVA" && result.Phase == "TARGET_EXECUTION" {
-			log = projectStartupLog(result.Output)
-		}
-		if result.WarningCode == "PROJECT_RELEASE_RETENTION_PENDING" {
-			log += projectExecutionLine(Now(), "RELEASE_RETENTION", result.WarningCode)
-		}
-	}
-	h.finishProjectDeploymentWithLog(job, snap, outcome.status, outcome.phase, outcome.code, outcome.health, outcome.promote, log)
-}
-
-func (h *HTTP) finishProjectDeployment(job projectDeploymentJob, snap projectDeploymentSnapshot, status, phase, code, health string, promote bool) {
+func (h *HTTP) finishProjectDeployment(job projectdelivery.Job, snap projectDeploymentSnapshot, status, phase, code, health string, promote bool) {
 	h.finishProjectDeploymentWithLog(job, snap, status, phase, code, health, promote, "")
 }
 
-func projectStartupLog(output string) string {
-	log := strings.TrimSpace(deploy.RedactSoftwareLogs(output))
-	if log == "" {
-		return ""
-	}
-	const limit = 5500
-	if len(log) > limit {
-		log = "[较早的日志已截断]\n" + strings.ToValidUTF8(log[len(log)-limit:], "")
-	}
-	return "[本次 Java 启动日志]\n" + log + "\n"
-}
-
-func (h *HTTP) finishProjectDeploymentWithLog(job projectDeploymentJob, snap projectDeploymentSnapshot, status, phase, code, health string, promote bool, log string) {
+func (h *HTTP) finishProjectDeploymentWithLog(job projectdelivery.Job, snap projectDeploymentSnapshot, status, phase, code, health string, promote bool, log string) {
 	err := h.commitProjectDeployment(job, snap, status, phase, code, health, promote, log)
 	if err != nil {
 		h.logger.Printf("traceId=%s jobId=%s error=PROJECT_STATE_COMMIT_FAILED", job.TraceID, job.JobID)
@@ -465,7 +401,7 @@ func (h *HTTP) finishProjectDeploymentWithLog(job projectDeploymentJob, snap pro
 	}
 }
 
-func (h *HTTP) commitProjectDeployment(job projectDeploymentJob, snap projectDeploymentSnapshot, status, phase, code, health string, promote bool, log string) error {
+func (h *HTTP) commitProjectDeployment(job projectdelivery.Job, snap projectDeploymentSnapshot, status, phase, code, health string, promote bool, log string) error {
 	h.store.mu.Lock()
 	defer h.store.mu.Unlock()
 	tx, err := h.store.DB.Begin()
@@ -473,36 +409,9 @@ func (h *HTTP) commitProjectDeployment(job projectDeploymentJob, snap projectDep
 		return err
 	}
 	defer tx.Rollback()
-	if promote {
-		active, _, err := readProjectVersions(tx, snap.Spec.ID)
-		if err != nil {
-			return err
-		}
-		if active != snap.Spec.ExpectedRelease {
-			return errors.New("PROJECT_RELEASE_CHANGED")
-		}
-		if job.Action == "DECOMMISSION" {
-			_, err = tx.Exec("DELETE FROM project_deployment_running WHERE deployment_id=? AND current_id=?", snap.Spec.ID, active)
-		} else {
-			_, err = tx.Exec(`INSERT INTO project_deployment_running(deployment_id,current_id,previous_id)
-				VALUES(?,?,nullif(?,'')) ON CONFLICT(deployment_id) DO UPDATE SET current_id=excluded.current_id,previous_id=excluded.previous_id`,
-				snap.Spec.ID, snap.Spec.ReleaseID, active)
-		}
-		if err != nil {
-			return err
-		}
-	}
-	now := Now()
-	result, err := tx.Exec(`UPDATE project_deployment_jobs SET status=?,phase=?,error_code=?,health=?,updated_at=?,
-		execution_log=substr(execution_log||?,-8192) WHERE id=? AND status IN ('RUNNING','QUEUED')`,
-		status, phase, code, health, now, projectExecutionLine(now, phase, code)+log, job.JobID)
-	if err != nil {
+	outcome := projectdelivery.Outcome{Status: status, Phase: phase, Code: code, Health: health, Promote: promote}
+	if err := projectdelivery.ApplyOutcome(tx, job, snap.Spec, outcome, log, Now()); err != nil {
 		return err
-	}
-	if n, err := result.RowsAffected(); err != nil {
-		return err
-	} else if n != 1 {
-		return errors.New("PROJECT_JOB_CHANGED")
 	}
 	return tx.Commit()
 }
@@ -517,7 +426,7 @@ func (h *HTTP) projectDeploymentLogs(w http.ResponseWriter, r *http.Request, pro
 	var snap projectDeploymentSnapshot
 	if err == nil {
 		var current string
-		current, _, err = readProjectVersions(tx, id)
+		current, _, err = projectdelivery.ReadVersions(tx, id)
 		if err == nil && current == "" {
 			err = errors.New("PROJECT_NOT_DEPLOYED")
 		}
@@ -540,7 +449,7 @@ func (h *HTTP) projectDeploymentLogs(w http.ResponseWriter, r *http.Request, pro
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
 	var result deploy.ProjectDeployResult
-	req := projectTargetRequest(deploy.ProjectLogs, uuid.NewString(), r.Context().Value(traceKey{}).(string), snap.Spec)
+	req := projectdelivery.TargetRequest(deploy.ProjectLogs, uuid.NewString(), r.Context().Value(traceKey{}).(string), snap.Spec)
 	if err = h.store.callTarget(ctx, p.host, req, "", &result); err != nil || result.Status != "SUCCEEDED" {
 		h.projectDeployError(w, r, errors.New("PROJECT_LOGS_UNAVAILABLE"))
 		return

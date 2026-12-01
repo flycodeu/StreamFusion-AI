@@ -12,23 +12,6 @@ import (
 	"github.com/streamfusion-ai/operations/internal/serviceinstall"
 )
 
-func installationRuntimeKind(d serviceinstall.Definition, c serviceinstall.Config) string {
-	if d.Kind == "TOOL" {
-		return "TOOL"
-	}
-	if c.Mode() == "NATIVE" {
-		return "SYSTEMD"
-	}
-	return "DOCKER"
-}
-
-func installationDesiredState(d serviceinstall.Definition) string {
-	if d.Kind == "TOOL" {
-		return "INSTALLED"
-	}
-	return "RUNNING"
-}
-
 func installationBound(i softwareInstance) bool {
 	return i.ManagementMode == "MANAGED" && i.BindingRevision > 0 && deploy.Hex.MatchString(i.IdentityHash) && i.Locator != "" && !strings.HasPrefix(i.Locator, "pending:")
 }

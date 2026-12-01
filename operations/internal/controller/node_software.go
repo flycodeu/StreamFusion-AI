@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/streamfusion-ai/operations/internal/deploy"
+	"github.com/streamfusion-ai/operations/internal/installplan"
 	"github.com/streamfusion-ai/operations/internal/serviceinstall"
 )
 
@@ -83,7 +84,7 @@ func (h *HTTP) resolveNodeInstall(host string, d serviceinstall.Definition, in *
 	return &n, n.Validate()
 }
 
-func checkNodeInstallTx(tx *sql.Tx, p softwareInstallPlan) error {
+func checkNodeInstallTx(tx *sql.Tx, p installplan.Plan) error {
 	if p.Node == nil {
 		return nil
 	}

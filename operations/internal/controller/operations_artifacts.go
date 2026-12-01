@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/streamfusion-ai/operations/internal/deploy"
+	"github.com/streamfusion-ai/operations/internal/validation"
 )
 
 func (h *HTTP) listArtifacts(w http.ResponseWriter, r *http.Request) {
@@ -82,7 +83,7 @@ func (h *HTTP) acceptImport(w http.ResponseWriter, r *http.Request, s *session) 
 		h.fail(w, r, 400, "IMAGE_RUNTIME_OVERRIDE_FORBIDDEN", "完整镜像已包含JRE，不能重新绑定运行环境")
 		return
 	}
-	if (in.Recipe != "java-compose-v1" && in.Recipe != deploy.PreviewRecipe && in.Recipe != deploy.ZLMRecipe) || !validName(in.Name) || !deploy.Hex.MatchString(in.SHA) || in.Size < 1 || in.Size > deploy.ArchiveLimitFor(in.Recipe) || len(in.IdempotencyKey) < 8 || len(in.IdempotencyKey) > 80 {
+	if (in.Recipe != "java-compose-v1" && in.Recipe != deploy.PreviewRecipe && in.Recipe != deploy.ZLMRecipe) || !validation.Name(in.Name) || !deploy.Hex.MatchString(in.SHA) || in.Size < 1 || in.Size > deploy.ArchiveLimitFor(in.Recipe) || len(in.IdempotencyKey) < 8 || len(in.IdempotencyKey) > 80 {
 		h.fail(w, r, 400, "IMPORT_INVALID", "请填写配方、名称、预期SHA-256与大小；Java上限512MiB，媒体配方上限2GiB")
 		return
 	}

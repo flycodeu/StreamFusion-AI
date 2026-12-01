@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/streamfusion-ai/operations/internal/deploy"
+	"github.com/streamfusion-ai/operations/internal/validation"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -163,7 +164,7 @@ func (h *HTTP) saveGitAccount(w http.ResponseWriter, r *http.Request, s *session
 				h.gitError(w, r, errors.New("HOST_CHANGED"))
 				return
 			}
-			if !gitProfileUser.MatchString(in.SystemAccount) || in.SystemAccount == "root" || !gitProfileLogin.MatchString(in.Username) {
+			if !validation.SystemAccount(in.SystemAccount) || in.SystemAccount == "root" || !gitProfileLogin.MatchString(in.Username) {
 				h.gitError(w, r, errors.New("GIT_ACCOUNT_INPUT_INVALID"))
 				return
 			}
@@ -338,7 +339,6 @@ func (h *HTTP) saveGitAccount(w http.ResponseWriter, r *http.Request, s *session
 }
 
 var gitProfileHost = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9.-]{0,252}$`)
-var gitProfileUser = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_-]{0,63}$`)
 var gitProfileLogin = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,199}$`)
 
 // Account authentication is reusable by future projects. A repository path,
@@ -347,7 +347,7 @@ func validGitAccount(a gitAccount) bool {
 	if len(a.Name) > 120 || len(a.AuthorName) > 200 || len(a.AuthorEmail) > 254 || strings.ContainsAny(a.Name+a.AuthorName+a.AuthorEmail, "\x00\r\n") {
 		return false
 	}
-	return a.Name != "" && (gitProfileHost.MatchString(a.SSHHost) || net.ParseIP(a.SSHHost) != nil) && a.SSHPort > 0 && a.SSHPort <= 65535 && gitProfileUser.MatchString(a.SSHUser) && (a.AuthorEmail == "" || strings.Contains(a.AuthorEmail, "@")) && len(a.HostPublicKey) <= 16<<10
+	return a.Name != "" && (gitProfileHost.MatchString(a.SSHHost) || net.ParseIP(a.SSHHost) != nil) && a.SSHPort > 0 && a.SSHPort <= 65535 && validation.SystemAccount(a.SSHUser) && (a.AuthorEmail == "" || strings.Contains(a.AuthorEmail, "@")) && len(a.HostPublicKey) <= 16<<10
 }
 
 var gitMessages = map[string]string{

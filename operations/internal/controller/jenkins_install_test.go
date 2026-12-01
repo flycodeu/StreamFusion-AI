@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/streamfusion-ai/operations/internal/deploy"
+	"github.com/streamfusion-ai/operations/internal/installplan"
 	"github.com/streamfusion-ai/operations/internal/serviceinstall"
 )
 
@@ -55,7 +56,7 @@ func TestJenkinsCatalogDockerPlanAndManagement(t *testing.T) {
 		return result, true
 	})
 	config := serviceinstall.Config{Name: "CI Jenkins", RuntimeMode: "DOCKER", StorageRoot: "/data/ops-ci", BindAddress: "127.0.0.1", HostPort: 18080, MemoryMiB: definition.DefaultMemoryMiB}
-	var response struct{ Data softwareInstallPlan }
+	var response struct{ Data installplan.Plan }
 	body := b.call("POST", "/hosts/"+host+"/software-install-plans", map[string]any{
 		"expectedHostVersion": "1", "recipeKey": key, "recipeVersion": definition.Version, "recipeRevision": definition.Revision,
 		"config": config, "source": map[string]string{"type": "REGISTRY"},

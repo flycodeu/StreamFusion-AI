@@ -1,3 +1,6 @@
+import * as projectJobPresentation from "../src/features/jobs/projectJobPresentation.ts";
+import { applicationWebLink } from "../src/lib/navigation/applicationWebLink.ts";
+import { sourceStub } from "./sourceStubs.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
@@ -11,12 +14,12 @@ function load(source, imports = {}, globals = {}) {
   const code = ts.transpileModule(source, {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
   }).outputText;
-  new Function("require", "exports", ...Object.keys(globals), code)(name => imports[name], exports, ...Object.values(globals));
+  new Function("require", "exports", ...Object.keys(globals), code)(name => sourceStub(imports, name), exports, ...Object.values(globals));
   return exports;
 }
-const model = load(await read("applicationProjects.ts"));
-const projectDeployments = load(await read("projectDeployments.ts"));
-const component = (await read("ProjectServiceInstances.vue")).split('<script setup lang="ts">')[1].split("</script>")[0];
+const model = load(await read("features/project-catalog/applicationProjects.ts"));
+const projectDeployments = load(await read("features/project-delivery/deployment/projectDeployments.ts"));
+const component = (await read("features/project-delivery/instances/ProjectServiceInstances.vue")).split('<script setup lang="ts">')[1].split("</script>")[0];
 
 async function workspace(t, { archived = false, configured = true, algorithms = false, source, pageSize, publishing = false, fixed = false } = {}) {
   const project = {
@@ -61,6 +64,8 @@ async function workspace(t, { archived = false, configured = true, algorithms = 
     } },
     "./projectJenkins": { moduleJenkinsPath: (project, module, id) => "/application-projects/" + project + (id ? "/service-instances/" + id : "/modules/" + module) },
     "./applicationProjects": model,
+    "./applicationWebLink": { applicationWebLink },
+    "./projectJobPresentation": projectJobPresentation,
     "./projectDeployments": projectDeployments,
     "./features/project-delivery/deploymentStatusReader": { createDeploymentStatusReader },
     "./software": { softwareState: item => ({ label: item.name + "服务已启动", tone: "state-success" }) },

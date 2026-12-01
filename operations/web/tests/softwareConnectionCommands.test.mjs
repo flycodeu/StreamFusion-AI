@@ -1,3 +1,4 @@
+import { sourceStub } from "./sourceStubs.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
@@ -7,11 +8,12 @@ async function load(name, dependencies = {}) {
   const source = await readFile(new URL("../src/" + name + ".ts", import.meta.url), "utf8");
   const js = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } }).outputText;
   const exports = {};
-  new Function("exports", "require", js)(exports, key => dependencies[key]);
+  new Function("exports", "require", js)(exports, key => sourceStub(dependencies, key));
   return exports;
 }
-const { softwareConnectionCommands: commands, softwareDockerCommands: dockerCommands } = await load("softwareConnectionCommands", {
-  "./officialInstallation": await load("officialInstallation"), "./webAccess": await load("webAccess"),
+const { softwareConnectionCommands: commands, softwareDockerCommands: dockerCommands } = await load("features/software/actions/softwareConnectionCommands", {
+  "./officialInstallation": await load("features/service-installation/materials/officialInstallation"),
+  "./webAccess": await load("features/software/actions/webAccess"),
 });
 function database(type, runtime = "DOCKER") {
   return {

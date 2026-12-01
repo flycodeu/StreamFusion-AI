@@ -5,12 +5,12 @@ import { computed, ref } from "vue";
 import ts from "typescript";
 
 // Exercise the component's real script with controlled requests and timers.
-const component = await readFile(new URL("../src/HostPreparationPanel.vue", import.meta.url), "utf8");
-const hostManagement = await readFile(new URL("../src/HostManagement.vue", import.meta.url), "utf8");
-const hostOverview = await readFile(new URL("../src/HostOverview.vue", import.meta.url), "utf8");
+const component = await readFile(new URL("../src/features/hosts/HostPreparationPanel.vue", import.meta.url), "utf8");
+const hostManagement = await readFile(new URL("../src/features/hosts/HostManagement.vue", import.meta.url), "utf8");
+const hostOverview = await readFile(new URL("../src/features/workspace/HostOverview.vue", import.meta.url), "utf8");
 const app = await readFile(new URL("../src/App.vue", import.meta.url), "utf8");
 const hostHelpers = {};
-new Function("exports", ts.transpileModule(await readFile(new URL("../src/hosts.ts", import.meta.url), "utf8"), {
+new Function("exports", ts.transpileModule(await readFile(new URL("../src/features/hosts/hosts.ts", import.meta.url), "utf8"), {
   compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
 }).outputText)(hostHelpers);
 const source = component.split('<script setup lang="ts">')[1].split("</script>")[0]

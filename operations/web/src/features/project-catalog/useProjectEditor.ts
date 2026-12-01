@@ -1,6 +1,6 @@
 import { onScopeDispose, ref } from "vue";
-import { request } from "../../api";
-import type { ApplicationProject } from "../../applicationProjects";
+import { request } from "../../lib/http/api";
+import type { ApplicationProject } from "./applicationProjects";
 import type { CatalogSaved, DescribeCatalogError } from "./catalogTypes";
 
 export function useProjectEditor(

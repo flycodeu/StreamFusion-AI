@@ -10,60 +10,6 @@ import (
 	"github.com/streamfusion-ai/operations/internal/deploy"
 )
 
-// A host gate and four shared probe slots bound all observation work. The
-// scheduler never waits on a busy host; durable items remain queued for its next tick.
-func (h *HTTP) acquireObservation(ctx context.Context, id string, background bool) (func(), error) {
-	if ctx.Err() != nil {
-		return nil, ctx.Err()
-	}
-	h.observationMu.Lock()
-	defer h.observationMu.Unlock()
-	if h.observationHosts == nil {
-		h.observationHosts = map[string]struct{}{}
-	}
-	if _, busy := h.observationHosts[id]; busy {
-		return nil, errors.New("HOST_BUSY")
-	}
-	if background && len(h.hostCheckSlots) >= 3 {
-		return nil, errors.New("CHECK_BUSY")
-	}
-	select {
-	case h.hostCheckSlots <- struct{}{}:
-	default:
-		return nil, errors.New("CHECK_BUSY")
-	}
-	h.observationHosts[id] = struct{}{}
-	return func() {
-		h.observationMu.Lock()
-		delete(h.observationHosts, id)
-		<-h.hostCheckSlots
-		h.observationMu.Unlock()
-	}, nil
-}
-
-// Foreground checks wait for the current read-only cycle instead of reporting
-// normal scheduler contention as a failure. Waiting never starts another probe.
-func (h *HTTP) waitForObservation(ctx context.Context, id string) (func(), error) {
-	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
-	defer cancel()
-	tick := time.NewTicker(200 * time.Millisecond)
-	defer tick.Stop()
-	for {
-		release, err := h.acquireObservation(ctx, id, false)
-		if err == nil {
-			return release, nil
-		}
-		if err.Error() != "HOST_BUSY" && err.Error() != "CHECK_BUSY" {
-			return nil, err
-		}
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-tick.C:
-		}
-	}
-}
-
 type observationPlan struct {
 	Host                     target
 	Enabled                  bool
@@ -166,7 +112,7 @@ func (h *HTTP) scheduleObservations(ctx context.Context, workers *sync.WaitGroup
 		if len(pending) == 0 && !automatic {
 			continue
 		}
-		release, e := h.acquireObservation(ctx, p.Host.ID, len(pending) == 0)
+		release, e := h.observationGate.Acquire(ctx, p.Host.ID, len(pending) == 0)
 		if e != nil {
 			continue
 		}

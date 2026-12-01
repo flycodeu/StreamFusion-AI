@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"github.com/streamfusion-ai/operations/internal/projectcatalog"
 )
 
 func TestFetchReleaseArtifactUsesOnlyTheVerifiedModuleBuild(t *testing.T) {
@@ -91,7 +93,7 @@ func TestFetchReleaseArtifactUsesOnlyTheVerifiedModuleBuild(t *testing.T) {
 	defer upstream.Close()
 	software := installedJenkinsFixture(t, store, browser, upstream.URL)
 	draft := projectDraft28("jenkins-release")
-	draft.Modules[0].Catalog = &applicationModuleCatalog{Kind: "BACKEND"}
+	draft.Modules[0].Catalog = &projectcatalog.ModuleCatalog{Kind: "BACKEND"}
 	project := applicationResponse(t, browser.call("POST", "/application-projects", draft, 200))
 	module := project.Modules[0]
 	connection := "/application-projects/" + project.ID + "/jenkins-connection"

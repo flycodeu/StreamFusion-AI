@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/streamfusion-ai/operations/internal/deploy"
+	"github.com/streamfusion-ai/operations/internal/installplan"
 	"github.com/streamfusion-ai/operations/internal/serviceinstall"
 )
 
@@ -56,7 +57,7 @@ func TestServiceInstallMatrixControlledProtocol(t *testing.T) {
 					if _, leaked := publicPlan["softwareId"]; leaked {
 						t.Fatal("pending software identity exposed")
 					}
-					var plan softwareInstallPlan
+					var plan installplan.Plan
 					if err := json.Unmarshal([]byte(jsonText(publicPlan)), &plan); err != nil {
 						t.Fatal(err)
 					}
@@ -280,7 +281,7 @@ func matrixProtocolMaterial(t *testing.T, s *Store, b *browser, d serviceinstall
 	return m
 }
 
-func matrixCheckPlanPathsAndPorts(t *testing.T, p softwareInstallPlan) {
+func matrixCheckPlanPathsAndPorts(t *testing.T, p installplan.Plan) {
 	t.Helper()
 	if !strings.HasPrefix(p.Paths.Root, p.Config.StorageRoot+"/") || p.Paths.Data != p.Paths.Root+"/data" || p.Paths.Config != p.Paths.Root+"/config" {
 		t.Fatal("dedicated program/data/config root was not preserved", p.Paths)
@@ -297,7 +298,7 @@ func matrixCheckPlanPathsAndPorts(t *testing.T, p softwareInstallPlan) {
 		t.Fatal("not every active protocol was returned", len(p.PortMappings), len(expected))
 	}
 	for n, port := range expected {
-		if p.PortMappings[n] != (installPortMapping{Key: port.Key, Address: port.BindAddress, HostPort: port.HostPort, ContainerPort: port.ContainerPort, Protocol: port.Protocol}) {
+		if p.PortMappings[n] != (installplan.PortMapping{Key: port.Key, Address: port.BindAddress, HostPort: port.HostPort, ContainerPort: port.ContainerPort, Protocol: port.Protocol}) {
 			t.Fatal("public port mapping changed", p.PortMappings[n], port)
 		}
 	}

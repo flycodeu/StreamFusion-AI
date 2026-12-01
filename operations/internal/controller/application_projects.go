@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/streamfusion-ai/operations/internal/deploy"
+	"github.com/streamfusion-ai/operations/internal/projectcatalog"
 )
 
 func (h *HTTP) applicationProjectsRoute(w http.ResponseWriter, r *http.Request, s *session, route string) bool {
@@ -167,8 +168,8 @@ type applicationReader interface {
 	Query(string, ...any) (*sql.Rows, error)
 }
 
-func readApplicationProject(q applicationReader, id string) (applicationProject, error) {
-	p := applicationProject{Repositories: []applicationRepository{}, Modules: []applicationModule{}, Environments: []applicationEnvironment{}}
+func readApplicationProject(q applicationReader, id string) (projectcatalog.Project, error) {
+	p := projectcatalog.Project{Repositories: []projectcatalog.Repository{}, Modules: []projectcatalog.Module{}, Environments: []projectcatalog.Environment{}}
 	err := q.QueryRow("SELECT id,code,name,description,jenkins_url,CAST(version AS TEXT),archived,created_at,updated_at FROM application_projects WHERE id=?", id).Scan(&p.ID, &p.Code, &p.Name, &p.Description, &p.JenkinsURL, &p.Version, &p.Archived, &p.CreatedAt, &p.UpdatedAt)
 	if err != nil {
 		return p, err
@@ -178,7 +179,7 @@ func readApplicationProject(q applicationReader, id string) (applicationProject,
 		return p, err
 	}
 	for rows.Next() {
-		var item applicationRepository
+		var item projectcatalog.Repository
 		if err = rows.Scan(&item.ID, &item.Name, &item.URL, &item.GitAccountID, &item.Branch, &item.JenkinsCredentialID); err != nil {
 			break
 		}
@@ -197,7 +198,7 @@ func readApplicationProject(q applicationReader, id string) (applicationProject,
 	}
 	for rows.Next() {
 		var raw string
-		var item applicationModule
+		var item projectcatalog.Module
 		if err = rows.Scan(&raw); err == nil {
 			err = json.Unmarshal([]byte(raw), &item)
 		}
@@ -219,7 +220,7 @@ func readApplicationProject(q applicationReader, id string) (applicationProject,
 	}
 	positions := map[string]int{}
 	for rows.Next() {
-		item := applicationEnvironment{Deployments: []applicationDeployment{}}
+		item := projectcatalog.Environment{Deployments: []projectcatalog.Deployment{}}
 		if err = rows.Scan(&item.ID, &item.Name); err != nil {
 			break
 		}
@@ -239,7 +240,7 @@ func readApplicationProject(q applicationReader, id string) (applicationProject,
 	}
 	for rows.Next() {
 		var environment, raw string
-		var item applicationDeployment
+		var item projectcatalog.Deployment
 		if err = rows.Scan(&environment, &raw); err == nil {
 			err = json.Unmarshal([]byte(raw), &item)
 		}
@@ -277,7 +278,7 @@ func formatHTTPOrigin(host string, port int) string {
 	return fmt.Sprintf("http://%s:%d", host, port)
 }
 
-func computeDeploymentAccessURL(hostAddr string, d applicationDeployment) string {
+func computeDeploymentAccessURL(hostAddr string, d projectcatalog.Deployment) string {
 	if d.DeployMode == "STATIC" && d.Nginx != nil {
 		host := hostAddr
 		serverName := strings.TrimSpace(d.Nginx.ServerName)
@@ -300,7 +301,7 @@ func computeDeploymentAccessURL(hostAddr string, d applicationDeployment) string
 	return formatHTTPOrigin(hostAddr, port)
 }
 
-func populateDeploymentAccessURLs(q applicationReader, p *applicationProject) {
+func populateDeploymentAccessURLs(q applicationReader, p *projectcatalog.Project) {
 	needHosts := false
 	for _, env := range p.Environments {
 		for _, dep := range env.Deployments {
@@ -390,7 +391,7 @@ func (h *HTTP) listApplicationProjects(w http.ResponseWriter, r *http.Request) {
 		h.internal(w, r, err)
 		return
 	}
-	items := []applicationProject{}
+	items := []projectcatalog.Project{}
 	for _, id := range ids {
 		item, e := readApplicationProject(tx, id)
 		if e != nil {
@@ -403,7 +404,7 @@ func (h *HTTP) listApplicationProjects(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *HTTP) saveApplicationProject(w http.ResponseWriter, r *http.Request, s *session, id string, archive bool) {
-	var in applicationProject
+	var in projectcatalog.Project
 	if archive {
 		var body struct {
 			Version string `json:"version"`
@@ -422,7 +423,7 @@ func (h *HTTP) saveApplicationProject(w http.ResponseWriter, r *http.Request, s 
 			h.fail(w, r, 400, "INVALID_INPUT", "项目标识不匹配")
 			return
 		}
-		if err := normalizeApplicationProject(&in); err != nil {
+		if err := projectcatalog.NormalizeProject(&in); err != nil {
 			h.fail(w, r, 400, "APPLICATION_CONFIG_INVALID", err.Error())
 			return
 		}
@@ -437,7 +438,7 @@ func (h *HTTP) saveApplicationProject(w http.ResponseWriter, r *http.Request, s 
 	defer tx.Rollback()
 	now := Now()
 	action := "APPLICATION_PROJECT_SAVED"
-	var old applicationProject
+	var old projectcatalog.Project
 	if id == "" {
 		id = uuid.NewString()
 		in.ID = id
@@ -473,10 +474,10 @@ func (h *HTTP) saveApplicationProject(w http.ResponseWriter, r *http.Request, s 
 		_, err = tx.Exec("UPDATE application_projects SET code=?,name=?,description=?,jenkins_url=?,archived=?,version=version+1,updated_at=? WHERE id=?", in.Code, in.Name, in.Description, in.JenkinsURL, in.Archived, now, id)
 	}
 	if err == nil && !archive {
-		err = validateApplicationDeploymentBindings(in)
+		err = projectcatalog.ValidateDeploymentBindings(in)
 	}
 	if err == nil && !archive {
-		err = validateApplicationDeploymentModes(in, old)
+		err = projectcatalog.ValidateDeploymentModes(in, old)
 	}
 	if err == nil && !archive {
 		err = validateApplicationReferences(tx, in)
@@ -497,13 +498,13 @@ func (h *HTTP) saveApplicationProject(w http.ResponseWriter, r *http.Request, s 
 	}
 	in.UpdatedAt = now
 	if in.Repositories == nil {
-		in.Repositories = []applicationRepository{}
+		in.Repositories = []projectcatalog.Repository{}
 	}
 	if in.Modules == nil {
-		in.Modules = []applicationModule{}
+		in.Modules = []projectcatalog.Module{}
 	}
 	if in.Environments == nil {
-		in.Environments = []applicationEnvironment{}
+		in.Environments = []projectcatalog.Environment{}
 	}
 	h.success(w, r, in)
 }
@@ -523,16 +524,12 @@ func (h *HTTP) applicationSaveError(w http.ResponseWriter, r *http.Request, err 
 	}
 }
 
-type applicationInvalid string
-
-func (e applicationInvalid) Error() string { return string(e) }
-
 func applicationConfigError(err error) bool {
-	var invalid applicationInvalid
+	var invalid projectcatalog.Invalid
 	return errors.As(err, &invalid)
 }
 
-func saveApplicationChildren(tx *sql.Tx, p applicationProject) error {
+func saveApplicationChildren(tx *sql.Tx, p projectcatalog.Project) error {
 	kept := map[string]map[string]bool{}
 	for _, table := range []string{"application_repositories", "application_modules", "application_environments", "application_deployments"} {
 		kept[table] = map[string]bool{}
@@ -546,7 +543,7 @@ func saveApplicationChildren(tx *sql.Tx, p applicationProject) error {
 				return err
 			}
 			if err == nil && (oldEnvironment != environment.ID || oldModule != deployment.ModuleID) {
-				return applicationInvalid("改变部署所属模块或环境时，请删除原配置后新增")
+				return projectcatalog.Invalid("改变部署所属模块或环境时，请删除原配置后新增")
 			}
 		}
 	}
@@ -562,7 +559,7 @@ func saveApplicationChildren(tx *sql.Tx, p applicationProject) error {
 			return err
 		}
 		if err == nil && project != p.ID {
-			return applicationInvalid("配置条目属于其他项目，请刷新后重试")
+			return projectcatalog.Invalid("配置条目属于其他项目，请刷新后重试")
 		}
 		kept[table][id] = true
 		return nil

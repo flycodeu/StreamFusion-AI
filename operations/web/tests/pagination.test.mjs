@@ -4,7 +4,7 @@ import { test } from "node:test";
 import * as vue from "vue";
 import ts from "typescript";
 
-const helperSource = await readFile(new URL("../src/pagination.ts", import.meta.url), "utf8");
+const helperSource = await readFile(new URL("../src/shared/pagination/pagination.ts", import.meta.url), "utf8");
 const makePaginationModule = new Function("require", "exports", "ResizeObserver", "getComputedStyle", "window", ts.transpileModule(helperSource, {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 }).outputText);
@@ -98,7 +98,7 @@ function componentScript(source) {
     compilerOptions: { module: ts.ModuleKind.None, target: ts.ScriptTarget.ES2022 },
   }).outputText;
 }
-const pagerSource = await readFile(new URL("../src/OpsPagination.vue", import.meta.url), "utf8");
+const pagerSource = await readFile(new URL("../src/shared/ui/OpsPagination.vue", import.meta.url), "utf8");
 const makePager = new Function("computed", "pageSizes", "defineProps", "withDefaults", "defineEmits",
   componentScript(pagerSource) + "\nreturn { changePage, changeSize, numberedLayout };");
 
@@ -135,10 +135,10 @@ test("pager blocks disabled and unavailable cursor actions without inventing tot
   assert.equal(pager.numberedLayout.value, "total, sizes");
 });
 
-const logsSource = await readFile(new URL("../src/SoftwareLogs.vue", import.meta.url), "utf8");
+const logsSource = await readFile(new URL("../src/features/software/logs/SoftwareLogs.vue", import.meta.url), "utf8");
 const makeLogs = new Function("computed", "ref", "watch", "onUnmounted", "defineProps", "defineEmits", "request", "requestAllPages", "ApiError", "hostTime", "jobKindLabel", "softwareJobStatusLabel", "softwareLifecycleAvailable", "softwareState", "setTimeout", "clearTimeout",
   componentScript(logsSource) + "\nreturn { page, pageSize, records, selected, selectedId, query, cursors, loadRecords, changePage }; ");
-const listPagesSource = await readFile(new URL("../src/listPages.ts", import.meta.url), "utf8");
+const listPagesSource = await readFile(new URL("../src/shared/pagination/listPages.ts", import.meta.url), "utf8");
 const makeListPages = new Function("request", ts.transpileModule(listPagesSource.replace(/^import .+;\r?$/gm, "").replace(/\bexport /g, ""), {
   compilerOptions: { module: ts.ModuleKind.None, target: ts.ScriptTarget.ES2022 },
 }).outputText + "\nreturn requestAllPages;");
@@ -189,7 +189,7 @@ test("audit paging fetches older pages, preserves detail, resets size once and i
 });
 
 test("host filters reset the list page while the open host remains selected", async t => {
-  const source = await readFile(new URL("../src/HostManagement.vue", import.meta.url), "utf8");
+  const source = await readFile(new URL("../src/features/hosts/HostManagement.vue", import.meta.url), "utf8");
   const scope = vue.effectScope(); t.after(() => scope.stop());
   const setup = new Function("computed", "ref", "watch", "nextTick", "onMounted", "onUnmounted", "defineProps", "defineEmits", "usePagination", "hostObservationExpired",
     componentScript(source) + "\nreturn { hosts, query, page, pagedHosts, detailId, detail }; ");

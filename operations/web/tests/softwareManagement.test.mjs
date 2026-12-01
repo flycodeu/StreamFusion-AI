@@ -1,3 +1,4 @@
+import { sourceModuleName } from "./sourceStubs.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
@@ -6,8 +7,8 @@ import ts from "typescript";
 
 const compile = source => ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } }).outputText;
 const parameters = {};
-new Function("exports", compile(await readFile(new URL("../src/softwareManagement.ts", import.meta.url), "utf8")))(parameters);
-const component = (await readFile(new URL("../src/SoftwareManagementPanel.vue", import.meta.url), "utf8")).split('<script setup lang="ts">')[1].split("</script>")[0];
+new Function("exports", compile(await readFile(new URL("../src/features/software/actions/softwareManagement.ts", import.meta.url), "utf8")))(parameters);
+const component = (await readFile(new URL("../src/features/software/instances/SoftwareManagementPanel.vue", import.meta.url), "utf8")).split('<script setup lang="ts">')[1].split("</script>")[0];
 const copy = value => JSON.parse(JSON.stringify(value));
 class TestApiError extends Error { constructor(code) { super("资源已变化，请重新检查"); this.code = code; this.status = 409; } }
 const definition = { management: { parameters: [{ key: "ADMIN", label: "管理密码", type: "CREDENTIAL" }], operations: [
@@ -39,9 +40,9 @@ function harness({ lastJobId = "", status = "SUCCEEDED", loseReceipt = false, ma
   const exports = {};
   scope.run(() => new Function("require", "exports", "defineProps", "defineEmits", "setTimeout", "clearTimeout", compile(component + "\nexport { load, check, submit, reconcile, chooseOperation, selectOperation, operations, operationKey, operationParameters, operationCredentialRefs, parameters, credentialRefs, context, job, pending, blocked, closeBlocked, dirty, pendingSelection, error, sharedFields, configurationReady, currentValues, readConfiguration, checkMigration, migrationChecked, acknowledgementPaused, needsAccount };"))(name => {
     if (name === "vue") return { ...vue, onUnmounted: callback => cleanups.push(callback) };
-    if (name === "./api") return { request, ApiError: TestApiError };
-    if (name === "./softwareManagement") return parameters;
-    if (name === "./software") return {};
+    if (sourceModuleName(name) === "./api") return { request, ApiError: TestApiError };
+    if (sourceModuleName(name) === "./softwareManagement") return parameters;
+    if (sourceModuleName(name) === "./software") return {};
     return {};
   }, exports, () => props, () => (...args) => events.push(args), timers?.setTimeout || setTimeout, timers?.clearTimeout || clearTimeout));
   props.active = true;
@@ -221,14 +222,14 @@ test("configuration readonly work can close while a missing writable receipt sta
 });
 
 test("closing an initial configuration load aborts it and ignores its late response", async () => {
-  const source = (await readFile(new URL("../src/SoftwareConfigurationDialog.vue", import.meta.url), "utf8")).split('<script setup lang="ts">')[1].split("</script>")[0];
+  const source = (await readFile(new URL("../src/features/software/configuration/SoftwareConfigurationDialog.vue", import.meta.url), "utf8")).split('<script setup lang="ts">')[1].split("</script>")[0];
   const props = { item: { id: "software", name: "测试" } }, events = [], cleanups = [], scope = vue.effectScope(), form = {};
   let finish, signal;
   const delayed = new Promise(resolve => { finish = resolve; });
   scope.run(() => new Function("require", "exports", "defineProps", "defineEmits", compile(source + "\nexport { loading, detail, close };"))(name => {
     if (name === "vue") return { ...vue, onUnmounted: callback => cleanups.push(callback) };
-    if (name === "./api") return { request: (_path, _method, _body, abort) => { signal = abort; return delayed; } };
-    if (name === "./softwareManagement") return parameters;
+    if (sourceModuleName(name) === "./api") return { request: (_path, _method, _body, abort) => { signal = abort; return delayed; } };
+    if (sourceModuleName(name) === "./softwareManagement") return parameters;
     return {};
   }, form, () => props, () => (...args) => events.push(args)));
   try {

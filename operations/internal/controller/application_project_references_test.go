@@ -7,20 +7,21 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/streamfusion-ai/operations/internal/projectcatalog"
 )
 
-func applicationReferenceDraft(hostID string) applicationProject {
+func applicationReferenceDraft(hostID string) projectcatalog.Project {
 	moduleID := uuid.NewString()
-	return applicationProject{
+	return projectcatalog.Project{
 		Code: "reference-project", Name: "引用保护项目",
-		Modules:      []applicationModule{{ID: moduleID, Name: "后端", Directory: ".", Build: applicationBuild{Kind: "COMMAND", HostID: hostID, Account: "ubuntu"}, Runtime: applicationRuntime{Kind: "NATIVE"}}},
-		Environments: []applicationEnvironment{{ID: uuid.NewString(), Name: "test", Deployments: []applicationDeployment{{ID: uuid.NewString(), ModuleID: moduleID, HostID: hostID}}}},
+		Modules:      []projectcatalog.Module{{ID: moduleID, Name: "后端", Directory: ".", Build: projectcatalog.Build{Kind: "COMMAND", HostID: hostID, Account: "ubuntu"}, Runtime: projectcatalog.Runtime{Kind: "NATIVE"}}},
+		Environments: []projectcatalog.Environment{{ID: uuid.NewString(), Name: "test", Deployments: []projectcatalog.Deployment{{ID: uuid.NewString(), ModuleID: moduleID, HostID: hostID}}}},
 	}
 }
 
-func applicationResponse(t *testing.T, response *httptest.ResponseRecorder) applicationProject {
+func applicationResponse(t *testing.T, response *httptest.ResponseRecorder) projectcatalog.Project {
 	t.Helper()
-	var result struct{ Data applicationProject }
+	var result struct{ Data projectcatalog.Project }
 	if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil {
 		t.Fatal(err)
 	}
@@ -93,7 +94,7 @@ func TestApplicationProjectCredentialsProtectExactRevisionAndKeepSecretsOutOfDra
 	id := credential["id"].(string)
 	b.call("POST", "/credentials/"+id+"/revisions", map[string]string{"name": "应用Token", "kind": "TOKEN", "secret": secret + "-next", "expectedRevision": "1"}, 201)
 	draft := applicationReferenceDraft(host)
-	draft.Environments[0].Deployments[0].Variables = []applicationVariable{{Name: "API_TOKEN", CredentialID: id, CredentialRevision: "1"}}
+	draft.Environments[0].Deployments[0].Variables = []projectcatalog.Variable{{Name: "API_TOKEN", CredentialID: id, CredentialRevision: "1"}}
 	project := applicationResponse(t, b.call("POST", "/application-projects", draft, 200))
 	response := b.call("POST", "/credentials/"+id+"/revisions/1/revoke", nil, 409)
 	if !strings.Contains(response.Body.String(), "CREDENTIAL_IN_USE") {
@@ -115,7 +116,7 @@ func TestApplicationProjectProtectsGitAccountWithoutRepositoryBinding(t *testing
 	s, b, host, account, remote := gitControllerFixture(t)
 	draft := applicationReferenceDraft(host)
 	repositoryID := uuid.NewString()
-	draft.Repositories = []applicationRepository{{ID: repositoryID, Name: "后端仓库", URL: "git@git.example:team/repo.git", GitAccountID: account["id"].(string), Branch: "main"}}
+	draft.Repositories = []projectcatalog.Repository{{ID: repositoryID, Name: "后端仓库", URL: "git@git.example:team/repo.git", GitAccountID: account["id"].(string), Branch: "main"}}
 	draft.Modules[0].RepositoryID = repositoryID
 	project := applicationResponse(t, b.call("POST", "/application-projects", draft, 200))
 	remote.mu.Lock()

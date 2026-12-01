@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/streamfusion-ai/operations/internal/projectcatalog"
 )
 
 func TestProjectConnectionCreatesAndRunsTypedPipelines(t *testing.T) {
@@ -79,27 +80,27 @@ func TestProjectConnectionCreatesAndRunsTypedPipelines(t *testing.T) {
 	defer upstream.Close()
 	software := installedJenkinsFixture(t, store, b, upstream.URL)
 	draft := projectDraft28("typed-qa")
-	draft.Modules[0].Catalog = &applicationModuleCatalog{Kind: "BACKEND"}
+	draft.Modules[0].Catalog = &projectcatalog.ModuleCatalog{Kind: "BACKEND"}
 	draft.Modules[0].Directory = "stack/platform-api"
 	for _, kind := range []string{"FRONTEND", "ALGORITHM", "OTHER"} {
 		m := draft.Modules[0]
 		m.ID = uuid.NewString()
 		m.Name = kind
 		m.Directory = "module-" + strings.ToLower(kind)
-		m.Catalog = &applicationModuleCatalog{Kind: kind}
+		m.Catalog = &projectcatalog.ModuleCatalog{Kind: kind}
 		if kind == "FRONTEND" {
 			m.Directory = "stack/platform-web"
 		}
 		draft.Modules = append(draft.Modules, m)
 	}
-	otherRepo := applicationRepository{ID: uuid.NewString(), Name: "独立仓库", URL: "https://github.com/example/standalone.git", Branch: "main"}
+	otherRepo := projectcatalog.Repository{ID: uuid.NewString(), Name: "独立仓库", URL: "https://github.com/example/standalone.git", Branch: "main"}
 	draft.Repositories = append(draft.Repositories, otherRepo)
 	standaloneWeb := draft.Modules[1]
 	standaloneWeb.ID, standaloneWeb.Name, standaloneWeb.RepositoryID = uuid.NewString(), "独立前端", otherRepo.ID
 	draft.Modules = append(draft.Modules, standaloneWeb)
 	pythonModule := draft.Modules[0]
 	pythonModule.ID, pythonModule.Name, pythonModule.Directory = uuid.NewString(), "camera-inspector", "camera-inspector"
-	pythonModule.Catalog = &applicationModuleCatalog{Kind: "OTHER", Environment: "Python >=3.12,<3.13、uv"}
+	pythonModule.Catalog = &projectcatalog.ModuleCatalog{Kind: "OTHER", Environment: "Python >=3.12,<3.13、uv"}
 	draft.Modules = append(draft.Modules, pythonModule)
 	p := applicationResponse(t, b.call("POST", "/application-projects", draft, 200))
 	root := "/application-projects/" + p.ID
@@ -357,7 +358,7 @@ func TestJenkinsCreateItemErrorClassificationWithoutHeader(t *testing.T) {
 
 	software := installedJenkinsFixture(t, store, b, upstream.URL)
 	draft := projectDraft28("create-item-errors")
-	draft.Modules[0].Catalog = &applicationModuleCatalog{Kind: "BACKEND"}
+	draft.Modules[0].Catalog = &projectcatalog.ModuleCatalog{Kind: "BACKEND"}
 	p := applicationResponse(t, b.call("POST", "/application-projects", draft, 200))
 	conn := "/application-projects/" + p.ID + "/jenkins-connection"
 	callSoftwareLogin(t, b, "POST", conn, softwareLoginTestPeer, b.encrypt(conn, map[string]string{

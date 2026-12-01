@@ -5,7 +5,7 @@ import { ref } from "vue";
 import ts from "typescript";
 
 const source = await readFile(
-  new URL("../src/hostMetrics.ts", import.meta.url),
+  new URL("../src/features/hosts/hostMetrics.ts", import.meta.url),
   "utf8",
 );
 const compiled = ts.transpileModule(source, {
@@ -85,7 +85,7 @@ test("failed and paused observations retain confirmed data with plain Chinese st
 });
 
 const panelSource = (
-  await readFile(new URL("../src/HostSystemPanel.vue", import.meta.url), "utf8")
+  await readFile(new URL("../src/features/hosts/HostSystemPanel.vue", import.meta.url), "utf8")
 )
   .split('<script setup lang="ts">')[1]
   .split("</script>")[0]

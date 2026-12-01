@@ -11,7 +11,7 @@ import (
 	"github.com/google/uuid"
 )
 
-//go:embed schema.sql
+//go:embed testdata/schema/v1.sql
 var schema string
 
 // Historical migrations are exercised on isolated fixtures.

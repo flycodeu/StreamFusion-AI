@@ -1,4 +1,4 @@
-import type { ApplicationProject } from "../../applicationProjects";
+import type { ApplicationProject } from "./applicationProjects";
 
 export type CatalogSaved = (
   project: ApplicationProject,

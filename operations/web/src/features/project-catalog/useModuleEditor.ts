@@ -7,7 +7,7 @@ import {
   type InspectedModule,
   type ModuleKind,
   type ProjectModule,
-} from "../../applicationProjects";
+} from "./applicationProjects";
 import type { CatalogSaved, DescribeCatalogError } from "./catalogTypes";
 import { saveModuleCatalog, type RepositoryEdit } from "./saveModuleCatalog";
 

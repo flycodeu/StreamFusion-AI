@@ -1,3 +1,4 @@
+import { sourceStub } from "./sourceStubs.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
@@ -6,12 +7,12 @@ import ts from "typescript";
 function load(source,imports={},globals={}) {
   const module={exports:{}};
   const code=ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText;
-  new Function("require","module","exports",...Object.keys(globals),code)(name=>imports[name],module,module.exports,...Object.values(globals));
+  new Function("require","module","exports",...Object.keys(globals),code)(name=>sourceStub(imports, name),module,module.exports,...Object.values(globals));
   return module.exports;
 }
-const model=load(await readFile(new URL("../src/gitManagement.ts",import.meta.url),"utf8"));
-const pagination=load(await readFile(new URL("../src/pagination.ts",import.meta.url),"utf8"),{vue});
-const source=(await readFile(new URL("../src/GitManagementPanel.vue",import.meta.url),"utf8")).split('<script setup lang="ts">')[1].split("</script>")[0];
+const model=load(await readFile(new URL("../src/features/git/gitManagement.ts",import.meta.url),"utf8"));
+const pagination=load(await readFile(new URL("../src/shared/pagination/pagination.ts",import.meta.url),"utf8"),{vue});
+const source=(await readFile(new URL("../src/features/git/GitManagementPanel.vue",import.meta.url),"utf8")).split('<script setup lang="ts">')[1].split("</script>")[0];
 const profile={...model.newGitProfile(),id:"profile",hostId:"host",systemAccount:"flycode",name:"工作账号",sshHost:"git.example.test",username:"developer",credentialId:"saved-token",credentialRevision:"1",version:"1",configuredVersion:"1"};
 test("a configured Git account can be reused for GitHub and self-hosted GitLab URLs", () => {
   assert.equal(model.gitAccountRemote({...profile,sshHost:"github.com"}, "git@github.com:owner/project.git"), "https://developer@github.com/owner/project.git");

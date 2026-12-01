@@ -1,6 +1,6 @@
 import type {
   ModuleConfigDraft, ModuleVariable, NginxDeployConfig, ProjectServiceRegistration,
-} from "../../applicationProjects";
+} from "../project-catalog/applicationProjects";
 
 export interface EnvironmentFormVariable {
   name: string;

@@ -5,13 +5,14 @@ import (
 	"testing"
 
 	"github.com/streamfusion-ai/operations/internal/deploy"
+	"github.com/streamfusion-ai/operations/internal/projectcatalog"
 )
 
 func TestStreamFusionSiteRequiresProjectBackendAndKeepsSPARoutes(t *testing.T) {
-	web := applicationModule{ID: "web", Directory: "platform-web", RepositoryID: "repo"}
-	api := applicationModule{ID: "api", Directory: "platform-api", RepositoryID: "repo"}
-	p := projectDeploymentContext{module: web, project: applicationProject{Modules: []applicationModule{web, api}}}
-	p.draft.Nginx = &applicationNginxDeploy{}
+	web := projectcatalog.Module{ID: "web", Directory: "platform-web", RepositoryID: "repo"}
+	api := projectcatalog.Module{ID: "api", Directory: "platform-api", RepositoryID: "repo"}
+	p := projectDeploymentContext{module: web, project: projectcatalog.Project{Modules: []projectcatalog.Module{web, api}}}
+	p.draft.Nginx = &projectcatalog.NginxDeploy{}
 	for _, tt := range []struct {
 		name     string
 		spa      bool
@@ -33,9 +34,9 @@ func TestStreamFusionSiteRequiresProjectBackendAndKeepsSPARoutes(t *testing.T) {
 		{name: "overlapping API", spa: true, path: "/api", dest: "api", strip: true, conflict: "/api/actuator"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			p.draft.Nginx.ProxyRules = []applicationNginxProxyRule{{Location: tt.path, TargetModuleID: tt.dest, StripPrefix: tt.strip}}
+			p.draft.Nginx.ProxyRules = []projectcatalog.NginxProxyRule{{Location: tt.path, TargetModuleID: tt.dest, StripPrefix: tt.strip}}
 			if tt.conflict != "" {
-				p.draft.Nginx.ProxyRules = append(p.draft.Nginx.ProxyRules, applicationNginxProxyRule{Location: tt.conflict})
+				p.draft.Nginx.ProxyRules = append(p.draft.Nginx.ProxyRules, projectcatalog.NginxProxyRule{Location: tt.conflict})
 			}
 			site := deploy.ProjectSite{SPA: tt.spa, ServerName: "platform.example.test"}
 			if err := configureStreamFusionProjectSite(p, &site); (err == nil) != tt.ok {
@@ -46,7 +47,7 @@ func TestStreamFusionSiteRequiresProjectBackendAndKeepsSPARoutes(t *testing.T) {
 			}
 		})
 	}
-	p.draft.Nginx.ProxyRules = []applicationNginxProxyRule{{Location: "/api", TargetModuleID: "api", StripPrefix: true}}
+	p.draft.Nginx.ProxyRules = []projectcatalog.NginxProxyRule{{Location: "/api", TargetModuleID: "api", StripPrefix: true}}
 	if err := configureStreamFusionProjectSite(p, &deploy.ProjectSite{SPA: true, ServerName: "_"}); err == nil || err.Error() != "PROJECT_STREAMFUSION_SITE_NAME_REQUIRED" {
 		t.Fatalf("expected a concrete server name, got %v", err)
 	}

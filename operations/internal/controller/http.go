@@ -20,6 +20,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/streamfusion-ai/operations/internal/hosts"
 	"golang.org/x/crypto/bcrypt"
 )
 
@@ -46,8 +47,7 @@ type HTTP struct {
 	platformToken    []byte
 	hostCheckSlots   chan struct{}
 	targetPackageDir string
-	observationMu    sync.Mutex
-	observationHosts map[string]struct{}
+	observationGate  *hosts.ObservationGate
 	systemMu         sync.Mutex
 	systemCachedAt   time.Time
 	systemCache      systemMetrics
@@ -70,7 +70,8 @@ func NewHTTP(s *Store, origin string, assets http.Handler, logger *log.Logger) (
 	if err != nil {
 		return nil, err
 	}
-	return &HTTP{store: s, origin: u, assets: assets, started: time.Now(), logger: logger, hashSlots: make(chan struct{}, 2), dummyHash: dummy, hostCheckSlots: make(chan struct{}, 4), targetPackageDir: targetReleaseDirectory()}, nil
+	slots := make(chan struct{}, 4)
+	return &HTTP{store: s, origin: u, assets: assets, started: time.Now(), logger: logger, hashSlots: make(chan struct{}, 2), dummyHash: dummy, hostCheckSlots: slots, observationGate: hosts.NewObservationGate(slots), targetPackageDir: targetReleaseDirectory()}, nil
 }
 
 // ConfigurePlatformTokenFile enables the server-to-server preview catalog.

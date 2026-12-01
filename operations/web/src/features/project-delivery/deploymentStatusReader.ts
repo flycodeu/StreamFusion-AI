@@ -1,5 +1,5 @@
 import { shallowReactive } from "vue";
-import type { DeploymentStatus } from "../../projectDeployments";
+import type { DeploymentStatus } from "./deployment/projectDeployments";
 
 interface DeploymentObservation {
   status?: DeploymentStatus;

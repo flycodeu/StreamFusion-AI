@@ -70,9 +70,6 @@ type importInput struct {
 }
 
 func jsonText(v any) string { b, _ := json.Marshal(v); return string(b) }
-func validName(n string) bool {
-	return len(strings.TrimSpace(n)) > 0 && len([]rune(n)) <= 60 && !strings.ContainsAny(n, "\r\n\x00")
-}
 func (h *HTTP) opsError(w http.ResponseWriter, r *http.Request, e error) {
 	if errors.Is(e, sql.ErrNoRows) {
 		h.fail(w, r, 404, "NOT_FOUND", "对象不存在")

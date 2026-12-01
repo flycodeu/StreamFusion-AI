@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/streamfusion-ai/operations/internal/deploy"
+	"github.com/streamfusion-ai/operations/internal/projectdelivery"
 )
 
 type projectDeploymentSnapshot struct {
@@ -20,65 +21,6 @@ type projectDeploymentSnapshot struct {
 	BuildNumber    int                      `json:"buildNumber"`
 	Artifact       projectBuildArtifact     `json:"artifact"`
 	Spec           deploy.ProjectDeployment `json:"spec"`
-}
-
-type projectDeploymentJob struct {
-	JobID       string `json:"jobId"`
-	Action      string `json:"action"`
-	Status      string `json:"status"`
-	Phase       string `json:"phase"`
-	ErrorCode   string `json:"errorCode,omitempty"`
-	Health      string `json:"health,omitempty"`
-	ObservedAt  string `json:"observedAt"`
-	TraceID     string `json:"traceId"`
-	BuildNumber int    `json:"buildNumber,omitempty"`
-	Commit      string `json:"commit,omitempty"`
-	ReleaseID   string `json:"releaseId,omitempty"`
-}
-
-type projectDeploymentVersion struct {
-	ReleaseID      string `json:"releaseId"`
-	BuildNumber    int    `json:"buildNumber"`
-	Commit         string `json:"commit"`
-	ObservedAt     string `json:"observedAt"`
-	Kind           string `json:"kind"`
-	TargetID       string `json:"targetId"`
-	HostName       string `json:"hostName"`
-	Address        string `json:"address,omitempty"`
-	Port           int    `json:"port"`
-	ServerName     string `json:"serverName,omitempty"`
-	SiteHealthPath string `json:"siteHealthPath,omitempty"`
-}
-
-const projectJobSummaryFields = `id,action,status,phase,error_code,health,updated_at,trace_id,build_number,commit_id,release_id`
-const projectObservationValidity = 5 * time.Minute
-
-func scanProjectJob(row *sql.Row) (job projectDeploymentJob, err error) {
-	err = row.Scan(&job.JobID, &job.Action, &job.Status, &job.Phase, &job.ErrorCode, &job.Health,
-		&job.ObservedAt, &job.TraceID, &job.BuildNumber, &job.Commit, &job.ReleaseID)
-	return
-}
-
-func readProjectVersion(q applicationReader, id string) (*projectDeploymentVersion, error) {
-	if id == "" {
-		return nil, nil
-	}
-	var v projectDeploymentVersion
-	err := q.QueryRow(`SELECT id,build_number,commit_id,updated_at,coalesce(target_id,''),host_name,
-		coalesce(json_extract(snapshot_json,'$.spec.kind'),''),coalesce(json_extract(snapshot_json,'$.spec.address'),''),
-		coalesce(json_extract(snapshot_json,'$.spec.port'),0),coalesce(json_extract(snapshot_json,'$.spec.site.serverName'),''),
-		coalesce(json_extract(snapshot_json,'$.spec.site.healthPath'),'')
-		FROM project_deployment_jobs WHERE id=? AND action='DEPLOY' AND status='SUCCEEDED'`, id).
-		Scan(&v.ReleaseID, &v.BuildNumber, &v.Commit, &v.ObservedAt, &v.TargetID, &v.HostName, &v.Kind, &v.Address, &v.Port, &v.ServerName, &v.SiteHealthPath)
-	return &v, err
-}
-
-func readProjectVersions(q applicationReader, id string) (current, previous string, err error) {
-	err = q.QueryRow(`SELECT current_id,coalesce(previous_id,'') FROM project_deployment_running WHERE deployment_id=?`, id).Scan(&current, &previous)
-	if errors.Is(err, sql.ErrNoRows) {
-		err = nil
-	}
-	return
 }
 
 var projectDeploymentErrors = map[string]string{
@@ -205,112 +147,17 @@ func (h *HTTP) projectDeploymentStatus(w http.ResponseWriter, r *http.Request, p
 		return
 	}
 	defer tx.Rollback()
-	kind, err := readProjectDeploymentKind(tx, projectID, id)
+	data, err := projectdelivery.ReadStatus(tx, projectID, id)
 	if err != nil {
-		h.opsError(w, r, err)
-		return
-	}
-	data := map[string]any{"health": "NOT_DEPLOYED"}
-	if kind != "" {
-		data["kind"] = kind
-	}
-	current, previous, err := readProjectVersions(tx, id)
-	if err == nil && current != "" {
-		data["health"] = "UNKNOWN"
-		data["current"], err = readProjectVersion(tx, current)
-	}
-	if previous != "" && err == nil {
-		data["previous"], err = readProjectVersion(tx, previous)
-	}
-	if err == nil {
-		err = readProjectDeploymentActivity(tx, id, current, data)
-	}
-	if err != nil {
-		h.internal(w, r, err)
+		var registration *projectdelivery.RegistrationReadError
+		if errors.As(err, &registration) {
+			h.opsError(w, r, registration.Err)
+		} else {
+			h.internal(w, r, err)
+		}
 		return
 	}
 	h.success(w, r, data)
-}
-
-// Status polling needs the kind and the release records for one registration,
-// not the full project configuration used when planning changes.
-func readProjectDeploymentKind(q applicationReader, projectID, id string) (string, error) {
-	var moduleKind, deployMode, managedInstanceID string
-	err := q.QueryRow(`SELECT coalesce(json_extract(m.config_json,'$.catalog.kind'),''),
-		coalesce(json_extract(d.config_json,'$.deployMode'),''),
-		coalesce(json_extract(d.config_json,'$.managedInstanceId'),'')
-		FROM application_deployments d
-		JOIN application_modules m ON m.project_id=d.project_id AND m.id=d.module_id
-		WHERE d.project_id=? AND d.id=?`, projectID, id).Scan(&moduleKind, &deployMode, &managedInstanceID)
-	if err != nil {
-		return "", err
-	}
-	return projectDeploymentKind(moduleKind, deployMode, managedInstanceID), nil
-}
-
-func readProjectDeploymentActivity(q applicationReader, id, current string, data map[string]any) error {
-	read := func(field, conditions string, args ...any) (projectDeploymentJob, error) {
-		job, err := scanProjectJob(q.QueryRow("SELECT "+projectJobSummaryFields+` FROM project_deployment_jobs
-			WHERE deployment_id=? `+conditions, append([]any{id}, args...)...))
-		if err == nil {
-			data[field] = job
-		} else if errors.Is(err, sql.ErrNoRows) {
-			err = nil
-		}
-		return job, err
-	}
-	if _, err := read("latest", "ORDER BY created_at DESC,id DESC LIMIT 1"); err != nil {
-		return err
-	}
-	pending, err := read("pending", "AND action<>'VERIFY' AND status IN ('QUEUED','RUNNING','UNKNOWN')")
-	if err != nil {
-		return err
-	}
-	check, err := read("lastCheck", `AND action='VERIFY' AND baseline_id=? AND status IN ('SUCCEEDED','FAILED')
-		ORDER BY updated_at DESC,id DESC LIMIT 1`, current)
-	if err != nil {
-		return err
-	}
-	if _, err = read("activeCheck", "AND action='VERIFY' AND status IN ('QUEUED','RUNNING')"); err != nil {
-		return err
-	}
-	if pending.JobID != "" {
-		data["health"] = "UNKNOWN"
-	}
-	if current == "" {
-		delete(data, "lastCheck")
-		if pending.JobID != "" && check.JobID != "" && check.ReleaseID == pending.ReleaseID {
-			data["lastCheck"] = check
-			data["healthObservedAt"] = check.ObservedAt
-		}
-		return nil
-	}
-	var health, observed string
-	err = q.QueryRow(`SELECT health,updated_at FROM project_deployment_jobs WHERE deployment_id=?
-		AND release_id=? AND action IN ('DEPLOY','ROLLBACK') AND status='SUCCEEDED'
-		ORDER BY updated_at DESC,id DESC LIMIT 1`, id, current).Scan(&health, &observed)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return err
-	}
-	if check.JobID != "" && check.ObservedAt >= observed {
-		health, observed = check.Health, check.ObservedAt
-		if check.Status == "FAILED" {
-			health = "UNKNOWN"
-		}
-	} else {
-		delete(data, "lastCheck")
-	}
-	if observed != "" {
-		data["healthObservedAt"] = observed
-	}
-	if pending.JobID == "" && (health == "READY" || health == "UNHEALTHY") {
-		t, parseErr := time.Parse(time.RFC3339Nano, observed)
-		if parseErr != nil || time.Since(t) > projectObservationValidity {
-			health = "STALE"
-		}
-		data["health"] = health
-	}
-	return nil
 }
 
 func (h *HTTP) projectTargetCapabilities(ctx context.Context, host target) error {
@@ -329,13 +176,6 @@ func (h *HTTP) projectTargetCapabilities(ctx context.Context, host target) error
 		return errors.New("PROJECT_EXECUTOR_NOT_TRUSTED")
 	}
 	return nil
-}
-
-func projectTargetRequest(action, jobID, trace string, spec deploy.ProjectDeployment) deploy.Request {
-	if action != deploy.ProjectApply {
-		spec.Files, spec.Variables = nil, nil
-	}
-	return deploy.Request{Action: action, JobID: jobID, TraceID: trace, ProjectDeployment: &spec}
 }
 
 func (h *HTTP) projectDeploymentPreflight(w http.ResponseWriter, r *http.Request, actor *session, projectID, id string) {
@@ -434,7 +274,7 @@ func (h *HTTP) loadProjectDeployPlan(ctx context.Context, projectID, id string) 
 	if err = checkProjectDeploymentLocks(tx, id, p.host.ID, true); err != nil {
 		return
 	}
-	current, _, err := readProjectVersions(tx, id)
+	current, _, err := projectdelivery.ReadVersions(tx, id)
 	if err != nil {
 		return p, spec, err
 	}
@@ -453,7 +293,7 @@ func (h *HTTP) probeProjectDeployment(ctx context.Context, t target, spec deploy
 		return err
 	}
 	var result deploy.ProjectDeployResult
-	if err := h.store.callTarget(ctx, t, projectTargetRequest(deploy.ProjectProbe, id, trace, spec), "", &result); err != nil {
+	if err := h.store.callTarget(ctx, t, projectdelivery.TargetRequest(deploy.ProjectProbe, id, trace, spec), "", &result); err != nil {
 		return errors.New("PROJECT_TARGET_UNAVAILABLE")
 	}
 	if result.Status != "SUCCEEDED" || result.ReleaseID != spec.ExpectedRelease {
@@ -502,7 +342,7 @@ func validateProjectDeploySnapshot(q applicationReader, snap projectDeploymentSn
 		p.host.Version != snap.HostVersion || p.host.Maintenance || p.module.ID != snap.ModuleID {
 		return p, errors.New("PROJECT_PLAN_CHANGED")
 	}
-	current, _, err := readProjectVersions(q, snap.Spec.ID)
+	current, _, err := projectdelivery.ReadVersions(q, snap.Spec.ID)
 	if err != nil {
 		return p, err
 	}

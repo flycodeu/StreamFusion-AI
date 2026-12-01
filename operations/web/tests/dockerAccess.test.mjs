@@ -1,3 +1,4 @@
+import { sourceStub } from "./sourceStubs.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
@@ -14,7 +15,7 @@ function load(source, imports = {}, globals = {}) {
     },
   }).outputText;
   new Function(...names, output)(
-    (name) => imports[name],
+    (name) => sourceStub(imports, name),
     module,
     module.exports,
     ...Object.values(globals),
@@ -22,11 +23,11 @@ function load(source, imports = {}, globals = {}) {
   return module.exports;
 }
 const model = load(
-  await readFile(new URL("../src/dockerAccess.ts", import.meta.url), "utf8"),
+  await readFile(new URL("../src/features/hosts/docker/dockerAccess.ts", import.meta.url), "utf8"),
 );
 const source = (
   await readFile(
-    new URL("../src/DockerAccessPanel.vue", import.meta.url),
+    new URL("../src/features/hosts/docker/DockerAccessPanel.vue", import.meta.url),
     "utf8",
   )
 )

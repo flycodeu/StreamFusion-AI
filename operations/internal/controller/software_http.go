@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/streamfusion-ai/operations/internal/deploy"
+	"github.com/streamfusion-ai/operations/internal/validation"
 )
 
 func (h *HTTP) softwareRoute(w http.ResponseWriter, r *http.Request, s *session, path string) bool {
@@ -119,7 +120,7 @@ func (h *HTTP) registerSoftware(w http.ResponseWriter, r *http.Request, s *sessi
 	in.Locator = strings.TrimSpace(in.Locator)
 	allowed := map[string]bool{"JAVA": true, "MAVEN": true, "MEDIAMTX": true, "MINIO": true, "CODEX": true, "CLAUDE": true, "GIT": true, "SEAWEEDFS": true, "MYSQL": true, "REDIS": true, "ZLM": true, "PYTHON": true, "FFMPEG": true, "NGINX": true, "JENKINS": true, "LABEL_STUDIO": true, "OTHER": true}
 	probe := deploy.SoftwareRequest{Kind: in.Kind, Locator: in.Locator, SoftwareKey: in.Type, ExpectedVersion: in.Version}
-	if !validName(in.Name) || !deploy.ID.MatchString(in.HostID) || !allowed[in.Type] || probe.Validate(true) != nil {
+	if !validation.Name(in.Name) || !deploy.ID.MatchString(in.HostID) || !allowed[in.Type] || probe.Validate(true) != nil {
 		h.fail(w, r, 400, "SOFTWARE_CONFIG_INVALID", "请选择软件、主机和有效的运行标识")
 		return
 	}

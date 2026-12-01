@@ -14,6 +14,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/streamfusion-ai/operations/internal/deploy"
+	"github.com/streamfusion-ai/operations/internal/projectcatalog"
+	"github.com/streamfusion-ai/operations/internal/projectdelivery"
 )
 
 func TestProjectStaticPreflightOnlyReusesTheRunningArtifact(t *testing.T) {
@@ -111,20 +113,20 @@ func testProjectStaticPreflight(t *testing.T, streamFusion bool) {
 	draft := projectDraft28("static-reuse-fixture")
 	draft.Modules[0].Name = "前端"
 	draft.Modules[0].Directory = "frontend"
-	draft.Modules[0].Catalog = &applicationModuleCatalog{Kind: "FRONTEND"}
+	draft.Modules[0].Catalog = &projectcatalog.ModuleCatalog{Kind: "FRONTEND"}
 	d := &draft.Environments[0].Deployments[0]
 	d.HostID, d.DeployMode = target, "STATIC"
-	d.Nginx = &applicationNginxDeploy{SiteName: "reuse", ServerName: "reuse.example.test", ListenPort: 18080, SPA: true}
+	d.Nginx = &projectcatalog.NginxDeploy{SiteName: "reuse", ServerName: "reuse.example.test", ListenPort: 18080, SPA: true}
 	siteID := d.ID
-	var api *applicationDeployment
+	var api *projectcatalog.Deployment
 	if streamFusion {
 		draft.Modules[0].Directory = "platform-web"
 		backend := draft.Modules[0]
 		backend.ID, backend.Name, backend.Directory = uuid.NewString(), "Platform API", "platform-api"
-		backend.Catalog = &applicationModuleCatalog{Kind: "BACKEND", HealthPath: "/actuator/health"}
+		backend.Catalog = &projectcatalog.ModuleCatalog{Kind: "BACKEND", HealthPath: "/actuator/health"}
 		draft.Modules = append(draft.Modules, backend)
-		api = &applicationDeployment{ID: uuid.NewString(), ModuleID: backend.ID, HostID: target, DeployMode: "NATIVE", ServicePort: 18081}
-		d.Nginx.ProxyRules = []applicationNginxProxyRule{{Location: "/api/", TargetModuleID: backend.ID, StripPrefix: true}}
+		api = &projectcatalog.Deployment{ID: uuid.NewString(), ModuleID: backend.ID, HostID: target, DeployMode: "NATIVE", ServicePort: 18081}
+		d.Nginx.ProxyRules = []projectcatalog.NginxProxyRule{{Location: "/api/", TargetModuleID: backend.ID, StripPrefix: true}}
 		draft.Environments[0].Deployments = append(draft.Environments[0].Deployments, *api)
 	}
 	project := applicationResponse(t, b.call("POST", "/application-projects", draft, 200))
@@ -167,7 +169,7 @@ func testProjectStaticPreflight(t *testing.T, streamFusion bool) {
 	}
 	token := dataOf(t, preflight("", 200))["token"].(string)
 	releaseID := dataOf(t, b.call("POST", base+"/submit", map[string]string{"token": token}, 202))["jobId"].(string)
-	job, err := scanProjectJob(s.DB.QueryRow("SELECT "+projectJobSummaryFields+" FROM project_deployment_jobs WHERE id=?", releaseID))
+	job, err := projectdelivery.ReadJob(s.DB, releaseID)
 	if err != nil {
 		t.Fatal(err)
 	}

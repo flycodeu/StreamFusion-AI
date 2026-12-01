@@ -1,3 +1,4 @@
+import { sourceStub } from "./sourceStubs.mjs";
 import assert from "node:assert/strict";
 import { readFile, readdir } from "node:fs/promises";
 import { test } from "node:test";
@@ -7,11 +8,11 @@ import * as vue from "vue";
 function compile(source, imports = {}) {
   const module = { exports: {} };
   const compiled = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } }).outputText;
-  new Function("require", "module", "exports", compiled)((name) => imports[name], module, module.exports);
+  new Function("require", "module", "exports", compiled)((name) => sourceStub(imports, name), module, module.exports);
   return module.exports;
 }
-const reference = compile(await readFile(new URL("../src/errorReference.ts", import.meta.url), "utf8"));
-const help = compile(await readFile(new URL("../src/errorHelp.ts", import.meta.url), "utf8"), { vue });
+const reference = compile(await readFile(new URL("../src/features/diagnostics/errorReference.ts", import.meta.url), "utf8"));
+const help = compile(await readFile(new URL("../src/features/diagnostics/errorHelp.ts", import.meta.url), "utf8"), { vue });
 
 test("error lookup accepts exact codes and Chinese search without guessing unknown causes", () => {
   assert.equal(reference.findErrorReference(" port_observation_denied ")?.name, "监听端口读取受限");

@@ -1,3 +1,5 @@
+import * as projectJobPresentation from "../src/features/jobs/projectJobPresentation.ts";
+import { sourceStub } from "./sourceStubs.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
@@ -12,12 +14,12 @@ function load(source, imports = {}, globals = {}) {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
   }).outputText;
   new Function("require", "exports", ...Object.keys(globals), code)(
-    name => imports[name], exports, ...Object.values(globals),
+    name => sourceStub(imports, name), exports, ...Object.values(globals),
   );
   return exports;
 }
-const deploy = load(await read("projectDeployments.ts"));
-const script = (await read("ProjectDeploymentPanel.vue")).split('<script setup lang="ts">')[1].split("</script>")[0];
+const deploy = load(await read("features/project-delivery/deployment/projectDeployments.ts"));
+const script = (await read("features/project-delivery/deployment/ProjectDeploymentPanel.vue")).split('<script setup lang="ts">')[1].split("</script>")[0];
 const target = "/application-projects/demo/deployments/java";
 const buildPath = "/application-projects/demo/modules/backend/jenkins-build";
 const sampleBuild = { configured: true, status: "SUCCESS", number: 42, artifacts: [{ name: "app.jar" }] };
@@ -55,6 +57,7 @@ function panel(t, defaults) {
       return { jobId: "submitted-job" };
     } },
     "./projectJenkins": { moduleJenkinsPath: () => "/application-projects/demo/modules/backend" },
+    "./projectJobPresentation": projectJobPresentation,
     "./projectDeployments": deploy,
   }, {
     defineProps: () => ({

@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/streamfusion-ai/operations/internal/deploy"
+	"github.com/streamfusion-ai/operations/internal/installplan"
 	"github.com/streamfusion-ai/operations/internal/serviceinstall"
 )
 
@@ -35,7 +36,7 @@ func TestOfficialPlanCannotInjectCommandsOrDeletionPaths(t *testing.T) {
 	for _, changed := range []string{"command", "paths", "package", "offline", "binary-directory"} {
 		t.Run(changed, func(t *testing.T) {
 			p := officialProtocolPlan(t, d)
-			plan := &softwareInstallPlan{Definition: d, Source: installSource{Source: serviceinstall.Source{Type: "OFFICIAL"}}}
+			plan := &installplan.Plan{Definition: d, Source: installplan.Source{Source: serviceinstall.Source{Type: "OFFICIAL"}}}
 			checked := serviceinstall.Preflight{Official: p, Root: p.Paths.Root, DataDirectory: p.Paths.Data, ConfigDirectory: p.Paths.Config, LogsDirectory: p.Paths.Logs, BinaryDirectory: path.Dir(p.Paths.Binary)}
 			switch changed {
 			case "command":
@@ -50,7 +51,7 @@ func TestOfficialPlanCannotInjectCommandsOrDeletionPaths(t *testing.T) {
 				plan.Definition, _ = serviceinstall.Find("nginx", "1.30.6")
 				plan.Source.Type = "ARCHIVE"
 			}
-			if err := validateInstallPreflightPaths("/opt/fixture", plan, checked); err == nil {
+			if err := installplan.ValidatePreflightPaths("/opt/fixture", plan, checked); err == nil {
 				t.Fatal("untrusted official plan accepted")
 			}
 		})

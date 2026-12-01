@@ -14,6 +14,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/streamfusion-ai/operations/internal/deploy"
+	"github.com/streamfusion-ai/operations/internal/validation"
 )
 
 const defaultHostRoot = "/opt/streamfusion-ops-target"
@@ -279,7 +280,7 @@ func (h *HTTP) saveHost(w http.ResponseWriter, r *http.Request, s *session, id s
 			in.InstallRoot = old.InstallRoot
 		}
 	}
-	if !validName(in.Name) || !deploy.ValidRoot(in.InstallRoot) || (in.Kind != "LOCAL" && in.Kind != "SSH") {
+	if !validation.Name(in.Name) || !deploy.ValidRoot(in.InstallRoot) || (in.Kind != "LOCAL" && in.Kind != "SSH") {
 		h.fail(w, r, 400, "INVALID_INPUT", "请填写名称与项目目录：限/opt、/srv或/var/lib下的规范子目录，最长240字符")
 		return
 	}

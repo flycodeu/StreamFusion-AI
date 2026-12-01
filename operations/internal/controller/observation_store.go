@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/streamfusion-ai/operations/internal/deploy"
+
+	"github.com/streamfusion-ai/operations/internal/hosts"
 )
 
 type observationAttempt struct {
@@ -27,12 +29,12 @@ const (
 )
 
 type hostObservation struct {
-	HostID    string             `json:"hostId"`
-	Confirmed *hostMetrics       `json:"lastConfirmed,omitempty"`
-	Attempt   observationAttempt `json:"latestAttempt"`
-	Revision  int64              `json:"revision"`
-	Enabled   bool               `json:"enabled"`
-	Freshness string             `json:"freshness"`
+	HostID    string                 `json:"hostId"`
+	Confirmed *hosts.MetricsSnapshot `json:"lastConfirmed,omitempty"`
+	Attempt   observationAttempt     `json:"latestAttempt"`
+	Revision  int64                  `json:"revision"`
+	Enabled   bool                   `json:"enabled"`
+	Freshness string                 `json:"freshness"`
 }
 
 func observationIdentity(t target) string { return deploy.Digest(t.sshTarget) }
@@ -81,7 +83,7 @@ func (s *Store) readHostObservation(t target) (hostObservation, error) {
 
 // A probe can update observation facts only. Identity is checked in the same
 // transaction as publication; rename/maintenance do not invalidate resources.
-func (h *HTTP) saveHostObservation(t target, m *hostMetrics, trace string) error {
+func (h *HTTP) saveHostObservation(t target, m *hosts.MetricsSnapshot, trace string) error {
 	h.store.mu.Lock()
 	defer h.store.mu.Unlock()
 	tx, e := h.store.DB.Begin()

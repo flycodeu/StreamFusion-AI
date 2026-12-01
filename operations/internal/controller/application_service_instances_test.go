@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/streamfusion-ai/operations/internal/projectcatalog"
 )
 
 func TestModuleReleaseUsesTheSavedTargetAndRechecksItBeforeSubmit(t *testing.T) {
@@ -53,7 +54,7 @@ func TestApplicationServiceInstanceRegistrationAndRemoval(t *testing.T) {
 	b.login()
 	host := dataOf(t, b.call("POST", "/hosts", map[string]string{"name": "应用主机", "kind": "LOCAL"}, 201))["id"].(string)
 	draft := projectDraft28("安防平台")
-	draft.Modules = append(draft.Modules, applicationModule{ID: uuid.NewString(), Name: "platform-api"})
+	draft.Modules = append(draft.Modules, projectcatalog.Module{ID: uuid.NewString(), Name: "platform-api"})
 	p := applicationResponse(t, b.call("POST", "/application-projects", draft, 200))
 	basePath := "/application-projects/" + p.ID
 	path := basePath + "/service-instances"
@@ -128,11 +129,11 @@ func TestAlgorithmModuleRegistersDistinctHostsInOneEnvironment(t *testing.T) {
 		t.Fatal(err)
 	}
 	draft := projectDraft28("算法两台服务器")
-	draft.Modules[0].Catalog = &applicationModuleCatalog{Kind: "ALGORITHM"}
+	draft.Modules[0].Catalog = &projectcatalog.ModuleCatalog{Kind: "ALGORITHM"}
 	draft.Environments[0].Deployments[0].HostID = hostA
 	draft.Environments[0].Deployments[0].ServicePort = 8101
-	draft.Modules = append(draft.Modules, applicationModule{ID: uuid.NewString(), Name: "platform-api",
-		Catalog: &applicationModuleCatalog{Kind: "BACKEND"}})
+	draft.Modules = append(draft.Modules, projectcatalog.Module{ID: uuid.NewString(), Name: "platform-api",
+		Catalog: &projectcatalog.ModuleCatalog{Kind: "BACKEND"}})
 	project := applicationResponse(t, b.call("POST", "/application-projects", draft, 200))
 	base := "/application-projects/" + project.ID
 	path := base + "/service-instances"
@@ -155,7 +156,7 @@ func TestAlgorithmModuleRegistersDistinctHostsInOneEnvironment(t *testing.T) {
 	if res := b.call("PATCH", base+"/catalog", applicationCatalogInput{Version: project.Version,
 		Modules: []applicationCatalogModule{{ID: project.Modules[0].ID, Name: project.Modules[0].Name,
 			RepositoryID: project.Modules[0].RepositoryID, Directory: project.Modules[0].Directory,
-			Catalog: &applicationModuleCatalog{Kind: "BACKEND"}}}}, 400); !strings.Contains(res.Body.String(), "不同服务器") {
+			Catalog: &projectcatalog.ModuleCatalog{Kind: "BACKEND"}}}}, 400); !strings.Contains(res.Body.String(), "不同服务器") {
 		t.Fatal(res.Body.String())
 	}
 	// The comprehensive draft endpoint follows the same rules and preserves both identities.
@@ -180,7 +181,7 @@ func TestAlgorithmRegistrationDoesNotIntroduceStaticMode(t *testing.T) {
 	b.login()
 	host := dataOf(t, b.call("POST", "/hosts", map[string]string{"name": "算法主机", "kind": "LOCAL"}, 201))["id"].(string)
 	draft := projectDraft28("算法部署形态")
-	draft.Modules[0].Catalog = &applicationModuleCatalog{Kind: "ALGORITHM"}
+	draft.Modules[0].Catalog = &projectcatalog.ModuleCatalog{Kind: "ALGORITHM"}
 	draft.Environments[0].Deployments[0].HostID = host
 	draft.Environments[0].Deployments[0].DeployMode = "STATIC"
 	checkInvalid := func(method, path string, input any) {
@@ -227,13 +228,13 @@ func TestAlgorithmRegistrationDoesNotIntroduceStaticMode(t *testing.T) {
 	checkInvalid("POST", registrations, input)
 
 	frontend := projectDraft28("前端静态形态")
-	frontend.Modules[0].Catalog = &applicationModuleCatalog{Kind: "FRONTEND"}
+	frontend.Modules[0].Catalog = &projectcatalog.ModuleCatalog{Kind: "FRONTEND"}
 	frontend.Environments[0].Deployments[0].DeployMode = "STATIC"
 	project = applicationResponse(t, b.call("POST", "/application-projects", frontend, 200))
 	module := project.Modules[0]
 	checkInvalid("PATCH", "/application-projects/"+project.ID+"/catalog", applicationCatalogInput{
 		Version: project.Version, Modules: []applicationCatalogModule{{ID: module.ID, Name: module.Name, RepositoryID: module.RepositoryID,
-			Directory: module.Directory, Catalog: &applicationModuleCatalog{Kind: "ALGORITHM"}}},
+			Directory: module.Directory, Catalog: &projectcatalog.ModuleCatalog{Kind: "ALGORITHM"}}},
 	})
 }
 
@@ -251,11 +252,11 @@ func TestApplicationServiceInstanceEditKeepsRuntimeAndLegacyConfig(t *testing.T)
 	deployment := &draft.Environments[0].Deployments[0]
 	deployment.HostID = host
 	deployment.RuntimeSoftwareID = software
-	deployment.Variables = []applicationVariable{{Name: "API_TOKEN", CredentialID: credential, CredentialRevision: "1"}}
-	deployment.Ports = []applicationPort{{Protocol: "TCP", HostPort: 8080, ContainerPort: 8080}}
-	draft.Modules = append(draft.Modules, applicationModule{ID: uuid.NewString(), Name: "未绑定软件的模块"})
+	deployment.Variables = []projectcatalog.Variable{{Name: "API_TOKEN", CredentialID: credential, CredentialRevision: "1"}}
+	deployment.Ports = []projectcatalog.Port{{Protocol: "TCP", HostPort: 8080, ContainerPort: 8080}}
+	draft.Modules = append(draft.Modules, projectcatalog.Module{ID: uuid.NewString(), Name: "未绑定软件的模块"})
 	draft.Environments[0].Deployments = append(draft.Environments[0].Deployments,
-		applicationDeployment{ID: uuid.NewString(), ModuleID: draft.Modules[1].ID, Ports: deployment.Ports})
+		projectcatalog.Deployment{ID: uuid.NewString(), ModuleID: draft.Modules[1].ID, Ports: deployment.Ports})
 	p := applicationResponse(t, b.call("POST", "/application-projects", draft, 200))
 	legacyID := p.Environments[0].Deployments[0].ID
 	if _, err := s.DB.Exec(`UPDATE application_deployments SET config_json=json_set(config_json,'$.futureField',json('{"keep":true}')) WHERE id=?`, legacyID); err != nil {
@@ -377,8 +378,8 @@ func TestApplicationServiceInstanceOneStopConfigAndComputedURL(t *testing.T) {
 	created := applicationResponse(t, b.call("POST", "/application-projects/catalog", map[string]any{
 		"name": "企业安防平台",
 		"modules": []applicationCatalogModule{
-			{Name: "platform-api", Directory: "platform-api", Catalog: &applicationModuleCatalog{Kind: "BACKEND", Environment: "JDK 21", RuntimeMode: "NATIVE"}},
-			{Name: "platform-web", Directory: "platform-web", Catalog: &applicationModuleCatalog{Kind: "FRONTEND", Environment: "Node 24", RuntimeMode: "STATIC"}},
+			{Name: "platform-api", Directory: "platform-api", Catalog: &projectcatalog.ModuleCatalog{Kind: "BACKEND", Environment: "JDK 21", RuntimeMode: "NATIVE"}},
+			{Name: "platform-web", Directory: "platform-web", Catalog: &projectcatalog.ModuleCatalog{Kind: "FRONTEND", Environment: "Node 24", RuntimeMode: "STATIC"}},
 		},
 	}, 200))
 	apiModule := created.Modules[0]
@@ -391,13 +392,13 @@ func TestApplicationServiceInstanceOneStopConfigAndComputedURL(t *testing.T) {
 	port18080 := 18080
 	startCmd := "java -Xms256m -jar target/platform-api.jar --spring.profiles.active=test"
 	healthPath := "/actuator/health"
-	badVars := []applicationVariable{{Name: "DB_PASSWORD", Value: "plain-secret"}}
+	badVars := []projectcatalog.Variable{{Name: "DB_PASSWORD", Value: "plain-secret"}}
 	b.call("POST", endpoint, applicationServiceInstanceInput{
 		Version: created.Version, ModuleID: apiModule.ID, Environment: "test", HostID: host,
 		DeployMode: &deployNative, ServicePort: &port18080, Variables: &badVars,
 	}, 400)
 
-	goodVars := []applicationVariable{
+	goodVars := []projectcatalog.Variable{
 		{Name: "DB_URL", Value: "jdbc:mysql://10.20.30.40:3306/streamfusion"},
 		{Name: "DB_PASSWORD", CredentialID: dbPassCred, CredentialRevision: "1"},
 	}
@@ -418,13 +419,13 @@ func TestApplicationServiceInstanceOneStopConfigAndComputedURL(t *testing.T) {
 
 	// Frontend Nginx static deployment with reverse proxy pointing to platform-api module.
 	deployStatic := "STATIC"
-	nginxCfg := applicationNginxDeploy{
+	nginxCfg := projectcatalog.NginxDeploy{
 		NginxSoftwareID: nginxID,
 		SiteName:        "platform-web-test",
 		ServerName:      "_",
 		ListenPort:      80,
 		SPA:             true,
-		ProxyRules:      []applicationNginxProxyRule{{Location: "/api", TargetModuleID: apiModule.ID, StripPrefix: true}},
+		ProxyRules:      []projectcatalog.NginxProxyRule{{Location: "/api", TargetModuleID: apiModule.ID, StripPrefix: true}},
 	}
 	p = applicationResponse(t, b.call("POST", endpoint, applicationServiceInstanceInput{
 		Version: p.Version, ModuleID: webModule.ID, Environment: "test", HostID: host,

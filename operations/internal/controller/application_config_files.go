@@ -10,7 +10,9 @@ import (
 	"time"
 
 	"github.com/streamfusion-ai/operations/internal/deploy"
+	"github.com/streamfusion-ai/operations/internal/projectcatalog"
 	"github.com/streamfusion-ai/operations/internal/projectconfig"
+	"github.com/streamfusion-ai/operations/internal/validation"
 )
 
 func (h *HTTP) applicationModuleConfigFilesRoute(w http.ResponseWriter, r *http.Request, actor *session, projectID, moduleID string, rest []string) bool {
@@ -48,22 +50,22 @@ func (h *HTTP) applicationModuleConfigFilesRoute(w http.ResponseWriter, r *http.
 	}
 }
 
-func (h *HTTP) loadApplicationProjectAndModule(ctx context.Context, projectID, moduleID string) (applicationProject, applicationModule, error) {
+func (h *HTTP) loadApplicationProjectAndModule(ctx context.Context, projectID, moduleID string) (projectcatalog.Project, projectcatalog.Module, error) {
 	tx, err := h.store.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
-		return applicationProject{}, applicationModule{}, err
+		return projectcatalog.Project{}, projectcatalog.Module{}, err
 	}
 	defer tx.Rollback()
 	project, err := readApplicationProject(tx, projectID)
 	if err != nil {
-		return applicationProject{}, applicationModule{}, err
+		return projectcatalog.Project{}, projectcatalog.Module{}, err
 	}
 	for _, m := range project.Modules {
 		if m.ID == moduleID {
 			return project, m, nil
 		}
 	}
-	return project, applicationModule{}, sql.ErrNoRows
+	return project, projectcatalog.Module{}, sql.ErrNoRows
 }
 
 func sanitizeSlugPart(raw string) string {
@@ -84,7 +86,7 @@ func sanitizeSlugPart(raw string) string {
 	return strings.Trim(b.String(), "-")
 }
 
-func applicationConfigSlug(project applicationProject, module applicationModule, env string) string {
+func applicationConfigSlug(project projectcatalog.Project, module projectcatalog.Module, env string) string {
 	pSlug := sanitizeSlugPart(project.Code)
 	if pSlug == "" {
 		pSlug = sanitizeSlugPart(project.Name)
@@ -228,14 +230,14 @@ func (h *HTTP) pullApplicationModuleConfigTemplates(w http.ResponseWriter, r *ht
 	})
 }
 
-func (h *HTTP) resolveAppConfigHost(w http.ResponseWriter, r *http.Request, hostID, environment string, project applicationProject, module applicationModule) (target, string, bool) {
+func (h *HTTP) resolveAppConfigHost(w http.ResponseWriter, r *http.Request, hostID, environment string, project projectcatalog.Project, module projectcatalog.Module) (target, string, bool) {
 	hostID = strings.TrimSpace(hostID)
 	environment = strings.TrimSpace(environment)
 	if !deploy.ID.MatchString(hostID) {
 		h.fail(w, r, http.StatusBadRequest, "APP_CONFIG_INPUT_INVALID", "请先选择运行服务器")
 		return target{}, "", false
 	}
-	if environment == "" || !validName(environment) {
+	if environment == "" || !validation.Name(environment) {
 		h.fail(w, r, http.StatusBadRequest, "APP_CONFIG_INPUT_INVALID", "请先选择部署环境")
 		return target{}, "", false
 	}

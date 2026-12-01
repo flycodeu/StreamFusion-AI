@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/streamfusion-ai/operations/internal/deploy"
+	"github.com/streamfusion-ai/operations/internal/projectcatalog"
 )
 
 const (
@@ -58,7 +59,7 @@ func jenkinsReleaseOutput(kind string) (string, int64, bool) {
 
 // A release may read only the exact module-scoped job created by Ops.
 // It cannot create or trigger a job, or follow external artifact URLs.
-func (h *HTTP) fetchProjectReleaseArtifact(ctx context.Context, project applicationProject, module applicationModule, buildNumber int, dst io.Writer) (projectBuildArtifact, error) {
+func (h *HTTP) fetchProjectReleaseArtifact(ctx context.Context, project projectcatalog.Project, module projectcatalog.Module, buildNumber int, dst io.Writer) (projectBuildArtifact, error) {
 	if project.Archived {
 		return projectBuildArtifact{}, errJenkinsArchived
 	}

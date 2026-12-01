@@ -10,14 +10,15 @@ import (
 	"strings"
 
 	"github.com/streamfusion-ai/operations/internal/deploy"
-	"github.com/streamfusion-ai/operations/internal/projectconfig"
+	"github.com/streamfusion-ai/operations/internal/projectcatalog"
+	"github.com/streamfusion-ai/operations/internal/projectdelivery"
 )
 
 type projectDeploymentContext struct {
-	project applicationProject
-	module  applicationModule
-	env     applicationEnvironment
-	draft   applicationDeployment
+	project projectcatalog.Project
+	module  projectcatalog.Module
+	env     projectcatalog.Environment
+	draft   projectcatalog.Deployment
 	host    target
 }
 
@@ -49,36 +50,7 @@ func (p projectDeploymentContext) kind() string {
 	if p.module.Catalog == nil {
 		return ""
 	}
-	return projectDeploymentKind(p.module.Catalog.Kind, p.draft.DeployMode, p.draft.ManagedInstanceID)
-}
-
-func projectDeploymentKind(moduleKind, deployMode, managedInstanceID string) string {
-	if managedInstanceID != "" {
-		return ""
-	}
-	switch {
-	case deployMode == "NATIVE" && moduleKind == "BACKEND":
-		return "JAVA"
-	case deployMode == "STATIC" && moduleKind == "FRONTEND":
-		return "STATIC"
-	}
-	return ""
-}
-
-func normalizeProjectConfigDrafts(drafts []deploy.ProjectConfigFile) error {
-	seen := map[string]bool{}
-	total := 0
-	for _, file := range drafts {
-		total += len(file.Content)
-		if len(drafts) > 12 || total > 40<<10 {
-			return applicationInvalid("Java 配置草稿最多 12 个文件，合计不超过 40 KiB")
-		}
-		if seen[file.Filename] || deploy.ValidateProjectConfigFile(file) != nil || projectconfig.ContainsSecret(file.Content) {
-			return applicationInvalid("草稿仅支持不重名的 YAML 或 properties，请使用变量或凭据引用，并检查文件格式")
-		}
-		seen[file.Filename] = true
-	}
-	return nil
+	return projectdelivery.Kind(p.module.Catalog.Kind, p.draft.DeployMode, p.draft.ManagedInstanceID)
 }
 
 var projectConfigPlaceholder = regexp.MustCompile(`\$\{SFOPS_CRED:([^}\r\n\x00]{1,120})\}`)
@@ -240,7 +212,7 @@ func projectDeploySpec(q applicationReader, p projectDeploymentContext, baseline
 	return spec, deploy.ValidateProjectDeployment(&spec, deploy.ProjectProbe)
 }
 
-func projectListenPort(d applicationDeployment) int {
+func projectListenPort(d projectcatalog.Deployment) int {
 	if d.DeployMode == "STATIC" && d.Nginx != nil && d.Nginx.ListenPort > 0 {
 		return d.Nginx.ListenPort
 	}

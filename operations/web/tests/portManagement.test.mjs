@@ -1,18 +1,19 @@
+import { sourceStub } from "./sourceStubs.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import * as vue from "vue";
 import ts from "typescript";
 
-const component = await readFile(new URL("../src/PortManagement.vue", import.meta.url), "utf8");
+const component = await readFile(new URL("../src/features/hosts/ports/PortManagement.vue", import.meta.url), "utf8");
 const script = component.split('<script setup lang="ts">')[1].split("</script>")[0];
 const compile = source => ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } }).outputText;
 function loadModule(source, imports) {
   const module = { exports: {} };
-  new Function("require", "module", "exports", compile(source))(name => imports[name] || {}, module, module.exports);
+  new Function("require", "module", "exports", compile(source))(name => sourceStub(imports, name) || {}, module, module.exports);
   return module.exports;
 }
-const pagination = loadModule(await readFile(new URL("../src/pagination.ts", import.meta.url), "utf8"), { vue });
+const pagination = loadModule(await readFile(new URL("../src/shared/pagination/pagination.ts", import.meta.url), "utf8"), { vue });
 class ApiError extends Error {
   constructor(message, code = "SSH_TIMEOUT") { super(message); Object.assign(this, { code, timestamp: "2026-11-10T00:00:00Z", traceId: "test-trace" }); }
 }
@@ -49,7 +50,7 @@ function harness(respond = () => undefined, props = {}) {
   const module = { exports: {} };
   scope.run(() => new Function("require", "module", "exports", "defineProps", "defineEmits", "setTimeout", "clearTimeout", "setInterval", "clearInterval", "document", compile(
     script + "\nexport { hostId, view, jobs, busy, loading, search, error, errorDetails, plan, now, receipt, submitKey, submissionAttempted, dialog, jobLogs, portPage, portRows, portTotal, rulePage, ruleRows, historyPage, historyPageSize, nextCursor, rule, portOwners, quickAllow, act, refresh, preflight, submit, logs, open, changeHistoryPage, changeHistorySize };",
-  ))(name => imports[name] || {}, module, module.exports, () => props, () => (name, ...args) => events.push([name, ...args]), () => 1, () => {}, () => 1, () => {}, { hidden: false }));
+  ))(name => sourceStub(imports, name) || {}, module, module.exports, () => props, () => (name, ...args) => events.push([name, ...args]), () => 1, () => {}, () => 1, () => {}, { hidden: false }));
   mounts.forEach(fn => fn());
   return { panel: module.exports, calls, events, messages, dispose() { unmounts.forEach(fn => fn()); scope.stop(); } };
 }

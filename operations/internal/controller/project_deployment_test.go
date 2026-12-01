@@ -14,6 +14,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/streamfusion-ai/operations/internal/deploy"
+	"github.com/streamfusion-ai/operations/internal/projectcatalog"
+	"github.com/streamfusion-ai/operations/internal/projectdelivery"
 )
 
 func TestProjectDeploymentReleaseAndReconcile(t *testing.T) {
@@ -135,11 +137,11 @@ func TestProjectDeploymentReleaseAndReconcile(t *testing.T) {
 	software := installedJenkinsFixture(t, s, b, upstream.URL)
 	draft := projectDraft28("deployment-fixture")
 	draft.Repositories[0].JenkinsCredentialID = "repo-read"
-	draft.Modules[0].Catalog = &applicationModuleCatalog{Kind: "BACKEND", HealthPath: "/health"}
+	draft.Modules[0].Catalog = &projectcatalog.ModuleCatalog{Kind: "BACKEND", HealthPath: "/health"}
 	d := &draft.Environments[0].Deployments[0]
 	d.HostID, d.DeployMode, d.ServicePort = targetID, "NATIVE", 18080
 	d.ConfigDrafts = []deploy.ProjectConfigFile{{Filename: "application.yml", Content: "db:\n  password: ${SFOPS_CRED:Project DB}\n"}}
-	d.Variables = []applicationVariable{{Name: "DB_PASSWORD", CredentialID: credential["id"].(string), CredentialRevision: credential["revision"].(string)}}
+	d.Variables = []projectcatalog.Variable{{Name: "DB_PASSWORD", CredentialID: credential["id"].(string), CredentialRevision: credential["revision"].(string)}}
 	p := applicationResponse(t, b.call("POST", "/application-projects", draft, 200))
 	projectPath := "/application-projects/" + p.ID
 	base := projectPath + "/deployments/" + d.ID
@@ -164,7 +166,7 @@ func TestProjectDeploymentReleaseAndReconcile(t *testing.T) {
 	}
 	execute := func(id string) map[string]any {
 		t.Helper()
-		job, err := scanProjectJob(s.DB.QueryRow("SELECT "+projectJobSummaryFields+" FROM project_deployment_jobs WHERE id=?", id))
+		job, err := projectdelivery.ReadJob(s.DB, id)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -206,7 +208,7 @@ func TestProjectDeploymentReleaseAndReconcile(t *testing.T) {
 	if status["current"].(map[string]any)["releaseId"] != first || status["health"] != "READY" {
 		t.Fatal("first release not visible", status)
 	}
-	old := time.Now().UTC().Add(-2 * projectObservationValidity).Format(time.RFC3339Nano)
+	old := time.Now().UTC().Add(-2 * projectdelivery.ObservationValidity).Format(time.RFC3339Nano)
 	if _, err := s.DB.Exec("UPDATE project_deployment_jobs SET updated_at=? WHERE id=?", old, first); err != nil {
 		t.Fatal(err)
 	}
@@ -217,7 +219,7 @@ func TestProjectDeploymentReleaseAndReconcile(t *testing.T) {
 	if _, err := s.DB.Exec("UPDATE project_deployment_jobs SET status='RUNNING' WHERE id=?", verify); err != nil {
 		t.Fatal(err)
 	}
-	if err := b.h.recoverInterruptedProjectJobs(t.Context()); err != nil {
+	if err := projectdelivery.RecoverInterruptedJobs(t.Context(), s.DB, Now()); err != nil {
 		t.Fatal(err)
 	}
 	if status = dataOf(t, b.call("GET", base, nil, 200)); status["health"] != "UNKNOWN" ||

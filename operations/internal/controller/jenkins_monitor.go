@@ -18,6 +18,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/streamfusion-ai/operations/internal/deploy"
+	"github.com/streamfusion-ai/operations/internal/projectcatalog"
 )
 
 var (
@@ -237,7 +238,7 @@ func buildJenkinsEndpoint(s softwareInstance, t target) (jenkinsEndpoint, error)
 	port := strconv.Itoa(i.Config.HostPort)
 	base := url.URL{Scheme: web.Scheme, Host: net.JoinHostPort(address, port), Path: basePath}
 	location := base.String()
-	if normalizeApplicationJenkinsURL(&location) != nil || t.Kind == "SSH" && t.Fingerprint == "" {
+	if projectcatalog.NormalizeJenkinsURL(&location) != nil || t.Kind == "SSH" && t.Fingerprint == "" {
 		return endpoint, errJenkinsBinding
 	}
 	identity := deploy.Digest([]string{s.ID, s.IdentityHash, strconv.FormatInt(s.BindingRevision, 10), t.ID, t.Kind, t.Fingerprint, location, dial})
@@ -260,7 +261,7 @@ func validJenkinsContext(value string) bool {
 }
 
 func jenkinsJobURL(endpoint jenkinsEndpoint, value string) (*url.URL, error) {
-	if normalizeApplicationJenkinsURL(&value) != nil || value == "" {
+	if projectcatalog.NormalizeJenkinsURL(&value) != nil || value == "" {
 		return nil, errJenkinsJob
 	}
 	job, err := url.Parse(value)

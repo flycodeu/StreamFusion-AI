@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import ts from "typescript";
 
-const source = await readFile(new URL("../src/softwareCatalog.ts", import.meta.url), "utf8");
+const source = await readFile(new URL("../src/features/software/catalog/softwareCatalog.ts", import.meta.url), "utf8");
 const module = { exports: {} };
 new Function("exports", ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText)(module.exports);
 const { catalogDefaultRecipe, installedPythonPaths, installedJavaPaths, catalogInstallState, catalogPending, catalogPendingRecords, catalogVersionMatches, catalogInstances } = module.exports;

@@ -1,3 +1,4 @@
+import { sourceStub } from "./sourceStubs.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
@@ -26,7 +27,7 @@ function load(s, imports = {}, props = {}, emit = () => {}) {
     "document",
     compile(s),
   )(
-    (n) => imports[n],
+    (n) => sourceStub(imports, n),
     module,
     module.exports,
     () => props,
@@ -38,13 +39,13 @@ function load(s, imports = {}, props = {}, emit = () => {}) {
   return module.exports;
 }
 const model = load(
-  await readFile(new URL("../src/nodeEnvironment.ts", import.meta.url), "utf8"),
+  await readFile(new URL("../src/features/node-environments/nodeEnvironment.ts", import.meta.url), "utf8"),
 );
-const pagination = load(await readFile(new URL("../src/pagination.ts", import.meta.url), "utf8"), { vue });
+const pagination = load(await readFile(new URL("../src/shared/pagination/pagination.ts", import.meta.url), "utf8"), { vue });
 test("Node preview follows the frozen recipe order and selected operation", async () => {
-  const component = await readFile(new URL("../src/NodeVersionDialog.vue", import.meta.url), "utf8");
+  const component = await readFile(new URL("../src/features/node-environments/NodeVersionDialog.vue", import.meta.url), "utf8");
   const script = component.split('<script setup lang="ts">')[1].split("</script>")[0];
-  const installation = load(await readFile(new URL("../src/serviceInstallation.ts", import.meta.url), "utf8"));
+  const installation = load(await readFile(new URL("../src/features/service-installation/serviceInstallation.ts", import.meta.url), "utf8"));
   const steps = [
     { id: "download", phase: "INSTALL" }, { id: "verify", phase: "VERIFY" },
     { id: "configure", phase: "INSTALL" }, { id: "remove", phase: "UNINSTALL" },
@@ -63,10 +64,10 @@ test("Node preview follows the frozen recipe order and selected operation", asyn
   props.draft.deleteData = true;
   assert.deepEqual(form.plannedSteps.value.map(step => step.id), ["remove", "data"]);
 });
-const preparationUpdate = load(await readFile(new URL("../src/preparationUpdate.ts", import.meta.url), "utf8"));
+const preparationUpdate = load(await readFile(new URL("../src/features/hosts/preparationUpdate.ts", import.meta.url), "utf8"));
 const source = (
   await readFile(
-    new URL("../src/NodeEnvironmentPanel.vue", import.meta.url),
+    new URL("../src/features/node-environments/NodeEnvironmentPanel.vue", import.meta.url),
     "utf8",
   )
 )
@@ -630,7 +631,7 @@ test("npm registry switch freezes list identity and never adds a source or versi
  assert.equal(h.calls.some(c=>c.path.endsWith("/submit")),false); h.dispose();
 });
 test("Node drawer closes pending work without discarding its request and confirms only unsaved edits", async () => {
- const text=await readFile(new URL("../src/NodeVersionDialog.vue",import.meta.url),"utf8");
+ const text=await readFile(new URL("../src/features/node-environments/NodeVersionDialog.vue",import.meta.url),"utf8");
  const script=text.split('<script setup lang="ts">')[1].split("</script>")[0];
  const props={draft:{action:"INSTALL_NODE",nodeVersion:"v22",makeDefault:true},busy:false,attempted:false};
  let confirmations=0, accepted=false, closed=0;

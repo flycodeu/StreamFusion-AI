@@ -3,8 +3,8 @@ import type {
   ApplicationProject,
   InspectedModule,
   ProjectModule,
-} from "../../applicationProjects";
-import { useProjectInspection } from "../project-delivery/useProjectInspection";
+} from "./applicationProjects";
+import { useProjectInspection } from "./useProjectInspection";
 import type { CatalogSaved, DescribeCatalogError } from "./catalogTypes";
 import { saveModuleCatalog } from "./saveModuleCatalog";
 

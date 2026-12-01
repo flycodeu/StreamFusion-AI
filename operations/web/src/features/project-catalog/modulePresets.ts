@@ -1,4 +1,4 @@
-import { deployModeText } from "../../applicationProjects";
+import { deployModeText } from "./applicationProjects";
 
 export const pipelineKinds = {
   BACKEND: "后端 · Java / Maven",

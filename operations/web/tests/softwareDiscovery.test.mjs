@@ -1,3 +1,4 @@
+import { sourceModuleName } from "./sourceStubs.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
@@ -6,14 +7,14 @@ import ts from "typescript";
 
 const compile = source => ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
 const softwareModule = { exports: {} };
-new Function("module", "exports", compile(await readFile(new URL("../src/software.ts", import.meta.url), "utf8")))(softwareModule, softwareModule.exports);
+new Function("module", "exports", compile(await readFile(new URL("../src/features/software/software.ts", import.meta.url), "utf8")))(softwareModule, softwareModule.exports);
 
 async function component(name, values, request, exposed) {
-  const content = await readFile(new URL(`../src/${name}.vue`, import.meta.url), "utf8");
+  const content = await readFile(new URL(`../src/features/software/instances/${name}.vue`, import.meta.url), "utf8");
   const source = content.split('<script setup lang="ts">')[1].split("</script>")[0];
   const props = vue.reactive(values), events = [], cleanup = [], scope = vue.effectScope(), module = { exports: {} };
   scope.run(() => new Function("require", "module", "exports", "defineProps", "defineEmits", compile(source + `\nexport { ${exposed} };`))(
-    name => name === "vue" ? { ...vue, onUnmounted: fn => cleanup.push(fn) } : name === "./software" ? softwareModule.exports : name === "./api" ? { request, ApiError: Error } : {},
+    name => name === "vue" ? { ...vue, onUnmounted: fn => cleanup.push(fn) } : sourceModuleName(name) === "./software" ? softwareModule.exports : sourceModuleName(name) === "./api" ? { request, ApiError: Error } : {},
     module, module.exports, () => props, () => (event, value) => events.push([event, value]),
   ));
   return { props, events, panel: module.exports, dispose() { cleanup.forEach(fn => fn()); scope.stop(); } };

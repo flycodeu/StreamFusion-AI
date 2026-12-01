@@ -1,3 +1,4 @@
+import { sourceStub } from "./sourceStubs.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
@@ -27,7 +28,7 @@ function load(
     "clearTimeout",
     compile(source),
   )(
-    (name) => imports[name],
+    (name) => sourceStub(imports, name),
     module,
     module.exports,
     () => props,
@@ -39,13 +40,13 @@ function load(
 }
 const model = load(
   await readFile(
-    new URL("../src/officialInstallation.ts", import.meta.url),
+    new URL("../src/features/service-installation/materials/officialInstallation.ts", import.meta.url),
     "utf8",
   ),
 );
 const component = (
   await readFile(
-    new URL("../src/OfficialInstallationDetails.vue", import.meta.url),
+    new URL("../src/features/service-installation/materials/OfficialInstallationDetails.vue", import.meta.url),
     "utf8",
   )
 )

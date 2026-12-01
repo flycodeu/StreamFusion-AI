@@ -7,36 +7,36 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/streamfusion-ai/operations/internal/deploy"
-	"github.com/streamfusion-ai/operations/internal/projectconfig"
+	"github.com/streamfusion-ai/operations/internal/projectcatalog"
+	"github.com/streamfusion-ai/operations/internal/validation"
 )
 
 type applicationServiceInstanceInput struct {
-	Version           string                       `json:"version"`
-	ID                string                       `json:"id"`
-	ModuleID          string                       `json:"moduleId"`
-	Environment       string                       `json:"environment"`
-	HostID            string                       `json:"hostId"`
-	RecordedVersion   string                       `json:"recordedVersion"`
-	RuntimeSoftwareID *string                      `json:"runtimeSoftwareId,omitempty"`
-	ManagedInstanceID *string                      `json:"managedInstanceId,omitempty"`
-	DeployMode        *string                      `json:"deployMode,omitempty"`
-	Profile           *string                      `json:"profile,omitempty"`
-	BindAddress       *string                      `json:"bindAddress,omitempty"`
-	ServicePort       *int                         `json:"servicePort,omitempty"`
-	MemoryMiB         *int                         `json:"memoryMiB,omitempty"`
-	StartCommand      *string                      `json:"startCommand,omitempty"`
-	HealthPath        *string                      `json:"healthPath,omitempty"`
-	Ports             *[]applicationPort           `json:"ports,omitempty"`
-	Variables         *[]applicationVariable       `json:"variables,omitempty"`
-	Nginx             *applicationNginxDeploy      `json:"nginx,omitempty"`
-	DependencyIDs     *[]string                    `json:"dependencyIds,omitempty"`
-	ConfigDir         *string                      `json:"configDir,omitempty"`
-	ConfigFiles       *[]applicationConfigFileMeta `json:"configFiles,omitempty"`
-	ConfigDrafts      *[]deploy.ProjectConfigFile  `json:"configDrafts,omitempty"`
+	Version           string                           `json:"version"`
+	ID                string                           `json:"id"`
+	ModuleID          string                           `json:"moduleId"`
+	Environment       string                           `json:"environment"`
+	HostID            string                           `json:"hostId"`
+	RecordedVersion   string                           `json:"recordedVersion"`
+	RuntimeSoftwareID *string                          `json:"runtimeSoftwareId,omitempty"`
+	ManagedInstanceID *string                          `json:"managedInstanceId,omitempty"`
+	DeployMode        *string                          `json:"deployMode,omitempty"`
+	Profile           *string                          `json:"profile,omitempty"`
+	BindAddress       *string                          `json:"bindAddress,omitempty"`
+	ServicePort       *int                             `json:"servicePort,omitempty"`
+	MemoryMiB         *int                             `json:"memoryMiB,omitempty"`
+	StartCommand      *string                          `json:"startCommand,omitempty"`
+	HealthPath        *string                          `json:"healthPath,omitempty"`
+	Ports             *[]projectcatalog.Port           `json:"ports,omitempty"`
+	Variables         *[]projectcatalog.Variable       `json:"variables,omitempty"`
+	Nginx             *projectcatalog.NginxDeploy      `json:"nginx,omitempty"`
+	DependencyIDs     *[]string                        `json:"dependencyIds,omitempty"`
+	ConfigDir         *string                          `json:"configDir,omitempty"`
+	ConfigFiles       *[]projectcatalog.ConfigFileMeta `json:"configFiles,omitempty"`
+	ConfigDrafts      *[]deploy.ProjectConfigFile      `json:"configDrafts,omitempty"`
 }
 
 var (
@@ -44,14 +44,6 @@ var (
 	errApplicationServiceInstanceDuplicate       = errors.New("environment already has this module")
 	errApplicationAlgorithmHostBindingDuplicated = errors.New("algorithm module already has a binding for this host")
 )
-
-func normalizeApplicationRecordedVersion(version *string) error {
-	*version = strings.TrimSpace(*version)
-	if utf8.RuneCountInString(*version) > 100 || strings.ContainsAny(*version, "\r\n\t\x00") || projectconfig.ContainsSecret(*version) {
-		return applicationInvalid("登记版本须为单行文本，最多100个字符，请勿填写凭据")
-	}
-	return nil
-}
 
 func (h *HTTP) changeApplicationServiceInstance(w http.ResponseWriter, r *http.Request, s *session, projectID, deleteID string) {
 	var in applicationServiceInstanceInput
@@ -61,7 +53,7 @@ func (h *HTTP) changeApplicationServiceInstance(w http.ResponseWriter, r *http.R
 			return
 		}
 		in.Environment = strings.TrimSpace(in.Environment)
-		if !validName(in.Environment) || !deploy.ID.MatchString(in.ModuleID) || in.ID != "" && !deploy.ID.MatchString(in.ID) || in.HostID != "" && !deploy.ID.MatchString(in.HostID) || in.ID == "" && in.HostID == "" {
+		if !validation.Name(in.Environment) || !deploy.ID.MatchString(in.ModuleID) || in.ID != "" && !deploy.ID.MatchString(in.ID) || in.HostID != "" && !deploy.ID.MatchString(in.HostID) || in.ID == "" && in.HostID == "" {
 			h.fail(w, r, 400, "APPLICATION_CONFIG_INVALID", "请核对环境名称和所属模块，新登记须选择主机")
 			return
 		}
@@ -69,7 +61,7 @@ func (h *HTTP) changeApplicationServiceInstance(w http.ResponseWriter, r *http.R
 			h.fail(w, r, 400, "APPLICATION_CONFIG_INVALID", "请选择可读取日志的运行软件")
 			return
 		}
-		if err := normalizeApplicationRecordedVersion(&in.RecordedVersion); err != nil {
+		if err := projectcatalog.NormalizeRecordedVersion(&in.RecordedVersion); err != nil {
 			h.applicationSaveError(w, r, err)
 			return
 		}
@@ -168,7 +160,7 @@ func checkApplicationServiceInstanceHost(tx *sql.Tx, hostID string) error {
 		return err
 	}
 	if !exists {
-		return applicationInvalid("所选主机不存在，请刷新后重试")
+		return projectcatalog.Invalid("所选主机不存在，请刷新后重试")
 	}
 	return nil
 }
@@ -181,7 +173,7 @@ func checkManagedInstance(tx *sql.Tx, id, hostID, environment string) error {
 	err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM instances WHERE id=? AND target_id=?
 		AND json_extract(draft_json,'$.environment')=? COLLATE NOCASE)`, id, hostID, environment).Scan(&matches)
 	if err == nil && !matches {
-		return applicationInvalid("上线目标须属于模块所选服务器和环境")
+		return projectcatalog.Invalid("上线目标须属于模块所选服务器和环境")
 	}
 	return err
 }
@@ -198,7 +190,7 @@ func checkModuleRuntimeRole(tx *sql.Tx, moduleName, deploymentID, softwareID str
 		return err
 	}
 	if conflict {
-		return applicationInvalid("Jenkins 是构建服务，请为此模块选择实际运行的服务或容器")
+		return projectcatalog.Invalid("Jenkins 是构建服务，请为此模块选择实际运行的服务或容器")
 	}
 	return nil
 }
@@ -219,12 +211,12 @@ func checkApplicationServiceRuntime(tx *sql.Tx, hostID, softwareID string) error
 		return err
 	}
 	if !eligible {
-		return applicationInvalid("所选运行软件须位于当前主机且已通过身份检查，未卸载或解除管理")
+		return projectcatalog.Invalid("所选运行软件须位于当前主机且已通过身份检查，未卸载或解除管理")
 	}
 	return nil
 }
 
-func applyDeploymentInputFields(in applicationServiceInstanceInput, dst *applicationDeployment) {
+func applyDeploymentInputFields(in applicationServiceInstanceInput, dst *projectcatalog.Deployment) {
 	if in.DeployMode != nil {
 		dst.DeployMode = *in.DeployMode
 	}
@@ -255,7 +247,7 @@ func applyDeploymentInputFields(in applicationServiceInstanceInput, dst *applica
 	if in.Nginx != nil {
 		copied := *in.Nginx
 		if copied.ProxyRules != nil {
-			copied.ProxyRules = append([]applicationNginxProxyRule(nil), copied.ProxyRules...)
+			copied.ProxyRules = append([]projectcatalog.NginxProxyRule(nil), copied.ProxyRules...)
 		}
 		dst.Nginx = &copied
 	}
@@ -266,19 +258,19 @@ func applyDeploymentInputFields(in applicationServiceInstanceInput, dst *applica
 		dst.ConfigDir = *in.ConfigDir
 	}
 	if in.ConfigFiles != nil {
-		dst.ConfigFiles = append([]applicationConfigFileMeta(nil), (*in.ConfigFiles)...)
+		dst.ConfigFiles = append([]projectcatalog.ConfigFileMeta(nil), (*in.ConfigFiles)...)
 	}
 	if in.ConfigDrafts != nil {
 		dst.ConfigDrafts = append([]deploy.ProjectConfigFile(nil), (*in.ConfigDrafts)...)
 	}
 }
 
-func checkEnvironmentHostPortConflict(project applicationProject, envName, currentID string, candidate applicationDeployment) error {
+func checkEnvironmentHostPortConflict(project projectcatalog.Project, envName, currentID string, candidate projectcatalog.Deployment) error {
 	if candidate.HostID == "" || candidate.DeployMode == "STATIC" {
 		return nil
 	}
 	used := map[string]bool{}
-	collectPorts := func(d applicationDeployment) []string {
+	collectPorts := func(d projectcatalog.Deployment) []string {
 		if d.DeployMode == "STATIC" {
 			return nil
 		}
@@ -312,13 +304,13 @@ func checkEnvironmentHostPortConflict(project applicationProject, envName, curre
 	}
 	for _, key := range collectPorts(candidate) {
 		if used[key] {
-			return applicationInvalid("所选主机已有相同的端口配置，请更换主机或调整端口")
+			return projectcatalog.Invalid("所选主机已有相同的端口配置，请更换主机或调整端口")
 		}
 	}
 	return nil
 }
 
-func projectModuleIDSet(project applicationProject) map[string]bool {
+func projectModuleIDSet(project projectcatalog.Project) map[string]bool {
 	set := make(map[string]bool, len(project.Modules))
 	for _, m := range project.Modules {
 		set[m.ID] = true
@@ -326,19 +318,19 @@ func projectModuleIDSet(project applicationProject) map[string]bool {
 	return set
 }
 
-func applicationModuleByID(project applicationProject, id string) (applicationModule, bool) {
+func applicationModuleByID(project projectcatalog.Project, id string) (projectcatalog.Module, bool) {
 	for _, module := range project.Modules {
 		if module.ID == id {
 			return module, true
 		}
 	}
-	return applicationModule{}, false
+	return projectcatalog.Module{}, false
 }
 
-func checkApplicationServiceBinding(project applicationProject, environmentName string, candidate applicationDeployment, multiHost bool) error {
+func checkApplicationServiceBinding(project projectcatalog.Project, environmentName string, candidate projectcatalog.Deployment, multiHost bool) error {
 	for _, environment := range project.Environments {
 		if strings.EqualFold(environment.Name, environmentName) &&
-			applicationDeploymentBindingConflict(environment.Deployments, candidate, multiHost) {
+			projectcatalog.DeploymentBindingConflict(environment.Deployments, candidate, multiHost) {
 			if multiHost {
 				return errApplicationAlgorithmHostBindingDuplicated
 			}
@@ -348,10 +340,10 @@ func checkApplicationServiceBinding(project applicationProject, environmentName 
 	return nil
 }
 
-func insertApplicationServiceInstance(tx *sql.Tx, project applicationProject, in applicationServiceInstanceInput) error {
+func insertApplicationServiceInstance(tx *sql.Tx, project projectcatalog.Project, in applicationServiceInstanceInput) error {
 	module, moduleExists := applicationModuleByID(project, in.ModuleID)
 	if !moduleExists {
-		return applicationInvalid("所选模块必须属于当前项目")
+		return projectcatalog.Invalid("所选模块必须属于当前项目")
 	}
 	if err := checkApplicationServiceInstanceHost(tx, in.HostID); err != nil {
 		return err
@@ -369,16 +361,16 @@ func insertApplicationServiceInstance(tx *sql.Tx, project applicationProject, in
 			continue
 		}
 		if len(environment.Deployments) >= 40 {
-			return applicationInvalid("每环境最多40个模块配置")
+			return projectcatalog.Invalid("每环境最多40个模块配置")
 		}
 		environmentID = environment.ID
 		break
 	}
-	newDeployment := applicationDeployment{
+	newDeployment := projectcatalog.Deployment{
 		ID: in.ID, ModuleID: in.ModuleID, HostID: in.HostID, RecordedVersion: in.RecordedVersion, RuntimeSoftwareID: softwareID,
-		Ports: []applicationPort{}, Variables: []applicationVariable{}, Mounts: []applicationMount{},
+		Ports: []projectcatalog.Port{}, Variables: []projectcatalog.Variable{}, Mounts: []projectcatalog.Mount{},
 	}
-	if err := checkApplicationServiceBinding(project, in.Environment, newDeployment, module.allowsMultipleHostBindings()); err != nil {
+	if err := checkApplicationServiceBinding(project, in.Environment, newDeployment, module.AllowsMultipleHostBindings()); err != nil {
 		return err
 	}
 	if in.ManagedInstanceID != nil {
@@ -388,10 +380,10 @@ func insertApplicationServiceInstance(tx *sql.Tx, project applicationProject, in
 		}
 	}
 	applyDeploymentInputFields(in, &newDeployment)
-	if err := normalizeApplicationDeployment(&newDeployment, projectModuleIDSet(project), in.Environment, nil); err != nil {
+	if err := projectcatalog.NormalizeDeployment(&newDeployment, projectModuleIDSet(project), nil); err != nil {
 		return err
 	}
-	if err := module.validateDeploymentMode(newDeployment.DeployMode, ""); err != nil {
+	if err := module.ValidateDeploymentMode(newDeployment.DeployMode, ""); err != nil {
 		return err
 	}
 	if err := validateApplicationDeploymentRefs(tx, newDeployment); err != nil {
@@ -402,7 +394,7 @@ func insertApplicationServiceInstance(tx *sql.Tx, project applicationProject, in
 	}
 	if environmentID == "" {
 		if len(project.Environments) >= 20 {
-			return applicationInvalid("每项目最多20个环境")
+			return projectcatalog.Invalid("每项目最多20个环境")
 		}
 		environmentID = uuid.NewString()
 		if _, err := tx.Exec(`INSERT INTO application_environments(id,project_id,name,position)
@@ -415,7 +407,7 @@ func insertApplicationServiceInstance(tx *sql.Tx, project applicationProject, in
 	return err
 }
 
-func updateApplicationServiceInstance(tx *sql.Tx, project applicationProject, in applicationServiceInstanceInput, remove bool) error {
+func updateApplicationServiceInstance(tx *sql.Tx, project projectcatalog.Project, in applicationServiceInstanceInput, remove bool) error {
 	var environmentID, environmentName, moduleID, hostID, existingRaw string
 	var bound bool
 	err := tx.QueryRow(`SELECT d.environment_id,e.name,d.module_id,COALESCE(d.host_id,''),d.config_json,
@@ -433,9 +425,9 @@ func updateApplicationServiceInstance(tx *sql.Tx, project applicationProject, in
 		return err
 	}
 	if moduleID != in.ModuleID || strings.ToLower(environmentName) != strings.ToLower(in.Environment) {
-		return applicationInvalid("实例的所属模块和环境不能修改，请重新登记")
+		return projectcatalog.Invalid("实例的所属模块和环境不能修改，请重新登记")
 	}
-	var merged applicationDeployment
+	var merged projectcatalog.Deployment
 	if err = json.Unmarshal([]byte(existingRaw), &merged); err != nil {
 		return err
 	}
@@ -451,7 +443,7 @@ func updateApplicationServiceInstance(tx *sql.Tx, project applicationProject, in
 		merged.HostID = hostID
 	}
 	module, _ := applicationModuleByID(project, moduleID)
-	if err = checkApplicationServiceBinding(project, environmentName, merged, module.allowsMultipleHostBindings()); err != nil {
+	if err = checkApplicationServiceBinding(project, environmentName, merged, module.AllowsMultipleHostBindings()); err != nil {
 		return err
 	}
 	if in.ManagedInstanceID != nil {
@@ -469,10 +461,10 @@ func updateApplicationServiceInstance(tx *sql.Tx, project applicationProject, in
 	merged.RecordedVersion = in.RecordedVersion
 	previousMode := merged.DeployMode
 	applyDeploymentInputFields(in, &merged)
-	if err = normalizeApplicationDeployment(&merged, projectModuleIDSet(project), environmentName, nil); err != nil {
+	if err = projectcatalog.NormalizeDeployment(&merged, projectModuleIDSet(project), nil); err != nil {
 		return err
 	}
-	if err = module.validateDeploymentMode(merged.DeployMode, previousMode); err != nil {
+	if err = module.ValidateDeploymentMode(merged.DeployMode, previousMode); err != nil {
 		return err
 	}
 	if err = validateApplicationDeploymentRefs(tx, merged); err != nil {
@@ -548,7 +540,7 @@ func updateApplicationServiceInstance(tx *sql.Tx, project applicationProject, in
 	if in.ConfigFiles != nil {
 		files := merged.ConfigFiles
 		if files == nil {
-			files = []applicationConfigFileMeta{}
+			files = []projectcatalog.ConfigFileMeta{}
 		}
 		jsonExpr += ",'$.configFiles',json(?)"
 		jsonArgs = append(jsonArgs, jsonText(files))

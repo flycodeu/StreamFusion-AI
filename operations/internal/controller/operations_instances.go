@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/streamfusion-ai/operations/internal/deploy"
+	"github.com/streamfusion-ai/operations/internal/validation"
 )
 
 func (h *HTTP) listInstances(w http.ResponseWriter, r *http.Request) {
@@ -68,7 +69,7 @@ func (h *HTTP) saveInstance(w http.ResponseWriter, r *http.Request, s *session, 
 		h.fail(w, r, 400, "INVALID_INPUT", e.Error())
 		return
 	}
-	if !validName(in.Name) || !deploy.ID.MatchString(in.TargetID) || in.Config.Validate() != nil {
+	if !validation.Name(in.Name) || !deploy.ID.MatchString(in.TargetID) || in.Config.Validate() != nil {
 		h.fail(w, r, 400, "CONFIG_INVALID", "请核对名称、目标、端口、配置和数据兼容标识")
 		return
 	}

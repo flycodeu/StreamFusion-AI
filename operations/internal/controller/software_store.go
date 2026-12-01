@@ -6,6 +6,7 @@ import (
 	"path"
 
 	"github.com/streamfusion-ai/operations/internal/deploy"
+	"github.com/streamfusion-ai/operations/internal/installplan"
 	"github.com/streamfusion-ai/operations/internal/serviceinstall"
 )
 
@@ -13,7 +14,7 @@ type softwareInstance struct {
 	ConfigurationAvailable bool                     `json:"configurationAvailable"`
 	NodeDataPaths          []string                 `json:"nodeDataPaths,omitempty"`
 	NodeEnvironmentID      string                   `json:"nodeEnvironmentId,omitempty"`
-	InstallationPaths      *installPaths            `json:"installationPaths,omitempty"`
+	InstallationPaths      *installplan.Paths       `json:"installationPaths,omitempty"`
 	ConfigurationJobID     string                   `json:"configurationJobId,omitempty"`
 	Installation           *serviceinstall.Request  `json:"installation,omitempty"`
 	InstallationStatus     string                   `json:"installationStatus"`
@@ -73,7 +74,7 @@ func scanSoftware(row interface{ Scan(...any) error }) (softwareInstance, error)
 		}
 		s.Installation = &installed
 		root := installed.InstallRoot(installRoot)
-		s.InstallationPaths = &installPaths{Root: root, Data: root + "/data", Config: root + "/config", Logs: root + "/logs"}
+		s.InstallationPaths = &installplan.Paths{Root: root, Data: root + "/data", Config: root + "/config", Logs: root + "/logs"}
 		if installed.Config.Mode() == "NATIVE" {
 			s.InstallationPaths.Bin = path.Dir(root + "/" + serviceinstall.NativeBinaryRelative(installed.Definition))
 			if installed.Definition.Key == "docker" {
@@ -84,7 +85,7 @@ func scanSoftware(row interface{ Scan(...any) error }) (softwareInstance, error)
 			n := installed.Node
 			s.NodeDataPaths = nodeVersionDataPaths(*n, installed.Definition.Version)
 			root := serviceinstall.NodeVersionRoot(*n, installed.Definition.Version)
-			s.InstallationPaths = &installPaths{Root: root, Bin: root + "/bin", Data: n.RootPath + "/cache/" + installed.Definition.Version, Config: n.RootPath + "/nvm/alias", Logs: n.RootPath + "/backups/" + installed.Definition.Version}
+			s.InstallationPaths = &installplan.Paths{Root: root, Bin: root + "/bin", Data: n.RootPath + "/cache/" + installed.Definition.Version, Config: n.RootPath + "/nvm/alias", Logs: n.RootPath + "/backups/" + installed.Definition.Version}
 		}
 		if installed.Official != nil {
 			// Official packages use explicit system locations. Never construct an

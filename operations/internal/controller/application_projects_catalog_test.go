@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/streamfusion-ai/operations/internal/projectcatalog"
 	"github.com/streamfusion-ai/operations/internal/projectconfig"
 )
 
@@ -28,7 +29,7 @@ func TestApplicationProjectCatalogRegistersWithNameAndKeepsHistory(t *testing.T)
 		t.Fatal(err)
 	}
 	jenkins := "https://jenkins.example:8443/jenkins/job/Folder%20Name/job/StreamFusion/"
-	catalog := &applicationModuleCatalog{Kind: "BACKEND", Environment: "JDK 21 + Maven Wrapper", StartCommand: "./mvnw spring-boot:run", RuntimeMode: "Spring Boot"}
+	catalog := &projectcatalog.ModuleCatalog{Kind: "BACKEND", Environment: "JDK 21 + Maven Wrapper", StartCommand: "./mvnw spring-boot:run", RuntimeMode: "Spring Boot"}
 	path := "/application-projects/" + old.ID
 	updated := applicationResponse(t, b.call("PATCH", path+"/catalog", map[string]any{
 		"version": old.Version, "description": "档案说明", "jenkinsUrl": jenkins,
@@ -111,7 +112,7 @@ func TestApplicationProjectCatalogValidatesLinksAndWritesAtomically(t *testing.T
 		b.call("POST", "/application-projects/catalog", map[string]string{"name": "Bad link", "jenkinsUrl": value}, 400)
 	}
 	repositoryID := uuid.NewString()
-	module := applicationCatalogModule{Name: "前端", RepositoryID: repositoryID, Directory: ".", Catalog: &applicationModuleCatalog{StartCommand: "npm run dev"}}
+	module := applicationCatalogModule{Name: "前端", RepositoryID: repositoryID, Directory: ".", Catalog: &projectcatalog.ModuleCatalog{StartCommand: "npm run dev"}}
 	project := applicationResponse(t, b.call("POST", "/application-projects/catalog", map[string]any{
 		"name": "项目", "repositories": []applicationCatalogRepository{{ID: repositoryID, Name: "主仓库", URL: "https://git.example/project.git"}}, "modules": []applicationCatalogModule{module},
 	}, 200))
@@ -136,7 +137,7 @@ func TestApplicationProjectCatalogCodeAndModuleFieldsRoundTrip(t *testing.T) {
 		"name": "Bad access url",
 		"modules": []applicationCatalogModule{{
 			Name: "api", Directory: "api",
-			Catalog: &applicationModuleCatalog{AccessURL: "javascript:alert(1)"},
+			Catalog: &projectcatalog.ModuleCatalog{AccessURL: "javascript:alert(1)"},
 		}},
 	}, 400)
 
@@ -146,7 +147,7 @@ func TestApplicationProjectCatalogCodeAndModuleFieldsRoundTrip(t *testing.T) {
 		"modules": []applicationCatalogModule{{
 			Name:      "platform-api",
 			Directory: "platform-api",
-			Catalog: &applicationModuleCatalog{
+			Catalog: &projectcatalog.ModuleCatalog{
 				Kind:         "BACKEND",
 				Description:  "视频平台核心后端",
 				Environment:  "JDK 21 + Maven Wrapper",
@@ -181,7 +182,7 @@ func TestApplicationProjectCatalogExtendedBuildFieldsRoundTrip(t *testing.T) {
 		"modules": []applicationCatalogModule{{
 			Name:      "platform-api",
 			Directory: "platform-api",
-			Catalog: &applicationModuleCatalog{
+			Catalog: &projectcatalog.ModuleCatalog{
 				Kind:              "BACKEND",
 				Environment:       "JDK 21、Spring Boot",
 				Dependencies:      []string{"Java 21", "Maven", "MySQL", "Redis"},
@@ -216,7 +217,7 @@ func TestApplicationProjectCatalogExtendedBuildFieldsRoundTrip(t *testing.T) {
 		"version": created.Version,
 		"modules": []applicationCatalogModule{{
 			ID: created.Modules[0].ID, Name: "platform-api", Directory: "platform-api",
-			Catalog: &applicationModuleCatalog{
+			Catalog: &projectcatalog.ModuleCatalog{
 				Kind: "BACKEND", Environment: "JDK 21", RuntimeMode: "NATIVE",
 				EnvHints: []projectconfig.EnvHint{{Name: "SERVICE_DSN", DefaultValue: "https://user:pass@db.example/app"}},
 			},

@@ -1,3 +1,4 @@
+import { sourceStub } from "./sourceStubs.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
@@ -11,15 +12,15 @@ const compile = source => ts.transpileModule(source, {
 async function load(name, imports = {}) {
   const source = await readFile(new URL(`../src/${name}.ts`, import.meta.url), "utf8");
   const exports = {};
-  new Function("require", "exports", compile(source))(key => imports[key], exports);
+  new Function("require", "exports", compile(source))(key => sourceStub(imports, key), exports);
   return exports;
 }
 
-const helpers = await load("jenkinsUnlock", {
-  "./officialInstallation": await load("officialInstallation"),
-  "./webAccess": await load("webAccess"),
+const helpers = await load("features/software/jenkins/jenkinsUnlock", {
+  "./officialInstallation": await load("features/service-installation/materials/officialInstallation"),
+  "./webAccess": await load("features/software/actions/webAccess"),
 });
-const component = (await readFile(new URL("../src/JenkinsUnlockPassword.vue", import.meta.url), "utf8"))
+const component = (await readFile(new URL("../src/features/software/jenkins/JenkinsUnlockPassword.vue", import.meta.url), "utf8"))
   .split('<script setup lang="ts">')[1].split("</script>")[0];
 const controller = new Function("require", "exports", "defineProps", "withDefaults", "navigator", "setTimeout", "clearTimeout", compile(
   component + "\nexport { open, busy, currentPassword, error, diagnostic, fallbackCommand, waitingForCopy, showDialog, verifyAndCopy, copyPassword };",
@@ -49,12 +50,12 @@ function flow({ instance = item, request, copy } = {}) {
   const messages = [];
   let timer;
   let cleanup;
-  scope.run(() => controller(key => ({
+  scope.run(() => controller(key => sourceStub({
     vue: { ...vue, onUnmounted: fn => { cleanup = fn; } },
     "element-plus": { ElMessage: { success: value => messages.push(value), info: value => messages.push(value) } },
     "./api": { request, ApiError },
     "./jenkinsUnlock": helpers,
-  }[key]), exports, () => props, value => value, { clipboard: { writeText: copy } },
+  }, key), exports, () => props, value => value, { clipboard: { writeText: copy } },
   fn => { timer = fn; return 1; }, () => { timer = undefined; }));
   return { ...exports, props, messages, expire: () => timer?.(), close: () => { cleanup(); scope.stop(); } };
 }

@@ -1,3 +1,4 @@
+import { sourceModuleName } from "./sourceStubs.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
@@ -6,7 +7,7 @@ import ts from "typescript";
 
 const compile = source => ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } }).outputText;
 const access = {};
-new Function("exports", compile(await readFile(new URL("../src/webAccess.ts", import.meta.url), "utf8")))(access);
+new Function("exports", compile(await readFile(new URL("../src/features/software/actions/webAccess.ts", import.meta.url), "utf8")))(access);
 const recipe = { kind: "SERVICE", port: 8080, web: { scheme: "http", path: "/", embed: true, urlParameter: "PUBLIC_URL" }, parameters: [{ key: "PUBLIC_URL", type: "TEXT" }] };
 const host = { kind: "SSH", address: "192.0.2.20" };
 const config = { bindAddress: "192.0.2.20", hostPort: 18080, ports: {}, parameters: {} };
@@ -61,11 +62,11 @@ test("the entry follows confirmed running state, retains a stale observation lin
 });
 
 test("closing a preview or changing software context unloads the iframe instead of retaining its session", async () => {
-  const component = await readFile(new URL("../src/SoftwareWebAccess.vue", import.meta.url), "utf8");
+  const component = await readFile(new URL("../src/features/software/actions/SoftwareWebAccess.vue", import.meta.url), "utf8");
   const script = component.split('<script setup lang="ts">')[1].split("</script>")[0];
   const props = vue.reactive({ item: item(), host, active: true, compact: false });
   const exports = {}, scope = vue.effectScope();
-  scope.run(() => new Function("require", "exports", "defineProps", "withDefaults", compile(script + "\nexport { preview, previewURL, togglePreview, access };"))(name => name === "vue" ? vue : name === "./webAccess" ? access : {}, exports, () => props, value => value));
+  scope.run(() => new Function("require", "exports", "defineProps", "withDefaults", compile(script + "\nexport { preview, previewURL, togglePreview, access };"))(name => name === "vue" ? vue : sourceModuleName(name) === "./webAccess" ? access : {}, exports, () => props, value => value));
   try {
     assert.equal(exports.preview.value, false, "no iframe loads merely from opening details");
     exports.togglePreview();
@@ -88,7 +89,7 @@ test("closing a preview or changing software context unloads the iframe instead 
 
 test("a recipe's declared default bind address is used without changing the selected host", async () => {
   const installation = {};
-  new Function("exports", compile(await readFile(new URL("../src/serviceInstallation.ts", import.meta.url), "utf8")))(installation);
+  new Function("exports", compile(await readFile(new URL("../src/features/service-installation/serviceInstallation.ts", import.meta.url), "utf8")))(installation);
   const definition = { ...recipe, key: "custom-ytlabel-native-online", runtimeModes: ["NATIVE"], defaultBindAddress: "127.0.0.1", name: "ytlabel" };
   assert.equal(installation.initialServiceConfiguration(definition, "192.0.2.20", "NATIVE").bindAddress, "127.0.0.1");
   assert.equal(installation.initialServiceConfiguration({ ...definition, defaultBindAddress: undefined }, "192.0.2.20", "NATIVE").bindAddress, "0.0.0.0");

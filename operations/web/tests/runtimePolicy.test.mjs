@@ -1,3 +1,4 @@
+import { sourceStub } from "./sourceStubs.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
@@ -7,12 +8,12 @@ import ts from "typescript";
 function load(source, imports = {}, globals = {}) {
   const exports = {};
   const code = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } }).outputText;
-  new Function("require", "exports", ...Object.keys(globals), code)(name => imports[name], exports, ...Object.values(globals));
+  new Function("require", "exports", ...Object.keys(globals), code)(name => sourceStub(imports, name), exports, ...Object.values(globals));
   return exports;
 }
-const model = load(await readFile(new URL("../src/runtimePolicy.ts", import.meta.url), "utf8"));
-const component = (await readFile(new URL("../src/SoftwareRuntimePolicyPanel.vue", import.meta.url), "utf8")).split('<script setup lang="ts">')[1].split("</script>")[0];
-const detailsComponent = (await readFile(new URL("../src/SoftwareDetailsDialog.vue", import.meta.url), "utf8")).split('<script setup lang="ts">')[1].split("</script>")[0];
+const model = load(await readFile(new URL("../src/features/software/runtime/runtimePolicy.ts", import.meta.url), "utf8"));
+const component = (await readFile(new URL("../src/features/software/runtime/SoftwareRuntimePolicyPanel.vue", import.meta.url), "utf8")).split('<script setup lang="ts">')[1].split("</script>")[0];
+const detailsComponent = (await readFile(new URL("../src/features/software/instances/SoftwareDetailsDialog.vue", import.meta.url), "utf8")).split('<script setup lang="ts">')[1].split("</script>")[0];
 class ApiError extends Error { constructor(status, message = "请重新检查") { super(message); this.status = status; } }
 const flush = async () => { for (let i = 0; i < 6; i++) await vue.nextTick(); };
 

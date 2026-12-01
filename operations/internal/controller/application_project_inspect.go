@@ -18,6 +18,7 @@ import (
 	"unicode"
 
 	"github.com/streamfusion-ai/operations/internal/deploy"
+	"github.com/streamfusion-ai/operations/internal/projectcatalog"
 	"github.com/streamfusion-ai/operations/internal/projectconfig"
 	"github.com/streamfusion-ai/operations/internal/projectinspect"
 )
@@ -205,12 +206,12 @@ func (h *HTTP) inspectRemoteGitModules(w http.ResponseWriter, r *http.Request, i
 		h.fail(w, r, http.StatusBadRequest, "PROJECT_SOURCE_INVALID", "请先填写项目 Git 仓库地址或选择已登记的本地源码")
 		return nil, false
 	}
-	endpoint, err := applicationRepositoryEndpoint(repoURL)
+	endpoint, err := projectcatalog.ParseRepositoryEndpoint(repoURL)
 	if err != nil {
 		h.fail(w, r, http.StatusBadRequest, "PROJECT_SOURCE_INVALID", err.Error())
 		return nil, false
 	}
-	if !applicationText(branch, 240) || strings.ContainsFunc(branch, unicode.IsControl) ||
+	if !projectcatalog.ValidText(branch, 240) || strings.ContainsFunc(branch, unicode.IsControl) ||
 		strings.ContainsAny(branch, "\r\n\t *?[:^~\\") || strings.HasPrefix(branch, "-") ||
 		strings.Contains(branch, "..") || strings.Contains(branch, "@{") {
 		h.fail(w, r, http.StatusBadRequest, "PROJECT_SOURCE_INVALID", "分支、标签或提交格式不正确")

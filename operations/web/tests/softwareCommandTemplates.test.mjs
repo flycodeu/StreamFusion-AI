@@ -1,17 +1,18 @@
+import { sourceModuleName } from "./sourceStubs.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import * as vue from "vue";
 import ts from "typescript";
 
-const component = await readFile(new URL("../src/SoftwareCommandTemplates.vue", import.meta.url), "utf8");
+const component = await readFile(new URL("../src/features/software/actions/SoftwareCommandTemplates.vue", import.meta.url), "utf8");
 const source = component.split('<script setup lang="ts">')[1].split("</script>")[0];
 const installation = {};
 const pagination = {};
-new Function("require", "exports", ts.transpileModule(await readFile(new URL("../src/pagination.ts", import.meta.url), "utf8"), {
+new Function("require", "exports", ts.transpileModule(await readFile(new URL("../src/shared/pagination/pagination.ts", import.meta.url), "utf8"), {
   compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
 }).outputText)(() => vue, pagination);
-new Function("exports", ts.transpileModule(await readFile(new URL("../src/serviceInstallation.ts", import.meta.url), "utf8"), {
+new Function("exports", ts.transpileModule(await readFile(new URL("../src/features/service-installation/serviceInstallation.ts", import.meta.url), "utf8"), {
   compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
 }).outputText)(installation);
 const copy = value => JSON.parse(JSON.stringify(value));
@@ -59,9 +60,9 @@ function harness({ cancelDelete = false, refuseDelete = false } = {}) {
   }).outputText;
   scope.run(() => new Function("require", "module", "exports", "defineEmits", "defineProps", compiled)(name => {
     if (name === "vue") return { ...vue, onMounted: () => {} };
-    if (name === "./api") return { request, ApiError };
-    if (name === "./serviceInstallation") return installation;
-    if (name === "./pagination") return pagination;
+    if (sourceModuleName(name) === "./api") return { request, ApiError };
+    if (sourceModuleName(name) === "./serviceInstallation") return installation;
+    if (sourceModuleName(name) === "./pagination") return pagination;
     if (name === "element-plus") return { ElMessage: { success: () => {} }, ElMessageBox: { confirm: async (message, title) => { confirmations.push(title); if (cancelDelete && title === "删除方案") throw new Error("cancel"); } } };
     return {};
   }, module, module.exports, () => (...args) => events.push(args), () => ({ active: true })));

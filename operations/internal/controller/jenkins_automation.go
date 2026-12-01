@@ -15,6 +15,7 @@ import (
 	"unicode"
 
 	"github.com/streamfusion-ai/operations/internal/deploy"
+	"github.com/streamfusion-ai/operations/internal/projectcatalog"
 	"github.com/streamfusion-ai/operations/internal/projectconfig"
 )
 
@@ -82,8 +83,8 @@ func effectiveJenkinsMonitor(q applicationReader, scope jenkinsScope) (string, j
 	if directory == "" {
 		directory = "."
 	}
-	if _, err = applicationRepositoryEndpoint(repository); err != nil || !projectconfig.ValidRelativePath(directory) ||
-		(credential != "" && !applicationJenkinsCredentialID.MatchString(credential)) ||
+	if _, err = projectcatalog.ParseRepositoryEndpoint(repository); err != nil || !projectconfig.ValidRelativePath(directory) ||
+		(credential != "" && !projectcatalog.ValidJenkinsCredentialID(credential)) ||
 		strings.ContainsFunc(repository+branch+directory, unicode.IsControl) ||
 		strings.ContainsAny(branch, `*?[:^~\`) || strings.Contains(branch, "..") || strings.Contains(branch, "@{") {
 		return "", jenkinsMonitor{}, "请核对项目维护中的仓库、分支和模块相对目录。", nil
@@ -94,7 +95,7 @@ func effectiveJenkinsMonitor(q applicationReader, scope jenkinsScope) (string, j
 	}
 	webAPIContract := ""
 	if kind == "FRONTEND" {
-		backend, err := readStreamFusionPlatformAPIModule(q, scope.project, applicationModule{Directory: directory, RepositoryID: repositoryID})
+		backend, err := readStreamFusionPlatformAPIModule(q, scope.project, projectcatalog.Module{Directory: directory, RepositoryID: repositoryID})
 		if err != nil {
 			return "", jenkinsMonitor{}, "", err
 		}

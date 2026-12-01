@@ -9,9 +9,11 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/streamfusion-ai/operations/internal/deploy"
+	"github.com/streamfusion-ai/operations/internal/projectcatalog"
+	"github.com/streamfusion-ai/operations/internal/projectdelivery"
 )
 
-func seedProjectRunningRelease(t *testing.T, s *Store, p applicationProject, d applicationDeployment, port int) string {
+func seedProjectRunningRelease(t *testing.T, s *Store, p projectcatalog.Project, d projectcatalog.Deployment, port int) string {
 	t.Helper()
 	release := seedProjectReleaseJob(t, s, p, d, deploy.ProjectDeployment{Kind: "JAVA", Address: "0.0.0.0", Port: port})
 	if _, err := s.DB.Exec(`INSERT INTO project_deployment_running(deployment_id,current_id) VALUES(?,?)`, d.ID, release); err != nil {
@@ -20,7 +22,7 @@ func seedProjectRunningRelease(t *testing.T, s *Store, p applicationProject, d a
 	return release
 }
 
-func seedProjectReleaseJob(t *testing.T, s *Store, p applicationProject, d applicationDeployment, spec deploy.ProjectDeployment) string {
+func seedProjectReleaseJob(t *testing.T, s *Store, p projectcatalog.Project, d projectcatalog.Deployment, spec deploy.ProjectDeployment) string {
 	t.Helper()
 	var actor string
 	if err := s.DB.QueryRow("SELECT id FROM admins LIMIT 1").Scan(&actor); err != nil {
@@ -88,13 +90,13 @@ func TestProjectDeploymentRejectsChangingEndpointOfActiveSite(t *testing.T) {
 	env := &draft.Environments[0]
 	backend := &env.Deployments[0]
 	backend.HostID, backend.DeployMode, backend.ServicePort, backend.BindAddress = hostID, "NATIVE", 18080, "0.0.0.0"
-	draft.Modules[0].Catalog = &applicationModuleCatalog{Kind: "BACKEND", HealthPath: "/health"}
-	front := applicationModule{ID: uuid.NewString(), Name: "前端", RepositoryID: draft.Repositories[0].ID, Directory: "web",
-		Build:   applicationBuild{Kind: "COMMAND", OutputPath: "dist", Steps: []applicationStep{{Name: "打包", Command: "npm run build"}}},
-		Runtime: applicationRuntime{Kind: "STATIC"}, Catalog: &applicationModuleCatalog{Kind: "FRONTEND"}}
+	draft.Modules[0].Catalog = &projectcatalog.ModuleCatalog{Kind: "BACKEND", HealthPath: "/health"}
+	front := projectcatalog.Module{ID: uuid.NewString(), Name: "前端", RepositoryID: draft.Repositories[0].ID, Directory: "web",
+		Build:   projectcatalog.Build{Kind: "COMMAND", OutputPath: "dist", Steps: []projectcatalog.Step{{Name: "打包", Command: "npm run build"}}},
+		Runtime: projectcatalog.Runtime{Kind: "STATIC"}, Catalog: &projectcatalog.ModuleCatalog{Kind: "FRONTEND"}}
 	draft.Modules = append(draft.Modules, front)
-	site := applicationDeployment{ID: uuid.NewString(), ModuleID: front.ID, HostID: hostID, DeployMode: "STATIC",
-		Nginx: &applicationNginxDeploy{SiteName: "front", ServerName: "active.example.test", ListenPort: 18082, SPA: true}}
+	site := projectcatalog.Deployment{ID: uuid.NewString(), ModuleID: front.ID, HostID: hostID, DeployMode: "STATIC",
+		Nginx: &projectcatalog.NginxDeploy{SiteName: "front", ServerName: "active.example.test", ListenPort: 18082, SPA: true}}
 	env.Deployments = append(env.Deployments, site)
 	p := applicationResponse(t, b.call("POST", "/application-projects", draft, 200))
 	current := seedProjectRunningRelease(t, s, p, *backend, 18080)
@@ -139,15 +141,15 @@ func TestProjectDeploymentSiteRejectsUpstreamPendingRemoval(t *testing.T) {
 	env := &draft.Environments[0]
 	backend := &env.Deployments[0]
 	backend.HostID, backend.DeployMode, backend.ServicePort, backend.BindAddress = backendHost, "NATIVE", 18080, "0.0.0.0"
-	draft.Modules[0].Catalog = &applicationModuleCatalog{Kind: "BACKEND", HealthPath: "/health"}
-	front := applicationModule{ID: uuid.NewString(), Name: "Frontend", RepositoryID: draft.Repositories[0].ID, Directory: "web",
-		Build:   applicationBuild{Kind: "COMMAND", OutputPath: "dist", Steps: []applicationStep{{Name: "打包", Command: "npm run build"}}},
-		Runtime: applicationRuntime{Kind: "STATIC"}, Catalog: &applicationModuleCatalog{Kind: "FRONTEND"}}
+	draft.Modules[0].Catalog = &projectcatalog.ModuleCatalog{Kind: "BACKEND", HealthPath: "/health"}
+	front := projectcatalog.Module{ID: uuid.NewString(), Name: "Frontend", RepositoryID: draft.Repositories[0].ID, Directory: "web",
+		Build:   projectcatalog.Build{Kind: "COMMAND", OutputPath: "dist", Steps: []projectcatalog.Step{{Name: "打包", Command: "npm run build"}}},
+		Runtime: projectcatalog.Runtime{Kind: "STATIC"}, Catalog: &projectcatalog.ModuleCatalog{Kind: "FRONTEND"}}
 	draft.Modules = append(draft.Modules, front)
 	const upstream = "http://192.0.2.10:18080"
-	site := applicationDeployment{ID: uuid.NewString(), ModuleID: front.ID, HostID: siteHost, DeployMode: "STATIC",
-		Nginx: &applicationNginxDeploy{SiteName: "site", ServerName: "site.example.test", ListenPort: 18082, SPA: true,
-			ProxyRules: []applicationNginxProxyRule{{Location: "/service/", UpstreamURL: upstream}}}}
+	site := projectcatalog.Deployment{ID: uuid.NewString(), ModuleID: front.ID, HostID: siteHost, DeployMode: "STATIC",
+		Nginx: &projectcatalog.NginxDeploy{SiteName: "site", ServerName: "site.example.test", ListenPort: 18082, SPA: true,
+			ProxyRules: []projectcatalog.NginxProxyRule{{Location: "/service/", UpstreamURL: upstream}}}}
 	env.Deployments = append(env.Deployments, site)
 	p := applicationResponse(t, b.call("POST", "/application-projects", draft, 200))
 	backendRelease := seedProjectRunningRelease(t, s, p, *backend, 18080)
@@ -205,16 +207,16 @@ func TestStreamFusionSiteRollbackRequiresCurrentUpstream(t *testing.T) {
 	})
 	draft := projectDraft28("streamfusion-site-rollback")
 	draft.Modules[0].Directory = "platform-api"
-	draft.Modules[0].Catalog = &applicationModuleCatalog{Kind: "BACKEND", HealthPath: "/actuator/health"}
-	web := applicationModule{ID: uuid.NewString(), Name: "Platform Web", RepositoryID: draft.Repositories[0].ID, Directory: "platform-web",
-		Build:   applicationBuild{Kind: "COMMAND", OutputPath: "dist", Steps: []applicationStep{{Name: "打包", Command: "npm run build"}}},
-		Runtime: applicationRuntime{Kind: "STATIC"}, Catalog: &applicationModuleCatalog{Kind: "FRONTEND"}}
+	draft.Modules[0].Catalog = &projectcatalog.ModuleCatalog{Kind: "BACKEND", HealthPath: "/actuator/health"}
+	web := projectcatalog.Module{ID: uuid.NewString(), Name: "Platform Web", RepositoryID: draft.Repositories[0].ID, Directory: "platform-web",
+		Build:   projectcatalog.Build{Kind: "COMMAND", OutputPath: "dist", Steps: []projectcatalog.Step{{Name: "打包", Command: "npm run build"}}},
+		Runtime: projectcatalog.Runtime{Kind: "STATIC"}, Catalog: &projectcatalog.ModuleCatalog{Kind: "FRONTEND"}}
 	draft.Modules = append(draft.Modules, web)
 	env := &draft.Environments[0]
 	backend := &env.Deployments[0]
 	backend.HostID, backend.DeployMode, backend.ServicePort, backend.BindAddress = backendHost, "NATIVE", 18080, "0.0.0.0"
-	site := applicationDeployment{ID: uuid.NewString(), ModuleID: web.ID, HostID: siteHost, DeployMode: "STATIC",
-		Nginx: &applicationNginxDeploy{SiteName: "platform-web", ServerName: "platform.example.test", ListenPort: 18082, SPA: true}}
+	site := projectcatalog.Deployment{ID: uuid.NewString(), ModuleID: web.ID, HostID: siteHost, DeployMode: "STATIC",
+		Nginx: &projectcatalog.NginxDeploy{SiteName: "platform-web", ServerName: "platform.example.test", ListenPort: 18082, SPA: true}}
 	env.Deployments = append(env.Deployments, site)
 	p := applicationResponse(t, b.call("POST", "/application-projects", draft, 200))
 	apiRelease := seedProjectRunningRelease(t, s, p, *backend, 18080)
@@ -261,9 +263,9 @@ func TestStreamFusionSiteRollbackRequiresCurrentUpstream(t *testing.T) {
 	if _, err := s.DB.Exec(`UPDATE project_deployment_jobs SET snapshot_json=json_set(snapshot_json,'$.spec.port',18081) WHERE id=?`, apiRelease); err != nil {
 		t.Fatal(err)
 	}
-	load := func(id string) projectDeploymentJob {
+	load := func(id string) projectdelivery.Job {
 		t.Helper()
-		job, err := scanProjectJob(s.DB.QueryRow("SELECT "+projectJobSummaryFields+" FROM project_deployment_jobs WHERE id=?", id))
+		job, err := projectdelivery.ReadJob(s.DB, id)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -273,7 +275,7 @@ func TestStreamFusionSiteRollbackRequiresCurrentUpstream(t *testing.T) {
 	if job := load(stale); job.Status != "FAILED" || job.ErrorCode != "PROJECT_STREAMFUSION_ROLLBACK_UPSTREAM_CHANGED" {
 		t.Fatal("worker did not reject upstream drift", job)
 	}
-	if active, _, err := readProjectVersions(s.DB, site.ID); err != nil || active != current {
+	if active, _, err := projectdelivery.ReadVersions(s.DB, site.ID); err != nil || active != current {
 		t.Fatal("failed rollback changed the running site", active, err)
 	}
 	if _, err := s.DB.Exec(`UPDATE project_deployment_jobs SET snapshot_json=json_set(snapshot_json,'$.spec.port',18080) WHERE id=?`, apiRelease); err != nil {
@@ -281,7 +283,7 @@ func TestStreamFusionSiteRollbackRequiresCurrentUpstream(t *testing.T) {
 	}
 	valid := dataOf(t, rollback(restore, 202))["jobId"].(string)
 	b.h.processProjectDeployment(t.Context(), load(valid))
-	if active, previous, err := readProjectVersions(s.DB, site.ID); err != nil || active != restore || previous != current {
+	if active, previous, err := projectdelivery.ReadVersions(s.DB, site.ID); err != nil || active != restore || previous != current {
 		t.Fatal("compatible rollback failed to switch releases", active, previous, err, load(valid))
 	}
 }
@@ -321,7 +323,7 @@ func TestProjectDeploymentSchemaUpgradePreservesRunningPointersAndHistory(t *tes
 		t.Fatal(err)
 	}
 	defer upgraded.Close()
-	current, _, err := readProjectVersions(upgraded.DB, d.ID)
+	current, _, err := projectdelivery.ReadVersions(upgraded.DB, d.ID)
 	if err != nil || current != release {
 		t.Fatal("upgrade lost running pointer", current, err)
 	}

@@ -19,7 +19,7 @@ import {
   moduleKinds,
   type ApplicationProject,
   type ProjectGitAccount,
-} from "../../applicationProjects";
+} from "./applicationProjects";
 import { runtimeModeText } from "./modulePresets";
 const props = defineProps<{
   editor: ReturnType<typeof useRepositorySuggestions>;

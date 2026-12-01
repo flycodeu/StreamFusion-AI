@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/streamfusion-ai/operations/internal/deploy"
+	"github.com/streamfusion-ai/operations/internal/installplan"
 	"github.com/streamfusion-ai/operations/internal/serviceinstall"
 )
 
@@ -63,7 +64,7 @@ func TestSoftwareConfigurationUnappliedFailureKeepsBindingAndCanAcknowledge(t *t
 // systemd/Docker installation. Actual recipe/file verification is tested below
 // the executor boundary and still needs independent Linux acceptance.
 func installReceiptFixture(req deploy.Request, i serviceinstall.Request, marker string) deploy.Result {
-	kind := installationRuntimeKind(i.Definition, i.Config)
+	kind := installplan.RuntimeKind(i.Definition, i.Config)
 	locator := strings.Repeat(marker, 64)
 	e := &serviceinstall.Evidence{Kind: kind, SoftwareID: i.SoftwareID, BindingRevision: i.BindingRevision, RecipeKey: i.Definition.Key, RecipeRevision: i.Definition.Revision, ConfigHash: serviceinstall.Digest(i.Config), ObservedVersion: i.Definition.Version, Health: "READY", ObservedAt: Now()}
 	state := "RUNNING"

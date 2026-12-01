@@ -5,14 +5,14 @@ import ts from "typescript";
 import {
   encryptSensitiveRequest,
   isSensitiveRequest,
-} from "../src/requestCipher.ts";
+} from "../src/lib/http/requestCipher.ts";
 
 // Compile the real request layer with the project's compiler for Node tests.
 const apiSource = (
-  await readFile(new URL("../src/api.ts", import.meta.url), "utf8")
+  await readFile(new URL("../src/lib/http/api.ts", import.meta.url), "utf8")
 ).replace(
   '"./requestCipher"',
-  JSON.stringify(new URL("../src/requestCipher.ts", import.meta.url).href),
+  JSON.stringify(new URL("../src/lib/http/requestCipher.ts", import.meta.url).href),
 );
 const compiled = ts.transpileModule(apiSource, {
   compilerOptions: {

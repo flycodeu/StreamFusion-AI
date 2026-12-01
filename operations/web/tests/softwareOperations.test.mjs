@@ -1,3 +1,5 @@
+import * as jobPresentation from "../src/features/jobs/jobPresentation.ts";
+import { sourceStub, sourceModuleName } from "./sourceStubs.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
@@ -10,23 +12,23 @@ const compile = (source) => ts.transpileModule(source, {
 function moduleFrom(source, imports = {}, timers = {}) {
   const module = { exports: {} };
   new Function("require", "module", "exports", "setTimeout", "clearTimeout", "document", compile(source))(
-    (name) => imports[name], module, module.exports, timers.setTimeout || (() => 1), timers.clearTimeout || (() => {}), timers.document || { hidden: true },
+    (name) => sourceModuleName(name) === "./jobPresentation" ? jobPresentation : sourceStub(imports, name), module, module.exports, timers.setTimeout || (() => 1), timers.clearTimeout || (() => {}), timers.document || { hidden: true },
   );
   return module.exports;
 }
-const installationSource = await readFile(new URL("../src/serviceInstallation.ts", import.meta.url), "utf8");
+const installationSource = await readFile(new URL("../src/features/service-installation/serviceInstallation.ts", import.meta.url), "utf8");
 const installation = moduleFrom(installationSource);
-const software = moduleFrom(await readFile(new URL("../src/software.ts", import.meta.url), "utf8"));
-const hostHelpers = moduleFrom(await readFile(new URL("../src/hosts.ts", import.meta.url), "utf8"));
-const softwareCatalog = moduleFrom(await readFile(new URL("../src/softwareCatalog.ts", import.meta.url), "utf8"));
-const pagination = moduleFrom(await readFile(new URL("../src/pagination.ts", import.meta.url), "utf8"), { vue });
-const webAccess = moduleFrom(await readFile(new URL("../src/webAccess.ts", import.meta.url), "utf8"));
+const software = moduleFrom(await readFile(new URL("../src/features/software/software.ts", import.meta.url), "utf8"));
+const hostHelpers = moduleFrom(await readFile(new URL("../src/features/hosts/hosts.ts", import.meta.url), "utf8"));
+const softwareCatalog = moduleFrom(await readFile(new URL("../src/features/software/catalog/softwareCatalog.ts", import.meta.url), "utf8"));
+const pagination = moduleFrom(await readFile(new URL("../src/shared/pagination/pagination.ts", import.meta.url), "utf8"), { vue });
+const webAccess = moduleFrom(await readFile(new URL("../src/features/software/actions/webAccess.ts", import.meta.url), "utf8"));
 test("operator labels hide protocol codes without claiming unknown work succeeded", () => {
-  assert.equal(software.softwareJobPhaseLabel("SERVICE_INSTALLED"), "软件已安装");
-  assert.equal(software.softwareJobPhaseLabel("SOFTWARE_UNINSTALLED"), "软件已卸载");
-  assert.equal(software.softwareJobStatusLabel("UNKNOWN"), "结果未确认");
-  assert.equal(software.softwareJobStatusLabel("FUTURE_STATE"), "状态待确认");
-  assert.equal(software.softwareJobPhaseLabel("FUTURE_PHASE"), "阶段待确认");
+  assert.equal(jobPresentation.softwareJobPhaseLabel("SERVICE_INSTALLED"), "软件已安装");
+  assert.equal(jobPresentation.softwareJobPhaseLabel("SOFTWARE_UNINSTALLED"), "软件已卸载");
+  assert.equal(jobPresentation.softwareJobStatusLabel("UNKNOWN"), "结果未确认");
+  assert.equal(jobPresentation.softwareJobStatusLabel("FUTURE_STATE"), "状态待确认");
+  assert.equal(jobPresentation.softwareJobPhaseLabel("FUTURE_PHASE"), "阶段待确认");
   assert.equal(software.softwareObservationMessage("SERVICE_INSTALLED"), "");
   assert.equal(software.softwareObservationMessage("服务启动成功"), "服务启动成功");
   assert.equal(software.softwareObservationMessage("FUTURE_CODE"), "检查结果待确认");
@@ -51,14 +53,14 @@ test("registered software summaries distinguish image evidence from program vers
     runtimeKind: "SYSTEMD", observation: { versionSource: "PACKAGE", version: "1.2.3+sha256:abc" },
   }), { label: "安装包版本", value: "1.2.3+sha256:abc" });
 });
-const useSource = await readFile(new URL("../src/useServiceInstallation.ts", import.meta.url), "utf8");
-const preparationUpdate = moduleFrom(await readFile(new URL("../src/preparationUpdate.ts", import.meta.url), "utf8"));
-const uninstallComponent = await readFile(new URL("../src/SoftwareUninstallDialog.vue", import.meta.url), "utf8");
+const useSource = await readFile(new URL("../src/features/software/install/useServiceInstallation.ts", import.meta.url), "utf8");
+const preparationUpdate = moduleFrom(await readFile(new URL("../src/features/hosts/preparationUpdate.ts", import.meta.url), "utf8"));
+const uninstallComponent = await readFile(new URL("../src/features/software/actions/SoftwareUninstallDialog.vue", import.meta.url), "utf8");
 const uninstallScript = uninstallComponent.split('<script setup lang="ts">')[1].split("</script>")[0];
-const catalogComponent = await readFile(new URL("../src/SoftwareRecipes.vue", import.meta.url), "utf8");
+const catalogComponent = await readFile(new URL("../src/features/software/catalog/SoftwareRecipes.vue", import.meta.url), "utf8");
 const catalogScript = catalogComponent.split('<script setup lang="ts">')[1].split("</script>")[0];
-const managementScript = (await readFile(new URL("../src/SoftwareManagement.vue", import.meta.url), "utf8")).split('<script setup lang="ts">')[1].split("</script>")[0];
-const installComponent = await readFile(new URL("../src/ServiceInstallDialog.vue", import.meta.url), "utf8");
+const managementScript = (await readFile(new URL("../src/features/workspace/SoftwareManagement.vue", import.meta.url), "utf8")).split('<script setup lang="ts">')[1].split("</script>")[0];
+const installComponent = await readFile(new URL("../src/features/software/install/ServiceInstallDialog.vue", import.meta.url), "utf8");
 const installScript = installComponent.split('<script setup lang="ts">')[1].split("</script>")[0];
 const recipe = {
   key: "java", name: "Java", kind: "TOOL", version: "21", revision: "r1", platform: "linux/amd64",
@@ -244,7 +246,7 @@ function installDialogHarness(properties, respond = () => [], ui = {}) {
   const module = { exports: {} }, scope = vue.effectScope();
   scope.run(() => new Function("require", "module", "exports", "defineProps", "defineEmits", compile(
     installScript + "\nexport { javaVersion, selectedVersion, sourceChoice, sourceMode, recipe, method, nativeAvailable, onlineAvailable, archivePackages, choices, configuration, credentialChoices, mode, installCommands, next, engineInstalling, preparationOpen, busy, submissionAttempted, touched, receipt, job, canRetryInstallation, retryFailedInstallation, showJobLogs, showEngineLogs, resumeSoftware, close };",
-  ))(name => name === "./useServiceInstallation" ? composable : imports[name] || {}, module, module.exports, () => props, () => (event, ...args) => events.push([event, ...args])));
+  ))(name => sourceModuleName(name) === "./useServiceInstallation" ? composable : sourceStub(imports, name) || {}, module, module.exports, () => props, () => (event, ...args) => events.push([event, ...args])));
   return { calls, requests, props, events, form: module.exports, dispose() { cleanups.forEach(fn => fn()); scope.stop(); } };
 }
 
@@ -908,7 +910,7 @@ test("catalog keeps selected versions and classifies custom software without a b
   scope.run(() => new Function("require", "module", "exports", "defineProps", "defineEmits", "setTimeout", "clearTimeout", compile(
     catalogScript + "\nexport { refresh, selectedVersions, officialDefinitions, recipeSubtitle, category, catalogEntries };",
   ))((name) => name === "vue" ? { ...vue, onMounted: () => {}, onUnmounted: () => {} } :
-    name === "./api" ? { request } : name === "./listPages" ? { requestAllPages: request } : name === "./serviceInstallation" ? installation : name === "./softwareCatalog" ? softwareCatalog : name === "./pagination" ? pagination : {}, module, module.exports,
+    sourceModuleName(name) === "./api" ? { request } : sourceModuleName(name) === "./listPages" ? { requestAllPages: request } : sourceModuleName(name) === "./serviceInstallation" ? installation : sourceModuleName(name) === "./softwareCatalog" ? softwareCatalog : sourceModuleName(name) === "./pagination" ? pagination : {}, module, module.exports,
     () => ({ hostId: "" }), () => () => {}, () => 1, () => {}));
   await module.exports.refresh();
   assert.equal(module.exports.selectedVersions.value.java, "8");
@@ -930,8 +932,8 @@ test("catalog reopens a failed installation receipt without replacing the new in
   scope.run(() => new Function("require", "module", "exports", "defineProps", "defineEmits", compile(
     catalogScript + "\nexport { targetId, softwareInstances, serviceRecipe, serviceRecord, recipeRecord, openInstallationHistory, openDefinition };",
   ))(name => name === "vue" ? { ...vue, onMounted() {}, onUnmounted() {} } :
-    name === "./pagination" ? pagination : name === "./serviceInstallation" ? installation :
-    name === "./softwareCatalog" ? softwareCatalog : name === "./software" ? software : {}, module, module.exports,
+    sourceModuleName(name) === "./pagination" ? pagination : sourceModuleName(name) === "./serviceInstallation" ? installation :
+    sourceModuleName(name) === "./softwareCatalog" ? softwareCatalog : sourceModuleName(name) === "./jobPresentation" ? jobPresentation : sourceModuleName(name) === "./software" ? software : {}, module, module.exports,
     () => ({ hostId: "host-a" }), () => (...event) => events.push(event)));
   const flow = module.exports, mysql = { ...recipe, key: "mysql", name: "MySQL", kind: "SERVICE", version: "8.4.11" };
   flow.targetId.value = "host-a";
@@ -959,9 +961,9 @@ test("catalog only offers Docker installation for fresh evidence that Docker is 
   const exports = {};
   const scope = vue.effectScope();
   scope.run(() => flow(name => name === "vue" ? { ...vue, onMounted() {}, onUnmounted() {} } :
-    name === "./pagination" ? pagination : name === "./serviceInstallation" ? installation :
-    name === "./softwareCatalog" ? softwareCatalog : name === "./software" ? software :
-    name === "./hosts" ? hostHelpers : {}, exports, () => ({ hostId: "host-a" }), () => () => {}));
+    sourceModuleName(name) === "./pagination" ? pagination : sourceModuleName(name) === "./serviceInstallation" ? installation :
+    sourceModuleName(name) === "./softwareCatalog" ? softwareCatalog : sourceModuleName(name) === "./jobPresentation" ? jobPresentation : sourceModuleName(name) === "./software" ? software :
+    sourceModuleName(name) === "./hosts" ? hostHelpers : {}, exports, () => ({ hostId: "host-a" }), () => () => {}));
   exports.targetId.value = "host-a";
   for (const [status, code, fresh, canInstall] of [
     ["UNKNOWN", "DOCKER_ACCESS_UNCONFIRMED", true, false],
@@ -986,7 +988,7 @@ test("the Jenkins catalog shortcut targets exactly one installed instance on the
   };
   scope.run(() => new Function("require", "module", "exports", "defineProps", "defineEmits", compile(
     catalogScript + "\nexport { serviceDefinitions, targets, targetId, softwareInstances, search, pagedCatalogEntries };",
-  ))(name => imports[name] || {}, module, module.exports, () => ({ hostId: "host-a" }), () => () => {}));
+  ))(name => sourceModuleName(name) === "./jobPresentation" ? jobPresentation : sourceStub(imports, name) || {}, module, module.exports, () => ({ hostId: "host-a" }), () => () => {}));
   try {
     const flow = module.exports;
     const definition = { ...recipe, key: "custom-jenkins-docker-online", catalogKey: "jenkins", name: "Jenkins",
@@ -1014,7 +1016,7 @@ test("catalog pagination counts Node as one card and retains filters and version
   const module = { exports: {} }, scope = vue.effectScope();
   scope.run(() => new Function("require", "module", "exports", "defineProps", "defineEmits", compile(
     catalogScript + "\nexport { serviceDefinitions, selectedVersions, search, page, pageSize, total, pagedCatalog, nodeOnPage, pagedCatalogEntries };",
-  ))(name => name === "vue" ? { ...vue, onMounted() {}, onUnmounted() {} } : name === "./pagination" ? pagination : name === "./serviceInstallation" ? installation : name === "./softwareCatalog" ? softwareCatalog : {}, module, module.exports,
+  ))(name => name === "vue" ? { ...vue, onMounted() {}, onUnmounted() {} } : sourceModuleName(name) === "./pagination" ? pagination : sourceModuleName(name) === "./serviceInstallation" ? installation : sourceModuleName(name) === "./softwareCatalog" ? softwareCatalog : {}, module, module.exports,
     () => ({ hostId: "" }), () => () => {}));
   const flow = module.exports;
   flow.serviceDefinitions.value = Array.from({ length: 14 }, (_, i) => ({ ...recipe, key: `tool-${i}`, name: `Tool ${i}` }));
@@ -1039,7 +1041,7 @@ test("software pagination keeps checks and details across pages while protecting
   let nextTimer = 0;
   scope.run(() => new Function("require", "module", "exports", "defineProps", "withDefaults", "defineEmits", "setTimeout", "clearTimeout", compile(
     managementScript + "\nexport { rows, query, page, pageSize, pageSizeOptions, pagedSoftware, detectionCount, detailId, detail, openNode, nodeHostId, nodeCloseState, nodeOpen, gitOpen, isActive };",
-  ))(name => name === "vue" ? { ...vue, onMounted() {}, onActivated: fn => lifecycle.activate = fn, onDeactivated: fn => lifecycle.deactivate = fn, onUnmounted() {} } : name === "./pagination" ? pagination : name === "./software" ? software : name === "./listPages" ? { requestAllPages: async () => [] } : name === "./api" ? { request: async path => { calls.push(path); return []; } } : name === "element-plus" ? { ElMessage: { info: message => messages.push(message) } } : {}, module, module.exports,
+  ))(name => name === "vue" ? { ...vue, onMounted() {}, onActivated: fn => lifecycle.activate = fn, onDeactivated: fn => lifecycle.deactivate = fn, onUnmounted() {} } : sourceModuleName(name) === "./pagination" ? pagination : sourceModuleName(name) === "./jobPresentation" ? jobPresentation : sourceModuleName(name) === "./software" ? software : sourceModuleName(name) === "./listPages" ? { requestAllPages: async () => [] } : sourceModuleName(name) === "./api" ? { request: async path => { calls.push(path); return []; } } : name === "element-plus" ? { ElMessage: { info: message => messages.push(message) } } : {}, module, module.exports,
     () => ({ view: "manage" }), value => value, () => () => {}, callback => { const id = ++nextTimer; timers.set(id, callback); return id; }, id => timers.delete(id)));
   const flow = module.exports;
   flow.rows.value = Array.from({ length: 23 }, (_, index) => ({ id: `app-${index}`, name: `App ${index}`, softwareType: "JAVA", runtimeKind: "TOOL", managementMode: "MANAGED", installationStatus: "READY", locator: `/opt/app-${index}` }));
@@ -1083,7 +1085,7 @@ function uninstallHarness(request) {
   const source = compile(uninstallScript + "\nexport { deleteData, confirmationName, canSubmit, canDeleteData, uninstallSteps, attempted, key, error, directoryRows, pathsReady, submit };");
   const scope = vue.effectScope();
   scope.run(() => new Function("require", "module", "exports", "defineProps", "defineEmits", source)(
-    (name) => name === "vue" ? vue : name === "./api" ? { ApiError: Error, request } : name === "./software" ? software : name === "./serviceInstallation" ? installation : {},
+    (name) => name === "vue" ? vue : sourceModuleName(name) === "./api" ? { ApiError: Error, request } : sourceModuleName(name) === "./jobPresentation" ? jobPresentation : sourceModuleName(name) === "./software" ? software : sourceModuleName(name) === "./serviceInstallation" ? installation : {},
     module, module.exports, () => props, () => (name, payload) => events.push({ name, payload }),
   ));
   return { panel: module.exports, props, events, dispose: () => scope.stop() };
@@ -1187,7 +1189,7 @@ test("migrated software deletion shows only current data and excludes the old da
 });
 
 test("builtin service configuration stays editable and its saved command snapshot uses the installed source", async () => {
-  const source = (await readFile(new URL("../src/ServiceConfigurationPanel.vue", import.meta.url), "utf8")).split('<script setup lang="ts">')[1].split("</script>")[0];
+  const source = (await readFile(new URL("../src/features/service-installation/ServiceConfigurationPanel.vue", import.meta.url), "utf8")).split('<script setup lang="ts">')[1].split("</script>")[0];
   const props = vue.reactive({ disabled: false, detail: { id: "mysql-a", version: "1", managementMode: "MANAGED", installationStatus: "READY", installation: {
     config: { runtimeMode: "NATIVE", ports: {} }, source: { type: "ONLINE" }, definition: { ...recipe, key: "mysql", kind: "SERVICE", commands: { builtin: true, steps: [
       { name: "download", phase: "INSTALL", runtimeMode: "NATIVE", sourceModes: ["ONLINE"] },
@@ -1199,7 +1201,7 @@ test("builtin service configuration stays editable and its saved command snapsho
   const module = { exports: {} }, scope = vue.effectScope();
   scope.run(() => new Function("require", "module", "exports", "defineProps", "defineEmits", "setInterval", "clearInterval",
     compile(source + "\nexport { canEdit, commandSteps };"))(
-    name => name === "vue" ? { ...vue, onUnmounted() {} } : name === "./serviceInstallation" ? installation : {},
+    name => name === "vue" ? { ...vue, onUnmounted() {} } : sourceModuleName(name) === "./serviceInstallation" ? installation : {},
     module, module.exports, () => props, () => () => {}, () => 1, () => {},
   ));
   assert.equal(module.exports.canEdit.value, true);
@@ -1554,24 +1556,24 @@ test("closing the install drawer clears automatic update intent before any reope
 });
 
 test("job summaries use Chinese labels without repeating protocol codes", () => {
-  assert.equal(software.softwareJobPhaseLabel("SOFTWARE_REJECTED"), "安装已停止");
+  assert.equal(jobPresentation.softwareJobPhaseLabel("SOFTWARE_REJECTED"), "安装已停止");
   assert.equal(
-    software.softwareJobDiagnostic("SUCCEEDED", "NODE_ENVIRONMENT_UPDATED"),
+    jobPresentation.softwareJobDiagnostic("SUCCEEDED", "NODE_ENVIRONMENT_UPDATED"),
     "已完成 · Node 环境已更新",
   );
   assert.equal(
-    software.softwareJobDiagnostic("SUCCEEDED", "DOCKER_ACCESS_UPDATED"),
+    jobPresentation.softwareJobDiagnostic("SUCCEEDED", "DOCKER_ACCESS_UPDATED"),
     "已完成 · Docker 账号权限已更新",
   );
   assert.equal(
-    software.softwareJobDiagnostic("FUTURE_STATE", "FUTURE_PHASE"),
+    jobPresentation.softwareJobDiagnostic("FUTURE_STATE", "FUTURE_PHASE"),
     "状态未识别 · 阶段未识别",
   );
   assert.equal(
-    software.softwareJobDiagnostic("SUCCEEDED", "READY", { READY: "材料已就绪" }),
+    jobPresentation.softwareJobDiagnostic("SUCCEEDED", "READY", { READY: "材料已就绪" }),
     "已完成 · 材料已就绪",
   );
-  assert.equal(software.softwareJobDiagnostic(), "状态未提供 · 阶段未提供");
+  assert.equal(jobPresentation.softwareJobDiagnostic(), "状态未提供 · 阶段未提供");
 });
 
 test("seaweedfs paired key creation stores access and secret keys together and selects both", async () => {

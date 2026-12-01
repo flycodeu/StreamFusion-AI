@@ -1,14 +1,15 @@
+import { sourceModuleName } from "./sourceStubs.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import * as vue from "vue";
 import ts from "typescript";
 
-const source = (await readFile(new URL("../src/SoftwareDefinitionExtensions.vue", import.meta.url), "utf8")).split('<script setup lang="ts">')[1].split("</script>")[0];
+const source = (await readFile(new URL("../src/features/software/configuration/SoftwareDefinitionExtensions.vue", import.meta.url), "utf8")).split('<script setup lang="ts">')[1].split("</script>")[0];
 function editor(definition) {
   const exports = {};
   const js = ts.transpileModule(source + "\nexport { validationError };", { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } }).outputText;
-  new Function("require", "exports", "defineProps", "defineExpose", js)(name => name === "vue" ? vue : name === "./webAccess" ? { webDefinitionError: () => "" } : {}, exports, () => ({ definition }), () => {});
+  new Function("require", "exports", "defineProps", "defineExpose", js)(name => name === "vue" ? vue : sourceModuleName(name) === "./webAccess" ? { webDefinitionError: () => "" } : {}, exports, () => ({ definition }), () => {});
   return exports;
 }
 
