@@ -7,9 +7,9 @@ from threading import Barrier, Event
 
 import pytest
 
-from camera_inspector import claim_queries
 from camera_inspector.errors import InspectionError
-from camera_inspector.repository import Repository
+from camera_inspector.persistence import claim_queries
+from camera_inspector.persistence.repository import Repository
 from camera_inspector.types import Admission, CheckResult, CheckSpec, ControlCommand, JobSpec
 
 pytestmark = pytest.mark.mysql
@@ -235,7 +235,7 @@ def test_no_claim_before_http_acceptance_and_admission(mysql_factory):
 
 
 def test_claim_receipt_write_failure_rolls_back_every_claim_change(mysql_factory, monkeypatch):
-    from camera_inspector import repository
+    from camera_inspector.persistence import repository
 
     setup = prepare(mysql_factory)
     read_state = (

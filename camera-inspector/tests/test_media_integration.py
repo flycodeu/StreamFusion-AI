@@ -10,7 +10,7 @@ from typing import Any
 
 import pytest
 
-from camera_inspector.media_types import MediaReport
+from camera_inspector.media.model import MediaReport
 
 pytestmark = pytest.mark.media
 WORKSPACE = Path(__file__).resolve().parents[2]

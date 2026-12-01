@@ -15,8 +15,8 @@ from uuid import uuid4
 
 from pydantic import SecretStr
 
-from camera_inspector.storage import upload_once
-from camera_inspector.storage_types import UploadGrant, UploadLimits
+from camera_inspector.evidence.upload import upload_once
+from camera_inspector.evidence.model import UploadGrant, UploadLimits
 
 
 def fixture_module(path: Path):  # type: ignore[no-untyped-def]

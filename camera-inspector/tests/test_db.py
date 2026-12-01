@@ -7,7 +7,7 @@ import pytest
 from pymysql.connections import Connection
 from pymysql.constants import CLIENT
 
-from camera_inspector.db import DatabaseConfig, _StrictTlsConnection
+from camera_inspector.persistence.db import DatabaseConfig, _StrictTlsConnection
 
 
 def test_database_password_is_not_in_configuration_repr():

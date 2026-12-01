@@ -14,121 +14,18 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import IO, Literal, Self
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, ValidationError, model_validator
-
 from camera_inspector.errors import InspectionError
-from camera_inspector.storage_types import UploadGrant, UploadResult
-
-_JOURNAL = "uploads.json"
-_LOCK = ".uploads.lock"
-_TEMP = ".uploads.json.tmp"
-_MAX_JOURNAL_BYTES = 8 * 1024 * 1024
-
-
-def _sync_directory(directory: Path) -> None:
-    if os.name == "posix":
-        descriptor = os.open(directory, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
-        try:
-            os.fsync(descriptor)
-        finally:
-            os.close(descriptor)
-
-
-def _binding(grant: UploadGrant) -> dict[str, str | int]:
-    return {
-        "evidence_id": grant.evidence_id,
-        "run_id": grant.run_id,
-        "assignment_epoch": grant.assignment_epoch,
-        "placement_revision": grant.placement_revision,
-        "instance_id": grant.instance_id,
-        "scope_id": grant.scope_id,
-        "bucket": grant.bucket,
-        "object_key": grant.object_key,
-        "endpoint_revision": grant.endpoint_revision,
-        "size_bytes": grant.size_bytes,
-        "content_type": grant.content_type,
-        "checksum_algorithm": grant.checksum_algorithm,
-        "checksum_base64": grant.checksum_base64,
-    }
-
-
-class SpoolEntry(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    binding: dict[str, str | int]
-    trace_id: str
-    filename: str
-    file_identity: tuple[int, int, int, int]
-    retain_until: AwareDatetime
-    state: Literal[
-        "READY", "IN_FLIGHT", "PUT_ACCEPTED", "NOT_SENT", "REJECTED", "UNKNOWN", "CONFIRMED"
-    ] = "READY"
-    local_state: Literal["PRESENT", "RELEASED", "EXPIRED", "LOST"] = "PRESENT"
-    cleanup_confirmed: bool | None = None
-    reason_code: str | None = None
-    confirmation_id: str | None = None
-    object_version: str | None = None
-
-    @model_validator(mode="after")
-    def valid_record(self) -> Self:
-        text_fields = {
-            "evidence_id",
-            "run_id",
-            "instance_id",
-            "scope_id",
-            "bucket",
-            "object_key",
-            "content_type",
-            "checksum_algorithm",
-            "checksum_base64",
-        }
-        number_fields = {
-            "assignment_epoch",
-            "placement_revision",
-            "endpoint_revision",
-            "size_bytes",
-        }
-        if set(self.binding) != text_fields | number_fields:
-            raise ValueError("incomplete persisted upload identity")
-        for name in text_fields:
-            value = self.binding[name]
-            if not isinstance(value, str) or not value or len(value) > 1024:
-                raise ValueError("invalid persisted upload identity")
-        for name in number_fields:
-            value = self.binding[name]
-            if type(value) is not int or value < 1:
-                raise ValueError("invalid persisted upload identity")
-        digest = self.binding["checksum_base64"]
-        if self.binding["checksum_algorithm"] != "SHA256" or not isinstance(digest, str):
-            raise ValueError("invalid persisted checksum")
-        UploadGrant.sha256_digest(digest)
-        if self.file_identity[2] != self.binding["size_bytes"]:
-            raise ValueError("persisted file size does not match upload")
-        if (
-            (self.state == "READY" and self.cleanup_confirmed is not None)
-            or (self.state == "IN_FLIGHT" and self.cleanup_confirmed is not False)
-            or (self.state == "UNKNOWN" and self.cleanup_confirmed is None)
-            or (
-                self.state in {"PUT_ACCEPTED", "NOT_SENT", "REJECTED", "CONFIRMED"}
-                and self.cleanup_confirmed is not True
-            )
-            or (self.state == "IN_FLIGHT" and self.local_state != "PRESENT")
-            or (self.local_state == "RELEASED" and self.state != "CONFIRMED")
-            or (self.state == "CONFIRMED" and not self.confirmation_id)
-            or (self.state != "CONFIRMED" and self.confirmation_id is not None)
-        ):
-            raise ValueError("inconsistent persisted upload state")
-        return self
-
-
-class _Journal(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    schema_version: Literal[1] = 1
-    revision: int = Field(default=0, ge=0)
-    stopped: bool = False
-    drain_until: AwareDatetime | None = None
-    records: dict[str, SpoolEntry] = Field(default_factory=dict, max_length=4096)
+from camera_inspector.evidence.journal import (
+    JOURNAL_FILENAME,
+    LOCK_FILENAME,
+    TEMP_FILENAME,
+    Journal,
+    SpoolEntry,
+    load_journal,
+    persist_journal,
+    upload_binding,
+)
+from camera_inspector.evidence.model import UploadGrant, UploadResult
 
 
 class Spool:
@@ -154,11 +51,11 @@ class Spool:
         self._mutex = threading.RLock()
         self._closed = False
         self._needs_recovery = False
-        for name in (_LOCK, _TEMP, _JOURNAL):
+        for name in (LOCK_FILENAME, TEMP_FILENAME, JOURNAL_FILENAME):
             candidate = self.root / name
             if candidate.exists() or candidate.is_symlink():
                 self._identity(candidate)
-        self._lock_file: IO[bytes] = (self.root / _LOCK).open("a+b", buffering=0)
+        self._lock_file: IO[bytes] = (self.root / LOCK_FILENAME).open("a+b", buffering=0)
         try:
             self._lock_file.seek(0, os.SEEK_END)
             if self._lock_file.tell() == 0:
@@ -169,14 +66,9 @@ class Spool:
             self._lock_file.close()
             raise InspectionError("SPOOL_IN_USE", 409) from None
         try:
-            path = self.root / _JOURNAL
+            path = self.root / JOURNAL_FILENAME
             if path.exists():
-                if path.is_symlink() or path.stat().st_size > _MAX_JOURNAL_BYTES:
-                    raise InspectionError("SPOOL_JOURNAL_INVALID", 409)
-                try:
-                    self._journal = _Journal.model_validate_json(path.read_bytes())
-                except (ValueError, ValidationError):
-                    raise InspectionError("SPOOL_JOURNAL_INVALID", 409) from None
+                self._journal = load_journal(path)
                 if len(self._journal.records) > max_items:
                     raise InspectionError("SPOOL_LIMIT_BELOW_RETAINED_RECORDS", 409)
                 filenames: set[str] = set()
@@ -199,7 +91,7 @@ class Spool:
                 }
                 self._save(records=recovered)
             else:
-                self._journal = _Journal()
+                self._journal = Journal()
                 self._save()
         except BaseException:
             self.close()
@@ -243,18 +135,7 @@ class Spool:
         candidate = self._journal.model_copy(
             update={**changes, "revision": self._journal.revision + 1}
         )
-        data = candidate.model_dump_json().encode("utf-8")
-        if len(data) > _MAX_JOURNAL_BYTES:
-            raise InspectionError("SPOOL_JOURNAL_LIMIT", 409)
-        temporary = self.root / _TEMP
-        with temporary.open("wb") as stream:
-            stream.write(data)
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(temporary, self.root / _JOURNAL)
-        try:
-            _sync_directory(self.root)
-        except OSError:
+        if not persist_journal(self.root, candidate):
             # The replacement is visible, but its durability is unknown. Reopen to
             # reconcile the journal before allowing another upload or local cleanup.
             self._needs_recovery = True
@@ -270,7 +151,7 @@ class Spool:
     def _path(self, filename: str) -> Path:
         if (
             Path(filename).name != filename
-            or filename in {"", ".", "..", _JOURNAL, _LOCK, _TEMP}
+            or filename in {"", ".", "..", JOURNAL_FILENAME, LOCK_FILENAME, TEMP_FILENAME}
             or len(filename) > 255
             or "/" in filename
             or "\\" in filename
@@ -300,7 +181,7 @@ class Spool:
     def _entry(self, grant: UploadGrant) -> SpoolEntry:
         self._require_open()
         entry = self._journal.records.get(self._key(grant))
-        if entry is None or entry.binding != _binding(grant):
+        if entry is None or entry.binding != upload_binding(grant):
             raise InspectionError("SPOOL_IDENTITY_CONFLICT", 409)
         return entry
 
@@ -341,7 +222,7 @@ class Spool:
             for count, existing in enumerate(self.root.iterdir(), 1):
                 if count > self.max_items + 3:
                     raise InspectionError("SPOOL_ITEM_LIMIT", 409)
-                if existing.name not in {_JOURNAL, _LOCK, _TEMP}:
+                if existing.name not in {JOURNAL_FILENAME, LOCK_FILENAME, TEMP_FILENAME}:
                     usage += self._identity(existing)[2]
             if usage > self.max_bytes or shutil.disk_usage(self.root).free < self.min_free_bytes:
                 raise InspectionError("SPOOL_BYTE_LIMIT", 409)
@@ -352,7 +233,7 @@ class Spool:
                 raise InspectionError("SPOOL_FILE_ALREADY_REGISTERED", 409)
             return self._put(
                 SpoolEntry(
-                    binding=_binding(grant),
+                    binding=upload_binding(grant),
                     trace_id=grant.trace_id,
                     filename=path.name,
                     file_identity=identity,

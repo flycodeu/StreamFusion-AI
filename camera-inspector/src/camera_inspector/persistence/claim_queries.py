@@ -7,8 +7,8 @@ from collections.abc import Sequence
 from pymysql.connections import Connection
 from pymysql.cursors import DictCursor
 
-from camera_inspector.db import Row, read_row, read_rows
 from camera_inspector.errors import InspectionError
+from camera_inspector.persistence.db import Row, read_row, read_rows
 
 
 def receipt(

@@ -4,8 +4,8 @@ from datetime import UTC, datetime
 
 from pydantic import ValidationError
 
-from camera_inspector.db import Row
 from camera_inspector.errors import InspectionError
+from camera_inspector.persistence.db import Row
 from camera_inspector.types import ControlSnapshot, JobSpec, RunLease
 
 

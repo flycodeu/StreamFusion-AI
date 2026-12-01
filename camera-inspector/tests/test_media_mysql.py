@@ -16,12 +16,12 @@ from pathlib import Path
 import pytest
 from test_control_mysql import BOOT, CONTROL, NODE, execute, publish_platform_fixture
 
-from camera_inspector.db import DatabaseConfig, make_connection_factory
 from camera_inspector.errors import InspectionError
-from camera_inspector.media import MediaSession
-from camera_inspector.media_types import MediaSpec
-from camera_inspector.processes import ManagedProcess
-from camera_inspector.repository import Repository
+from camera_inspector.media.model import MediaSpec
+from camera_inspector.media.session import MediaSession
+from camera_inspector.persistence.db import DatabaseConfig, make_connection_factory
+from camera_inspector.persistence.repository import Repository
+from camera_inspector.process.managed import ManagedProcess
 from camera_inspector.types import Admission, ControlCommand
 
 pytestmark = [pytest.mark.mysql, pytest.mark.media]

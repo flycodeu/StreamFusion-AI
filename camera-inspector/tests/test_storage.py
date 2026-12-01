@@ -13,9 +13,9 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from pydantic import ValidationError
 
-from camera_inspector import storage
-from camera_inspector.processes import ManagedProcess, ProcessExit
-from camera_inspector.storage_types import UploadGrant, UploadLimits
+from camera_inspector.evidence import upload as storage
+from camera_inspector.evidence.model import UploadGrant, UploadLimits
+from camera_inspector.process.managed import ManagedProcess, ProcessExit
 
 
 def grant_for(data: bytes = b"evidence", **changes) -> UploadGrant:
@@ -328,7 +328,7 @@ def test_total_deadline_kills_real_blocked_child(monkeypatch, tmp_path, blocked_
     processes = []
     code = (
         "import socket,time,sys; from pathlib import Path; "
-        "from camera_inspector.storage import _worker; "
+        "from camera_inspector.evidence.upload import _worker; "
         'exec("def blocked(*args,**kwargs):\\n '
         f"print('BLOCKED_{blocked_operation}',file=sys.stderr,flush=True); time.sleep(60)\"); "
         + ("socket.getaddrinfo=blocked; " if blocked_operation == "DNS" else "Path.open=blocked; ")

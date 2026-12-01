@@ -11,7 +11,8 @@ from pathlib import Path
 import pytest
 
 from camera_inspector.errors import InspectionError
-from camera_inspector.processes import ManagedProcess, _Pipe
+from camera_inspector.process.managed import ManagedProcess
+from camera_inspector.process.pipes import ProcessPipe
 
 
 def start_python(source: str) -> ManagedProcess:
@@ -60,7 +61,7 @@ def test_wait_is_bounded_and_stop_is_idempotent():
 
 def test_close_never_waits_for_a_blocked_pipe_reader():
     read_fd, write_fd = os.pipe()
-    stream = _Pipe(read_fd, "rb")
+    stream = ProcessPipe(read_fd, "rb")
     started = threading.Event()
 
     def read_pipe():
@@ -225,7 +226,7 @@ def test_killing_coordinator_reaps_child_and_grandchild(tmp_path: Path):
     )
     coordinator = (
         "import json,sys,time; from pathlib import Path; "
-        "from camera_inspector.processes import ManagedProcess; "
+        "from camera_inspector.process.managed import ManagedProcess; "
         f"p=ManagedProcess([sys.executable,'-u','-c',{child!r}]); "
         "g=int(p.stdout.readline()); "
         f"Path({str(state)!r}).write_text(json.dumps([p.pid,g])); "

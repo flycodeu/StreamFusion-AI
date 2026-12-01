@@ -11,10 +11,11 @@ from urllib.parse import urlencode
 
 import pytest
 
-from camera_inspector import spool as spool_module
 from camera_inspector.errors import InspectionError
-from camera_inspector.spool import Spool, SpoolEntry
-from camera_inspector.storage_types import UploadGrant, UploadResult
+from camera_inspector.evidence import journal as journal_module
+from camera_inspector.evidence.journal import SpoolEntry
+from camera_inspector.evidence.model import UploadGrant, UploadResult
+from camera_inspector.evidence.spool import Spool
 
 
 def grant_for(data: bytes = b"evidence", evidence_id: str = "evidence-1") -> UploadGrant:
@@ -313,7 +314,7 @@ def test_failed_directory_sync_after_begin_requires_recovery(
             raise OSError("simulated directory sync failure")
 
         with monkeypatch.context() as patch:
-            patch.setattr(spool_module, "_sync_directory", fail_after_replace)
+            patch.setattr(journal_module, "_sync_directory", fail_after_replace)
             with pytest.raises(InspectionError, match="SPOOL_JOURNAL_SYNC_FAILED"):
                 spool.begin(first)
         with pytest.raises(InspectionError, match="SPOOL_RECOVERY_REQUIRED"):
@@ -349,7 +350,7 @@ def test_failed_directory_sync_after_confirmation_keeps_evidence(
             raise OSError("simulated directory sync failure")
 
         with monkeypatch.context() as patch:
-            patch.setattr(spool_module, "_sync_directory", fail_after_replace)
+            patch.setattr(journal_module, "_sync_directory", fail_after_replace)
             with pytest.raises(InspectionError, match="SPOOL_JOURNAL_SYNC_FAILED"):
                 confirm(spool, grant)
         assert path.exists()

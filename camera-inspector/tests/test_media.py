@@ -13,11 +13,14 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from camera_inspector import media
 from camera_inspector.errors import InspectionError
-from camera_inspector.media import MediaSession
-from camera_inspector.media_types import MediaSpec, SampleFrame, TriggerReceipt
-from camera_inspector.processes import ProcessExit
+from camera_inspector.media import finalize as evidence_media
+from camera_inspector.media import session as media
+from camera_inspector.media.commands import ffmpeg_command
+from camera_inspector.media.finalize import MediaEvidenceFinalizer
+from camera_inspector.media.model import MediaSpec, SampleFrame, TriggerReceipt
+from camera_inspector.media.session import MediaSession
+from camera_inspector.process.managed import ProcessExit
 
 
 def spec(tmp_path: Path, **values) -> MediaSpec:
@@ -75,7 +78,7 @@ def test_bad_source_is_redacted_and_network_protocols_exclude_file(tmp_path):
         MediaSpec(source=secret, output_dir=tmp_path)
     assert "camera-secret" not in str(error.value)
     configured = MediaSpec(source="https://example.test/video.m3u8", output_dir=tmp_path)
-    args = MediaSession(configured)._command()
+    args = ffmpeg_command(configured)
     whitelist = args[args.index("-protocol_whitelist") + 1].split(",")
     assert "file" not in whitelist and "pipe" not in whitelist
     assert Path(args[0]).is_absolute()
@@ -96,11 +99,14 @@ def test_reader_start_failure_still_stops_and_closes_process(tmp_path, monkeypat
 
 def test_auxiliary_filesystem_failure_still_cleans_process(tmp_path, monkeypatch):
     process = FakeProcess()
-    monkeypatch.setattr(media, "ManagedProcess", lambda *_a, **_k: process)
-    session = MediaSession(spec(tmp_path))
-    monkeypatch.setattr(session, "_cache", lambda: (_ for _ in ()).throw(OSError("disk failed")))
+    monkeypatch.setattr(evidence_media, "ManagedProcess", lambda *_a, **_k: process)
+
+    def fail_cache() -> bool:
+        raise OSError("disk failed")
+
+    finalizer = MediaEvidenceFinalizer(spec(tmp_path), fail_cache)
     with pytest.raises(OSError, match="disk failed"):
-        session._auxiliary(["ffmpeg"], time.monotonic() + 3, threading.Event())
+        finalizer._auxiliary(["ffmpeg"], time.monotonic() + 3, threading.Event())
     assert process.stopped and process.closed
 
 
@@ -120,13 +126,13 @@ def test_unknown_auxiliary_cleanup_prevents_all_later_processes(tmp_path, monkey
         spawned.append(process)
         return process
 
-    monkeypatch.setattr(media, "ManagedProcess", spawn)
-    session = MediaSession(spec(tmp_path))
-    session.spec.output_dir.mkdir()
+    monkeypatch.setattr(evidence_media, "ManagedProcess", spawn)
+    finalizer = MediaEvidenceFinalizer(spec(tmp_path), lambda: False)
+    finalizer.spec.output_dir.mkdir()
     stop = threading.Event()
-    assert not session._auxiliary(["ffmpeg"], time.monotonic() + 5, stop)
-    assert not session._evidence_cleanup_confirmed
-    assert not session._auxiliary(["ffmpeg"], time.monotonic() + 5, stop)
+    assert not finalizer._auxiliary(["ffmpeg"], time.monotonic() + 5, stop)
+    assert not finalizer.cleanup_confirmed
+    assert not finalizer._auxiliary(["ffmpeg"], time.monotonic() + 5, stop)
     assert len(spawned) == 1 and spawned[0].closed
 
 
@@ -137,12 +143,12 @@ def test_frame_pairing_is_bounded_and_trigger_cannot_change_sample(tmp_path):
     process = FakeProcess()
     payload = b"\x17" * (16 * 16 * 3)
     for index in range(4):
-        session._frames[index] = (payload, datetime.now(UTC), float(index))
+        assert session._samples.add_rgb(index, payload, float(index)) is None
         session._line(
             f"[showinfo@sample @ fake] n: {index} pts: {index} pts_time:{index}".encode(), process
         )
-    assert session._samples.qsize() == 1
-    assert session._dropped == 3
+    assert session._samples.queue_high == 1
+    assert session._samples.dropped == 3
     frame = session.poll_sample()
     assert frame is not None
     for update in (
@@ -183,9 +189,12 @@ def test_interrupted_evidence_reports_existing_bounds_without_new_process(tmp_pa
         requested_start=-15,
         requested_end=15,
     )
-    session._triggers.append((receipt, frame))
-    monkeypatch.setattr(media, "ManagedProcess", lambda *_a, **_k: pytest.fail("must not spawn"))
-    evidence = session._evidence(time.monotonic() - 1, threading.Event(), allow_processes=False)[0]
+    monkeypatch.setattr(
+        evidence_media, "ManagedProcess", lambda *_a, **_k: pytest.fail("must not spawn")
+    )
+    evidence = session._finalizer.finalize(
+        [(receipt, frame)], time.monotonic() - 1, threading.Event(), allow_processes=False
+    )[0]
     assert evidence.actual_start == 0 and evidence.actual_end == 2
     assert evidence.missing_pre == 15 and evidence.missing_post == 13
     assert evidence.frame_path is None and evidence.clip_path is None
@@ -293,7 +302,7 @@ def test_slow_consumer_does_not_block_stop_or_forge_source_loss(tmp_path, real_f
     with ThreadPoolExecutor(max_workers=1) as executor:
         result = executor.submit(session.run, stop)
         deadline = time.monotonic() + 3
-        while session._dropped == 0 and not result.done() and time.monotonic() < deadline:
+        while session._samples.dropped == 0 and not result.done() and time.monotonic() < deadline:
             time.sleep(0.02)
         before = time.monotonic()
         stop.set()

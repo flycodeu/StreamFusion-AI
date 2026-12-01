@@ -21,8 +21,8 @@ from urllib.parse import urlencode
 from urllib.request import urlopen
 from uuid import uuid4
 
-from camera_inspector.media_types import MediaReport, MediaSpec, SampleFrame
-from camera_inspector.processes import ManagedProcess
+from camera_inspector.media.model import MediaReport, MediaSpec, SampleFrame
+from camera_inspector.process.managed import ManagedProcess
 
 WORKSPACE = Path(__file__).resolve().parents[2]
 EVIDENCE_ROOT = WORKSPACE / ".run" / "p0-f02"
@@ -537,7 +537,7 @@ def main() -> int:
 
 class SessionRun:
     def __init__(self, media: IsolatedMedia, name: str, source: str, **options: Any) -> None:
-        from camera_inspector.media import MediaSession
+        from camera_inspector.media.session import MediaSession
 
         parameters = {
             "observation_seconds": 4,

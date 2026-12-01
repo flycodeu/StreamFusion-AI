@@ -14,7 +14,7 @@ from pydantic import ValidationError
 from starlette.exceptions import HTTPException
 from starlette.responses import JSONResponse, Response
 
-from camera_inspector.control import Assessor, ControlRepository, ControlService
+from camera_inspector.control.service import Assessor, ControlRepository, ControlService
 from camera_inspector.errors import InspectionError
 from camera_inspector.settings import Settings
 from camera_inspector.types import ControlCommand
@@ -46,8 +46,8 @@ def create_app(
     config = settings if settings is not None else Settings()
     boot = boot_id or uuid4().hex
     if repository is None:
-        from camera_inspector.db import DatabaseConfig, make_connection_factory
-        from camera_inspector.repository import Repository
+        from camera_inspector.persistence.db import DatabaseConfig, make_connection_factory
+        from camera_inspector.persistence.repository import Repository
 
         connection = make_connection_factory(
             DatabaseConfig(

@@ -15,7 +15,7 @@ from pymysql.connections import Connection
 from pymysql.cursors import DictCursor
 
 if TYPE_CHECKING:
-    from camera_inspector.db import DatabaseConfig
+    from camera_inspector.persistence.db import DatabaseConfig
 
 
 WORKSPACE = Path(__file__).resolve().parents[2]
@@ -121,7 +121,7 @@ def mysql_instance() -> tuple[int, Path]:
 
 @pytest.fixture
 def mysql_config(mysql_instance: tuple[int, Path]) -> "DatabaseConfig":
-    from camera_inspector.db import DatabaseConfig
+    from camera_inspector.persistence.db import DatabaseConfig
 
     port, datadir = mysql_instance
     database = "inspection_p0_test_" + uuid4().hex
@@ -163,7 +163,7 @@ def mysql_config(mysql_instance: tuple[int, Path]) -> "DatabaseConfig":
 
 
 def _tracked_connections(config: "DatabaseConfig") -> Iterator[Callable[[], Connection]]:
-    from camera_inspector.db import make_connection_factory
+    from camera_inspector.persistence.db import make_connection_factory
 
     create_connection = make_connection_factory(config)
     connections: list[Connection] = []

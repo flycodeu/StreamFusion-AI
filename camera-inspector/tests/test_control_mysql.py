@@ -10,9 +10,9 @@ from fastapi.testclient import TestClient
 from pymysql.connections import Connection
 
 from camera_inspector.app import create_app
-from camera_inspector.db import DatabaseConfig
 from camera_inspector.errors import InspectionError
-from camera_inspector.repository import Repository
+from camera_inspector.persistence.db import DatabaseConfig
+from camera_inspector.persistence.repository import Repository
 from camera_inspector.settings import Settings
 from camera_inspector.types import (
     Admission,

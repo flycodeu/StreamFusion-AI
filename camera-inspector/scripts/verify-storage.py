@@ -39,10 +39,10 @@ from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 from pydantic import SecretStr
 
 from camera_inspector.errors import InspectionError
-from camera_inspector.processes import ManagedProcess
-from camera_inspector.spool import Spool
-from camera_inspector.storage import upload_once
-from camera_inspector.storage_types import UploadGrant, UploadLimits, UploadResult
+from camera_inspector.process.managed import ManagedProcess
+from camera_inspector.evidence.spool import Spool
+from camera_inspector.evidence.upload import upload_once
+from camera_inspector.evidence.model import UploadGrant, UploadLimits, UploadResult
 
 WORKSPACE = Path(__file__).resolve().parents[2]
 

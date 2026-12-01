@@ -15,10 +15,10 @@ import pymysql
 from pymysql.connections import Connection
 from pymysql.cursors import DictCursor
 
-from camera_inspector import claim_queries
-from camera_inspector.db import Row, read_row, write_rows
 from camera_inspector.errors import InspectionError
-from camera_inspector.row_mapping import control_snapshot, job_spec, run_lease, utc
+from camera_inspector.persistence import claim_queries
+from camera_inspector.persistence.db import Row, read_row, write_rows
+from camera_inspector.persistence.row_mapping import control_snapshot, job_spec, run_lease, utc
 from camera_inspector.types import (
     Admission,
     CheckResult,

@@ -14,7 +14,7 @@ from typing import Any
 
 import pytest
 
-from camera_inspector.storage_types import UploadResult
+from camera_inspector.evidence.model import UploadResult
 
 pytestmark = pytest.mark.storage
 WORKSPACE = Path(__file__).resolve().parents[2]

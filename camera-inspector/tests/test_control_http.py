@@ -14,7 +14,7 @@ from pydantic import ValidationError
 
 from camera_inspector import settings as settings_module
 from camera_inspector.app import create_app
-from camera_inspector.control import ControlService
+from camera_inspector.control.service import ControlService
 from camera_inspector.errors import InspectionError
 from camera_inspector.settings import Settings
 from camera_inspector.types import Admission, ControlCommand, ControlSnapshot

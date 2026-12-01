@@ -22,8 +22,8 @@ from urllib.parse import urlsplit
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from camera_inspector.errors import InspectionError
-from camera_inspector.processes import ManagedProcess
-from camera_inspector.storage_types import UploadGrant, UploadLimits, UploadResult
+from camera_inspector.evidence.model import UploadGrant, UploadLimits, UploadResult
+from camera_inspector.process.managed import ManagedProcess
 
 _INPUT_LIMIT = 64 * 1024
 _OUTPUT_LIMIT = 16 * 1024
@@ -100,7 +100,7 @@ def upload_once(
         )
     payload = _wire(grant, source_path, limits, deadline)
     process = ManagedProcess(
-        [sys.executable, "-u", "-m", "camera_inspector.storage", "--worker"],
+        [sys.executable, "-u", "-m", "camera_inspector.evidence.upload", "--worker"],
         external_supervision=limits.external_supervision,
     )
     output = bytearray()

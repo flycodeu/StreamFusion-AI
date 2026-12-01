@@ -15,9 +15,9 @@ from test_control_mysql import (
     publish_platform_fixture,
 )
 
-from camera_inspector.db import DatabaseConfig
 from camera_inspector.errors import InspectionError
-from camera_inspector.repository import Repository
+from camera_inspector.persistence.db import DatabaseConfig
+from camera_inspector.persistence.repository import Repository
 from camera_inspector.types import Admission, CheckResult, ControlCommand, JobSpec, RunLease
 
 pytestmark = pytest.mark.mysql
