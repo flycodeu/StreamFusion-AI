@@ -1,6 +1,6 @@
 # 数据库初始化
 
-平台使用 MySQL 8.0.17+。新部署只需导入 [streamfusion-mysql.sql](streamfusion-mysql.sql)，一次创建 53 张表及必要的索引、约束和初始数据。
+平台使用 MySQL 8.0.17+。新部署只需导入 [streamfusion-mysql.sql](streamfusion-mysql.sql)，一次创建 55 张表及必要的索引、约束和初始数据。
 
 **初始化脚本包含 `DROP TABLE`，只可在专用空库执行。** 已有库请先备份数据和加密密钥，按实际结构制定并验证迁移方案。应用启动时只读校验数据库结构。
 
@@ -18,13 +18,75 @@ USE streamfusion;
 SOURCE platform-api/sql/streamfusion-mysql.sql;
 ```
 
-如果已创建专用空库，从 `USE` 开始。自定义库名时同步配置 [JDBC URL](../config/README.md)。初始化预置 `SUPER_ADMIN`、三个菜单目录、十七个页面和示例部门。首个管理员按[快速开始](../../README.md#快速开始)创建。
+如果已创建专用空库，从 `USE` 开始。自定义库名时同步配置 [JDBC URL](../config/README.md)。初始化预置 `SUPER_ADMIN`、四个菜单目录、十九个页面和示例部门。一级目录「算法场景」包含「场景管理」和「分类管理」两个页面。首个管理员按[快速开始](../../README.md#快速开始)创建。
 
 旧实验库的数据可以通过 [设备模型升级 SQL](upgrade/README.md) 转入新库，保留原库供回退。
 
+已使用 53 表设备模型的库，新增场景目录时先在备份副本演练。确认尚无场景目录及旧模型、插件、发布版表、`SUPER_ADMIN` 已启用。以下查询应返回零行。已有 PAGE 若使用同一模块键，其普通角色会继承目录操作权，须先处理冲突。
+
+```sql
+SELECT id, name, route_name, path, component_key, module_key
+FROM sys_menu
+WHERE id IN (1107,1200,1201) OR (parent_id IS NULL AND name='算法场景')
+   OR route_name IN ('AlgorithmScenarios','AlgorithmCategories')
+   OR path IN ('/algorithm/scenarios','/algorithm/categories')
+   OR component_key IN ('/algorithm/Scenarios','/algorithm/Categories')
+   OR module_key IN ('algorithm_catalog','algorithm_category');
+```
+
+选定目标库后，在仓库根目录启动的 MySQL 客户端按顺序执行以下逐表文件。最后一个文件创建目录 1200 及子页面 1107、1201，初始仅超级管理员获授两个页面，普通角色由管理员授权。
+
+```sql
+SOURCE platform-api/sql/业务/算法场景/算法场景分类表.sql
+SOURCE platform-api/sql/业务/算法场景/算法场景表.sql
+```
+
+Windows 的 `mysql.exe` 若对中文路径提示 `Failed to open file`，可在 PowerShell 中读取文件内容再交给客户端。将 `$file` 依次设为上面两个路径，每份成功后再执行下一份。
+
+```powershell
+$OutputEncoding = [Text.UTF8Encoding]::new($false)
+$file = 'platform-api/sql/业务/算法场景/算法场景分类表.sql'
+Get-Content -LiteralPath $file -Raw -Encoding utf8 | mysql.exe --default-character-set=utf8mb4 --host=127.0.0.1 --port=3306 --user='<数据库账号>' --password --database='<目标库>'
+if ($LASTEXITCODE -ne 0) { throw "执行失败：$file" }
+```
+
+MySQL DDL 会逐条提交。执行中断时，核对已建表和索引的定义，从首条未成功的语句继续。若末尾的菜单插入发生冲突，先回滚当前菜单事务并核对现有 ID 与路由。应用退回旧版时，停用新菜单，保留已登记的目录数据。
+
+<a id="已安装场景管理的-57-表库"></a>
+
+### 已安装场景管理的 57 或 58 表库
+
+先备份数据库并暂停旧应用写入。在 SQL 客户端选中实际业务库，开“遇错停止”，**在同一连接执行完整的[场景目录按编码对接.sql](upgrade/场景目录按编码对接.sql)**。当前升级文件从菜单、分类外键到历史表归档一次完成，适用于原一级页面、视频目录子页及已安装独立分类页的布局。最后一个结果集 `scenario_catalog = READY` 后启动配套应用。无需执行新库初始化脚本。
+
+- `algo_scenario` 原位保留全部记录及旧列 `description`、`release_draft`。新版只读写名称、业务编码、分类、启停和技术字段。
+- `algo_model_version`、`algo_plugin_version`、`algo_scenario_release` 原子改名为同名的 `legacy_algo_*` 历史表。冻结记录、摘要、操作者和原外键随表保留。曾有发布记录的场景可停用，历史外键仍保护它免于硬删除。升级库保留这三张额外表，新装库使用 55 张应用表。
+- 普通角色原有菜单授权和启停状态保留。后加的分类管理权限仍由管理员单独授予。重放脚本不会重建归档表或覆盖自定义分类。旧发布配置中曾选用不同识别能力的场景，接入前应由算法方核对其业务编码是否支持。
+- 若返回 `REVIEW_REQUIRED` 或检查约束错误，先按错误名核对目标库、旧表与归档名冲突、菜单占用或分类引用。脚本会在执行归档前检查这些条件。MySQL DDL 逐条提交，修正后可从头重跑。恢复旧版前保留升级后写入的数据，再恢复备份和对应应用版本。
+
+若启动日志提示缺少 `algo_scenario.category -> algo_scenario_category.code`，新版脚本可在旧 CHECK 已移除时单独补建外键。遇到 `ck_scene_code_category` 时，在选定的库执行以下只读查询。返回的编码需要先在分类字典中核实归属；脚本保留原场景值，修正后可重跑。查询无缺失时再检查分类菜单冲突及 `SHOW CREATE TABLE algo_scenario` 的实际约束。
+
+```sql
+SELECT s.category, COUNT(*) AS affected_scenes
+FROM algo_scenario AS s LEFT JOIN algo_scenario_category AS c ON c.code=s.category
+WHERE c.id IS NULL GROUP BY s.category;
+```
+
 ## 维护
 
-只在 `业务/` 修改逐表 SQL。新增表时，在生成器中登记依赖顺序，然后从仓库根目录执行：
+逐表定义按业务归属存放，文件名使用中文业务名称并以 `表.sql` 结尾。MySQL 表名沿用现有英文标识。
+
+| 目录 | 包含内容 |
+|---|---|
+| [用户](业务/用户/) | 用户、部门、用户与部门的关系 |
+| [权限](业务/权限/) | 角色、菜单、用户角色和角色菜单授权 |
+| [安全审计](业务/安全审计/) | 登录记录、IP 封禁、操作审计、审计保留与导出 |
+| [相机](业务/相机/) | 来源接入、设备、通道、码流、分组与账户授权、状态及巡检计划 |
+| [视频预览](业务/视频预览/) | 预览节点、源归属、输出预占及远程观看 |
+| [图床](业务/图床/) | 存储实例、范围、任务、清理与保留策略 |
+| [巡检执行](业务/巡检执行/) | 控制、预算、作业、运行、结果、领取回执与证据 |
+| [算法场景](业务/算法场景/) | 场景基础资料与分类 |
+
+新增表时，将逐表文件放入对应目录，在 [SQL 生成器](../../scripts/export-sql.ps1) 中按外键依赖登记。从仓库根目录执行以下命令生成并核对汇总。
 
 ```powershell
 ./scripts/export-sql.ps1

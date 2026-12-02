@@ -1,6 +1,7 @@
 package com.streamfusion.platform;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.contains;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -83,7 +84,9 @@ class LoginCipherIntegrationTest extends SecureLoginSupport {
         mvc.perform(get("/auth/me").session(session))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.user.username").value("Admin01"))
-                .andExpect(jsonPath("$.data.routes[1].children[0].moduleKey").value("user"));
+                .andExpect(
+                        jsonPath("$.data.routes[?(@.id == '1001')].children[0].moduleKey")
+                                .value(contains("user")));
         JsonNode freshCsrf =
                 json.readTree(
                                 mvc.perform(get("/auth/csrf").session(session))

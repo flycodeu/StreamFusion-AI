@@ -61,8 +61,7 @@ const advice = computed(() => {
   if (error.code === 'VERSION_CONFLICT' || error.status === 412)
     return '数据已变化，请刷新列表后重试。'
   if (error.status === 409) return '请检查名称、引用关系或对象状态后重试。'
-  if (error.status === 503 || error.code === 'DEPENDENCY_UNAVAILABLE')
-    return '服务暂不可用，请稍后重试。'
+  if (error.code === 'HTTP_503') return '服务暂不可用，请稍后重试。'
   return ''
 })
 const message = computed(() => {

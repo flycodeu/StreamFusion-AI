@@ -8,7 +8,7 @@ import pytest
 from jsonschema import Draft202012Validator, FormatChecker
 
 ROOT = Path(__file__).resolve().parents[1]
-NAMES = ["task-spec", "runtime-event", "agent-sync-request", "agent-sync-response"]
+NAMES = ["task-spec", "task-spec-v2", "task-admission", "runtime-event", "agent-sync-request", "agent-sync-response"]
 
 
 @pytest.mark.parametrize("name", NAMES)
@@ -18,7 +18,7 @@ def test_examples_match_versioned_schema(name: str) -> None:
     Draft202012Validator.check_schema(schema)
     validator = Draft202012Validator(schema, format_checker=FormatChecker())
     validator.validate(example)
-    for field, value in [("schemaVersion", "2.0"), ("unexpectedField", True)]:
+    for field, value in [("schemaVersion", "unknown"), ("unexpectedField", True)]:
         invalid = copy.deepcopy(example)
         invalid[field] = value
         assert not validator.is_valid(invalid)
@@ -31,3 +31,48 @@ def test_examples_match_versioned_schema(name: str) -> None:
             invalid = copy.deepcopy(example)
             invalid[field] = "not-a-time"
             assert not validator.is_valid(invalid)
+
+
+def load_contract(folder: str, filename: str) -> dict:
+    return json.loads((ROOT / folder / f"{filename}.json").read_text(encoding="utf-8"))
+
+
+def test_code_and_artifact_tasks_remain_distinct() -> None:
+    legacy = Draft202012Validator(load_contract("schemas", "task-spec.schema"))
+    current = Draft202012Validator(load_contract("schemas", "task-spec-v2.schema"))
+    task = load_contract("examples", "task-spec-v2.example")
+    old = load_contract("examples", "task-spec.example")
+    assert not legacy.is_valid(task)
+    assert not current.is_valid(old)
+    binding = task["scenarios"][0]
+    for field in ("model", "plugin", "scenarioReleaseVersion"):
+        binding[field] = old["scenarios"][0][field]
+        assert not current.is_valid(task)
+        del binding[field]
+    binding["params"]["modelVersionId"] = "ignored-override"
+    assert not current.is_valid(task)
+    binding["params"].clear()
+    for code in ("", "Helmet", "helmet missing", "a" * 65):
+        binding["scenarioCode"] = code
+        assert not current.is_valid(task)
+
+
+def test_assignment_receipts_and_event_match_the_dispatched_binding() -> None:
+    task = load_contract("examples", "task-spec-v2.example")
+    binding = task["scenarios"][0]
+    event = load_contract("examples", "runtime-event.example")
+    assert event["taskId"] == task["taskId"]
+    assert event["assignmentEpoch"] == task["assignmentEpoch"]
+    assert event["taskScenarioId"] == binding["taskScenarioId"]
+    assert event["scenarioCode"] == binding["scenarioCode"]
+    validator = Draft202012Validator(load_contract("schemas", "task-admission.schema"))
+    accepted = load_contract("examples", "task-admission.example")
+    rejected = load_contract("examples", "task-admission-rejected.example")
+    for receipt in (accepted, rejected):
+        validator.validate(receipt)
+        for key in ("taskId", "taskVersion", "assignmentId", "assignmentEpoch"):
+            assert receipt[key] == task[key]
+    issue = rejected["issues"][0]
+    assert (issue["taskScenarioId"], issue["scenarioCode"]) == (binding["taskScenarioId"], binding["scenarioCode"])
+    assert not validator.is_valid(dict(accepted, issues=[issue]))
+    assert not validator.is_valid(dict(rejected, issues=[]))

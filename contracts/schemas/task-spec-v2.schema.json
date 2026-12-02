@@ -1,0 +1,205 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.invalid/video-ai/schemas/task-spec-2.0.json",
+  "title": "Video AI TaskSpec 2.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "taskId",
+    "taskVersion",
+    "assignmentId",
+    "assignmentEpoch",
+    "desiredState",
+    "camera",
+    "runtime",
+    "scenarios"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": "2.0"
+    },
+    "taskId": {
+      "$ref": "#/$defs/id"
+    },
+    "taskVersion": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "assignmentId": {
+      "$ref": "#/$defs/id"
+    },
+    "assignmentEpoch": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "desiredState": {
+      "enum": [
+        "RUNNING",
+        "STOPPED"
+      ]
+    },
+    "camera": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "cameraId",
+        "streamProfileId",
+        "streamRef"
+      ],
+      "properties": {
+        "cameraId": {
+          "$ref": "#/$defs/id"
+        },
+        "streamProfileId": {
+          "$ref": "#/$defs/id"
+        },
+        "streamRef": {
+          "$ref": "#/$defs/id"
+        }
+      }
+    },
+    "runtime": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "preview",
+        "evidence"
+      ],
+      "properties": {
+        "preview": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "rawEnabled",
+            "annotatedMode",
+            "outputFps",
+            "width",
+            "height"
+          ],
+          "properties": {
+            "rawEnabled": {
+              "type": "boolean"
+            },
+            "annotatedMode": {
+              "enum": [
+                "OFF",
+                "ON_DEMAND",
+                "ALWAYS"
+              ]
+            },
+            "outputFps": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "maximum": 60
+            },
+            "width": {
+              "type": "integer",
+              "minimum": 160,
+              "maximum": 7680
+            },
+            "height": {
+              "type": "integer",
+              "minimum": 90,
+              "maximum": 4320
+            }
+          }
+        },
+        "evidence": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "saveRawImage",
+            "saveAnnotatedImage",
+            "preRecordSeconds",
+            "postRecordSeconds"
+          ],
+          "properties": {
+            "saveRawImage": {
+              "type": "boolean"
+            },
+            "saveAnnotatedImage": {
+              "type": "boolean"
+            },
+            "preRecordSeconds": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 300
+            },
+            "postRecordSeconds": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 300
+            }
+          }
+        }
+      }
+    },
+    "scenarios": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 32,
+      "items": {
+        "$ref": "#/$defs/scenario"
+      }
+    }
+  },
+  "$defs": {
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$"
+    },
+    "scenario": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "taskScenarioId",
+        "scenarioCode",
+        "inferFps",
+        "trackFps",
+        "params"
+      ],
+      "properties": {
+        "taskScenarioId": {
+          "$ref": "#/$defs/id"
+        },
+        "scenarioCode": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-z][a-z0-9_]*$"
+        },
+        "inferFps": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 60
+        },
+        "trackFps": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 120
+        },
+        "params": {
+          "type": "object",
+          "maxProperties": 64,
+          "propertyNames": {
+            "not": {
+              "enum": [
+                "model",
+                "plugin",
+                "modelVersionId",
+                "pluginVersionId",
+                "artifactSha256",
+                "scenarioReleaseVersion",
+                "manifestRef",
+                "capabilityCode"
+              ]
+            }
+          }
+        }
+      }
+    }
+  }
+}

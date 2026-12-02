@@ -37,6 +37,7 @@ public final class IdentitySchema {
         sql =
                 sql.replace("SET NAMES utf8mb4;", "")
                         .replace("SET FOREIGN_KEY_CHECKS = 1;", "")
+                        .replace("START TRANSACTION;", "BEGIN TRANSACTION;")
                         .replace("SET time_zone = '+08:00';", "SET TIME ZONE '+08:00';")
                         .replace("changes JSON", "changes CLOB")
                         .replace("result_summary JSON", "result_summary CLOB")

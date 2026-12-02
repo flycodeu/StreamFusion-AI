@@ -1,30 +1,22 @@
 # 公共协议与 API 约定
 
-这里维护可公开的 JSON Schema 和合成样例，与实现语言无关。
-当前四份 schemaVersion=1.0 的协议是设计基线，不代表对应接口已实现。
-Schema、样例与自动校验共同维护协议基线；管理端 HTTP 接口独立实现。
+场景目录已经实现。任务下发、算法接单和真实推理按 P0-02、P0-03、P1/P2 实施。公共报文使用独立的 Draft 2020-12 Schema 和可离线验证的合成样例。
 
-| Schema / 同名 example | 边界 |
+| 消息 | 使用方式 |
 |---|---|
-| task-spec | 任务运行描述 |
-| runtime-event | Runtime 产生的事件 |
-| agent-sync-request | Agent 发往平台的同步请求 |
-| agent-sync-response | 平台返回 Agent 的期望状态 |
+| [TaskSpec 2.0](schemas/task-spec-v2.schema.json) · [下发样例](examples/task-spec-v2.example.json) | 新任务以 `taskScenarioId` 区分绑定，`scenarioCode` 标识双方约定的业务能力。相机、授权码流引用及任务配置在任务内；算法服务解析执行实现。 |
+| [任务接单 1.0](schemas/task-admission.schema.json) · [接受](examples/task-admission.example.json) · [拒绝](examples/task-admission-rejected.example.json) | 整份任务检查通过后答复 ACCEPTED。拒绝时返回具体绑定、原编码和原因。回执按任务版本和分配身份匹配，首次有效观察另报实际运行。 |
+| [Runtime Event 1.0](schemas/runtime-event.schema.json) | 事件保留原编码、taskScenarioId、taskId、runId、代次和修订，支持同一场景在不同点位独立布控。 |
+| [Agent Sync 请求](schemas/agent-sync-request.schema.json) · [响应](schemas/agent-sync-response.schema.json) | 已有 1.0 同步信封继续承载节点能力和分配清单。通过登记协商可解的 TaskSpec 版本，明确支持 2.0 的节点才可以接收按编码发布的新任务。 |
+| [历史 TaskSpec 1.0](schemas/task-spec.schema.json) · [原样例](examples/task-spec.example.json) | 按原字段解释历史分配。1.0 的模型、插件和场景发布号不用于推导新任务，不向仅支持 1.0 的节点下发 2.0。 |
 
-`schemas/` 存 Draft 2020-12 Schema，`examples/` 存可校验的合成 JSON。
-Schema 的 example.invalid 标识不是运行时地址；测试不从网络加载 schema。
-不要放入真实相机地址、密钥、个人路径或现场数据。
+同一分配的任务版本与原回执可重放。若同一键对应的任务内容发生冲突，拒绝覆盖。已停用场景禁止新布控；运行中的任务使用发布时的配置快照，迟到事件按原任务绑定入账。若目标节点尚未接入或能力过期，平台显示待确认。若算法服务明确拒绝，则展示其返回的 `UNSUPPORTED_SCENARIO_CODE`（没有此编码）、`SCENARIO_NOT_READY`（已知但当前无法执行）或 `UNSUPPORTED_SCENARIO_PARAMS`。预检和运行的时间点不同，接单回执不代替首帧。协议例中的 `params` 只传双方约定的任务参数。
 
-根目录执行：
+在仓库根目录执行离线验证：
 
 ```powershell
 uv run --project algorithm-node/node-agent --locked python -m pytest contracts/tests -q
 ```
-
-测试校验样例、版本、必填字段、未知字段及顶层日期格式；
-不是完整协议互操作测试，也不证明任务同步已运行。
-公共字段的删除、改名、类型或状态语义变化必须先讨论版本与兼容策略，再同步 schema、样例和消费者测试。
-不要只改某一端；禁止为了通过测试放宽协议约束。
 
 ## HTTP 基础约定
 

@@ -20,17 +20,18 @@ if TYPE_CHECKING:
 
 WORKSPACE = Path(__file__).resolve().parents[2]
 RUN_ROOT = WORKSPACE / ".run" / "inspection-p0"
-DDL_ROOT = WORKSPACE / "platform-api" / "sql" / "业务" / "巡检P0"
-STORAGE_DDL_ROOT = DDL_ROOT.parent
+BUSINESS_DDL_ROOT = WORKSPACE / "platform-api" / "sql" / "业务"
+DDL_ROOT = BUSINESS_DDL_ROOT / "巡检执行"
+STORAGE_DDL_ROOT = BUSINESS_DDL_ROOT / "图床"
 STORAGE_DDL_NAMES = ("图床实例表.sql", "图床范围表.sql", "图床默认位置表.sql")
 DDL_NAMES = (
-    "01-control.sql",
-    "02-budget.sql",
-    "03-job.sql",
-    "04-run.sql",
-    "05-result.sql",
-    "06-claim-receipt.sql",
-    "07-evidence.sql",
+    "巡检执行控制表.sql",
+    "巡检执行预算表.sql",
+    "巡检作业表.sql",
+    "巡检运行表.sql",
+    "巡检结果表.sql",
+    "巡检领取回执表.sql",
+    "巡检证据表.sql",
 )
 WORKER_GRANTS = {
     "inspection_control": (

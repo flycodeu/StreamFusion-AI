@@ -1,0 +1,37 @@
+{
+  "schemaVersion": "2.0",
+  "taskId": "task-1001",
+  "taskVersion": 13,
+  "assignmentId": "asg-9001",
+  "assignmentEpoch": 8,
+  "desiredState": "RUNNING",
+  "camera": {
+    "cameraId": "cam-2001",
+    "streamProfileId": "stream-sub",
+    "streamRef": "stream-lease-5001"
+  },
+  "runtime": {
+    "preview": {
+      "rawEnabled": true,
+      "annotatedMode": "ON_DEMAND",
+      "outputFps": 10.0,
+      "width": 1280,
+      "height": 720
+    },
+    "evidence": {
+      "saveRawImage": true,
+      "saveAnnotatedImage": true,
+      "preRecordSeconds": 15,
+      "postRecordSeconds": 15
+    }
+  },
+  "scenarios": [
+    {
+      "taskScenarioId": "ts-01",
+      "scenarioCode": "helmet_missing",
+      "inferFps": 2.0,
+      "trackFps": 10.0,
+      "params": {}
+    }
+  ]
+}

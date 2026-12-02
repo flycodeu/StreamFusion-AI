@@ -11,6 +11,8 @@ PREPARE camera_drop_statement FROM @camera_drop_sql;
 EXECUTE camera_drop_statement;
 DEALLOCATE PREPARE camera_drop_statement;
 -- END MYSQL DEFERRED DROP
+DROP TABLE IF EXISTS `algo_scenario`;
+DROP TABLE IF EXISTS `algo_scenario_category`;
 DROP TABLE IF EXISTS `inspection_evidence`;
 DROP TABLE IF EXISTS `inspection_claim_receipt`;
 DROP TABLE IF EXISTS `inspection_result`;
@@ -65,7 +67,7 @@ DROP TABLE IF EXISTS `sys_role`;
 DROP TABLE IF EXISTS `sys_user`;
 DROP TABLE IF EXISTS `sys_dept`;
 
--- 部门表.sql
+-- 用户/部门表.sql
 CREATE TABLE sys_dept (
     id BIGINT NOT NULL COMMENT '雪花ID',
     parent_id BIGINT NULL COMMENT '上级部门ID',
@@ -93,7 +95,7 @@ INSERT INTO sys_dept (id, parent_id, name, sort_order)
 SELECT 2003, 2001, '运维部门', 1
 WHERE NOT EXISTS (SELECT 1 FROM sys_dept WHERE id = 2003);
 
--- 用户表.sql
+-- 用户/用户表.sql
 CREATE TABLE sys_user (
     id BIGINT NOT NULL COMMENT '雪花ID',
     username VARCHAR(32) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_as_ci NOT NULL COMMENT '登录账号',
@@ -125,7 +127,7 @@ CREATE INDEX ix_user_created ON sys_user(created_at, id);
 
 -- 首个管理员由 --bootstrap-admin 创建，不预置共享凭据。
 
--- 角色表.sql
+-- 权限/角色表.sql
 CREATE TABLE sys_role (
     id BIGINT NOT NULL COMMENT '雪花ID',
     code VARCHAR(64) NOT NULL COMMENT '角色编码',
@@ -150,7 +152,7 @@ CREATE TABLE sys_role (
 INSERT INTO sys_role(id, code, name, description)
 VALUES (1, 'SUPER_ADMIN', '超级管理员', '内置超级管理员');
 
--- 菜单表.sql
+-- 权限/菜单表.sql
 CREATE TABLE sys_menu (
     id BIGINT NOT NULL COMMENT '雪花ID',
     parent_id BIGINT NULL COMMENT '上级菜单ID',
@@ -227,7 +229,7 @@ VALUES
 INSERT INTO sys_menu (id,parent_id,name,type,route_name,path,component_key,module_key,icon,sort_order,visible,enabled)
 VALUES (1013,1008,'图床管理','PAGE','StorageManage','/storage/manage','/storage/Manage','storage','connection',6,TRUE,TRUE);
 
--- 用户角色关联表.sql
+-- 权限/用户角色关联表.sql
 CREATE TABLE sys_user_role (
     user_id BIGINT NOT NULL COMMENT '用户ID',
     role_id BIGINT NOT NULL COMMENT '角色ID',
@@ -239,7 +241,7 @@ CREATE TABLE sys_user_role (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='用户角色关系';
 CREATE INDEX ix_user_role_role ON sys_user_role(role_id, user_id);
 
--- 用户部门关联表.sql
+-- 用户/用户部门关联表.sql
 CREATE TABLE sys_user_dept (
     user_id BIGINT NOT NULL COMMENT '用户ID',
     dept_id BIGINT NOT NULL COMMENT '部门ID',
@@ -251,7 +253,7 @@ CREATE TABLE sys_user_dept (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='用户部门关系';
 CREATE INDEX ix_user_dept_dept ON sys_user_dept(dept_id, user_id);
 
--- 角色菜单关联表.sql
+-- 权限/角色菜单关联表.sql
 CREATE TABLE sys_role_menu (
     role_id BIGINT NOT NULL COMMENT '角色ID',
     menu_id BIGINT NOT NULL COMMENT '页面菜单ID',
@@ -274,7 +276,7 @@ WHERE r.code = 'SUPER_ADMIN' AND r.status = 'ENABLED'
       SELECT 1 FROM sys_role_menu rm WHERE rm.role_id = r.id AND rm.menu_id = m.id
   );
 
--- 操作审计表.sql
+-- 安全审计/操作审计表.sql
 CREATE TABLE sys_operation_log (
     id BIGINT NOT NULL COMMENT '雪花ID',
     actor_id BIGINT NULL COMMENT '操作者ID',
@@ -294,7 +296,7 @@ CREATE TABLE sys_operation_log (
 CREATE INDEX ix_operation_created ON sys_operation_log(created_at, id);
 CREATE INDEX ix_operation_target ON sys_operation_log(target_type, target_id, created_at);
 
--- 审计保留策略表.sql
+-- 安全审计/审计保留策略表.sql
 CREATE TABLE sys_audit_retention_policy (
     id BIGINT NOT NULL COMMENT '单例ID',
     enabled BOOLEAN NOT NULL DEFAULT FALSE COMMENT '是否开启清理',
@@ -316,7 +318,7 @@ CREATE TABLE sys_audit_retention_policy (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='操作审计按需保留策略';
 INSERT INTO sys_audit_retention_policy(id) VALUES (1);
 
--- 审计导出任务表.sql
+-- 安全审计/审计导出任务表.sql
 CREATE TABLE sys_audit_export (
     id BIGINT NOT NULL COMMENT '导出任务ID',
     actor_id BIGINT NOT NULL COMMENT '创建人历史ID',
@@ -345,7 +347,7 @@ CREATE TABLE sys_audit_export (
 CREATE INDEX ix_audit_export_queue ON sys_audit_export(storage_key,state,created_at,id);
 CREATE INDEX ix_audit_export_actor ON sys_audit_export(actor_id,created_at,id);
 
--- IP封禁表.sql
+-- 安全审计/IP封禁表.sql
 CREATE TABLE sys_ip_block (
     id BIGINT NOT NULL COMMENT '雪花ID',
     source_ip VARCHAR(45) NOT NULL COMMENT '规范化的IPv4或IPv6来源地址',
@@ -364,7 +366,7 @@ CREATE TABLE sys_ip_block (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='来源IP安全封禁';
 CREATE INDEX ix_ip_block_status_time ON sys_ip_block(status, blocked_at, id);
 
--- 登录记录表.sql
+-- 安全审计/登录记录表.sql
 CREATE TABLE sys_login_record (
     id BIGINT NOT NULL COMMENT '独立登录记录雪花ID，不是SessionID',
     user_id BIGINT NOT NULL COMMENT '历史用户ID，不随账号删除，不设外键',
@@ -389,7 +391,7 @@ CREATE TABLE sys_login_record (
 CREATE INDEX ix_login_record_user_time ON sys_login_record(user_id, login_at, id);
 CREATE INDEX ix_login_record_user_end ON sys_login_record(user_id, end_reason);
 
--- 相机来源表.sql
+-- 相机/相机来源表.sql
 CREATE TABLE camera_source (
  id BIGINT NOT NULL,
  name VARCHAR(100) NOT NULL,
@@ -412,7 +414,7 @@ CREATE TABLE camera_source (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='相机接入源及控制协议配置';
 CREATE INDEX ix_camera_source_filter ON camera_source(adapter_type,enabled,id);
 
--- 相机凭据表.sql
+-- 相机/相机凭据表.sql
 CREATE TABLE camera_source_credential (
  id BIGINT NOT NULL, source_id BIGINT NOT NULL, purpose VARCHAR(16) NOT NULL,
  secret_ciphertext VARBINARY(8192) NOT NULL, secret_nonce BINARY(12) NOT NULL, secret_tag BINARY(16) NOT NULL,
@@ -423,7 +425,7 @@ CREATE TABLE camera_source_credential (
  CONSTRAINT ck_camera_credential_purpose CHECK(purpose IN ('RTSP','STREAM','ONVIF','VENDOR_HTTP','PLATFORM_HTTP','DEVICE_HTTP'))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='来源固定用途加密凭据';
 
--- 相机端点表.sql
+-- 相机/相机端点表.sql
 CREATE TABLE camera_source_endpoint (
  id BIGINT NOT NULL, source_id BIGINT NOT NULL, purpose VARCHAR(16) NOT NULL,
  scheme VARCHAR(8) NOT NULL, host VARCHAR(253) NOT NULL, port INT NOT NULL,
@@ -440,7 +442,7 @@ CREATE TABLE camera_source_endpoint (
  CONSTRAINT ck_camera_endpoint_tls CHECK(tls_policy='SYSTEM_CA' AND ca_bundle_key IS NULL AND cert_sha256 IS NULL)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='相机来源端点';
 
--- 视频分组表.sql
+-- 相机/视频分组表.sql
 CREATE TABLE camera_group (
  id BIGINT NOT NULL COMMENT '雪花视频组ID',
  parent_id BIGINT NULL COMMENT '上级视频组ID',
@@ -462,7 +464,7 @@ CREATE TABLE camera_group (
 CREATE INDEX ix_camera_group_parent ON camera_group(parent_id,sort_order,id);
 CREATE INDEX ix_camera_group_name ON camera_group(parent_id,name);
 
--- 相机设备表.sql
+-- 相机/相机设备表.sql
 CREATE TABLE camera_device (
     id BIGINT NOT NULL COMMENT '本地设备雪花ID',
     device_type VARCHAR(16) NOT NULL DEFAULT 'UNKNOWN' COMMENT 'IPC/NVR/DVR/ENCODER/UNKNOWN',
@@ -486,7 +488,7 @@ CREATE TABLE camera_device (
     CONSTRAINT ck_camera_device_type CHECK (device_type IN ('IPC','NVR','DVR','ENCODER','UNKNOWN'))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='本地物理设备档案';
 
--- 相机设备分组表.sql
+-- 相机/相机设备分组表.sql
 CREATE TABLE camera_device_group (
     device_id BIGINT NOT NULL COMMENT '相机设备',
     group_id BIGINT NOT NULL COMMENT '视频分组',
@@ -496,7 +498,7 @@ CREATE TABLE camera_device_group (
     CONSTRAINT fk_camera_device_group_group FOREIGN KEY (group_id) REFERENCES camera_group(id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='相机设备与视频分组的关系';
 
--- 相机通道表.sql
+-- 相机/相机通道表.sql
 CREATE TABLE camera_channel (
     id BIGINT NOT NULL COMMENT '稳定通道ID',
     source_id BIGINT NOT NULL COMMENT '默认登记接入源ID',
@@ -524,7 +526,7 @@ CREATE TABLE camera_channel (
     CONSTRAINT ck_camera_channel_lifecycle CHECK (lifecycle IN ('PENDING_ASSIGNMENT','ENABLED','DISABLED'))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='设备视频通道';
 
--- 相机设备来源映射表.sql
+-- 相机/相机设备来源映射表.sql
 CREATE TABLE camera_device_source (
     source_id BIGINT NOT NULL,
     external_device_key VARCHAR(512) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin NOT NULL,
@@ -535,7 +537,7 @@ CREATE TABLE camera_device_source (
     CONSTRAINT fk_camera_device_binding_device FOREIGN KEY (device_id) REFERENCES camera_device(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='来源中的设备身份与本地设备映射';
 
--- 相机通道来源映射表.sql
+-- 相机/相机通道来源映射表.sql
 CREATE TABLE camera_channel_source (
     source_id BIGINT NOT NULL,
     external_channel_key VARCHAR(512) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin NOT NULL,
@@ -547,7 +549,7 @@ CREATE TABLE camera_channel_source (
     CONSTRAINT fk_camera_channel_binding_channel FOREIGN KEY (channel_id) REFERENCES camera_channel(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='来源中的通道身份与本地通道映射';
 
--- 相机码流表.sql
+-- 相机/相机码流表.sql
 CREATE TABLE camera_stream_profile (
     id BIGINT NOT NULL COMMENT '码流档案雪花ID',
     source_id BIGINT NOT NULL COMMENT '此码流使用的接入来源ID',
@@ -586,7 +588,7 @@ CREATE TABLE camera_stream_profile (
     CONSTRAINT ck_camera_profile_parameters_origin CHECK (parameters_origin IS NULL OR parameters_origin IN ('CATALOG','MEDIA'))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='通道多码流档案';
 
--- 相机码流定位表.sql
+-- 相机/相机码流定位表.sql
 CREATE TABLE camera_profile_locator (
  profile_id BIGINT NOT NULL, source_id BIGINT NOT NULL,
  locator_kind VARCHAR(64) NOT NULL, endpoint_purpose VARCHAR(16) NOT NULL,
@@ -601,7 +603,7 @@ CREATE TABLE camera_profile_locator (
  CONSTRAINT ck_camera_locator_configuration CHECK(OCTET_LENGTH(config_ciphertext)>0 AND CHAR_LENGTH(config_key_id)>0)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='Profile持久定位：加密驱动配置，不保存平台临时播放地址';
 
--- 相机创建回执表.sql
+-- 相机/相机创建回执表.sql
 CREATE TABLE camera_create_request (
     id BIGINT NOT NULL COMMENT '创建回执雪花ID',
     actor_user_id BIGINT NOT NULL COMMENT '实际用户ID，无用户外键',
@@ -624,7 +626,7 @@ CREATE TABLE camera_create_request (
     CONSTRAINT ck_camera_create_operation CHECK (operation IN ('CREATE_SOURCE','CREATE_CAMERA','CREATE_DEVICE','ADD_CHANNEL','ADD_PROFILE'))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='同步相机资产创建回执';
 
--- 相机状态检查表.sql
+-- 相机/相机状态检查表.sql
 CREATE TABLE camera_status_check (
     id BIGINT NOT NULL COMMENT '状态检查ID',
     actor_user_id BIGINT NOT NULL COMMENT '发起用户历史ID，不建立用户外键',
@@ -682,7 +684,7 @@ CREATE TABLE camera_status_check (
         OR (layer='MEDIA' AND result_value IS NOT NULL AND media_window_started_at IS NOT NULL AND media_window_ended_at IS NOT NULL AND media_first_frames IS NOT NULL AND media_last_frames IS NOT NULL AND media_sample_count IS NOT NULL AND media_max_gap_ms IS NOT NULL AND media_window_ended_at>=media_window_started_at AND media_first_frames>=0 AND media_last_frames>=media_first_frames AND media_sample_count>=3 AND media_max_gap_ms>=0))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='相机状态检查记录';
 
--- 相机状态快照表.sql
+-- 相机/相机状态快照表.sql
 CREATE TABLE camera_status_snapshot (
     profile_id BIGINT NOT NULL COMMENT '码流ID，每码流每状态层一份事实',
     camera_id BIGINT NOT NULL COMMENT '快照所属通道ID，与码流关系受复合外键约束',
@@ -717,7 +719,7 @@ CREATE TABLE camera_status_snapshot (
         OR (layer='MEDIA' AND media_window_started_at IS NOT NULL AND media_window_ended_at IS NOT NULL AND media_first_frames IS NOT NULL AND media_last_frames IS NOT NULL AND media_sample_count IS NOT NULL AND media_max_gap_ms IS NOT NULL AND media_window_ended_at>=media_window_started_at AND media_first_frames>=0 AND media_last_frames>=media_first_frames AND media_sample_count>=3 AND media_max_gap_ms>=0))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='按码流与状态层保存的最新合法观察事实';
 
--- 相机巡检计划表.sql
+-- 相机/相机巡检计划表.sql
 CREATE TABLE camera_status_plan (
     id BIGINT NOT NULL,
     actor_user_id BIGINT NOT NULL COMMENT '创建人历史ID，执行时复核账号和权限，不绑定Session',
@@ -754,7 +756,7 @@ CREATE TABLE camera_status_plan (
     CONSTRAINT ck_camera_plan_version CHECK (version>=0)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='按需有限期相机巡检计划';
 
--- 相机巡检目标表.sql
+-- 相机/相机巡检目标表.sql
 CREATE TABLE camera_status_plan_target (
     id BIGINT NOT NULL,
     plan_id BIGINT NOT NULL,
@@ -774,7 +776,7 @@ CREATE TABLE camera_status_plan_target (
     CONSTRAINT ck_camera_plan_target_blocked CHECK (blocked IN (0,1))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='固定通道代表流和错峰时间槽，不保存URL或凭据';
 
--- 账户相机范围表.sql
+-- 相机/账户相机范围表.sql
 CREATE TABLE camera_user_scope (
  user_id BIGINT NOT NULL COMMENT '授权所属用户ID',
  version BIGINT NOT NULL DEFAULT 0 COMMENT '分组、设备与独立相机授权的聚合编辑版本',
@@ -787,7 +789,7 @@ CREATE TABLE camera_user_scope (
  CONSTRAINT ck_camera_scope_version CHECK(version>=0)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='账户相机范围聚合';
 
--- 账户视频组授权表.sql
+-- 相机/账户视频组授权表.sql
 CREATE TABLE camera_user_group_grant (
  user_id BIGINT NOT NULL COMMENT '授权所属用户ID',
  group_id BIGINT NOT NULL COMMENT '授予的视频组ID及动态后代',
@@ -799,7 +801,7 @@ CREATE TABLE camera_user_group_grant (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='账户视频组授权';
 CREATE INDEX ix_camera_group_grant_group ON camera_user_group_grant(group_id,user_id);
 
--- 账户设备授权表.sql
+-- 相机/账户设备授权表.sql
 CREATE TABLE camera_user_device_grant (
  user_id BIGINT NOT NULL COMMENT '授权所属用户ID',
  device_id BIGINT NOT NULL COMMENT '授予的物理设备ID，动态包含其全部已归档通道',
@@ -811,7 +813,7 @@ CREATE TABLE camera_user_device_grant (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='账户直接设备授权';
 CREATE INDEX ix_camera_device_grant_device ON camera_user_device_grant(device_id,user_id);
 
--- 相机接入任务表.sql
+-- 相机/相机接入任务表.sql
 CREATE TABLE camera_access_job (
     id BIGINT NOT NULL COMMENT '发现任务雪花ID',
     actor_user_id BIGINT NOT NULL COMMENT '发起用户，不继承重建账号身份',
@@ -857,7 +859,7 @@ CREATE TABLE camera_access_job (
     CONSTRAINT ck_camera_access_version CHECK (version>=0)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='相机发现与有界整批导入任务';
 
--- 相机导入明细表.sql
+-- 相机/相机导入明细表.sql
 CREATE TABLE camera_access_import_item (
     id BIGINT NOT NULL COMMENT '雪花ID',
     job_id BIGINT NOT NULL COMMENT '所属导入任务',
@@ -876,7 +878,7 @@ CREATE TABLE camera_access_import_item (
     CONSTRAINT ck_access_import_item CHECK (page_number BETWEEN 1 AND 100 AND item_index BETWEEN 0 AND 99 AND status IN ('CREATED','EXISTING','FAILED') AND ((status = 'FAILED' AND channel_id IS NULL) OR (status <> 'FAILED' AND channel_id IS NOT NULL)))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='整批导入逐项结果及分页去重';
 
--- 预览节点表.sql
+-- 视频预览/预览节点表.sql
 CREATE TABLE preview_node (
     id BIGINT NOT NULL COMMENT '配置ID，本机为0，远程从1开始',
     node_id VARCHAR(64) NOT NULL COMMENT '机器身份',
@@ -916,7 +918,7 @@ CREATE TABLE preview_node (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='本机及可选远程预览节点；预算不代表实测能力';
 INSERT INTO preview_node(id,node_id,name,node_kind,mode,config_version,priority) VALUES(0,'local','本机','LOCAL','REMOTE','local',0);
 
--- 预览源归属表.sql
+-- 视频预览/预览源归属表.sql
 CREATE TABLE preview_source (
     profile_id BIGINT NOT NULL COMMENT 'Profile级唯一门，不改变相机关系',
     connection_key VARCHAR(256) NOT NULL,
@@ -928,7 +930,7 @@ CREATE TABLE preview_source (
     CONSTRAINT fk_preview_source_node FOREIGN KEY (node_id) REFERENCES preview_node(node_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='固定源归属；最后观看确认关闭后释放';
 
--- 预览输出预占表.sql
+-- 视频预览/预览输出预占表.sql
 CREATE TABLE preview_output (
     profile_id BIGINT NOT NULL,
     output_key VARCHAR(80) NOT NULL COMMENT 'direct或固定H264预设与执行配置摘要',
@@ -937,7 +939,7 @@ CREATE TABLE preview_output (
     CONSTRAINT fk_preview_output_source FOREIGN KEY (profile_id) REFERENCES preview_source(profile_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='共享输出预算；未知启动和清理中仍占用';
 
--- 预览远程观看表.sql
+-- 视频预览/预览远程观看表.sql
 CREATE TABLE preview_viewer (
     viewer_id CHAR(36) NOT NULL COMMENT '既有预览租约ID',
     node_id VARCHAR(64) NOT NULL COMMENT '固定归属节点',
@@ -955,7 +957,7 @@ CREATE TABLE preview_viewer (
     CONSTRAINT ck_preview_viewer_state CHECK (state IN ('RESERVED','READY','CLOSING'))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='所有预览观看未释放责任；确认关闭后删除';
 
--- 预览远程操作表.sql
+-- 视频预览/预览远程操作表.sql
 CREATE TABLE preview_operation (
     operation_id CHAR(36) NOT NULL COMMENT '幂等操作ID',
     node_id VARCHAR(64) NOT NULL COMMENT '操作时节点身份快照',
@@ -972,7 +974,7 @@ CREATE TABLE preview_operation (
     CONSTRAINT ck_preview_operation_state CHECK (state IN ('PENDING','SUCCEEDED','FAILED','CLOSED','UNKNOWN'))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='有界远程预览控制回执；活动未知操作保留';
 
--- 图床实例表.sql
+-- 图床/图床实例表.sql
 CREATE TABLE storage_instance (
     `id` BIGINT NOT NULL,
     `name` VARCHAR(64) NOT NULL,
@@ -998,7 +1000,7 @@ CREATE TABLE storage_instance (
     UNIQUE KEY uk_storage_instance_name (name)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='图床实例表';
 
--- 图床范围表.sql
+-- 图床/图床范围表.sql
 CREATE TABLE storage_scope (
     `id` BIGINT NOT NULL,
     `instance_id` BIGINT NOT NULL,
@@ -1015,7 +1017,7 @@ CREATE TABLE storage_scope (
     CONSTRAINT fk_storage_scope_instance FOREIGN KEY (instance_id) REFERENCES storage_instance(id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='图床范围表';
 
--- 图床默认位置表.sql
+-- 图床/图床默认位置表.sql
 CREATE TABLE storage_default (
     `id` BIGINT NOT NULL,
     `scope_id` BIGINT NULL,
@@ -1026,7 +1028,7 @@ CREATE TABLE storage_default (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='图床默认位置表';
 INSERT INTO storage_default (id,scope_id,version) VALUES (1,NULL,0);
 
--- 图床任务表.sql
+-- 图床/图床任务表.sql
 CREATE TABLE storage_task (
     `id` BIGINT NOT NULL,
     `run_id` BIGINT NOT NULL,
@@ -1055,7 +1057,7 @@ CREATE TABLE storage_task (
     KEY ix_storage_task_instance (instance_id,status,id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='图床任务表';
 
--- 图床清理计划表.sql
+-- 图床/图床清理计划表.sql
 CREATE TABLE storage_cleanup_plan (
     `id` BIGINT NOT NULL,
     `instance_id` BIGINT NOT NULL,
@@ -1079,7 +1081,7 @@ CREATE TABLE storage_cleanup_plan (
     KEY ix_storage_plan_scope (scope_id,status,id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='图床清理计划表';
 
--- 图床清理候选表.sql
+-- 图床/图床清理候选表.sql
 CREATE TABLE storage_cleanup_item (
     `id` BIGINT NOT NULL,
     `plan_id` BIGINT NOT NULL,
@@ -1094,7 +1096,7 @@ CREATE TABLE storage_cleanup_item (
     CONSTRAINT fk_storage_item_plan FOREIGN KEY (plan_id) REFERENCES storage_cleanup_plan(id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='图床清理候选表';
 
--- 图床清理规则表.sql
+-- 图床/图床清理规则表.sql
 CREATE TABLE storage_cleanup_rule (
     `id` BIGINT NOT NULL,
     `scope_id` BIGINT NOT NULL,
@@ -1114,7 +1116,7 @@ CREATE TABLE storage_cleanup_rule (
     CONSTRAINT fk_storage_rule_scope FOREIGN KEY (scope_id) REFERENCES storage_scope(id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='图床清理规则表';
 
--- 图床记录保留策略表.sql
+-- 图床/图床记录保留策略表.sql
 CREATE TABLE storage_history_policy (
     `id` BIGINT NOT NULL COMMENT '0为全局，其他值为图床实例ID',
     `inherit_global` TINYINT(1) NOT NULL DEFAULT 1,
@@ -1131,7 +1133,7 @@ CREATE TABLE storage_history_policy (
 INSERT INTO storage_history_policy(id,inherit_global,enabled,retention_days,version,updated_at)
 VALUES(0,0,0,NULL,0,CURRENT_TIMESTAMP(3));
 
--- 巡检P0/01-control.sql
+-- 巡检执行/巡检执行控制表.sql
 CREATE TABLE inspection_control (
     control_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
     plan_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
@@ -1164,7 +1166,7 @@ CREATE TABLE inspection_control (
             AND claim_after_job_id IS NOT NULL))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
--- 巡检P0/02-budget.sql
+-- 巡检执行/巡检执行预算表.sql
 CREATE TABLE inspection_budget (
     budget_key VARCHAR(128) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
     capacity INT NOT NULL,
@@ -1174,7 +1176,7 @@ CREATE TABLE inspection_budget (
         capacity BETWEEN 0 AND 4096 AND used_slots BETWEEN 0 AND capacity)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
--- 巡检P0/03-job.sql
+-- 巡检执行/巡检作业表.sql
 CREATE TABLE inspection_job (
     job_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
     plan_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
@@ -1194,7 +1196,7 @@ CREATE TABLE inspection_job (
         'QUEUED','CLAIMED','RUNNING','FINISHED','CANCELLED','CLEANUP_PENDING'))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
--- 巡检P0/04-run.sql
+-- 巡检执行/巡检运行表.sql
 CREATE TABLE inspection_run (
     run_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
     job_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
@@ -1227,7 +1229,7 @@ CREATE TABLE inspection_run (
     CONSTRAINT ck_inspection_run_dates CHECK (claimed_at < lease_expires_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
--- 巡检P0/05-result.sql
+-- 巡检执行/巡检结果表.sql
 CREATE TABLE inspection_result (
     run_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
     detector_key VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
@@ -1240,7 +1242,7 @@ CREATE TABLE inspection_result (
         'STREAM_STABILITY','BLACK_SCREEN','BLUE_SCREEN','FREEZE','BLUR','OCCLUSION'))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
--- 巡检P0/06-claim-receipt.sql
+-- 巡检执行/巡检领取回执表.sql
 CREATE TABLE inspection_claim_receipt (
     node_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
     boot_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
@@ -1255,7 +1257,7 @@ CREATE TABLE inspection_claim_receipt (
         REFERENCES inspection_control(control_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
--- 巡检P0/07-evidence.sql
+-- 巡检执行/巡检证据表.sql
 CREATE TABLE inspection_evidence (
     id BIGINT NOT NULL,
     evidence_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
@@ -1299,5 +1301,62 @@ CREATE TABLE inspection_evidence (
         (state = 'COMMITTED' AND committed_at IS NOT NULL)
         OR (state <> 'COMMITTED' AND committed_at IS NULL))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- 算法场景/算法场景分类表.sql
+CREATE TABLE IF NOT EXISTS algo_scenario_category (
+    id BIGINT NOT NULL,
+    code VARCHAR(32) NOT NULL,
+    name VARCHAR(64) NOT NULL,
+    version BIGINT NOT NULL DEFAULT 0,
+    PRIMARY KEY (id),
+    CONSTRAINT uq_algo_category_code UNIQUE (code),
+    CONSTRAINT uq_algo_category_name UNIQUE (name),
+    CONSTRAINT ck_algo_category_version CHECK (version >= 0)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='算法场景分类';
+
+-- Seed an empty catalog once. Replaying an upgrade must preserve renamed or removed categories.
+INSERT INTO algo_scenario_category (id,code,name)
+SELECT seed.id,seed.code,seed.name FROM (
+    SELECT 1 AS id,'PPE' AS code,'劳动防护' AS name
+    UNION ALL SELECT 2,'AREA_BEHAVIOR','区域与行为'
+    UNION ALL SELECT 3,'ENVIRONMENT','环境监测'
+    UNION ALL SELECT 4,'OBJECT_DETECTION','目标检测'
+    UNION ALL SELECT 5,'OTHER','其他'
+) AS seed
+WHERE NOT EXISTS (SELECT 1 FROM algo_scenario_category)
+  AND NOT EXISTS (SELECT 1 FROM information_schema.TABLE_CONSTRAINTS WHERE CONSTRAINT_SCHEMA=DATABASE()
+      AND TABLE_NAME='algo_scenario' AND CONSTRAINT_NAME='fk_algo_scenario_category');
+
+-- 算法场景/算法场景表.sql
+CREATE TABLE algo_scenario (
+    id BIGINT NOT NULL,
+    scenario_code VARCHAR(128) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    name VARCHAR(64) NOT NULL,
+    category VARCHAR(32) NOT NULL,
+    enabled BOOLEAN NOT NULL DEFAULT TRUE,
+    version BIGINT NOT NULL DEFAULT 0,
+    created_by BIGINT NOT NULL,
+    updated_by BIGINT NOT NULL,
+    created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+    updated_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+    PRIMARY KEY (id),
+    CONSTRAINT uq_algo_scenario_code UNIQUE (scenario_code),
+    CONSTRAINT fk_algo_scenario_category FOREIGN KEY (category) REFERENCES algo_scenario_category(code),
+    CONSTRAINT ck_algo_scenario_version CHECK (version >= 0)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='算法场景目录';
+CREATE INDEX ix_algo_scenario_updated ON algo_scenario(updated_at, id);
+
+-- BEGIN ALGORITHM CATALOG MENU
+-- Install the business directory and its child pages after both catalog tables exist.
+START TRANSACTION;
+INSERT INTO sys_menu(id,parent_id,name,type,route_name,path,component_key,module_key,icon,sort_order,visible,enabled)
+VALUES (1200,NULL,'算法场景','DIRECTORY',NULL,NULL,NULL,NULL,'analysis',10,TRUE,TRUE),
+       (1107,1200,'场景管理','PAGE','AlgorithmScenarios','/algorithm/scenarios','/algorithm/Scenarios','algorithm_catalog','analysis',0,TRUE,TRUE),
+       (1201,1200,'分类管理','PAGE','AlgorithmCategories','/algorithm/categories','/algorithm/Categories','algorithm_category','menu',1,TRUE,TRUE);
+INSERT INTO sys_role_menu(role_id,menu_id)
+SELECT r.id,m.id FROM sys_role r JOIN sys_menu m ON m.id IN (1107,1201)
+WHERE r.code='SUPER_ADMIN' AND r.status='ENABLED';
+COMMIT;
+-- END ALGORITHM CATALOG MENU
 
 ALTER TABLE camera_channel ADD CONSTRAINT fk_camera_default_profile FOREIGN KEY (id,default_preview_profile_id) REFERENCES camera_stream_profile(channel_id,id);

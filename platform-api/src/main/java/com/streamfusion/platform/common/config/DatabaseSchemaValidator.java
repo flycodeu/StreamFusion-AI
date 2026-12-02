@@ -52,6 +52,21 @@ public class DatabaseSchemaValidator implements ApplicationRunner {
         if (required.isEmpty()) {
             throw new IllegalStateException("数据库结构检查未能读取实体映射，请检查 MyBatis 配置。");
         }
+        // The catalog uses JDBC projections rather than mapped entities.
+        required.put("algo_scenario_category", Set.of("id", "code", "name", "version"));
+        required.put(
+                "algo_scenario",
+                Set.of(
+                        "id",
+                        "scenario_code",
+                        "name",
+                        "category",
+                        "enabled",
+                        "version",
+                        "created_by",
+                        "updated_by",
+                        "created_at",
+                        "updated_at"));
         // Relationship tables use explicit XML writes and have no MyBatis-Plus entity.
         required.put("sys_user_role", Set.of("user_id", "role_id", "created_at", "created_by"));
         required.put("sys_user_dept", Set.of("user_id", "dept_id", "created_at", "created_by"));
@@ -139,6 +154,10 @@ public class DatabaseSchemaValidator implements ApplicationRunner {
                                 .forEach(column -> missing.add(table + "." + column));
                     }
                 }
+                if ("algo_scenario".equals(table)
+                        && !hasScenarioCategoryKey(connection, tables.get(table))) {
+                    missing.add("algo_scenario.category -> algo_scenario_category.code");
+                }
                 if ("camera_status_snapshot".equals(table)) {
                     var keyColumns = new TreeMap<Short, String>();
                     try (var keys =
@@ -171,5 +190,20 @@ public class DatabaseSchemaValidator implements ApplicationRunner {
                             + "。请按 platform-api/sql/README.md 初始化空库或备份后增量升级已有库；"
                             + "禁止在已有数据的库重放初始化脚本。");
         }
+    }
+
+    private static boolean hasScenarioCategoryKey(Connection connection, String table)
+            throws SQLException {
+        try (var keys =
+                connection
+                        .getMetaData()
+                        .getImportedKeys(connection.getCatalog(), connection.getSchema(), table)) {
+            while (keys.next()) {
+                if ("category".equalsIgnoreCase(keys.getString("FKCOLUMN_NAME"))
+                        && "algo_scenario_category".equalsIgnoreCase(keys.getString("PKTABLE_NAME"))
+                        && "code".equalsIgnoreCase(keys.getString("PKCOLUMN_NAME"))) return true;
+            }
+        }
+        return false;
     }
 }

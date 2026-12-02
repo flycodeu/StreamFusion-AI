@@ -17,7 +17,8 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 ROOT = Path(__file__).resolve().parents[1]
 BASELINE = ROOT / "platform-api/sql/streamfusion-mysql.sql"
-NEW_TABLES = {"camera_device_group", "camera_device_source", "camera_channel_source"}
+CATALOG_TABLES = {"algo_scenario", "algo_scenario_category"}
+NEW_TABLES = {"camera_device_group", "camera_device_source", "camera_channel_source"} | CATALOG_TABLES
 TREE_TABLES = {"sys_dept", "sys_menu", "camera_group"}
 OMIT = {
     "camera_device": {"source_id", "external_device_key", "external_device_ref"},
@@ -300,9 +301,31 @@ def camera_table(table, original, old):
     return [copy_table(table, [c for c in original if c not in OMIT.get(table, set())], s)]
 
 
+def catalog_menu_ready(old):
+    menu, role = old("sys_menu"), old("sys_role")
+    return (
+        f"EXISTS(SELECT 1 FROM {role} WHERE code='SUPER_ADMIN' AND status='ENABLED') "
+        f"AND NOT EXISTS(SELECT 1 FROM {menu} WHERE id IN (1107,1200,1201) "
+        "OR (parent_id IS NULL AND name='算法场景') OR route_name IN ('AlgorithmScenarios','AlgorithmCategories') "
+        "OR path IN ('/algorithm/scenarios','/algorithm/categories') "
+        "OR component_key IN ('/algorithm/Scenarios','/algorithm/Categories') "
+        "OR module_key IN ('algorithm_catalog','algorithm_category'))"
+    )
+
+
+def validate_catalog_menu(cursor):
+    cursor.execute("SELECT " + catalog_menu_ready(identifier) + " AS ready")
+    if not cursor.fetchone()["ready"]:
+        raise UpgradeError(
+            "Check enabled SUPER_ADMIN, unused root (1200) and scene/category pages (1107 and 1201), "
+            "including their route names, paths, components and modules."
+        )
+
+
 def validate_source_sql(old, fingerprint):
     ch, dev = old("camera_channel"), old("camera_device")
     return {
+        "new_scenario_page_and_super_admin_grant_available": catalog_menu_ready(old),
         "unassigned_channel_is_manual_and_id_available": f"NOT EXISTS(SELECT 1 FROM {ch} c "
         f"JOIN {old('camera_source')} s ON s.id=c.source_id "
         f"LEFT JOIN {dev} d ON d.id=c.id WHERE c.device_id IS NULL AND (d.id IS NOT NULL "
@@ -340,14 +363,16 @@ def assemble(source_name, destination, columns, fingerprint, locators):
     def old(table):
         return f"{identifier(source_name)}.{identifier(table)}"
 
+    baseline = BASELINE.read_text(encoding="utf-8")
     ddl = re.findall(
         r"(?m)^(?:CREATE TABLE|CREATE (?:UNIQUE )?INDEX|"
         r"ALTER TABLE camera_channel ADD CONSTRAINT)[^;]+;",
-        BASELINE.read_text(encoding="utf-8"),
+        baseline,
     )
-    tables = [match[1] for line in ddl if (match := re.match(r"CREATE TABLE (\w+)", line))]
+    create_table = re.compile(r"CREATE TABLE (?:IF NOT EXISTS )?(\w+)")
+    tables = [match[1] for line in ddl if (match := create_table.match(line))]
     optional = {"flyway_schema_history"} & columns.keys()
-    if len(tables) != 53 or set(columns) - optional != (set(tables) - NEW_TABLES) | {
+    if len(tables) != 55 or set(columns) - optional != (set(tables) - NEW_TABLES) | {
         "camera_user_channel_grant"
     }:
         raise UpgradeError("Source table set does not match the preceding Platform schema")
@@ -378,7 +403,14 @@ def assemble(source_name, destination, columns, fingerprint, locators):
             f"X'{nonce.hex()}',X'{ciphertext.hex()}',X'{tag.hex()}');"
         )
     script += [guard(title, sql) for title, sql in validate_source_sql(old, fingerprint).items()]
-    script += ddl
+    category_seed = re.search(r"(?m)^INSERT INTO algo_scenario_category [^;]+;", baseline)
+    if category_seed is None:
+        raise UpgradeError("Missing initial scenario categories in the schema")
+    for statement in ddl:
+        script.append(statement)
+        match = create_table.match(statement)
+        if match and match[1] == "algo_scenario_category":
+            script.append(category_seed[0])
     if optional:
         script.append(f"CREATE TABLE flyway_schema_history LIKE {old('flyway_schema_history')};")
     script += ["SET TRANSACTION ISOLATION LEVEL REPEATABLE READ;", "START TRANSACTION;"]
@@ -404,7 +436,7 @@ def assemble(source_name, destination, columns, fingerprint, locators):
                     f"FROM {old('camera_channel')} WHERE device_id IS NULL",
                 )
             )
-        else:
+        elif table == "camera_channel_source":
             script.append(
                 insert(
                     table,
@@ -444,6 +476,11 @@ def assemble(source_name, destination, columns, fingerprint, locators):
             f"+(SELECT COUNT(*) FROM {old('camera_channel')} WHERE device_id IS NULL)",
         )
     )
+    # Add the new menu tree and super-admin grants after validating the copied rows.
+    menu_block = baseline.split("-- BEGIN ALGORITHM CATALOG MENU", 1)[1].split(
+        "-- END ALGORITHM CATALOG MENU", 1
+    )[0]
+    script.extend(re.findall(r"(?m)^INSERT INTO [^;]+;", menu_block))
     script += [
         "COMMIT;",
         "SELECT DATABASE() AS upgraded_database, "
@@ -483,6 +520,7 @@ def main():
         columns = read_columns(cursor)
         if "rtsp_secret_ciphertext" not in columns.get("camera_profile_locator", ()):
             raise UpgradeError("Source does not have the legacy locator layout")
+        validate_catalog_menu(cursor)
         fingerprint, locators = encrypted_rows(cursor, columns["camera_profile_locator"], camera)
         script = assemble(source, args.target, columns, fingerprint, locators)
     args.output.parent.mkdir(parents=True, exist_ok=True)

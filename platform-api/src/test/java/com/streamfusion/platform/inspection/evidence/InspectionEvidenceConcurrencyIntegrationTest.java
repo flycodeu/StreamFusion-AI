@@ -26,6 +26,7 @@ import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.Base64;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
@@ -509,24 +510,17 @@ class InspectionEvidenceConcurrencyIntegrationTest extends CameraTestSupport {
                         "inspection_budget",
                         "inspection_control"
                     }) jdbc.execute("DROP TABLE IF EXISTS " + name);
-            for (int i = 1; i <= 7; i++) {
-                String suffix =
-                        switch (i) {
-                            case 1 -> "control";
-                            case 2 -> "budget";
-                            case 3 -> "job";
-                            case 4 -> "run";
-                            case 5 -> "result";
-                            case 6 -> "claim-receipt";
-                            default -> "evidence";
-                        };
+            for (String filename :
+                    List.of(
+                            "巡检执行控制表.sql",
+                            "巡检执行预算表.sql",
+                            "巡检作业表.sql",
+                            "巡检运行表.sql",
+                            "巡检结果表.sql",
+                            "巡检领取回执表.sql",
+                            "巡检证据表.sql")) {
                 String sql =
-                        Files.readString(
-                                        Path.of(
-                                                "sql",
-                                                "业务",
-                                                "巡检P0",
-                                                "%02d-%s.sql".formatted(i, suffix)))
+                        Files.readString(Path.of("sql", "业务", "巡检执行", filename))
                                 .replace("CHARACTER SET ascii COLLATE ascii_bin", "")
                                 .replace("ENGINE=InnoDB DEFAULT CHARSET=utf8mb4", "")
                                 .replace("JSON", "CLOB");

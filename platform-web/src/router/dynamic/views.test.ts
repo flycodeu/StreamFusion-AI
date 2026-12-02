@@ -8,6 +8,8 @@ const departmentPage: PageLoader = async () => ({ default: { name: 'Department' 
 describe('file-based business page resolution', () => {
   it('discovers business pages while fixed application pages remain outside the manifest', () => {
     expect(availablePagePaths).toEqual([
+      '/algorithm/Categories',
+      '/algorithm/Scenarios',
       '/camera-group/Manage',
       '/camera-scope/Manage',
       '/camera/Manage',

@@ -1,6 +1,7 @@
 package com.streamfusion.platform;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.contains;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -315,6 +316,66 @@ class AccessQueryIntegrationTest extends SecureLoginSupport {
     }
 
     @Test
+    void scenarioManagementRequiresItsPageAndAlgorithmDirectoryIndependentlyOfCameras()
+            throws Exception {
+        addUser(5011, "ScenarioEditor");
+        addRole(6012, "SCENARIOS", true);
+        assign(5011, 6012, 1107);
+        addUser(5012, "CameraEditor");
+        addRole(6013, "CAMERAS", true);
+        assign(5012, 6013, 1101);
+        var scenarios = login("ScenarioEditor", "Subject1!");
+        var cameras = login("CameraEditor", "Subject1!");
+
+        String catalog = "/algorithm/scenarios";
+        String camera = "/cameras/page";
+        mvc.perform(get("/auth/me").session(scenarios))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.isSuperAdmin").value(false))
+                .andExpect(jsonPath("$.data.routes.length()").value(1))
+                .andExpect(jsonPath("$.data.routes[0].type").value("DIRECTORY"))
+                .andExpect(jsonPath("$.data.routes[0].id").value("1200"))
+                .andExpect(jsonPath("$.data.routes[0].name").value("算法场景"))
+                .andExpect(jsonPath("$.data.routes[0].path").doesNotExist())
+                .andExpect(jsonPath("$.data.routes[0].children.length()").value(1))
+                .andExpect(jsonPath("$.data.routes[0].children[0].type").value("PAGE"))
+                .andExpect(jsonPath("$.data.routes[0].children[0].id").value("1107"))
+                .andExpect(jsonPath("$.data.routes[0].children[0].name").value("场景管理"))
+                .andExpect(jsonPath("$.data.routes[0].children[0].path").value(catalog))
+                .andExpect(jsonPath("$.data.modules").value(contains("algorithm_catalog")));
+        mvc.perform(get("/auth/me").session(cameras))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.routes.length()").value(1))
+                .andExpect(jsonPath("$.data.routes[0].id").value("1100"));
+        mvc.perform(get(catalog).session(cameras)).andExpect(status().isForbidden());
+        mvc.perform(get(camera).session(cameras)).andExpect(status().isOk());
+        mvc.perform(get(camera).session(scenarios)).andExpect(status().isForbidden());
+
+        jdbc.update("UPDATE sys_menu SET enabled=FALSE WHERE id=1100");
+        mvc.perform(get(camera).session(cameras)).andExpect(status().isForbidden());
+        mvc.perform(get(catalog).session(scenarios)).andExpect(status().isOk());
+        mvc.perform(get("/auth/me").session(scenarios))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.routes[0].children[0].id").value("1107"));
+
+        jdbc.update("UPDATE sys_menu SET enabled=TRUE WHERE id=1100");
+        jdbc.update("UPDATE sys_menu SET enabled=FALSE WHERE id=1200");
+        mvc.perform(get(catalog).session(scenarios)).andExpect(status().isForbidden());
+        mvc.perform(get(camera).session(cameras)).andExpect(status().isOk());
+        mvc.perform(get("/auth/me").session(scenarios))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.routes").isEmpty())
+                .andExpect(jsonPath("$.data.modules").isEmpty());
+
+        jdbc.update("UPDATE sys_menu SET enabled=TRUE WHERE id=1200");
+        jdbc.update("UPDATE sys_menu SET enabled=FALSE WHERE id=1107");
+        mvc.perform(get(catalog).session(scenarios)).andExpect(status().isForbidden());
+        mvc.perform(get("/auth/me").session(scenarios))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.routes").isEmpty());
+    }
+
+    @Test
     void missingPageGrantCanCoexistWithModuleAccessWithoutAddingUnassignedUsersToDefaultLists()
             throws Exception {
         grant(FIRST_ROLE, 1101);
@@ -401,7 +462,7 @@ class AccessQueryIntegrationTest extends SecureLoginSupport {
     @Test
     void selectionCatalogsAndRoleSourceSearchStayPaginatedAndMinimal() throws Exception {
         JsonNode pages = read(ROOT + "/pages/page?size=2");
-        assertThat(pages.path("total").asInt()).isEqualTo(17);
+        assertThat(pages.path("total").asInt()).isEqualTo(19);
         assertThat(pages.path("items").size()).isEqualTo(2);
         JsonNode users = read(ROOT + "/users/page?size=1&page=2");
         assertThat(users.path("total").asInt()).isEqualTo(2);

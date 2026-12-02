@@ -28,6 +28,8 @@ public class AuditChanges {
                     "version",
                     "beforeVersion",
                     "afterVersion",
+                    "category",
+                    "releaseVersion",
                     "addedGroupCount",
                     "removedGroupCount",
                     "addedCameraCount",

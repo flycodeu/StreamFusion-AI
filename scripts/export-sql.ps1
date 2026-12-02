@@ -3,17 +3,67 @@
 $ErrorActionPreference = 'Stop'
 $sqlDirectory = Join-Path $PSScriptRoot '../platform-api/sql'
 $businessDirectory = (Resolve-Path (Join-Path $sqlDirectory '业务')).Path
-# Dependency order only; table definitions and seed data live in these files.
-$names = @('部门表.sql', '用户表.sql', '角色表.sql', '菜单表.sql',
-    '用户角色关联表.sql', '用户部门关联表.sql', '角色菜单关联表.sql', '操作审计表.sql', '审计保留策略表.sql', '审计导出任务表.sql', 'IP封禁表.sql', '登录记录表.sql',
-    '相机来源表.sql', '相机凭据表.sql', '相机端点表.sql', '视频分组表.sql',
-    '相机设备表.sql', '相机设备分组表.sql', '相机通道表.sql', '相机设备来源映射表.sql', '相机通道来源映射表.sql',
-    '相机码流表.sql', '相机码流定位表.sql', '相机创建回执表.sql',
-    '相机状态检查表.sql', '相机状态快照表.sql',
-    '相机巡检计划表.sql', '相机巡检目标表.sql',
-    '账户相机范围表.sql', '账户视频组授权表.sql', '账户设备授权表.sql', '相机接入任务表.sql', '相机导入明细表.sql',
-    '预览节点表.sql', '预览源归属表.sql', '预览输出预占表.sql', '预览远程观看表.sql', '预览远程操作表.sql', '图床实例表.sql', '图床范围表.sql', '图床默认位置表.sql', '图床任务表.sql', '图床清理计划表.sql', '图床清理候选表.sql', '图床清理规则表.sql', '图床记录保留策略表.sql',
-    '巡检P0/01-control.sql', '巡检P0/02-budget.sql', '巡检P0/03-job.sql', '巡检P0/04-run.sql', '巡检P0/05-result.sql', '巡检P0/06-claim-receipt.sql', '巡检P0/07-evidence.sql')
+# Keep dependency order across domains. The additive table sources are also used in existing databases.
+$initializationSources = @(
+    '用户/部门表.sql',
+    '用户/用户表.sql',
+    '权限/角色表.sql',
+    '权限/菜单表.sql',
+    '权限/用户角色关联表.sql',
+    '用户/用户部门关联表.sql',
+    '权限/角色菜单关联表.sql',
+    '安全审计/操作审计表.sql',
+    '安全审计/审计保留策略表.sql',
+    '安全审计/审计导出任务表.sql',
+    '安全审计/IP封禁表.sql',
+    '安全审计/登录记录表.sql',
+    '相机/相机来源表.sql',
+    '相机/相机凭据表.sql',
+    '相机/相机端点表.sql',
+    '相机/视频分组表.sql',
+    '相机/相机设备表.sql',
+    '相机/相机设备分组表.sql',
+    '相机/相机通道表.sql',
+    '相机/相机设备来源映射表.sql',
+    '相机/相机通道来源映射表.sql',
+    '相机/相机码流表.sql',
+    '相机/相机码流定位表.sql',
+    '相机/相机创建回执表.sql',
+    '相机/相机状态检查表.sql',
+    '相机/相机状态快照表.sql',
+    '相机/相机巡检计划表.sql',
+    '相机/相机巡检目标表.sql',
+    '相机/账户相机范围表.sql',
+    '相机/账户视频组授权表.sql',
+    '相机/账户设备授权表.sql',
+    '相机/相机接入任务表.sql',
+    '相机/相机导入明细表.sql',
+    '视频预览/预览节点表.sql',
+    '视频预览/预览源归属表.sql',
+    '视频预览/预览输出预占表.sql',
+    '视频预览/预览远程观看表.sql',
+    '视频预览/预览远程操作表.sql',
+    '图床/图床实例表.sql',
+    '图床/图床范围表.sql',
+    '图床/图床默认位置表.sql',
+    '图床/图床任务表.sql',
+    '图床/图床清理计划表.sql',
+    '图床/图床清理候选表.sql',
+    '图床/图床清理规则表.sql',
+    '图床/图床记录保留策略表.sql'
+)
+$createOnlySources = @(
+    '巡检执行/巡检执行控制表.sql',
+    '巡检执行/巡检执行预算表.sql',
+    '巡检执行/巡检作业表.sql',
+    '巡检执行/巡检运行表.sql',
+    '巡检执行/巡检结果表.sql',
+    '巡检执行/巡检领取回执表.sql',
+    '巡检执行/巡检证据表.sql',
+    '算法场景/算法场景分类表.sql',
+    '算法场景/算法场景表.sql'
+)
+$names = $initializationSources + $createOnlySources
 $actual = @(Get-ChildItem -LiteralPath $businessDirectory -Filter '*.sql' -Recurse |
     ForEach-Object { $_.FullName.Substring($businessDirectory.Length + 1).Replace('\', '/') })
 if (Compare-Object $names $actual) { throw 'Register every table file in dependency order before exporting.' }
@@ -35,11 +85,9 @@ foreach ($name in $names) {
     $parts = $sql -split '(?m)^-- DEFERRED CONSTRAINT\s*$', 2
     $sql = $parts[0]
     if ($parts.Count -gt 1) { $deferred += $parts[1].Trim() }
-    # Existing root sources include DROP for dedicated empty databases; upgrade-only
-    # sources under subdirectories are CREATE-only and receive a generated DROP here.
     $drop = [regex]::Matches($sql, '(?m)^DROP TABLE IF EXISTS \x60?(\w+)\x60?;\r?$')
-    $create = [regex]::Matches($sql, '(?m)^CREATE TABLE (\w+)')
-    $expectedDropCount = if ($name.Contains('/')) { 0 } else { 1 }
+    $create = [regex]::Matches($sql, '(?m)^CREATE TABLE (?:IF NOT EXISTS )?(\w+)')
+    $expectedDropCount = if ($createOnlySources -contains $name) { 0 } else { 1 }
     if ($create.Count -ne 1 -or $drop.Count -ne $expectedDropCount -or
         ($drop.Count -eq 1 -and ($drop[0].Groups[1].Value -cne $create[0].Groups[1].Value -or
             $drop[0].Index -gt $create[0].Index))) { throw "Unexpected DROP/CREATE source: $name" }

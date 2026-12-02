@@ -1,0 +1,104 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.invalid/video-ai/schemas/task-admission-1.0.json",
+  "title": "Task admission for scenario-code assignments",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "taskId",
+    "taskVersion",
+    "assignmentId",
+    "assignmentEpoch",
+    "result"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": "1.0"
+    },
+    "taskId": {
+      "$ref": "#/$defs/id"
+    },
+    "taskVersion": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "assignmentId": {
+      "$ref": "#/$defs/id"
+    },
+    "assignmentEpoch": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "result": {
+      "enum": [
+        "ACCEPTED",
+        "REJECTED"
+      ]
+    },
+    "issues": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 32,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "taskScenarioId",
+          "scenarioCode",
+          "reasonCode"
+        ],
+        "properties": {
+          "taskScenarioId": {
+            "$ref": "#/$defs/id"
+          },
+          "scenarioCode": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[a-z][a-z0-9_]*$"
+          },
+          "reasonCode": {
+            "enum": [
+              "UNSUPPORTED_SCENARIO_CODE",
+              "SCENARIO_NOT_READY",
+              "UNSUPPORTED_SCENARIO_PARAMS"
+            ]
+          }
+        }
+      }
+    }
+  },
+  "oneOf": [
+    {
+      "properties": {
+        "result": {
+          "const": "ACCEPTED"
+        }
+      },
+      "not": {
+        "required": [
+          "issues"
+        ]
+      }
+    },
+    {
+      "properties": {
+        "result": {
+          "const": "REJECTED"
+        }
+      },
+      "required": [
+        "issues"
+      ]
+    }
+  ],
+  "$defs": {
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$"
+    }
+  }
+}

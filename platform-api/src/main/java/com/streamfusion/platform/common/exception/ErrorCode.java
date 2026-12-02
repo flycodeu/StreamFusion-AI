@@ -25,6 +25,8 @@ public enum ErrorCode {
     METHOD_NOT_ALLOWED(405, "请求方法不支持"),
     NOT_ACCEPTABLE(406, "响应格式不支持"),
     CONFLICT(409, "操作与当前状态冲突"),
+    SCENARIO_IN_USE(409, "场景仍有引用，可停用并保留现有记录"),
+    CATEGORY_IN_USE(409, "分类仍被场景使用，请先调整这些场景的分类"),
     CAMERA_REFERENCED(409, "相机资源仍被引用，请先解除关联", CameraReferenceDetails.class),
     STORAGE_SCOPE_OVERLAP(409, "纳管范围重叠，请调整Bucket或前缀"),
     STORAGE_CHECK_REQUIRED(409, "请先按当前配置完成存储检查"),

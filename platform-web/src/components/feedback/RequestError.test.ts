@@ -41,6 +41,18 @@ describe('request error feedback', () => {
     }
   })
 
+  it.each([['DEPENDENCY_UNAVAILABLE', '依赖服务暂不可用，请稍后重试']])(
+    'shows the actionable server message once for %s',
+    async (code, message) => {
+      const traceId = 'b'.repeat(32)
+      const error = new ApiRequestError(code, message, { status: 503, traceId })
+      const html = await renderToString(createSSRApp(RequestError, { error }))
+      expect(html).toContain(`>${message}</span>`)
+      expect(html).toContain(traceId)
+      expect(html).toContain(code)
+    },
+  )
+
   it.each([
     ['NETWORK_ERROR', '请检查网络连接'],
     ['REQUEST_TIMEOUT', '服务响应时间较长'],

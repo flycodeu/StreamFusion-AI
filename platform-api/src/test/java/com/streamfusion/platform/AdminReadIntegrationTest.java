@@ -2,6 +2,7 @@ package com.streamfusion.platform;
 
 import static com.streamfusion.platform.support.SecureLoginSupport.loginRequest;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.contains;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
@@ -150,17 +151,20 @@ class AdminReadIntegrationTest extends SecureLoginSupport {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value("SUCCESS"))
                 .andExpect(jsonPath("$.data.enabled").value(true));
+        String monitor = "$.data.routes[?(@.id == '1008')]";
         mvc.perform(get("/auth/me").session(session))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.routes[2].name").value("监控面板"))
+                .andExpect(jsonPath(monitor + ".name").value(contains("监控面板")))
                 .andExpect(
-                        jsonPath("$.data.routes[2].children[0].moduleKey")
-                                .value("monitor_overview"))
-                .andExpect(jsonPath("$.data.routes[2].children[1].moduleKey").value("audit"))
-                .andExpect(jsonPath("$.data.routes[2].children[2].moduleKey").value("server"))
-                .andExpect(jsonPath("$.data.routes[2].children[3].moduleKey").value("server"))
-                .andExpect(jsonPath("$.data.routes[2].children[4].moduleKey").value("api-docs"))
-                .andExpect(jsonPath("$.data.routes[2].children[4].path").value("/monitor/ApiDocs"));
+                        jsonPath(monitor + ".children[0].moduleKey")
+                                .value(contains("monitor_overview")))
+                .andExpect(jsonPath(monitor + ".children[1].moduleKey").value(contains("audit")))
+                .andExpect(jsonPath(monitor + ".children[2].moduleKey").value(contains("server")))
+                .andExpect(jsonPath(monitor + ".children[3].moduleKey").value(contains("server")))
+                .andExpect(jsonPath(monitor + ".children[4].moduleKey").value(contains("api-docs")))
+                .andExpect(
+                        jsonPath(monitor + ".children[4].path")
+                                .value(contains("/monitor/ApiDocs")));
         jdbc.update("UPDATE sys_menu SET enabled=FALSE WHERE id=1008");
         mvc.perform(get("/api-docs/status").session(session))
                 .andExpect(status().isForbidden())

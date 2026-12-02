@@ -102,6 +102,28 @@ class DatabaseSchemaValidatorTest {
     }
 
     @Test
+    void installingOnlyTheCategoryTableDoesNotCompleteTheUpgrade() throws Exception {
+        try (var connection = source.getConnection();
+                var sql = connection.createStatement()) {
+            sql.execute("ALTER TABLE algo_scenario DROP CONSTRAINT fk_algo_scenario_category");
+        }
+        assertThatThrownBy(validator::validate)
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("algo_scenario.category -> algo_scenario_category.code");
+    }
+
+    @Test
+    void catalogRequiresItsStableAlgorithmCode() throws Exception {
+        try (var connection = source.getConnection();
+                var sql = connection.createStatement()) {
+            sql.execute("ALTER TABLE algo_scenario RENAME COLUMN scenario_code TO missing_code");
+        }
+        assertThatThrownBy(validator::validate)
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("algo_scenario.scenario_code");
+    }
+
+    @Test
     void missingEntityAndRelationshipColumnsAreReportedTogether() throws Exception {
         try (var connection = source.getConnection();
                 var sql = connection.createStatement()) {

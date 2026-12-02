@@ -19,6 +19,16 @@ class AuditChangesTest {
     private final AuditChanges changes = new AuditChanges(new ObjectMapper());
 
     @Test
+    void acceptsCatalogMetadataButRejectsRawManifestsAndDrafts() {
+        var metadata = Map.of("category", "PPE", "releaseVersion", "pilot-A");
+        assertThat(changes.select(metadata)).isEqualTo(metadata);
+        assertThatThrownBy(() -> changes.select(Map.of("releaseDraft", "{}")))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> changes.select(Map.of("manifest", "{}")))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
     void rejectsSecretsOversizedInputAndForgedSnapshotObjects() {
         assertThatThrownBy(() -> changes.select(Map.of("_actor", Map.of("name", "injected"))))
                 .isInstanceOf(IllegalArgumentException.class);
