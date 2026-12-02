@@ -20,6 +20,7 @@
 **/controller.stop.json
 **/.control-*
 **/logs/
+!/web/src/**/logs/
 *.key
 *.pem
 *.tar.gz
