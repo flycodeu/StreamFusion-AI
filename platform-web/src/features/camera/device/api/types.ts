@@ -75,6 +75,18 @@ export interface CameraDeviceGroup {
   groupCount?: number | null
   groupPath?: string | null
 }
+export type CameraDeviceHeader = Pick<
+  CameraDeviceGroup,
+  | 'deviceId'
+  | 'name'
+  | 'manufacturer'
+  | 'model'
+  | 'sourceType'
+  | 'sourceDisplayName'
+  | 'connectionCategory'
+  | 'vendorHint'
+  | 'accessAddress'
+>
 export interface DeviceStatusSummary {
   state: 'ACCESSIBLE' | 'FAILED' | 'PARTIAL' | 'CHECKING' | 'STALE' | 'NEVER'
   checkedAt: string | null
@@ -106,6 +118,8 @@ export interface CameraDeviceInfo {
   name: string
   localName: string | null
   sourceName: string | null
+  manufacturer?: string | null
+  model?: string | null
   remark: string | null
   vendorHint?: string | null
   version: string
@@ -116,6 +130,8 @@ export function parseDeviceInfo(value: unknown): CameraDeviceInfo {
     deviceId: id(row.deviceId),
     sourceId: nullableId(row.sourceId),
     name: string(row.name),
+    manufacturer: optionalString(row.manufacturer),
+    model: optionalString(row.model),
     localName: optionalString(row.localName),
     sourceName: optionalString(row.sourceName),
     remark: optionalString(row.remark),
@@ -217,6 +233,7 @@ export interface InitialProfile {
   locator: LocatorInput | FullRtspLocatorInput
 }
 export interface ManualCameraConnection {
+  rtspPort?: number
   host: string
   port?: number
   scheme?: 'http' | 'https'

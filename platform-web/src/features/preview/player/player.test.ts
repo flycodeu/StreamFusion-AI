@@ -432,11 +432,11 @@ describe('native WebRTC preview adapter', () => {
     new ApiRequestError('NETWORK_ERROR', 'lost'),
     new ApiRequestError('REQUEST_TIMEOUT', 'lost'),
     new ApiRequestError('INVALID_RESPONSE', 'lost', { status: 201 }),
-  ])('blocks replacement after both creation receipts remain unknown: $code', async (cause) => {
+  ])('preserves an unknown creation error without inventing a lease ID: $code', async (cause) => {
     vi.mocked(api.createPreviewLease).mockRejectedValueOnce(cause)
     const player = createPreviewPlayer(events())
-    await expect(player.connect({ channelId: '1', profileId: '2', usage: 'MAIN' })).rejects.toThrow(
-      'LEASE_RELEASE_FAILED',
+    await expect(player.connect({ channelId: '1', profileId: '2', usage: 'MAIN' })).rejects.toBe(
+      cause,
     )
     await expect(player.close()).rejects.toThrow('LEASE_RELEASE_FAILED')
     expect(api.deletePreviewLease).not.toHaveBeenCalled()

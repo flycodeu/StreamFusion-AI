@@ -175,6 +175,20 @@ describe('preview deletion receipt recovery', () => {
     }
   })
 
+  it('does not replay an old viewer deletion after the account changes', async () => {
+    vi.useFakeTimers()
+    const fetchMock = vi.fn().mockResolvedValue(response(null, 503, 'DEPENDENCY_UNAVAILABLE'))
+    vi.stubGlobal('fetch', fetchMock)
+    const rejected = expect(deletePreviewLease('previous-viewer')).rejects.toMatchObject({
+      status: 503,
+    })
+    await vi.advanceTimersByTimeAsync(1)
+    clearIdentity()
+    await vi.advanceTimersByTimeAsync(11000)
+    await rejected
+    expect(fetchMock).toHaveBeenCalledOnce()
+  })
+
   it('keeps cleanup unconfirmed after bounded retries and does not replay authorization failures', async () => {
     vi.useFakeTimers()
     const fetchMock = vi.fn().mockResolvedValue(response(null, 503, 'DEPENDENCY_UNAVAILABLE'))

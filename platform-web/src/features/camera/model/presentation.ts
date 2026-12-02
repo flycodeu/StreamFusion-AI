@@ -1,6 +1,19 @@
+/** 相机设备品牌、生命周期及接入协议类型的公共展示与判定辅助函数。 */
 import type { Lifecycle } from '../device/api/types'
 import type { AccessAdapter } from '../access/api/types'
 import { labelOf } from '../../../utils/display'
+
+export function isDeviceAccessType(
+  sourceType: string | null | undefined,
+  category: string | null | undefined,
+  adapters: AccessAdapter[] = [],
+): boolean {
+  if (category === 'DEVICE') return true
+  if (!sourceType) return false
+  const known = adapters.find((item) => item.type === sourceType)
+  if (known) return known.category === 'DEVICE'
+  return ['ONVIF', 'HIKVISION', 'DAHUA'].includes(sourceType)
+}
 
 export const lifecycleLabels = {
   PENDING_ASSIGNMENT: '待归档',

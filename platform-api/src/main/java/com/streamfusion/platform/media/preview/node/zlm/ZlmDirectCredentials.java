@@ -1,7 +1,7 @@
 package com.streamfusion.platform.media.preview.node.zlm;
 
 import com.streamfusion.platform.media.preview.PreviewFailure;
-import com.streamfusion.platform.media.preview.node.PreviewNodeProperties;
+import com.streamfusion.platform.media.preview.node.config.PreviewNodeProperties;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;

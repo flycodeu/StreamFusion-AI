@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   ElButton,
@@ -14,108 +14,63 @@ import {
   ElMessage,
   vLoading,
 } from 'element-plus'
-import {
-  Folder,
-  Upload,
-  FolderAdd,
-  Grid,
-  List,
-  Refresh,
-  Delete,
-  Download,
-  Document,
-  Link,
-  CopyDocument,
-} from '@element-plus/icons-vue'
+import { Folder, Delete, Download, Document, Link, CopyDocument } from '@element-plus/icons-vue'
 import * as api from '../api/api'
 import type { StorageInstance, StorageObject, StorageTask, ObjectPage } from '../api/types'
-import StorageAccessState from './StorageAccessState.vue'
 import RequestError from '../../../components/feedback/RequestError.vue'
 import HelpTip from '../../../components/ui/HelpTip.vue'
-import StorageUpload from './StorageUpload.vue'
-import StorageFolderDelete from './StorageFolderDelete.vue'
-import StorageFileDelete from './StorageFileDelete.vue'
-import StorageFileDetails from './StorageFileDetails.vue'
-import { previewLocation } from './preview-link'
-import StorageFolderTree from './StorageFolderTree.vue'
-import StorageEntryBrowser from './StorageEntryBrowser.vue'
-import type { StorageBrowserEntry, StorageMenuEvent } from './StorageEntryBrowser.vue'
-import { createThumbnailQueue, folderName, libraryFiles } from './file-browser'
+import StorageAccessState from './components/StorageAccessState.vue'
+import StorageFolderTree from './components/StorageFolderTree.vue'
+import StorageEntryBrowser from './components/StorageEntryBrowser.vue'
+import StorageFileDetails from './components/StorageFileDetails.vue'
+import StorageLibraryToolbar from './components/StorageLibraryToolbar.vue'
+import type { StorageBrowserEntry } from './components/StorageEntryBrowser.vue'
+import StorageUpload from './dialogs/StorageUpload.vue'
+import StorageFolderDelete from './dialogs/StorageFolderDelete.vue'
+import StorageFileDelete from './dialogs/StorageFileDelete.vue'
+import { previewLocation } from './model/preview-link'
+import { createThumbnailQueue, folderName, libraryFiles } from './model/file-browser'
+import { useDirectoryResizer } from './model/useDirectoryResizer'
+import { useLibraryContextMenu } from './model/useLibraryContextMenu'
 import './storage-library.css'
 
-const route = useRoute(),
-  router = useRouter()
-const fileDeletion = ref<StorageObject[] | null>(null),
-  selectedKeys = ref<string[]>([])
-const folderDeletion = ref<{ scopeId: string; folder: string } | null>(null),
-  copiedLink = ref(''),
-  libraryLayout = ref<InstanceType<typeof globalThis.HTMLElement>>(),
-  directoryWidth = ref(280)
-try {
-  const saved = Number(globalThis.localStorage.getItem('sf.storage.directoryWidth'))
-  if (saved >= 180 && saved <= 560) directoryWidth.value = saved
-} catch {
-  /* Browser storage can be disabled. */
-}
-let resizePointer: number | null = null
-function resizeWidth(value: number) {
-  const max = Math.max(180, Math.min(560, (libraryLayout.value?.clientWidth ?? 900) - 320))
-  directoryWidth.value = Math.round(Math.min(max, Math.max(180, value)))
-  try {
-    globalThis.localStorage.setItem('sf.storage.directoryWidth', String(directoryWidth.value))
-  } catch {
-    /* Width remains usable for this visit. */
-  }
-}
-function resizeStart(event: InstanceType<typeof globalThis.PointerEvent>) {
-  if (event.button !== 0) return
-  resizePointer = event.pointerId
-  ;(event.currentTarget as InstanceType<typeof globalThis.HTMLElement>).setPointerCapture(
-    event.pointerId,
-  )
-}
-function resizeMove(event: InstanceType<typeof globalThis.PointerEvent>) {
-  if (resizePointer !== event.pointerId || !libraryLayout.value) return
-  resizeWidth(event.clientX - libraryLayout.value.getBoundingClientRect().left)
-}
-function resizeEnd() {
-  resizePointer = null
-}
-function resizeKey(event: InstanceType<typeof globalThis.KeyboardEvent>) {
-  if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
-  event.preventDefault()
-  resizeWidth(
-    event.key === 'Home'
-      ? 180
-      : event.key === 'End'
-        ? 560
-        : directoryWidth.value + (event.key === 'ArrowLeft' ? -20 : 20),
-  )
-}
 const props = defineProps<{ instance: StorageInstance }>()
 const emit = defineEmits<{ updated: []; settings: [] }>()
-const scopeId = ref(''),
-  prefix = ref(''),
-  layout = ref<'grid' | 'list'>('grid')
+
+const route = useRoute()
+const router = useRouter()
+
+const libraryLayout = ref<InstanceType<typeof globalThis.HTMLElement>>()
+const { directoryWidth, resizeStart, resizeMove, resizeEnd, resizeKey } =
+  useDirectoryResizer(libraryLayout)
+
+const fileDeletion = ref<StorageObject[] | null>(null)
+const selectedKeys = ref<string[]>([])
+const folderDeletion = ref<{ scopeId: string; folder: string } | null>(null)
+const copiedLink = ref('')
+const scopeId = ref('')
+const prefix = ref('')
+const layout = ref<'grid' | 'list'>('grid')
+const result = ref<ObjectPage | null>(null)
+const error = ref<unknown>(null)
+const treeError = ref<unknown>(null)
+const busy = ref(false)
+const mutating = ref(false)
+const uploadDialog = ref(false)
+const treeRevision = ref(0)
+const page = ref(0)
+const pageSize = ref(20)
+const cursors = ref<(string | undefined)[]>([undefined])
+const detailKey = ref('')
+const downloading = ref<string | null>(null)
+const thumbnails = createThumbnailQueue()
+let sequence = 0
+
 const scope = computed(() => props.instance.scopes.find((row) => row.scopeId === scopeId.value))
 const folderDeletionScope = computed(() =>
   props.instance.scopes.find((row) => row.scopeId === folderDeletion.value?.scopeId),
 )
-const result = ref<ObjectPage | null>(null),
-  error = ref<unknown>(null),
-  treeError = ref<unknown>(null),
-  busy = ref(false),
-  mutating = ref(false)
 const accessError = computed(() => (!result.value ? error.value || treeError.value : null))
-const uploadDialog = ref(false),
-  treeRevision = ref(0),
-  page = ref(0),
-  pageSize = ref(20),
-  cursors = ref<(string | undefined)[]>([undefined])
-const detailKey = ref(''),
-  downloading = ref<string | null>(null)
-const thumbnails = createThumbnailQueue()
-let sequence = 0
 const breadcrumbs = computed(() =>
   prefix.value
     .split('/')
@@ -140,53 +95,24 @@ const entries = computed(() => [
     file,
   })),
 ])
-type Entry = StorageBrowserEntry
 const pageFiles = computed(() => libraryFiles(result.value?.items ?? []))
 const selectedFiles = computed(() =>
   pageFiles.value.filter((file) => selectedKeys.value.includes(file.objectKey)),
 )
+
+const entryMenu = ref<DropdownInstance>()
+const { menuEntry, menuAnchor, closeMenu, showMenu, treeMenu } = useLibraryContextMenu({
+  entryMenu,
+  scopes: () => props.instance.scopes,
+  busy,
+  mutating,
+})
+
 function toggleFile(key: string, checked: unknown) {
   if (checked) selectedKeys.value = [...new Set([...selectedKeys.value, key])]
   else selectedKeys.value = selectedKeys.value.filter((value) => value !== key)
 }
-const entryMenu = ref<DropdownInstance>(),
-  menuEntry = ref<Entry | null>(null)
-const menuAnchor = ref({ getBoundingClientRect: () => new globalThis.DOMRect(0, 0, 0, 0) })
-let menuGeneration = 0
-function closeMenu() {
-  menuGeneration++
-  entryMenu.value?.handleClose()
-  menuEntry.value = null
-}
-type MenuEvent = StorageMenuEvent
-async function showMenu(event: MenuEvent, entry: Entry) {
-  if (busy.value || mutating.value) return
-  entryMenu.value?.handleClose()
-  const current = ++menuGeneration
-  const rect = (
-    event.currentTarget as InstanceType<typeof globalThis.HTMLElement>
-  ).getBoundingClientRect()
-  const x = ('clientX' in event && event.clientX) || rect.right,
-    y = ('clientY' in event && event.clientY) || rect.bottom
-  menuAnchor.value = { getBoundingClientRect: () => new globalThis.DOMRect(x, y, 0, 0) }
-  menuEntry.value = entry
-  await nextTick()
-  if (current === menuGeneration) entryMenu.value?.handleOpen()
-}
-function treeMenu(event: MenuEvent, id: string, directory: string) {
-  closeMenu()
-  const target = props.instance.scopes.find((row) => row.scopeId === id)
-  if (!target || !directory) return
-  const full = target.prefix + directory
-  void showMenu(event, {
-    scopeId: id,
-    key: `${id}:${full}`,
-    name: folderName(full),
-    folder: true,
-    full,
-    file: null,
-  })
-}
+
 function menuCommand(action: string) {
   const entry = menuEntry.value
   closeMenu()
@@ -203,6 +129,7 @@ function menuCommand(action: string) {
   else if (entry.file && action === 'copy') void copyLink(entry.file)
   else if (entry.file && action === 'link') copiedLink.value = fileLink(entry.file)
 }
+
 watch(
   () =>
     `${props.instance.instanceId}:${props.instance.version}|${props.instance.scopes.map((s) => `${s.scopeId}:${s.version}`).join(',')}`,
@@ -219,11 +146,13 @@ watch(
   },
   { immediate: true },
 )
+
 onBeforeUnmount(() => {
   sequence++
   thumbnails.clear()
   closeDetails()
 })
+
 async function load(reset = false) {
   const current = ++sequence
   selectedKeys.value = []
@@ -254,6 +183,7 @@ async function load(reset = false) {
     if (current === sequence) busy.value = false
   }
 }
+
 function navigate(id: string, directory: string) {
   if (mutating.value) return
   scopeId.value = id
@@ -264,7 +194,8 @@ function navigate(id: string, directory: string) {
   })
   void load(true)
 }
-function entryClick(event: InstanceType<typeof globalThis.MouseEvent>, entry: Entry) {
+
+function entryClick(event: InstanceType<typeof globalThis.MouseEvent>, entry: StorageBrowserEntry) {
   if (entry.folder) {
     enter(entry.full)
     return
@@ -273,9 +204,11 @@ function entryClick(event: InstanceType<typeof globalThis.MouseEvent>, entry: En
     toggleFile(entry.key, !selectedKeys.value.includes(entry.key))
   else void open(entry.file!)
 }
+
 function enter(full: string) {
   if (scope.value) navigate(scopeId.value, full.slice(scope.value.prefix.length))
 }
+
 function next() {
   if (result.value?.nextCursor) {
     cursors.value[page.value + 1] = result.value.nextCursor
@@ -283,18 +216,22 @@ function next() {
     void load()
   }
 }
+
 function previous() {
   if (page.value > 0) {
     page.value--
     void load()
   }
 }
+
 function closeDetails() {
   detailKey.value = ''
 }
+
 function open(file: StorageObject) {
   detailKey.value = file.objectKey
 }
+
 function openLinkedFile() {
   const location = previewLocation(route.query, props.instance.scopes)
   if (location?.file) detailKey.value = location.file
@@ -314,6 +251,7 @@ watch(
     else if (!location.file) closeDetails()
   },
 )
+
 function fileLink(file: StorageObject) {
   const href = router.resolve({
     path: route.path,
@@ -321,6 +259,7 @@ function fileLink(file: StorageObject) {
   }).href
   return new globalThis.URL(href, globalThis.location.origin).href
 }
+
 async function copyLink(file: StorageObject) {
   const url = fileLink(file)
   try {
@@ -330,15 +269,17 @@ async function copyLink(file: StorageObject) {
     copiedLink.value = url
   }
 }
+
 function resizePage() {
   void load(true)
 }
+
 async function download(file: StorageObject) {
   if (downloading.value) return
   const target = globalThis.open('about:blank', '_blank')
   if (target) target.opener = null
-  const current = sequence,
-    id = scopeId.value
+  const current = sequence
+  const id = scopeId.value
   downloading.value = file.objectKey
   error.value = null
   try {
@@ -347,15 +288,9 @@ async function download(file: StorageObject) {
       target?.close()
       return
     }
-    if (target)
-      target.location.replace(
-        api.objectContentUrl(id, value.objectKey, value.objectToken!, 'attachment'),
-      )
-    else {
-      globalThis.location.assign(
-        api.objectContentUrl(id, value.objectKey, value.objectToken!, 'attachment'),
-      )
-    }
+    const contentUrl = api.objectContentUrl(id, value.objectKey, value.objectToken!, 'attachment')
+    if (target) target.location.replace(contentUrl)
+    else globalThis.location.assign(contentUrl)
   } catch (e) {
     target?.close()
     if (current === sequence) error.value = e
@@ -363,19 +298,22 @@ async function download(file: StorageObject) {
     downloading.value = null
   }
 }
+
 async function filesUpdated() {
   await load(true)
   treeRevision.value++
   emit('updated')
 }
+
 function refreshFiles() {
   treeError.value = null
   treeRevision.value++
   void load(true)
 }
+
 async function folderUpdated(task: StorageTask) {
-  const selected = folderDeletion.value,
-    target = folderDeletionScope.value
+  const selected = folderDeletion.value
+  const target = folderDeletionScope.value
   if (selected && target && task.status === 'SUCCEEDED' && scopeId.value === selected.scopeId) {
     const relative = selected.folder.slice(target.prefix.length)
     if (prefix.value.startsWith(relative)) {
@@ -393,11 +331,12 @@ async function folderUpdated(task: StorageTask) {
   }
   await filesUpdated()
 }
+
 async function createFolder() {
   if (busy.value || mutating.value || !scope.value) return
-  const current = sequence,
-    selected = scope.value,
-    directory = prefix.value
+  const current = sequence
+  const selected = scope.value
+  const directory = prefix.value
   try {
     const input = await ElMessageBox.prompt('文件夹名称', '新建文件夹', {
       inputPlaceholder: '请输入名称',
@@ -423,9 +362,11 @@ async function createFolder() {
     mutating.value = false
   }
 }
+
 function removeFile(file: StorageObject) {
   if (!busy.value && !mutating.value) fileDeletion.value = [{ ...file }]
 }
+
 function removeSelection() {
   if (!busy.value && !mutating.value && selectedFiles.value.length)
     fileDeletion.value = selectedFiles.value.map((file) => ({ ...file }))
@@ -467,54 +408,19 @@ function removeSelection() {
       @keydown="resizeKey"
     />
     <section v-loading="busy" class="file-browser" aria-label="文件库">
-      <div class="file-toolbar">
-        <ElButton
-          type="primary"
-          :icon="Upload"
-          :disabled="busy || mutating || !!accessError"
-          @click="uploadDialog = true"
-          >上传文件</ElButton
-        ><ElButton
-          :icon="FolderAdd"
-          :disabled="busy || mutating || !!accessError"
-          @click="createFolder"
-          >新建文件夹</ElButton
-        >
-        <div class="spacer" />
-        <ElButton
-          :icon="Refresh"
-          :disabled="busy || mutating"
-          aria-label="刷新文件"
-          @click="refreshFiles"
-        />
-        <div class="view-toggle">
-          <ElButton
-            :icon="Grid"
-            :type="layout === 'grid' ? 'primary' : undefined"
-            :plain="layout === 'grid'"
-            aria-label="网格视图"
-            :aria-pressed="layout === 'grid'"
-            @click="layout = 'grid'"
-          /><ElButton
-            :icon="List"
-            :type="layout === 'list' ? 'primary' : undefined"
-            :plain="layout === 'list'"
-            aria-label="列表视图"
-            :aria-pressed="layout === 'list'"
-            @click="layout = 'list'"
-          />
-        </div>
-      </div>
-      <nav class="breadcrumbs" aria-label="文件路径">
-        <button type="button" :disabled="mutating" @click="navigate(scopeId, '')">
-          {{ scope.displayName || scope.bucket }}</button
-        ><template v-for="crumb in breadcrumbs" :key="crumb.prefix"
-          ><span>/</span
-          ><button type="button" :disabled="mutating" @click="navigate(scopeId, crumb.prefix)">
-            {{ crumb.name }}
-          </button></template
-        >
-      </nav>
+      <StorageLibraryToolbar
+        :root-label="scope.displayName || scope.bucket"
+        :breadcrumbs="breadcrumbs"
+        :layout="layout"
+        :busy="busy"
+        :mutating="mutating"
+        :has-access-error="Boolean(accessError)"
+        @upload="uploadDialog = true"
+        @create-folder="createFolder"
+        @refresh="refreshFiles"
+        @update:layout="layout = $event"
+        @navigate="navigate(scopeId, $event)"
+      />
       <RequestError v-if="error && result" :error="error" />
       <StorageAccessState
         v-if="accessError"

@@ -93,6 +93,56 @@ class CameraSourceIntegrationTest extends CameraTestSupport {
     }
 
     @Test
+    void savesAndRematchesConnectionPolicyWhenTheOperatorOnlySuppliesAnAddress() throws Exception {
+        var admin = admin();
+        var command = new LinkedHashMap<>(sourceBody(requestId()));
+        command.remove("networkPolicyKey");
+        var id = write(post("/camera-sources"), admin, command, 201).path("sourceId").asText();
+        String path = "/camera-sources/" + id;
+        assertThat(read(path, admin).path("networkPolicyKey").asText()).isEqualTo("test");
+        var cameras = new CameraProperties.NetworkPolicy();
+        cameras.setCidrs(List.of("192.0.2.8/32"));
+        properties.getNetworkPolicies().put("second-site", cameras);
+        try {
+            var endpoint =
+                    Map.of(
+                            "purpose",
+                            "RTSP",
+                            "scheme",
+                            "rtsp",
+                            "host",
+                            "192.0.2.8",
+                            "port",
+                            554,
+                            "basePath",
+                            "",
+                            "authMode",
+                            "NONE",
+                            "tlsPolicy",
+                            "SYSTEM_CA");
+            write(
+                    put(path),
+                    admin,
+                    Map.of("version", "0", "endpointsUpsert", List.of(endpoint)),
+                    200);
+            assertThat(read(path, admin).path("networkPolicyKey").asText())
+                    .isEqualTo("second-site");
+            var outside = new LinkedHashMap<String, Object>(endpoint);
+            outside.put("host", "192.0.2.9");
+            write(
+                    put(path),
+                    admin,
+                    Map.of("version", "1", "endpointsUpsert", List.of(outside)),
+                    400);
+            var current = read(path, admin);
+            assertThat(current.path("version").asText()).isEqualTo("1");
+            assertThat(current.path("networkPolicyKey").asText()).isEqualTo("second-site");
+        } finally {
+            properties.getNetworkPolicies().remove("second-site");
+        }
+    }
+
+    @Test
     void sourceReceiptsReplayAcrossActiveKeyRotationAndRejectChangedBodiesOrExpiredKeys()
             throws Exception {
         var admin = admin();

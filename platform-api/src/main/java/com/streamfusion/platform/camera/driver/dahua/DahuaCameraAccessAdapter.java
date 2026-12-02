@@ -84,7 +84,7 @@ public class DahuaCameraAccessAdapter implements CameraAccessAdapter {
         }
         var device =
                 CameraCatalogSupport.device(
-                        system.get("deviceType"),
+                        system.get("deviceName"),
                         "Dahua",
                         system.get("deviceType"),
                         firmware,

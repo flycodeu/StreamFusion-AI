@@ -1,6 +1,6 @@
 package com.streamfusion.platform.media.preview;
 
-import com.streamfusion.platform.camera.device.CameraPreviewCatalog;
+import com.streamfusion.platform.camera.device.service.CameraPreviewCatalog;
 import com.streamfusion.platform.common.pojo.vo.PageResultVo;
 import com.streamfusion.platform.common.response.R;
 import com.streamfusion.platform.common.security.ModuleAccess;
@@ -18,6 +18,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
+/** HTTP endpoints for camera live-preview capacity, lease lifecycle, and WebRTC signaling. */
 @Tag(name = "视频预览")
 @RestController
 @RequiredArgsConstructor

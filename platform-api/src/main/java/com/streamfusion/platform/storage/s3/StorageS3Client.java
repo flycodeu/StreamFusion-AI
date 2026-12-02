@@ -1,7 +1,7 @@
 package com.streamfusion.platform.storage.s3;
 
-import com.streamfusion.platform.storage.StorageSecrets;
 import com.streamfusion.platform.storage.configuration.entity.StorageInstance;
+import com.streamfusion.platform.storage.support.StorageSecrets;
 import java.io.ByteArrayInputStream;
 import java.net.URI;
 import java.net.URLDecoder;

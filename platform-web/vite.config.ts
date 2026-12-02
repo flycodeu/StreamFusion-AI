@@ -21,6 +21,8 @@ export default defineConfig(({ mode }) => {
             groups: [
               { name: 'vue-vendor', test: /node_modules[\\/](?:@?vue|vue-router)[\\/]/ },
               { name: 'element-icons', test: /node_modules[\\/]@element-plus[\\/]icons-vue[\\/]/ },
+              { name: 'zrender-vendor', test: /node_modules[\\/]zrender[\\/]/ },
+              { name: 'echarts-vendor', test: /node_modules[\\/]echarts[\\/]/ },
             ],
           },
         },

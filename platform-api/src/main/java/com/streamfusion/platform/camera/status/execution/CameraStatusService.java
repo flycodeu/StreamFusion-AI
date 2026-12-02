@@ -39,18 +39,15 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
-import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
-import org.springframework.transaction.TransactionDefinition;
-import org.springframework.transaction.support.TransactionTemplate;
 
-/** Explicit checks; no user session secret or plaintext connection is stored. */
+/** 相机状态巡检核心服务，负责手动与定时巡检任务创建、分发认领及结果落库。 */
 @Service
-@RequiredArgsConstructor
 public class CameraStatusService {
     private static final Logger LOG = LoggerFactory.getLogger(CameraStatusService.class);
     private final CameraStatusCheckMapper checks;
@@ -68,7 +65,80 @@ public class CameraStatusService {
     private final Clock clock;
     private final CameraStatusPlanMapper plans;
     private final DiagnosticLog diagnostics;
+    private final CameraStatusCheckMaintenance checkMaintenance;
     private final Map<Long, Execution> submitted = new ConcurrentHashMap<>();
+
+    @Autowired
+    public CameraStatusService(
+            CameraStatusCheckMapper checks,
+            CameraStatusFactWriter facts,
+            CameraChannelMapper channels,
+            CameraProfileMapper profiles,
+            CameraAccessService cameras,
+            CameraCryptoService crypto,
+            CameraRtspTargetService targets,
+            CameraStatusWorker worker,
+            CameraStatusProperties properties,
+            CameraStatusExecutionGuard guard,
+            AccessWriteLock coordination,
+            PlatformTransactionManager manager,
+            Clock clock,
+            CameraStatusPlanMapper plans,
+            DiagnosticLog diagnostics,
+            CameraStatusCheckMaintenance checkMaintenance) {
+        this.checks = checks;
+        this.facts = facts;
+        this.channels = channels;
+        this.profiles = profiles;
+        this.cameras = cameras;
+        this.crypto = crypto;
+        this.targets = targets;
+        this.worker = worker;
+        this.properties = properties;
+        this.guard = guard;
+        this.coordination = coordination;
+        this.manager = manager;
+        this.clock = clock;
+        this.plans = plans;
+        this.diagnostics = diagnostics;
+        this.checkMaintenance = checkMaintenance;
+    }
+
+    public CameraStatusService(
+            CameraStatusCheckMapper checks,
+            CameraStatusFactWriter facts,
+            CameraChannelMapper channels,
+            CameraProfileMapper profiles,
+            CameraAccessService cameras,
+            CameraCryptoService crypto,
+            CameraRtspTargetService targets,
+            CameraStatusWorker worker,
+            CameraStatusProperties properties,
+            CameraStatusExecutionGuard guard,
+            AccessWriteLock coordination,
+            PlatformTransactionManager manager,
+            Clock clock,
+            CameraStatusPlanMapper plans,
+            DiagnosticLog diagnostics) {
+        this(
+                checks,
+                facts,
+                channels,
+                profiles,
+                cameras,
+                crypto,
+                targets,
+                worker,
+                properties,
+                guard,
+                coordination,
+                manager,
+                clock,
+                plans,
+                diagnostics,
+                new CameraStatusCheckMaintenance(
+                        checks, coordination, manager, diagnostics, clock));
+    }
 
     public CameraStatusCheckVo createManual(
             String cameraId, CameraStatusCheckCommand command, String sessionId) {
@@ -512,160 +582,36 @@ public class CameraStatusService {
     }
 
     private void skipQueued(long id, String reason) {
-        transaction(
-                () -> {
-                    coordination.acquire();
-                    var check = checks.lock(id);
-                    if (check != null && "QUEUED".equals(check.getExecutionState()))
-                        finish(check, "SKIPPED", safeReason(reason), null);
-                    return null;
-                });
+        checkMaintenance.skipQueued(id, reason);
     }
 
     private boolean finish(
             CameraStatusCheckEntity check, String state, String reason, CameraProbeResult result) {
-        check.setReasonCode(reason);
-        LocalDateTime finished = now();
-        boolean updated =
-                checks.update(
-                                null,
-                                new LambdaUpdateWrapper<CameraStatusCheckEntity>()
-                                        .eq(CameraStatusCheckEntity::getId, check.getId())
-                                        .eq(
-                                                CameraStatusCheckEntity::getExecutionState,
-                                                check.getExecutionState())
-                                        .eq(CameraStatusCheckEntity::getVersion, check.getVersion())
-                                        .set(CameraStatusCheckEntity::getExecutionState, state)
-                                        .set(CameraStatusCheckEntity::getReasonCode, reason)
-                                        .set(CameraStatusCheckEntity::getClaimToken, null)
-                                        .set(CameraStatusCheckEntity::getFinishedAt, finished)
-                                        .set(CameraStatusCheckEntity::getUpdatedAt, finished)
-                                        .set(
-                                                CameraStatusCheckEntity::getDurationMs,
-                                                result == null
-                                                        ? null
-                                                        : Math.max(0, result.durationMs()))
-                                        .set(
-                                                CameraStatusCheckEntity::getResultValue,
-                                                check.getResultValue())
-                                        .set(
-                                                CameraStatusCheckEntity::getObservedAt,
-                                                check.getObservedAt())
-                                        .set(CameraStatusCheckEntity::getReadAt, check.getReadAt())
-                                        .set(
-                                                CameraStatusCheckEntity::getMediaWindowStartedAt,
-                                                check.getMediaWindowStartedAt())
-                                        .set(
-                                                CameraStatusCheckEntity::getMediaWindowEndedAt,
-                                                check.getMediaWindowEndedAt())
-                                        .set(
-                                                CameraStatusCheckEntity::getMediaFirstFrames,
-                                                check.getMediaFirstFrames())
-                                        .set(
-                                                CameraStatusCheckEntity::getMediaLastFrames,
-                                                check.getMediaLastFrames())
-                                        .set(
-                                                CameraStatusCheckEntity::getMediaSampleCount,
-                                                check.getMediaSampleCount())
-                                        .set(
-                                                CameraStatusCheckEntity::getMediaMaxGapMs,
-                                                check.getMediaMaxGapMs())
-                                        .set(
-                                                CameraStatusCheckEntity::getSnapshotApplied,
-                                                Boolean.TRUE.equals(check.getSnapshotApplied()))
-                                        .setIncrBy(CameraStatusCheckEntity::getVersion, 1))
-                        == 1;
-        if (updated) {
-            LOG.info(
-                    "Camera status check ended traceId={} checkId={} state={} reasonCode={}",
-                    check.getTraceId(),
-                    check.getId(),
-                    state,
-                    reason);
-            logCheck(check, state, result == null ? null : Math.max(0, result.durationMs()));
-        }
-        return updated;
+        return checkMaintenance.finish(check, state, reason, result);
     }
 
     private void logCheck(CameraStatusCheckEntity check, String state, Long duration) {
-        diagnostics.check(
-                check.getTraceId(),
-                check.getPlanId(),
-                check.getId(),
-                check.getCameraId(),
-                check.getProfileId(),
-                state,
-                check.getResultValue(),
-                check.getReasonCode(),
-                duration);
+        checkMaintenance.logCheck(check, state, duration);
     }
 
     public void recoverInterruptedOnStartup() {
-        LocalDateTime cutoff = now();
-        int recovered;
-        do {
-            recovered =
-                    transaction(
-                            () -> {
-                                coordination.acquire();
-                                var ids = checks.activeBefore(cutoff);
-                                if (ids.isEmpty()) return 0;
-                                checks.update(
-                                        null,
-                                        new LambdaUpdateWrapper<CameraStatusCheckEntity>()
-                                                .in(CameraStatusCheckEntity::getId, ids)
-                                                .in(
-                                                        CameraStatusCheckEntity::getExecutionState,
-                                                        "QUEUED",
-                                                        "RUNNING")
-                                                .set(
-                                                        CameraStatusCheckEntity::getExecutionState,
-                                                        "INTERRUPTED")
-                                                .set(
-                                                        CameraStatusCheckEntity::getReasonCode,
-                                                        "SERVICE_RESTARTED")
-                                                .set(CameraStatusCheckEntity::getFinishedAt, now())
-                                                .set(CameraStatusCheckEntity::getUpdatedAt, now())
-                                                .set(CameraStatusCheckEntity::getClaimToken, null)
-                                                .setIncrBy(CameraStatusCheckEntity::getVersion, 1));
-                                return ids.size();
-                            });
-        } while (recovered == 100);
+        checkMaintenance.recoverInterruptedOnStartup();
     }
 
-    /** Small batches; no historical checks are replayed, and no state GET triggers maintenance. */
+    /** 小批次维护：只校验在途巡检心跳、超时收口与到期清理，不重放历史巡检。 */
     public void maintenance() {
+        var claims = new java.util.LinkedHashMap<Long, String>();
         for (var entry : submitted.entrySet()) {
             String claim = entry.getValue().claim.get();
-            if (claim != null) {
-                try {
-                    checkWork(entry.getKey(), claim, entry.getValue().sessionId);
-                } catch (RuntimeException ex) {
-                    worker.cancel(entry.getKey());
-                }
-            }
+            if (claim != null) claims.put(entry.getKey(), claim);
         }
-        for (long id : checks.expired(now())) {
-            worker.cancel(id);
-            transaction(
-                    () -> {
-                        coordination.acquire();
-                        var check = checks.lock(id);
-                        if (check != null
-                                && ("QUEUED".equals(check.getExecutionState())
-                                        || "RUNNING".equals(check.getExecutionState()))
-                                && !now().isBefore(check.getDeadlineAt()))
-                            finish(check, "SKIPPED", "CHECK_EXPIRED", null);
-                        return null;
-                    });
-        }
-        var ids = checks.prunable(now());
-        if (!ids.isEmpty())
-            checks.delete(
-                    new LambdaQueryWrapper<CameraStatusCheckEntity>()
-                            .in(CameraStatusCheckEntity::getId, ids)
-                            .notIn(CameraStatusCheckEntity::getExecutionState, "QUEUED", "RUNNING")
-                            .le(CameraStatusCheckEntity::getRetainUntil, now()));
+        checkMaintenance.maintain(
+                claims,
+                (id, claim) -> {
+                    var exec = submitted.get(id);
+                    if (exec != null) checkWork(id, claim, exec.sessionId);
+                },
+                worker::cancel);
     }
 
     private CameraChannelEntity lockCamera(long id) {
@@ -684,9 +630,7 @@ public class CameraStatusService {
     }
 
     private <T> T transaction(Supplier<T> action) {
-        var template = new TransactionTemplate(manager);
-        template.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
-        return template.execute(status -> action.get());
+        return checkMaintenance.transaction(action);
     }
 
     private static Map<String, String> requestInput(
@@ -705,7 +649,7 @@ public class CameraStatusService {
     }
 
     private LocalDateTime now() {
-        return LocalDateTime.ofInstant(nowInstant(), PlatformTime.ZONE);
+        return checkMaintenance.now();
     }
 
     private static Instant instant(LocalDateTime value) {
@@ -717,7 +661,7 @@ public class CameraStatusService {
     }
 
     private static String safeReason(String reason) {
-        return reason != null && reason.matches("[A-Z0-9_]{1,64}") ? reason : "PROBE_UNAVAILABLE";
+        return CameraStatusCheckMaintenance.safeReason(reason);
     }
 
     private static final class Execution {

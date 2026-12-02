@@ -15,6 +15,60 @@ import org.junit.jupiter.api.Test;
 
 class CameraDeviceCreationIntegrationTest extends CameraTestSupport {
     @Test
+    void directCameraListAndEditorPreferTheSameNameOverTheReportedModel() throws Exception {
+        var actor = admin();
+        var response =
+                write(
+                        post("/camera-devices"),
+                        actor,
+                        Map.of(
+                                "clientRequestId",
+                                requestId(),
+                                "localName",
+                                "码头-209",
+                                "firstChannel",
+                                Map.of(
+                                        "name",
+                                        "码头-209",
+                                        "connection",
+                                        Map.of("host", "192.0.2.209"))),
+                        201);
+        var id = response.path("deviceId").asText();
+        jdbc.update(
+                "UPDATE camera_device SET local_name=NULL, source_name='DH-model', model='DH-model' WHERE id=?",
+                id);
+        for (String name : List.of("码头-209", "码头入口")) {
+            assertThat(read("/camera-devices/" + id, actor).path("name").asText()).isEqualTo(name);
+            var row = read("/camera-devices/page", actor).path("items").get(0);
+            assertThat(row.path("name").asText()).isEqualTo(name);
+            assertThat(row.path("model").asText()).isEqualTo("DH-model");
+            if (name.equals("码头-209"))
+                jdbc.update("UPDATE camera_device SET local_name='码头入口' WHERE id=?", id);
+        }
+    }
+
+    @Test
+    void offlineRegistrationPersistsTheEnteredVideoPortAndRejectsInvalidPorts() throws Exception {
+        var actor = admin();
+        var connection = new LinkedHashMap<String, Object>();
+        connection.put("host", "192.0.2.41");
+        connection.put("rtspPort", 65536);
+        var device =
+                Map.of(
+                        "clientRequestId",
+                        requestId(),
+                        "localName",
+                        "北门",
+                        "firstChannel",
+                        Map.of("name", "北门", "connection", connection));
+        write(post("/camera-devices"), actor, device, 400);
+        connection.put("rtspPort", 8554);
+        write(post("/camera-devices"), actor, device, 201);
+        assertThat(jdbc.queryForObject("SELECT rtsp_port FROM camera_source", Integer.class))
+                .isEqualTo(8554);
+    }
+
+    @Test
     void countsTwoDevicesAndSeventeenChannelsAcrossOverlappingGroups() throws Exception {
         var auth = admin();
         String sourceId = source(auth).path("sourceId").asText();

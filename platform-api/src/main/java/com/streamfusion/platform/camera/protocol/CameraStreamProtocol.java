@@ -9,14 +9,40 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 
-/** One URL policy for discovery, storage and preview. RTSP keeps its existing contract. */
+/** 相机流媒体协议枚举与各协议专用 URI 校验策略。 */
 public enum CameraStreamProtocol {
     RTSP("已知 RTSP 地址", List.of("rtsp"), 554),
     RTMP("RTMP", List.of("rtmp"), 1935),
-    FLV("HTTP-FLV", List.of("http", "https"), 80),
-    HLS("HLS", List.of("http", "https"), 80),
-    CRTSP("cRTSP（相机主动推流）", List.of("rtsp"), 554),
-    GB28181("GB28181", List.of("gb28181"), 554);
+    FLV("HTTP-FLV", List.of("http", "https"), 80) {
+        @Override
+        protected void validateUri(URI uri) {
+            if (!uri.getPath().toLowerCase(Locale.ROOT).endsWith(".flv"))
+                throw error(VALIDATION_ERROR);
+        }
+    },
+    HLS("HLS", List.of("http", "https"), 80) {
+        @Override
+        protected void validateUri(URI uri) {
+            if (!uri.getPath().toLowerCase(Locale.ROOT).endsWith(".m3u8"))
+                throw error(VALIDATION_ERROR);
+        }
+    },
+    CRTSP("cRTSP（相机主动推流）", List.of("rtsp"), 554) {
+        @Override
+        protected void validateUri(URI uri) {
+            if (!uri.getRawPath().matches("/sf_ingress/[a-f0-9]{32}")
+                    || uri.getRawQuery() != null
+                    || uri.getRawUserInfo() != null) throw error(VALIDATION_ERROR);
+        }
+    },
+    GB28181("GB28181", List.of("gb28181"), 554) {
+        @Override
+        protected void validateUri(URI uri) {
+            if (!uri.getRawPath().matches("/[0-9]{20}/[0-9]{20}")
+                    || uri.getRawQuery() != null
+                    || uri.getRawUserInfo() != null) throw error(VALIDATION_ERROR);
+        }
+    };
 
     private final String label;
     private final List<String> schemes;
@@ -64,6 +90,9 @@ public enum CameraStreamProtocol {
                 };
     }
 
+    /** 各协议子类可按需覆写此方法，避免在公共解析逻辑中按协议类型分支判断。 */
+    protected void validateUri(URI uri) {}
+
     public URI parse(String value) {
         try {
             if (value == null
@@ -77,19 +106,7 @@ public enum CameraStreamProtocol {
                     || uri.getRawPath() == null
                     || !uri.getRawPath().startsWith("/")) throw error(VALIDATION_ERROR);
             CameraNetworkPolicy.port(port(uri));
-            if (this == GB28181
-                    && (!uri.getRawPath().matches("/[0-9]{20}/[0-9]{20}")
-                            || uri.getRawQuery() != null
-                            || uri.getRawUserInfo() != null)) throw error(VALIDATION_ERROR);
-            if (this == CRTSP
-                    && (!uri.getRawPath().matches("/sf_ingress/[a-f0-9]{32}")
-                            || uri.getRawQuery() != null
-                            || uri.getRawUserInfo() != null)) throw error(VALIDATION_ERROR);
-            if ((this == HLS || this == FLV)
-                    && !uri.getPath()
-                            .toLowerCase(Locale.ROOT)
-                            .endsWith(this == HLS ? ".m3u8" : ".flv"))
-                throw error(VALIDATION_ERROR);
+            validateUri(uri);
             return uri;
         } catch (IllegalArgumentException ex) {
             throw error(VALIDATION_ERROR);

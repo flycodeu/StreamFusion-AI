@@ -1,20 +1,20 @@
 package com.streamfusion.platform.camera.group;
 
-import static com.streamfusion.platform.camera.device.CameraAssetRules.requireVersionWrite;
-import static com.streamfusion.platform.camera.device.CameraAssetRules.requireWrite;
+import static com.streamfusion.platform.camera.device.service.CameraAssetRules.requireVersionWrite;
+import static com.streamfusion.platform.camera.device.service.CameraAssetRules.requireWrite;
 import static com.streamfusion.platform.camera.request.CameraInputRules.bounded;
 import static com.streamfusion.platform.camera.request.CameraInputRules.invalid;
 
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.streamfusion.platform.audit.pojo.dto.AuditContextDto;
 import com.streamfusion.platform.audit.service.AuditService;
-import com.streamfusion.platform.camera.device.CameraAssetRelations;
-import com.streamfusion.platform.camera.device.CameraAssetRules;
 import com.streamfusion.platform.camera.device.entity.CameraChannelEntity;
 import com.streamfusion.platform.camera.device.entity.CameraDeviceEntity;
 import com.streamfusion.platform.camera.device.mapper.CameraChannelMapper;
 import com.streamfusion.platform.camera.device.mapper.CameraDeviceGroupMapper;
 import com.streamfusion.platform.camera.device.mapper.CameraDeviceMapper;
+import com.streamfusion.platform.camera.device.service.CameraAssetRelations;
+import com.streamfusion.platform.camera.device.service.CameraAssetRules;
 import com.streamfusion.platform.camera.scope.CameraAccessService;
 import com.streamfusion.platform.camera.scope.mapper.CameraScopeMapper;
 import com.streamfusion.platform.common.util.PlatformTime;

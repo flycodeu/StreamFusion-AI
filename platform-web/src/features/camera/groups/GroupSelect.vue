@@ -10,6 +10,7 @@ import { groupTree } from './tree'
 const props = defineProps<{
   excludeId?: string
   clearable?: boolean
+  compact?: boolean
   disabled?: boolean
 }>()
 const model = defineModel<string | null>({ required: true, set: (value) => value || null })
@@ -47,8 +48,7 @@ onMounted(async () => {
       :data="nodes"
       node-key="groupId"
       check-strictly
-      show-checkbox
-      check-on-click-node
+      highlight-current
       :expand-on-click-node="false"
       filterable
       :props="{ label: 'path', children: 'children' }"
@@ -62,7 +62,7 @@ onMounted(async () => {
         <span :title="data.path">{{ data.name }}</span>
       </template>
     </ElTreeSelect>
-    <RequestError :error="error" />
+    <RequestError :error="error" :compact="compact" />
   </div>
 </template>
 <style scoped>

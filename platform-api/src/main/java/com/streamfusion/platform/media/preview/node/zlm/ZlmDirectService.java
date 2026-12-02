@@ -4,16 +4,14 @@ import com.streamfusion.platform.audit.pojo.dto.AuditContextDto;
 import com.streamfusion.platform.audit.service.AuditService;
 import com.streamfusion.platform.common.exception.BusinessException;
 import com.streamfusion.platform.common.exception.ErrorCode;
-import com.streamfusion.platform.media.preview.PreviewDeadline;
 import com.streamfusion.platform.media.preview.PreviewFailure;
 import com.streamfusion.platform.media.preview.control.PreviewBudget;
-import com.streamfusion.platform.media.preview.node.OpsPreviewCatalog;
-import com.streamfusion.platform.media.preview.node.PreviewNodeManager;
-import com.streamfusion.platform.media.preview.node.PreviewNodeProperties;
-import com.streamfusion.platform.media.preview.node.PreviewNodeRepository;
-import com.streamfusion.platform.media.preview.node.PreviewScheduler;
-import com.streamfusion.platform.media.preview.node.ZlmDirectConnection;
-import com.streamfusion.platform.media.preview.node.ZlmDirectGateway;
+import com.streamfusion.platform.media.preview.node.config.PreviewNodeProperties;
+import com.streamfusion.platform.media.preview.node.ops.OpsNodeSource;
+import com.streamfusion.platform.media.preview.node.ops.OpsPreviewCatalog;
+import com.streamfusion.platform.media.preview.node.repository.PreviewNodeRepository;
+import com.streamfusion.platform.media.preview.node.service.PreviewNodeManager;
+import com.streamfusion.platform.media.preview.node.service.PreviewScheduler;
 import com.streamfusion.platform.system.access.service.AccessService;
 import com.streamfusion.platform.system.access.service.AccessWriteLock;
 import com.streamfusion.platform.system.auth.service.CurrentUserService;
@@ -21,18 +19,23 @@ import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.SecureRandom;
-import java.time.Duration;
 import java.time.Instant;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.Supplier;
+import java.util.stream.Collectors;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
-/** Owns registration and credentials for administrator-supplied, dedicated ZLM HTTP instances. */
+/**
+ * Coordinates registration, policy updates, and credential rotation for dedicated ZLM HTTP
+ * instances; input/readiness checks live in {@link ZlmDirectValidator}.
+ */
 @Service
 public final class ZlmDirectService {
     public record Input(
@@ -76,7 +79,7 @@ public final class ZlmDirectService {
     private final PreviewNodeManager manager;
     private final PreviewScheduler scheduler;
     private final ZlmDirectCredentials credentials;
-    private final ZlmDirectGateway gateway;
+    private final ZlmDirectValidator validator;
     private final CurrentUserService current;
     private final AccessService access;
     private final AccessWriteLock coordination;
@@ -101,7 +104,7 @@ public final class ZlmDirectService {
         this.manager = manager;
         this.scheduler = scheduler;
         this.credentials = new ZlmDirectCredentials(properties);
-        this.gateway = gateway;
+        this.validator = new ZlmDirectValidator(repository, gateway);
         this.current = current;
         this.access = access;
         this.coordination = coordination;
@@ -114,9 +117,7 @@ public final class ZlmDirectService {
         administrator();
         var states =
                 manager.statuses(scheduler).stream()
-                        .collect(
-                                java.util.stream.Collectors.toMap(
-                                        PreviewNodeManager.NodeStatus::nodeId, state -> state));
+                        .collect(Collectors.toMap(PreviewNodeManager.NodeStatus::nodeId, s -> s));
         var items =
                 repository.nodes().stream()
                         .filter(node -> node.zlm() != null)
@@ -162,23 +163,19 @@ public final class ZlmDirectService {
         create(input, context, action, null);
     }
 
-    private void create(
-            Input input,
-            AuditContextDto context,
-            String action,
-            com.streamfusion.platform.media.preview.node.OpsNodeSource source) {
+    private void create(Input input, AuditContextDto context, String action, OpsNodeSource source) {
         administrator();
         if (input == null) throw new PreviewFailure("ZLM_REGISTRATION_INVALID");
         String id = newNodeId();
-        String secret = requireSecret(input.secret());
-        String installPath = normalizeInstallPath(input.installPath());
+        String secret = validator.requireSecret(input.secret());
+        String installPath = validator.normalizeInstallPath(input.installPath());
         int priority = input.priority() == null ? 100 : input.priority();
         PreviewBudget budget =
                 input.budget() == null ? PreviewBudget.defaults(64, 0) : input.budget();
-        requirePolicy(priority, budget);
+        validator.requirePolicy(priority, budget);
         Path file = secretPath(id);
         var connection =
-                connection(
+                validator.connection(
                         id,
                         input.name(),
                         input.apiHost(),
@@ -193,8 +190,7 @@ public final class ZlmDirectService {
             throw new PreviewFailure("NODE_ALREADY_REGISTERED");
         OpsPreviewCatalog.writeProtectedSecret(file, secret);
         try {
-            // Observe the candidate before committing it. A failed registration must never
-            // leave a durable row behind while the API reports failure.
+            // Observe candidate before committing so failed registrations never leave durable rows.
             var candidate =
                     new PreviewNodeRepository.Node(
                             null, "LOCAL", "candidate", 0, budget, priority, connection);
@@ -228,30 +224,29 @@ public final class ZlmDirectService {
 
     public void policy(String id, Policy policy, AuditContextDto context) {
         administrator();
-        var node = requireNode(id);
-        if (policy == null
-                || !java.util.Set.of("LOCAL", "REMOTE", "DRAINING").contains(policy.mode()))
+        var node = validator.requireNode(id);
+        if (policy == null || !Set.of("LOCAL", "REMOTE", "DRAINING").contains(policy.mode()))
             throw new PreviewFailure("NODE_CONFIGURATION_CHANGED");
-        requirePolicy(policy.priority(), policy.budget());
+        validator.requirePolicy(policy.priority(), policy.budget());
         if (node.version() != policy.version())
             throw new PreviewFailure("NODE_CONFIGURATION_CHANGED");
         String previousInstallPath = repository.zlmInstallPath(id);
         String installPath =
                 policy.installPath() == null
                         ? previousInstallPath
-                        : normalizeInstallPath(policy.installPath());
-        if (!java.util.Objects.equals(installPath, previousInstallPath)
-                && "REMOTE".equals(node.mode())) throw new PreviewFailure("NODE_DRAIN_REQUIRED");
+                        : validator.normalizeInstallPath(policy.installPath());
+        if (!Objects.equals(installPath, previousInstallPath) && "REMOTE".equals(node.mode()))
+            throw new PreviewFailure("NODE_DRAIN_REQUIRED");
         if ("REMOTE".equals(policy.mode())) {
             ops.requireCurrent(node);
-            requireReady(node.zlm());
+            validator.requireReady(node.zlm());
         }
         save(
                 "PREVIEW_ZLM_POLICY",
                 id,
                 node.zlm().name(),
                 () -> {
-                    var latest = requireNode(id);
+                    var latest = validator.requireNode(id);
                     if (latest.version() != policy.version())
                         throw new PreviewFailure("NODE_CONFIGURATION_CHANGED");
                     if (repository.hasOwnership(id)
@@ -275,14 +270,14 @@ public final class ZlmDirectService {
 
     public void credential(String id, Credential credential, AuditContextDto context) {
         administrator();
-        var node = requireNode(id);
+        var node = validator.requireNode(id);
         if (node.opsSource() != null) throw new PreviewFailure("OPS_SYNC_REQUIRED");
         if (credential == null || node.version() != credential.version())
             throw new PreviewFailure("NODE_CONFIGURATION_CHANGED");
-        String secret = requireSecret(credential.secret());
+        String secret = validator.requireSecret(credential.secret());
         Path file = secretPath(id);
         var replacement =
-                connection(
+                validator.connection(
                         id,
                         node.zlm().name(),
                         node.zlm().apiUri().getHost(),
@@ -291,17 +286,17 @@ public final class ZlmDirectService {
                         file);
         OpsPreviewCatalog.writeProtectedSecret(file, secret);
         try {
-            requireReady(replacement);
+            validator.requireReady(replacement);
             Path previous = node.zlm().secretFile();
             save(
                     "PREVIEW_ZLM_CREDENTIAL",
                     id,
                     node.zlm().name(),
                     () -> {
-                        var latest = requireNode(id);
+                        var latest = validator.requireNode(id);
                         if (latest.opsSource() != null)
                             throw new PreviewFailure("OPS_SYNC_REQUIRED");
-                        requireIdle(latest, credential.version());
+                        validator.requireIdle(latest, credential.version());
                         repository.zlmCredential(id, file, revision(), credential.version());
                         return null;
                     },
@@ -318,39 +313,20 @@ public final class ZlmDirectService {
 
     public void remove(String id, long version, AuditContextDto context) {
         administrator();
-        var node = requireNode(id);
+        var node = validator.requireNode(id);
         Path file = node.zlm().secretFile();
         save(
                 "PREVIEW_ZLM_DELETE",
                 id,
                 node.zlm().name(),
                 () -> {
-                    requireIdle(requireNode(id), version);
+                    validator.requireIdle(validator.requireNode(id), version);
                     repository.deleteZlm(id, version);
                     return null;
                 },
                 context);
         manager.invalidate(id);
         discardOwned(file);
-    }
-
-    private void requireIdle(PreviewNodeRepository.Node node, long version) {
-        if (node.version() != version
-                || "REMOTE".equals(node.mode())
-                || repository.hasOwnership(node.nodeId()))
-            throw new PreviewFailure("NODE_DRAIN_REQUIRED");
-    }
-
-    private void requireReady(ZlmDirectConnection connection) {
-        var deadline = PreviewDeadline.after(Duration.ofSeconds(5));
-        gateway.requireReady(connection, deadline);
-        gateway.version(connection, deadline);
-    }
-
-    private PreviewNodeRepository.Node requireNode(String id) {
-        var node = repository.node(id);
-        if (node == null || node.zlm() == null) throw new PreviewFailure("NODE_NOT_REGISTERED");
-        return node;
     }
 
     private Item item(PreviewNodeRepository.Node node, PreviewNodeManager.NodeStatus state) {
@@ -377,43 +353,6 @@ public final class ZlmDirectService {
                 manager.directVersion(node.nodeId()));
     }
 
-    private ZlmDirectConnection connection(
-            String id, String name, String host, int port, String mediaAddress, Path file) {
-        try {
-            String media = mediaAddress == null || mediaAddress.isBlank() ? host : mediaAddress;
-            return new ZlmDirectConnection(
-                    id, name, URI.create("http://" + host + ":" + port), file, media);
-        } catch (RuntimeException invalid) {
-            throw new PreviewFailure("ZLM_REGISTRATION_INVALID");
-        }
-    }
-
-    private void requirePolicy(int priority, PreviewBudget budget) {
-        if (priority < 0 || priority > 10000 || budget == null || budget.maxTranscodes() != 0)
-            throw new PreviewFailure("NODE_BUDGET_MISMATCH");
-    }
-
-    private static String requireSecret(String value) {
-        if (value == null
-                || value.isEmpty()
-                || value.length() > 256
-                || !value.equals(value.strip()))
-            throw new PreviewFailure("ZLM_REGISTRATION_INVALID");
-        for (int i = 0; i < value.length(); i++)
-            if (value.charAt(i) < 32 || value.charAt(i) > 126)
-                throw new PreviewFailure("ZLM_REGISTRATION_INVALID");
-        return value;
-    }
-
-    private static String normalizeInstallPath(String value) {
-        if (value == null) return null;
-        String path = value.strip();
-        if (path.isEmpty()) return null;
-        if (path.length() > 512 || path.codePoints().anyMatch(Character::isISOControl))
-            throw new PreviewFailure("ZLM_REGISTRATION_INVALID");
-        return path;
-    }
-
     private Path secretPath(String id) {
         return credentials.directory().resolve("." + id + "-" + UUID.randomUUID() + ".secret");
     }
@@ -424,16 +363,16 @@ public final class ZlmDirectService {
         URI api = URI.create(instance.apiUrl());
         Path file = secretPath(id);
         var candidate =
-                connection(
+                validator.connection(
                         id,
                         instance.name(),
                         api.getHost(),
                         api.getPort(),
                         instance.mediaAddress(),
                         file);
-        OpsPreviewCatalog.writeProtectedSecret(file, requireSecret(handoff.apiSecret()));
+        OpsPreviewCatalog.writeProtectedSecret(file, validator.requireSecret(handoff.apiSecret()));
         try {
-            requireReady(candidate);
+            validator.requireReady(candidate);
             return candidate;
         } catch (RuntimeException failure) {
             discard(file);

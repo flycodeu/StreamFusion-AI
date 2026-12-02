@@ -3,10 +3,10 @@ package com.streamfusion.platform.media.preview.execution;
 import com.streamfusion.platform.media.preview.PreviewDeadline;
 import com.streamfusion.platform.media.preview.PreviewFailure;
 import com.streamfusion.platform.media.preview.PreviewModels;
-import com.streamfusion.platform.media.preview.node.PreviewNodeManager;
-import com.streamfusion.platform.media.preview.node.PreviewNodeRepository;
-import com.streamfusion.platform.media.preview.node.RemotePreviewExecutor;
-import com.streamfusion.platform.media.preview.node.ZlmDirectExecutor;
+import com.streamfusion.platform.media.preview.node.repository.PreviewNodeRepository;
+import com.streamfusion.platform.media.preview.node.service.PreviewNodeManager;
+import com.streamfusion.platform.media.preview.node.service.RemotePreviewExecutor;
+import com.streamfusion.platform.media.preview.node.service.ZlmDirectExecutor;
 import java.net.URI;
 import java.util.List;
 import java.util.Set;
@@ -25,7 +25,7 @@ public final class PreviewRoutingExecutor implements PreviewExecutor {
     private final ZlmDirectExecutor direct;
     private final PreviewNodeManager manager;
     private final PreviewNodeRepository repository;
-    private final com.streamfusion.platform.media.preview.node.PreviewScheduler scheduler;
+    private final com.streamfusion.platform.media.preview.node.service.PreviewScheduler scheduler;
     private final java.util.Map<String, Integer> retries =
             new java.util.concurrent.ConcurrentHashMap<>();
     private final java.util.Map<String, List<String>> requestedCodecs =
@@ -38,7 +38,7 @@ public final class PreviewRoutingExecutor implements PreviewExecutor {
             ZlmDirectExecutor direct,
             PreviewNodeManager manager,
             PreviewNodeRepository repository,
-            com.streamfusion.platform.media.preview.node.PreviewScheduler scheduler) {
+            com.streamfusion.platform.media.preview.node.service.PreviewScheduler scheduler) {
         this.local = local;
         this.remote = remote;
         this.direct = direct;
@@ -52,7 +52,7 @@ public final class PreviewRoutingExecutor implements PreviewExecutor {
             RemotePreviewExecutor remote,
             PreviewNodeManager manager,
             PreviewNodeRepository repository,
-            com.streamfusion.platform.media.preview.node.PreviewScheduler scheduler) {
+            com.streamfusion.platform.media.preview.node.service.PreviewScheduler scheduler) {
         this(local, remote, null, manager, repository, scheduler);
     }
 

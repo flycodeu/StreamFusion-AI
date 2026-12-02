@@ -15,6 +15,7 @@ describe('file-based business page resolution', () => {
       '/monitor/ApiDocs',
       '/monitor/Audit',
       '/monitor/Diagnostics',
+      '/monitor/Overview',
       '/monitor/Server',
       '/preview/Center',
       '/preview/Nodes',

@@ -17,7 +17,7 @@ public class CameraPlatformDirectoryController {
     private final CameraPlatformDirectoryService service;
 
     @PostMapping
-    @Operation(summary = "按父节点分页读取区域；未指定父节点时只读取根区域")
+    @Operation(summary = "按父节点分页读取平台区域目录")
     public R<CameraPlatformDirectoryService.Regions> regions(
             @RequestBody CameraPlatformDirectoryService.Query query) {
         try {

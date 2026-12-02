@@ -5,7 +5,7 @@ import { ID_INJECTION_KEY, ZINDEX_INJECTION_KEY } from 'element-plus'
 import type { StatusChannel, StatusSearch } from './api/types'
 import type { Ref } from 'vue'
 import Status from './CameraStatusPage.vue'
-import StatusCard from './StatusCard.vue'
+import StatusCard from './runs/StatusCard.vue'
 import { ApiRequestError } from '../../../lib/http/error'
 
 const mock = vi.hoisted(() => ({
@@ -18,7 +18,7 @@ vi.mock('vue-router', async (importOriginal) => ({
   ...(await importOriginal<typeof import('vue-router')>()),
   useRoute: () => mock.route,
 }))
-vi.mock('./useStatusPage', async () => {
+vi.mock('./runs/useStatusPage', async () => {
   const { ref } = await import('vue')
   return {
     useStatusPage: (query: Ref<StatusSearch>) => {

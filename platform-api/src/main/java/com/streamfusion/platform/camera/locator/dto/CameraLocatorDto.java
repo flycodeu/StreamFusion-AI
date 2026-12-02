@@ -1,6 +1,6 @@
 package com.streamfusion.platform.camera.locator.dto;
 
-import com.streamfusion.platform.camera.source.dto.SecretWrite;
+import com.streamfusion.platform.common.crypto.SecretWrite;
 import io.swagger.v3.oas.annotations.media.Schema;
 
 public record CameraLocatorDto(

@@ -1,3 +1,4 @@
+import { sessionState } from '../../../session/state'
 import { request } from '../../../api/client'
 import { empty, id, page } from '../../../api/parse'
 import {
@@ -96,6 +97,7 @@ export async function createPreviewLease(input: {
   usage: PreviewUsage
   videoCodecs: string[]
 }) {
+  const epoch = sessionState.epoch
   const body = { ...input, videoCodecs: [...input.videoCodecs] }
   const create = () =>
     request({
@@ -109,7 +111,7 @@ export async function createPreviewLease(input: {
   try {
     return withLeaseReceipt(await create())
   } catch (cause) {
-    if (!isUnknownPreviewReceipt(cause)) throw cause
+    if (sessionState.epoch !== epoch || !isUnknownPreviewReceipt(cause)) throw cause
     return withLeaseReceipt(await create())
   }
 }
@@ -148,8 +150,8 @@ export async function renewPreviewLease(leaseId: string) {
   )
 }
 export async function deletePreviewLease(leaseId: string) {
-  // The server treats DELETE by lease ID as idempotent. A lost receipt or a
-  // still-running cleanup must be confirmed before this slot can be reused.
+  // Retry only this retired viewer. Replacing a tile uses a different lease.
+  const epoch = sessionState.epoch
   const retryDelays = [500, 1500, 9000]
   for (let attempt = 0; ; attempt++) {
     try {
@@ -175,6 +177,7 @@ export async function deletePreviewLease(leaseId: string) {
       )
         throw cause
       await new Promise((resolve) => globalThis.setTimeout(resolve, retryDelays[attempt]))
+      if (sessionState.epoch !== epoch) throw cause
     }
   }
 }

@@ -4,7 +4,7 @@ import com.streamfusion.platform.common.exception.BusinessException;
 import com.streamfusion.platform.common.exception.ErrorCode;
 import com.streamfusion.platform.common.security.ModuleRegistry;
 import com.streamfusion.platform.common.web.ApiErrorWriter;
-import com.streamfusion.platform.inspection.evidence.InspectionNodeAuthentication;
+import com.streamfusion.platform.inspection.evidence.config.InspectionNodeAuthentication;
 import com.streamfusion.platform.system.auth.controller.AuthController;
 import com.streamfusion.platform.system.auth.security.ModuleAuthorizationService;
 import com.streamfusion.platform.system.auth.service.CurrentUserService;

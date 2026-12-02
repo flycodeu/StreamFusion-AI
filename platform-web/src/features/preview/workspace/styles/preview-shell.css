@@ -1,0 +1,111 @@
+/**
+ * Outer shell, toolbar, canvas, and multi-screen grid styles for the live-preview workspace.
+ */
+.preview-page {
+  --preview-ink: #0f172a;
+  --preview-muted: #64748b;
+  --preview-line: #e2e8f0;
+  --preview-hover: #f1f5f9;
+  --preview-accent: #2563eb;
+  position: relative;
+  display: flex;
+  width: 100%;
+  height: calc(100dvh - var(--header-height));
+  min-height: 0;
+  overflow: hidden;
+  background: #f1f5f9;
+  color: var(--preview-ink);
+}
+.preview-stage {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  padding: clamp(10px, 1vw, 16px);
+  gap: 12px;
+}
+.stage-toolbar {
+  flex-shrink: 0;
+  min-width: 0;
+  padding: 8px 14px;
+  border: 1px solid var(--preview-line);
+  border-radius: 10px;
+  background: #ffffff;
+}
+.stage-toolbar > div {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 12px;
+}
+.stage-toolbar h2 {
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 16px;
+  font-weight: 600;
+  color: #0f172a;
+}
+.preview-canvas {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  overflow: auto;
+}
+.preview-grid {
+  display: grid;
+  grid-template-columns: repeat(var(--layout-columns), minmax(0, 1fr));
+  grid-template-rows: repeat(var(--layout-rows), minmax(0, 1fr));
+  width: 100%;
+  height: 100%;
+  min-height: var(--layout-min-height);
+  gap: 8px;
+}
+.preview-grid.dense {
+  gap: 5px;
+}
+.preview-grid .lead {
+  grid-column: span var(--layout-lead-span);
+  grid-row: span var(--layout-lead-span);
+}
+.catalog-backdrop {
+  display: none;
+}
+.device-empty {
+  display: grid;
+  flex: 1;
+  place-items: center;
+  border: 1px solid var(--preview-line);
+  border-radius: 10px;
+  background: #ffffff;
+}
+@media (max-width: 1100px) {
+  .catalog-backdrop {
+    position: absolute;
+    inset: 0;
+    display: block;
+    z-index: 19;
+    border: 0;
+    background: #26374430;
+  }
+}
+@media (max-width: 680px) {
+  .preview-stage {
+    padding: 10px;
+    gap: 10px;
+  }
+  .preview-grid {
+    min-width: var(--layout-narrow-width);
+    min-height: var(--layout-narrow-height);
+    gap: 6px;
+  }
+  .preview-grid.layout-1 {
+    min-height: 260px;
+  }
+  .preview-grid.layout-2 {
+    grid-template-columns: 1fr;
+    grid-template-rows: repeat(2, minmax(0, 1fr));
+  }
+}

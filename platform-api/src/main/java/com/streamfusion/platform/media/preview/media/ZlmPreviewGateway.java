@@ -9,9 +9,6 @@ import com.streamfusion.platform.media.preview.PreviewFailure;
 import com.streamfusion.platform.media.preview.PreviewModels;
 import com.streamfusion.platform.media.runtime.service.MediaRuntimeService.ActiveZlm;
 import java.net.URI;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -21,17 +18,16 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
+/** ZLM 本地/托管实例预览流媒体网关：管理拉流代理、WebRTC 握手、音频适配及转码协调。 */
 @Component
 public class ZlmPreviewGateway implements PreviewMediaGateway {
     private static final Logger LOG = LoggerFactory.getLogger(ZlmPreviewGateway.class);
 
-    private static final Duration MIN_START_REMAINING = Duration.ofSeconds(10);
-    private static final Duration RECOVERY_BUDGET = Duration.ofMillis(500);
     private final ZlmPreviewClient client;
-    private final com.streamfusion.platform.media.preview.execution.PreviewRuntimeProvider runtimes;
     private final PreviewTranscodeRegistry registry;
     private final PreviewProcessInspector processes;
     private final HttpMediaRelay relay;
+    private final ZlmTranscodeGateway transcodeGateway;
     private final java.util.concurrent.ConcurrentMap<String, Long> uncertainOpens =
             new java.util.concurrent.ConcurrentHashMap<>();
 
@@ -51,10 +47,11 @@ public class ZlmPreviewGateway implements PreviewMediaGateway {
             PreviewProcessInspector processes,
             HttpMediaRelay relay) {
         this.client = new ZlmPreviewClient(json);
-        this.runtimes = runtimes;
         this.registry = registry;
         this.processes = processes;
         this.relay = relay;
+        this.transcodeGateway = new ZlmTranscodeGateway(this.client, runtimes, registry, processes);
+        this.transcodeGateway.attachCloser(this::close);
     }
 
     @Override
@@ -92,7 +89,8 @@ public class ZlmPreviewGateway implements PreviewMediaGateway {
     @Override
     public boolean requiresAudioTranscode(Stream upstream, PreviewDeadline deadline) {
         if (!PreviewEncodingProfile.carriesAudio(
-                encodingConfig(upstream, deadline).path("ffmpeg.cmd").asText())) return false;
+                transcodeGateway.encodingConfig(upstream, deadline).path("ffmpeg.cmd").asText()))
+            return false;
         var params = tuple(upstream.app(), upstream.id());
         params.put("schema", "rtsp");
         return PreviewAudioTracks.requiresNormalization(
@@ -243,134 +241,14 @@ public class ZlmPreviewGateway implements PreviewMediaGateway {
 
     @Override
     public String transcodeConfiguration(Stream source, PreviewDeadline deadline) {
-        return encodingFingerprint(encodingConfig(source, deadline));
-    }
-
-    private JsonNode encodingConfig(Stream source, PreviewDeadline deadline) {
-        JsonNode configs =
-                client.call(source.runtime(), "getServerConfig", Map.of(), deadline).path("data");
-        if (!configs.isArray() || configs.isEmpty())
-            throw new PreviewFailure("TRANSCODE_NOT_CONFIGURED");
-        return configs.get(0);
-    }
-
-    private String encodingFingerprint(JsonNode config) {
-        try {
-            String value =
-                    config.path("ffmpeg.bin").asText()
-                            + "\n"
-                            + config.path("ffmpeg.cmd").asText()
-                            + "\n"
-                            + config.path("rtsp.port").asText()
-                            + "\n"
-                            + config.path("rtmp.port").asText()
-                            + "\n"
-                            + runtimes.activeFfmpeg().map(Object::toString).orElse("");
-            return java.util.HexFormat.of()
-                    .formatHex(
-                            java.security.MessageDigest.getInstance("SHA-256")
-                                    .digest(value.getBytes(StandardCharsets.UTF_8)));
-        } catch (java.security.NoSuchAlgorithmException ex) {
-            throw new IllegalStateException("SHA-256 unavailable", ex);
-        }
+        return transcodeGateway.encodingFingerprint(
+                transcodeGateway.encodingConfig(source, deadline));
     }
 
     @Override
     public Transcode transcode(
             Stream source, String outputId, String configuration, PreviewDeadline deadline) {
-        if (!source.app().matches("sf_preview_[a-f0-9]{12}")
-                || !source.id().matches("[a-f0-9]{32}")
-                || !(source.id() + "h264").equals(outputId))
-            throw new PreviewFailure("TRANSCODE_NOT_CONFIGURED");
-        JsonNode config = encodingConfig(source, deadline);
-        if (configuration != null && !configuration.equals(encodingFingerprint(config)))
-            throw new PreviewFailure("CONFIGURATION_CHANGED");
-        String command = config.path("ffmpeg.cmd").asText();
-        String binary = config.path("ffmpeg.bin").asText();
-        var selected = runtimes.activeFfmpeg();
-        if (selected.isEmpty()
-                || binary.isBlank()
-                || !command.startsWith("%s ")
-                || binary.chars().anyMatch(Character::isWhitespace)
-                || !command.matches(
-                        "(?s).*-(?:c:v|vcodec)\\s+(?:libx264|h264_nvenc|h264_qsv|h264_amf)(?:\\s.*|$)"))
-            throw new PreviewFailure("TRANSCODE_NOT_CONFIGURED");
-        try {
-            Path configured = Path.of(binary);
-            if (!configured.isAbsolute())
-                configured = source.runtime().executablePath().getParent().resolve(configured);
-            if (!Files.isSameFile(configured, selected.get().executablePath()))
-                throw new PreviewFailure("TRANSCODE_VERSION_MISMATCH");
-        } catch (java.io.IOException | java.nio.file.InvalidPathException ex) {
-            throw new PreviewFailure("TRANSCODE_NOT_CONFIGURED");
-        }
-        boolean audio = PreviewEncodingProfile.carriesAudio(command);
-        int rtsp = config.path("rtsp.port").asInt(0), rtmp = config.path("rtmp.port").asInt(0);
-        if (rtsp < 1 || rtsp > 65535 || !audio && (rtmp < 1 || rtmp > 65535))
-            throw new PreviewFailure("TRANSCODE_NOT_CONFIGURED");
-        String host = source.runtime().apiBase().getHost();
-        if (host.contains(":") && !host.startsWith("[")) host = "[" + host + "]";
-        // FFmpeg only receives a local random stream URL. Upstream credentials never enter its
-        // command.
-        String destination =
-                (audio ? "rtsp://" : "rtmp://")
-                        + host
-                        + ":"
-                        + (audio ? rtsp : rtmp)
-                        + "/"
-                        + source.app()
-                        + "/"
-                        + outputId;
-        Transcode reference;
-        try {
-            reference =
-                    new Transcode(
-                            outputId,
-                            java.util.HexFormat.of()
-                                    .formatHex(
-                                            java.security.MessageDigest.getInstance("MD5")
-                                                    .digest(
-                                                            destination.getBytes(
-                                                                    StandardCharsets.UTF_8))));
-        } catch (java.security.NoSuchAlgorithmException ex) {
-            throw new IllegalStateException("MD5 unavailable");
-        }
-        recover(source.runtime(), deadline);
-        if (!processes.exited(source.runtime(), source.app(), source.id(), outputId, deadline))
-            throw new PreviewFailure("TRANSCODE_RECOVERY_REQUIRED");
-        registry.register(source, reference);
-        try {
-            var result =
-                    client.call(
-                            source.runtime(),
-                            "addFFmpegSource",
-                            Map.of(
-                                    "src_url",
-                                    "rtsp://"
-                                            + host
-                                            + ":"
-                                            + rtsp
-                                            + "/"
-                                            + source.app()
-                                            + "/"
-                                            + source.id(),
-                                    "dst_url",
-                                    destination,
-                                    "timeout_ms",
-                                    "8000",
-                                    "enable_hls",
-                                    "0",
-                                    "enable_mp4",
-                                    "0"),
-                            deadline);
-            String key = result.path("data").path("key").asText();
-            if (!key.equalsIgnoreCase(reference.key()))
-                throw new PreviewFailure("ZLM_INVALID_RESPONSE");
-            registry.started(reference.key());
-            return reference;
-        } catch (PreviewFailure failure) {
-            throw new PreviewFailure(failure.reason(), reference);
-        }
+        return transcodeGateway.transcode(source, outputId, configuration, deadline);
     }
 
     @Override
@@ -455,7 +333,7 @@ public class ZlmPreviewGateway implements PreviewMediaGateway {
         relay.close(source.runtime().apiBase() + "/" + source.app() + "/" + source.id());
         if (output != null) {
             registry.releasing(output.key());
-            verifyTranscodeTarget(source, output, deadline);
+            transcodeGateway.verifyTranscodeTarget(source, output, deadline);
         }
         RuntimeException failure = null;
         try {
@@ -473,24 +351,8 @@ public class ZlmPreviewGateway implements PreviewMediaGateway {
             cleanupFailed("delStreamProxy", source, ex);
             if (failure == null) failure = ex;
         }
-        try {
-            var params = tuple(source.app(), source.id());
-            params.put("force", "1");
-            client.call(source.runtime(), "close_streams", params, deadline);
-        } catch (RuntimeException ex) {
-            cleanupFailed("closeSource", source, ex);
-            if (failure == null) failure = ex;
-        }
-        if (output != null) {
-            try {
-                var params = tuple(source.app(), output.id());
-                params.put("force", "1");
-                client.call(source.runtime(), "close_streams", params, deadline);
-            } catch (RuntimeException ex) {
-                cleanupFailed("closeOutput", source, ex);
-                if (failure == null) failure = ex;
-            }
-        }
+        requestStreamClose(source, source.id(), deadline);
+        if (output != null) requestStreamClose(source, output.id(), deadline);
         if (failure != null) throw new PreviewFailure("CLEANUP_PENDING");
         String identity = source.runtime().apiBase() + "/" + source.app() + "/" + source.id();
         Long notBefore = uncertainOpens.get(identity);
@@ -507,7 +369,7 @@ public class ZlmPreviewGateway implements PreviewMediaGateway {
         if (output != null) {
             if (!registry.canConfirmExit(output.key())) throw new PreviewFailure("CLEANUP_PENDING");
             try {
-                if (ffmpegKeys(source.runtime(), deadline).contains(output.key())
+                if (transcodeGateway.ffmpegKeys(source.runtime(), deadline).contains(output.key())
                         || !processes.exited(
                                 source.runtime(), source.app(), source.id(), output.id(), deadline))
                     throw new PreviewFailure("CLEANUP_PENDING");
@@ -515,6 +377,18 @@ public class ZlmPreviewGateway implements PreviewMediaGateway {
             } catch (RuntimeException pending) {
                 throw new PreviewFailure("CLEANUP_PENDING");
             }
+        }
+    }
+
+    private void requestStreamClose(Stream source, String streamId, PreviewDeadline deadline) {
+        var params = tuple(source.app(), streamId);
+        params.put("force", "1");
+        try {
+            client.call(source.runtime(), "close_streams", params, deadline);
+        } catch (RuntimeException ex) {
+            // The producer may already have removed the stream. Verify media, job and process
+            // state below before releasing the reservation.
+            cleanupFailed("close_streams", source, ex);
         }
     }
 
@@ -547,85 +421,11 @@ public class ZlmPreviewGateway implements PreviewMediaGateway {
     public boolean exists(Stream stream, PreviewDeadline deadline) {
         var params = tuple(stream.app(), stream.id());
         params.put("schema", "rtsp");
-        // This deployed ZLM omits getMediaList.data for an empty result. Use its explicit
-        // presence flag instead of treating missing JSON as either absence or corruption.
+        // This deployed ZLM omits getMediaList.data for an empty result; rely on the explicit flag.
         var online =
                 client.call(stream.runtime(), "isMediaOnline", params, deadline).path("online");
         if (!online.isBoolean()) throw new PreviewFailure("ZLM_INVALID_RESPONSE");
         return online.booleanValue();
-    }
-
-    private void verifyTranscodeTarget(Stream source, Transcode output, PreviewDeadline deadline) {
-        JsonNode jobs =
-                client.call(source.runtime(), "listFFmpegSource", Map.of(), deadline).path("data");
-        if (jobs.isNull() || jobs.isMissingNode()) return;
-        if (!jobs.isArray()) throw new PreviewFailure("CLEANUP_PENDING");
-        for (JsonNode job : jobs) {
-            if (!output.key().equalsIgnoreCase(job.path("key").asText())) continue;
-            if (!(localTuple(job.path("dst_url").asText(), "rtmp", source.app(), output.id())
-                            || localTuple(
-                                    job.path("dst_url").asText(),
-                                    "rtsp",
-                                    source.app(),
-                                    output.id()))
-                    || !localTuple(job.path("src_url").asText(), "rtsp", source.app(), source.id()))
-                throw new PreviewFailure("CLEANUP_DESTINATION_REJECTED");
-        }
-    }
-
-    private static boolean localTuple(String value, String scheme, String app, String id) {
-        try {
-            URI uri = URI.create(value);
-            String host = uri.getHost();
-            return scheme.equalsIgnoreCase(uri.getScheme())
-                    && ("127.0.0.1".equals(host)
-                            || "localhost".equalsIgnoreCase(host)
-                            || "::1".equals(host)
-                            || "[::1]".equals(host))
-                    && ("/" + app + "/" + id).equals(uri.getRawPath());
-        } catch (IllegalArgumentException invalid) {
-            return false;
-        }
-    }
-
-    private void recover(ActiveZlm runtime, PreviewDeadline deadline) {
-        Duration available = deadline.remaining().minus(MIN_START_REMAINING);
-        if (available.isNegative() || available.isZero()) return;
-        var pending = registry.nextRecoverable(runtime);
-        if (pending.isEmpty()) return;
-        var entry = pending.get();
-        var stream =
-                new Stream(
-                        runtime,
-                        entry.app(),
-                        entry.input(),
-                        VHOST + "/" + entry.app() + "/" + entry.input());
-        try {
-            close(
-                    stream,
-                    new Transcode(entry.output(), entry.key()),
-                    deadline.within(
-                            available.compareTo(RECOVERY_BUDGET) < 0
-                                    ? available
-                                    : RECOVERY_BUDGET));
-        } catch (PreviewFailure stillPending) {
-            deadline.check();
-        }
-    }
-
-    private java.util.Set<String> ffmpegKeys(ActiveZlm runtime, PreviewDeadline deadline) {
-        var result = client.call(runtime, "listFFmpegSource", Map.of(), deadline);
-        JsonNode values = result.path("data");
-        if (values.isMissingNode() || values.isNull()) return new java.util.HashSet<>();
-        if (!values.isArray()) throw new PreviewFailure("TRANSCODE_RECOVERY_REQUIRED");
-        var keys = new java.util.HashSet<String>();
-        for (JsonNode value : values) {
-            String key = value.path("key").asText();
-            if (!key.matches("[a-fA-F0-9]{32}"))
-                throw new PreviewFailure("TRANSCODE_RECOVERY_REQUIRED");
-            keys.add(key.toLowerCase(java.util.Locale.ROOT));
-        }
-        return keys;
     }
 
     private static LinkedHashMap<String, String> tuple(String app, String stream) {

@@ -32,6 +32,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+/** 相机状态只读查询服务，基于快照、配置版本与授权范围聚合分层巡检状态。 */
 @Service
 @RequiredArgsConstructor
 public class CameraStatusQueryService {

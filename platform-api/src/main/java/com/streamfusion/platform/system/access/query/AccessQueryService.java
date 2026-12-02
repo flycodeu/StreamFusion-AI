@@ -1,23 +1,19 @@
 package com.streamfusion.platform.system.access.query;
 
+import static com.streamfusion.platform.system.access.query.AccessQueryRules.*;
+
 import com.streamfusion.platform.common.exception.BusinessException;
 import com.streamfusion.platform.common.exception.ErrorCode;
-import com.streamfusion.platform.common.util.PlatformTime;
-import com.streamfusion.platform.common.util.SqlPatterns;
 import com.streamfusion.platform.common.validation.DecimalInput;
 import com.streamfusion.platform.system.access.query.mapper.AccessQueryMapper;
 import com.streamfusion.platform.system.access.service.AccessService;
 import com.streamfusion.platform.system.auth.security.ModuleAuthorizationService;
 import com.streamfusion.platform.system.auth.service.CurrentUserService;
 import java.time.Clock;
-import java.time.format.DateTimeFormatter;
-import java.util.ArrayList;
-import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -28,16 +24,11 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
+/** Read-only query and workbook export service for role, user, and menu access diagnostics. */
 @Service
 @RequiredArgsConstructor
 @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
 public class AccessQueryService {
-    private static final DateTimeFormatter EXPORT_TIME =
-            DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss").withZone(PlatformTime.ZONE);
-    private static final Comparator<AccessQueryViews.PageInfo> PAGE_ORDER =
-            Comparator.comparing(AccessQueryViews.PageInfo::menuPath)
-                    .thenComparing(AccessQueryViews.PageInfo::id);
-
     private final AccessQueryMapper queries;
     private final AccessPageCatalog pageCatalog;
     private final AccessService access;
@@ -51,41 +42,14 @@ public class AccessQueryService {
     public ExportFile exportPages(String keyword) {
         AccessQueryDto input = new AccessQueryDto();
         input.setKeyword(keyword);
-        Query query = validate(input);
-        List<AccessQueryViews.PageInfo> selected =
-                matchingPages(pageCatalog.byId().values(), query.term());
-        List<AccessQueryViews.PageInfo> effectivePages =
-                selected.stream().filter(AccessQueryService::pageEffective).toList();
-        List<AccessQueryRows.ExportAssignmentRow> assignments =
-                effectivePages.isEmpty()
-                        ? List.of()
-                        : queries.exportAssignments(
-                                effectivePages.stream()
-                                        .map(page -> Long.parseLong(page.id()))
-                                        .toList());
-        AccessQueryWorkbook.requireAssignmentLimit(assignments.size());
-        Map<Long, AccessQueryViews.UserIdentity> people = userIdentities.byId(assignments);
-        Map<Long, List<AccessQueryViews.UserIdentity>> byPage = new HashMap<>();
-        for (var assignment : assignments) {
-            byPage.computeIfAbsent(assignment.getMenuId(), ignored -> new ArrayList<>())
-                    .add(people.get(assignment.getId()));
-        }
-        List<AccessQueryWorkbook.PageRow> rows =
-                selected.stream()
-                        .map(
-                                page ->
-                                        new AccessQueryWorkbook.PageRow(
-                                                page,
-                                                byPage.getOrDefault(
-                                                        Long.parseLong(page.id()), List.of())))
-                        .toList();
-        String filename = "access-pages-" + EXPORT_TIME.format(clock.instant()) + ".xlsx";
-        return new ExportFile(filename, AccessQueryWorkbook.write(rows));
+        return AccessQueryExportService.exportPages(
+                validate(input), pageCatalog, queries, userIdentities, clock);
     }
 
     public AccessQueryViews.Result<AccessQueryViews.UserIdentity> users(AccessQueryDto input) {
         Query query = validate(input);
         return result(
+                clock,
                 userIdentities.list(queries.users(query.keyword(), query.offset(), query.size())),
                 query,
                 queries.userCount(query.keyword()),
@@ -97,7 +61,7 @@ public class AccessQueryService {
         Query query = validate(input);
         List<AccessQueryViews.PageInfo> matches =
                 matchingPages(pageCatalog.byId().values(), query.term());
-        return result(slice(matches, query), query, matches.size(), null, null);
+        return result(clock, slice(matches, query), query, matches.size(), null, null);
     }
 
     public AccessQueryViews.Result<AccessQueryViews.RoleOverview> roles(AccessQueryDto input) {
@@ -106,7 +70,7 @@ public class AccessQueryService {
         var roleRows = queries.roles(query.keyword(), query.offset(), query.size());
         List<Long> enabledRoleIds =
                 roleRows.stream()
-                        .filter(AccessQueryService::roleEnabled)
+                        .filter(AccessQueryRules::roleEnabled)
                         .map(AccessQueryRows.RoleRow::getId)
                         .toList();
         Map<Long, Long> effectiveByRole = new HashMap<>();
@@ -128,7 +92,7 @@ public class AccessQueryService {
                                                 row.getPageCount(),
                                                 effectiveByRole.getOrDefault(row.getId(), 0L)))
                         .toList();
-        return result(rows, query, queries.roleCount(query.keyword()), null, null);
+        return result(clock, rows, query, queries.roleCount(query.keyword()), null, null);
     }
 
     public AccessQueryViews.Result<AccessQueryViews.RolePage> rolePages(
@@ -152,7 +116,7 @@ public class AccessQueryService {
                                                 pageEffective(page) && roleEnabled(role),
                                                 roleBlockers(page, role)))
                         .toList();
-        return result(rows, query, matches.size(), null, null);
+        return result(clock, rows, query, matches.size(), null, null);
     }
 
     public AccessQueryViews.Result<AccessQueryViews.UserIdentity> roleUsers(
@@ -163,7 +127,7 @@ public class AccessQueryService {
         var rows =
                 userIdentities.list(
                         queries.roleUsers(id, query.keyword(), query.offset(), query.size()));
-        return result(rows, query, queries.roleUserCount(id, query.keyword()), null, null);
+        return result(clock, rows, query, queries.roleUserCount(id, query.keyword()), null, null);
     }
 
     public AccessQueryViews.Result<AccessQueryViews.PageOverview> pageOverview(
@@ -202,7 +166,7 @@ public class AccessQueryService {
                                                     : count.getEligibleUserCount());
                                 })
                         .toList();
-        return result(rows, query, matches.size(), null, null);
+        return result(clock, rows, query, matches.size(), null, null);
     }
 
     public AccessQueryViews.Result<AccessQueryViews.UserPage> userPages(
@@ -266,7 +230,7 @@ public class AccessQueryService {
                                                     grant.getActiveSourceCount()));
                                 })
                         .toList();
-        return result(rows, query, matches.size(), subject, null);
+        return result(clock, rows, query, matches.size(), subject, null);
     }
 
     public AccessQueryViews.Result<AccessQueryViews.PageUser> pageUsers(
@@ -277,7 +241,7 @@ public class AccessQueryService {
         Long uid = input.getUserId() == null ? null : DecimalInput.id(input.getUserId(), "userId");
         var subject = uid == null ? null : requireUser(uid);
         if (!input.isIncludeInactive() && !pageEffective(page))
-            return result(List.of(), query, 0, subject, page);
+            return result(clock, List.of(), query, 0, subject, page);
         List<AccessQueryRows.UserRow> selected =
                 queries.pageUsers(
                         mid,
@@ -326,6 +290,7 @@ public class AccessQueryService {
                                 })
                         .toList();
         return result(
+                clock,
                 rows,
                 query,
                 queries.pageUserCount(mid, uid, query.keyword(), input.isIncludeInactive()),
@@ -342,7 +307,7 @@ public class AccessQueryService {
         var subject = uid == null ? null : requireUser(uid);
         var inspection = uid == null ? null : inspect(mid, uid, page, subject);
         if (!input.isIncludeInactive() && !pageEffective(page))
-            return result(List.of(), query, 0, subject, page, inspection);
+            return result(clock, List.of(), query, 0, subject, page, inspection);
         var rows =
                 queries
                         .pageRoles(
@@ -362,6 +327,7 @@ public class AccessQueryService {
                                                 roleBlockers(page, row)))
                         .toList();
         return result(
+                clock,
                 rows,
                 query,
                 queries.pageRoleCount(mid, uid, query.keyword(), input.isIncludeInactive()),
@@ -396,20 +362,7 @@ public class AccessQueryService {
     private Query validate(AccessQueryDto input) {
         long actor = current.requireNormal().getId();
         authorization.recheckCurrentRequest(actor);
-        input.toPage();
-        String term = input.getKeyword() == null ? "" : input.getKeyword().strip();
-        if (term.codePointCount(0, term.length()) > 64
-                || (input.getModuleKey() != null
-                        && !input.getModuleKey().matches("[A-Za-z][A-Za-z0-9_:-]{0,63}"))) {
-            throw BusinessException.error(ErrorCode.VALIDATION_ERROR);
-        }
-        String keyword = term.isEmpty() ? null : SqlPatterns.escapeLike(term);
-        return new Query(
-                input.getPage(),
-                input.getSize(),
-                (long) (input.getPage() - 1) * input.getSize(),
-                term,
-                keyword);
+        return normalize(input);
     }
 
     private AccessQueryViews.UserIdentity requireUser(long id) {
@@ -423,107 +376,4 @@ public class AccessQueryService {
         if (role == null) throw BusinessException.error(ErrorCode.NOT_FOUND);
         return role;
     }
-
-    private static List<AccessQueryViews.PageInfo> matchingPages(
-            Collection<AccessQueryViews.PageInfo> pages, String term) {
-        return pages.stream().filter(page -> pageMatches(page, term)).sorted(PAGE_ORDER).toList();
-    }
-
-    private static boolean pageMatches(AccessQueryViews.PageInfo page, String term) {
-        return matches(page.menuPath(), term) || matches(page.path(), term);
-    }
-
-    private static boolean roleEnabled(AccessQueryRows.RoleRow role) {
-        return "ENABLED".equals(role.getStatus());
-    }
-
-    private static List<AccessQueryViews.Blocker> roleBlockers(
-            AccessQueryViews.PageInfo page, AccessQueryRows.RoleRow role) {
-        if (roleEnabled(role)) return page.blockers();
-        var blockers = new ArrayList<>(page.blockers());
-        blockers.add(
-                new AccessQueryViews.Blocker(
-                        "ROLE_DISABLED", role.getId().toString(), role.getName()));
-        return List.copyOf(blockers);
-    }
-
-    private static AccessQueryViews.RoleIdentity role(AccessQueryRows.RoleRow row) {
-        return new AccessQueryViews.RoleIdentity(
-                row.getId().toString(), row.getCode(), row.getName(), row.getStatus());
-    }
-
-    private static Map<Long, List<AccessQueryViews.RoleIdentity>> sources(
-            List<AccessQueryRows.SourceRow> rows) {
-        return rows.stream()
-                .collect(
-                        Collectors.groupingBy(
-                                AccessQueryRows.SourceRow::getSubjectId,
-                                Collectors.mapping(AccessQueryService::role, Collectors.toList())));
-    }
-
-    private static boolean pageEffective(AccessQueryViews.PageInfo page) {
-        return page != null && page.chainEnabled() && page.moduleRegistered();
-    }
-
-    private static boolean effective(AccessQueryViews.PageInfo page, long activeSources) {
-        return activeSources > 0 && pageEffective(page);
-    }
-
-    private static List<AccessQueryViews.Blocker> blockers(
-            AccessQueryViews.PageInfo page,
-            AccessQueryViews.UserIdentity user,
-            long sourceCount,
-            long activeSourceCount) {
-        List<AccessQueryViews.Blocker> result = new ArrayList<>(page.blockers());
-        if (sourceCount == 0)
-            result.add(new AccessQueryViews.Blocker("NO_PAGE_GRANT", page.id(), page.name()));
-        else if (activeSourceCount == 0)
-            result.add(new AccessQueryViews.Blocker("NO_ACTIVE_ROLE", user.id(), user.username()));
-        if (user.status() == 2)
-            result.add(new AccessQueryViews.Blocker("USER_DISABLED", user.id(), user.username()));
-        if (user.mustChangePassword())
-            result.add(
-                    new AccessQueryViews.Blocker(
-                            "PASSWORD_CHANGE_REQUIRED", user.id(), user.username()));
-        return List.copyOf(result);
-    }
-
-    private static boolean matches(String value, String keyword) {
-        return value != null
-                && value.toLowerCase(Locale.ROOT).contains(keyword.toLowerCase(Locale.ROOT));
-    }
-
-    private static <T> List<T> slice(List<T> rows, Query query) {
-        int start = (int) Math.min(rows.size(), query.offset());
-        return rows.subList(start, Math.min(rows.size(), start + query.size()));
-    }
-
-    private <T> AccessQueryViews.Result<T> result(
-            List<T> rows,
-            Query query,
-            long total,
-            AccessQueryViews.UserIdentity user,
-            AccessQueryViews.PageInfo page) {
-        return result(rows, query, total, user, page, null);
-    }
-
-    private <T> AccessQueryViews.Result<T> result(
-            List<T> rows,
-            Query query,
-            long total,
-            AccessQueryViews.UserIdentity user,
-            AccessQueryViews.PageInfo page,
-            AccessQueryViews.PageUser inspection) {
-        return new AccessQueryViews.Result<>(
-                List.copyOf(rows),
-                query.page(),
-                query.size(),
-                total,
-                clock.instant(),
-                user,
-                page,
-                inspection);
-    }
-
-    private record Query(int page, int size, long offset, String term, String keyword) {}
 }

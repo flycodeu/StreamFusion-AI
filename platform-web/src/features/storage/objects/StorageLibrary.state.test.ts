@@ -37,12 +37,12 @@ vi.mock('element-plus', () =>
   ),
 )
 vi.mock('../../../components/feedback/RequestError.vue', () => ({ default: {} }))
-vi.mock('./StorageUpload.vue', () => ({ default: {} }))
-vi.mock('./StorageFolderDelete.vue', () => ({ default: {} }))
-vi.mock('./StorageFileDelete.vue', () => ({ default: {} }))
-vi.mock('./StorageFileDetails.vue', () => ({ default: {} }))
-vi.mock('./StorageFolderTree.vue', () => ({ default: {} }))
-vi.mock('./StorageThumbnail.vue', () => ({ default: {} }))
+vi.mock('./dialogs/StorageUpload.vue', () => ({ default: {} }))
+vi.mock('./dialogs/StorageFolderDelete.vue', () => ({ default: {} }))
+vi.mock('./dialogs/StorageFileDelete.vue', () => ({ default: {} }))
+vi.mock('./components/StorageFileDetails.vue', () => ({ default: {} }))
+vi.mock('./components/StorageFolderTree.vue', () => ({ default: {} }))
+vi.mock('./components/StorageThumbnail.vue', () => ({ default: {} }))
 
 const first = { scopeId: '11', prefix: 'images/', version: '0' } as StorageScope
 const second = { scopeId: '22', prefix: 'other/', version: '0' } as StorageScope

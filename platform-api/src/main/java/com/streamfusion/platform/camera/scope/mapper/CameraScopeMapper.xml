@@ -48,7 +48,7 @@
    <if test="enabledOnly">AND d.lifecycle='ENABLED'</if>
  </select>
  <sql id="scopeDeviceName">
-   COALESCE(NULLIF(d.local_name,''),NULLIF(d.source_name,''),CONCAT('设备 ',d.id))
+   <include refid="com.streamfusion.platform.camera.device.mapper.CameraDeviceMapper.displayName"/>
  </sql>
  <sql id="scopeDeviceProjection">
    d.id,d.id AS device_id,d.version,NULL AS group_id,
@@ -56,7 +56,7 @@
    <include refid="scopeDeviceName"/> AS name
  </sql>
  <select id="devices" resultType="com.streamfusion.platform.camera.scope.mapper.CameraChannelScopeRow">
-   SELECT <include refid="scopeDeviceProjection"/> FROM camera_device d WHERE
+   SELECT <include refid="scopeDeviceProjection"/> FROM camera_device d <include refid="com.streamfusion.platform.camera.device.mapper.CameraDeviceMapper.displaySource"/> WHERE
      <choose><when test="!ids.isEmpty()">d.id IN <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach></when><otherwise>1=0</otherwise></choose>
    ORDER BY d.id
  </select>
@@ -88,11 +88,11 @@
    </when><otherwise> AND 1=0</otherwise></choose></if>
  </sql>
  <select id="cameraOptions" resultType="com.streamfusion.platform.camera.scope.mapper.CameraChannelScopeRow">
-   SELECT <include refid="scopeDeviceProjection"/> FROM camera_device d
+   SELECT <include refid="scopeDeviceProjection"/> FROM camera_device d <include refid="com.streamfusion.platform.camera.device.mapper.CameraDeviceMapper.displaySource"/>
    <include refid="cameraFilter"/> ORDER BY d.id LIMIT #{size} OFFSET #{offset}
  </select>
  <select id="cameraOptionCount" resultType="java.lang.Long">
-   SELECT COUNT(*) FROM camera_device d <include refid="cameraFilter"/>
+   SELECT COUNT(*) FROM camera_device d <include refid="com.streamfusion.platform.camera.device.mapper.CameraDeviceMapper.displaySource"/> <include refid="cameraFilter"/>
  </select>
  <select id="scopeVersions" resultType="com.streamfusion.platform.camera.scope.entity.CameraUserScopeEntity">SELECT user_id,version FROM camera_user_scope ORDER BY user_id LIMIT 10001</select>
  <select id="usersForGroups" resultType="java.lang.Long">SELECT DISTINCT user_id FROM camera_user_group_grant WHERE <choose><when test="!groups.isEmpty()">group_id IN <foreach collection="groups" item="gid" open="(" separator="," close=")">#{gid}</foreach></when><otherwise>1=0</otherwise></choose> ORDER BY user_id LIMIT 10001</select>

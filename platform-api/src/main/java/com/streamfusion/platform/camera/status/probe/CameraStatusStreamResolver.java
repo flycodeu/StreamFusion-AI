@@ -5,6 +5,7 @@ import com.streamfusion.platform.camera.driver.registry.StreamLocatorAdapterRegi
 import com.streamfusion.platform.camera.driver.spi.CameraAccessContext;
 import com.streamfusion.platform.camera.driver.spi.CameraAdapterException;
 import com.streamfusion.platform.camera.driver.spi.PlatformStatusAdapter;
+import com.streamfusion.platform.camera.driver.spi.StreamLocatorAdapter;
 import com.streamfusion.platform.camera.locator.entity.CameraLocatorEntity;
 import com.streamfusion.platform.camera.protocol.CameraRtspUri;
 import com.streamfusion.platform.camera.status.execution.CameraStatusWorker;
@@ -25,8 +26,50 @@ public class CameraStatusStreamResolver {
         return adapters.supports(kind);
     }
 
+    public StreamLocatorAdapter.ProbeMode probeMode(String kind) {
+        var mode = adapters.required(kind).probeMode();
+        return mode == null ? StreamLocatorAdapter.ProbeMode.DEVICE_RTSP : mode;
+    }
+
     public boolean acceptsEndpoint(String kind, String purpose) {
         return adapters.supports(kind) && adapters.required(kind).acceptsEndpoint(purpose);
+    }
+
+    public boolean acceptsEndpointScheme(String kind, String scheme) {
+        return adapters.required(kind).acceptsEndpointScheme(kind, scheme);
+    }
+
+    public String missingEndpointReason(String kind) {
+        if (!adapters.supports(kind)) return "LOCATOR_NOT_CONFIGURED";
+        String reason = adapters.required(kind).missingEndpointReason();
+        return reason == null ? "LOCATOR_NOT_CONFIGURED" : reason;
+    }
+
+    public StreamLocatorAdapter.TargetEndpoint resolveTargetEndpoint(
+            String kind,
+            JsonNode config,
+            StreamLocatorAdapter.TargetEndpoint sourceEndpoint,
+            int defaultRtspPort) {
+        var endpoint =
+                adapters.required(kind)
+                        .resolveTargetEndpoint(config, sourceEndpoint, defaultRtspPort);
+        return endpoint == null
+                ? new StreamLocatorAdapter.TargetEndpoint(sourceEndpoint.host(), defaultRtspPort)
+                : endpoint;
+    }
+
+    public String controlEndpointHost(
+            String kind,
+            StreamLocatorAdapter.TargetEndpoint sourceEndpoint,
+            String validatedTargetHost) {
+        String host =
+                adapters.required(kind).controlEndpointHost(sourceEndpoint, validatedTargetHost);
+        return host == null ? validatedTargetHost : host;
+    }
+
+    public boolean isMediaStream(String kind) {
+        return adapters.supports(kind)
+                && probeMode(kind) == StreamLocatorAdapter.ProbeMode.MEDIA_STREAM;
     }
 
     public boolean reportsUpstream(String kind) {

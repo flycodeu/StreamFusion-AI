@@ -3,7 +3,9 @@ package com.streamfusion.platform.camera.network;
 import com.streamfusion.platform.camera.config.CameraProperties;
 import com.streamfusion.platform.common.exception.BusinessException;
 import com.streamfusion.platform.common.exception.ErrorCode;
+import com.streamfusion.platform.common.exception.details.ValidationDetails;
 import java.net.InetAddress;
+import java.util.List;
 import java.util.Locale;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
@@ -20,27 +22,70 @@ public class CameraNetworkPolicy {
 
     public String host(String value, String policyKey) {
         policy(policyKey);
-        value = storedHost(value);
-        var policy = properties.getNetworkPolicies().get(policyKey);
-        byte[] literal = literal(value);
-        if (literal != null) {
+        var target = destination(value);
+        if (match(properties.getNetworkPolicies().get(policyKey), target) < 0) throw invalid();
+        return target.host();
+    }
+
+    /** A single approved policy must cover the complete operation, including every scan address. */
+    public String resolvePolicy(String requested, List<String> hosts) {
+        if (hosts.isEmpty()) throw invalid();
+        if (requested != null) {
+            hosts.forEach(value -> host(value, requested));
+            return requested;
+        }
+        var targets = hosts.stream().map(this::destination).toList();
+        String selected = null;
+        int best = -1;
+        boolean ambiguous = false;
+        for (var entry : properties.getNetworkPolicies().entrySet()) {
+            int score = targets.stream().mapToInt(t -> match(entry.getValue(), t)).min().orElse(-1);
+            if (score < 0) continue;
+            if (score > best) {
+                best = score;
+                selected = entry.getKey();
+                ambiguous = false;
+            } else if (score == best) {
+                ambiguous = true;
+            }
+        }
+        if (selected == null || ambiguous)
+            throw BusinessException.error(
+                            ErrorCode.VALIDATION_ERROR,
+                            new ValidationDetails(
+                                    List.of(
+                                            ValidationDetails.FieldError.invalid(
+                                                    "networkPolicyKey"))))
+                    .diagnosed(ambiguous ? "CAMERA_NETWORK_AMBIGUOUS" : "CAMERA_NETWORK_UNMATCHED");
+        return selected;
+    }
+
+    private record Destination(String host, byte[] address) {}
+
+    private Destination destination(String value) {
+        String host = storedHost(value);
+        byte[] bytes = literal(host);
+        if (bytes != null) {
             try {
-                var address = InetAddress.getByAddress(literal);
+                var address = InetAddress.getByAddress(bytes);
                 if (address.isAnyLocalAddress()
                         || address.isLoopbackAddress()
                         || address.isLinkLocalAddress()
                         || address.isMulticastAddress()) throw invalid();
-                if (policy.getCidrs().stream().noneMatch(cidr -> contains(cidr, literal)))
-                    throw invalid();
-                return value;
             } catch (java.net.UnknownHostException ex) {
                 throw invalid();
             }
-        }
-        if (value.equals("localhost")
-                || value.endsWith(".localhost")
-                || policy.getHosts().stream().noneMatch(value::equalsIgnoreCase)) throw invalid();
-        return value;
+        } else if (host.equals("localhost") || host.endsWith(".localhost")) throw invalid();
+        return new Destination(host, bytes);
+    }
+
+    private static int match(CameraProperties.NetworkPolicy policy, Destination target) {
+        if (target.address() == null)
+            return policy.getHosts().stream().anyMatch(target.host()::equalsIgnoreCase) ? 0 : -1;
+        return policy.getCidrs().stream()
+                .mapToInt(cidr -> matchingPrefix(cidr, target.address()))
+                .max()
+                .orElse(-1);
     }
 
     /**
@@ -90,24 +135,24 @@ public class CameraNetworkPolicy {
         }
     }
 
-    private static boolean contains(String cidr, byte[] value) {
+    private static int matchingPrefix(String cidr, byte[] value) {
         try {
             String[] parts = cidr.split("/", -1);
-            if (parts.length != 2) return false;
+            if (parts.length != 2) return -1;
             byte[] network = literal(parts[0]);
             int bits = Integer.parseInt(parts[1]);
             if (network == null
                     || network.length != value.length
                     || bits < 0
-                    || bits > network.length * 8) return false;
+                    || bits > network.length * 8) return -1;
             for (int i = 0; i < network.length; i++) {
                 int used = Math.min(8, Math.max(0, bits - i * 8));
                 int mask = (0xff << (8 - used)) & 0xff;
-                if ((network[i] & mask) != (value[i] & mask)) return false;
+                if ((network[i] & mask) != (value[i] & mask)) return -1;
             }
-            return true;
+            return bits;
         } catch (RuntimeException ex) {
-            return false;
+            return -1;
         }
     }
 

@@ -1,5 +1,6 @@
 package com.streamfusion.platform.camera.config;
 
+import com.streamfusion.platform.common.crypto.CryptoKeyRing;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -13,7 +14,7 @@ import org.springframework.stereotype.Component;
 @Setter
 @Component
 @ConfigurationProperties(prefix = "platform.camera")
-public class CameraProperties {
+public class CameraProperties implements CryptoKeyRing {
     private String activeKeyId = "";
     private Map<String, String> keys = new LinkedHashMap<>();
     private Map<String, NetworkPolicy> networkPolicies = new LinkedHashMap<>();
@@ -31,13 +32,6 @@ public class CameraProperties {
                                                 ? entry.getKey()
                                                 : entry.getValue().getName()))
                 .toList();
-    }
-
-    /** Selects the sole configured policy when omitted; callers still validate access. */
-    public String defaultNetworkPolicyKey(String key) {
-        return key == null && networkPolicies.size() == 1
-                ? networkPolicies.keySet().iterator().next()
-                : key;
     }
 
     @Getter

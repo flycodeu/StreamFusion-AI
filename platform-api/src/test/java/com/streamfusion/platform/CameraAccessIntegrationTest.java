@@ -47,15 +47,7 @@ class CameraAccessIntegrationTest extends CameraTestSupport {
                                 "clientRequestId",
                                 requestId(),
                                 "connection",
-                                Map.of(
-                                        "method",
-                                        kind,
-                                        "name",
-                                        "模拟相机",
-                                        "streamUrls",
-                                        List.of(url),
-                                        "networkPolicyKey",
-                                        "test")),
+                                Map.of("method", kind, "name", "模拟相机", "streamUrls", List.of(url))),
                         202);
         var work = jobs.claim(created.path("jobId").asLong());
         assertThat(work.payload().connection().rtspUrls()).isNull();

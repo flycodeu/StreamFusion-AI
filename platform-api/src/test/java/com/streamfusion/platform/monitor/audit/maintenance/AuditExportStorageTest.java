@@ -3,6 +3,7 @@ package com.streamfusion.platform.monitor.audit.maintenance;
 import static org.assertj.core.api.Assertions.*;
 
 import com.streamfusion.platform.common.config.PlatformProperties;
+import com.streamfusion.platform.monitor.audit.maintenance.service.AuditExportStorage;
 import java.io.ByteArrayOutputStream;
 import java.nio.file.Path;
 import java.time.Duration;

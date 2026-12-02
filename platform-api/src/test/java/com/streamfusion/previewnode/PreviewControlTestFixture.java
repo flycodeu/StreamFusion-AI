@@ -5,7 +5,7 @@ import static org.mockito.Mockito.*;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.streamfusion.platform.media.preview.control.PreviewControlTls;
 import com.streamfusion.platform.media.preview.execution.PreviewExecutor;
-import com.streamfusion.platform.media.preview.node.PreviewNodeClient;
+import com.streamfusion.platform.media.preview.node.gateway.PreviewNodeClient;
 import java.net.InetSocketAddress;
 import java.net.URI;
 import java.nio.file.Files;

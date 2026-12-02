@@ -14,7 +14,7 @@ public record CameraConnection(
         String username,
         String password,
         Integer rtspPort,
-        String networkPolicyKey,
+        @Schema(description = "可选；省略时按设备地址匹配部署配置") String networkPolicyKey,
         String sourceId,
         String sourceVersion,
         List<String> rtspUrls,

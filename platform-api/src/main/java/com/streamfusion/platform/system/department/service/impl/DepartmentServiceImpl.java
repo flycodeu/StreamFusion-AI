@@ -1,5 +1,7 @@
 package com.streamfusion.platform.system.department.service.impl;
 
+import static com.streamfusion.platform.system.department.service.DepartmentRules.*;
+
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.streamfusion.platform.audit.pojo.dto.AuditContextDto;
@@ -7,6 +9,7 @@ import com.streamfusion.platform.audit.service.AuditService;
 import com.streamfusion.platform.common.exception.BusinessException;
 import com.streamfusion.platform.common.exception.ErrorCode;
 import com.streamfusion.platform.common.util.PlatformTime;
+import com.streamfusion.platform.common.validation.VersionCounter;
 import com.streamfusion.platform.system.access.mapper.AccessMapper;
 import com.streamfusion.platform.system.access.service.AccessService;
 import com.streamfusion.platform.system.auth.security.ModuleAuthorizationService;
@@ -31,7 +34,6 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import lombok.RequiredArgsConstructor;
@@ -41,12 +43,13 @@ import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
+/**
+ * Manages department hierarchy writes and multi-department user bindings; tree rules live in {@link
+ * DepartmentRules}.
+ */
 @Service
 @RequiredArgsConstructor
 public class DepartmentServiceImpl implements DepartmentService {
-    private static final int MAX_NODES = 1000;
-    private static final int MAX_DEPTH = 8;
-
     private final DepartmentMapper departments;
     private final DepartmentRules rules;
     private final UserService users;
@@ -66,11 +69,11 @@ public class DepartmentServiceImpl implements DepartmentService {
         }
         if (name != null && name.isEmpty()) name = null;
         List<DepartmentEntity> all = load();
-        Map<Long, List<DepartmentEntity>> children = children(all);
+        Map<Long, List<DepartmentEntity>> childrenMap = children(all);
         Map<Long, Long> counts = counts();
         List<DepartmentNodeVo> roots = new ArrayList<>();
-        for (DepartmentEntity root : children.getOrDefault(null, List.of())) {
-            DepartmentNodeVo node = filtered(root, children, counts, name);
+        for (DepartmentEntity root : childrenMap.getOrDefault(null, List.of())) {
+            DepartmentNodeVo node = filtered(root, childrenMap, counts, name);
             if (node != null) roots.add(node);
         }
         return List.copyOf(roots);
@@ -96,8 +99,8 @@ public class DepartmentServiceImpl implements DepartmentService {
         long actorId = lockActor();
         List<DepartmentEntity> all = load();
         if (all.size() >= MAX_NODES) throw BusinessException.error(ErrorCode.CONFLICT);
-        Map<Long, DepartmentEntity> byId = byId(all);
-        validatePlacement(values.parentId(), null, byId, children(all));
+        Map<Long, DepartmentEntity> byIdMap = byId(all);
+        validatePlacement(values.parentId(), null, byIdMap, children(all));
         uniqueSibling(values, null, all);
         DepartmentEntity dept = new DepartmentEntity();
         dept.setParentId(values.parentId());
@@ -136,14 +139,14 @@ public class DepartmentServiceImpl implements DepartmentService {
         DepartmentRules.Values values = rules.write(input);
         long actorId = lockActor();
         List<DepartmentEntity> all = load();
-        Map<Long, DepartmentEntity> byId = byId(all);
-        DepartmentEntity current = byId.get(deptId);
+        Map<Long, DepartmentEntity> byIdMap = byId(all);
+        DepartmentEntity current = byIdMap.get(deptId);
         if (current == null) throw BusinessException.error(ErrorCode.NOT_FOUND);
         if (!current.getVersion().equals(version)) {
             throw BusinessException.error(ErrorCode.VERSION_CONFLICT);
         }
-        com.streamfusion.platform.common.validation.VersionCounter.requireIncrementable(version);
-        validatePlacement(values.parentId(), deptId, byId, children(all));
+        VersionCounter.requireIncrementable(version);
+        validatePlacement(values.parentId(), deptId, byIdMap, children(all));
         uniqueSibling(values, deptId, all);
         try {
             if (departments.update(
@@ -247,7 +250,7 @@ public class DepartmentServiceImpl implements DepartmentService {
         if (!target.getVersion().equals(version)) {
             throw BusinessException.error(ErrorCode.VERSION_CONFLICT);
         }
-        com.streamfusion.platform.common.validation.VersionCounter.requireIncrementable(version);
+        VersionCounter.requireIncrementable(version);
         if (!replaceUserBindings(id, selected, actorId, context)) return userDepartments(userId);
         if (!users.update(
                 null,
@@ -347,54 +350,9 @@ public class DepartmentServiceImpl implements DepartmentService {
                                 .orderByAsc(DepartmentEntity::getId)
                                 .last("LIMIT 1001"));
         if (all.size() > MAX_NODES) throw BusinessException.error(ErrorCode.CONFLICT);
-        Map<Long, DepartmentEntity> byId = byId(all);
-        for (DepartmentEntity dept : all) depth(dept.getId(), byId, new HashSet<>());
+        Map<Long, DepartmentEntity> byIdMap = byId(all);
+        for (DepartmentEntity dept : all) depth(dept.getId(), byIdMap, new HashSet<>());
         return all;
-    }
-
-    private static void validatePlacement(
-            Long parentId,
-            Long movingId,
-            Map<Long, DepartmentEntity> byId,
-            Map<Long, List<DepartmentEntity>> children) {
-        if (parentId != null && !byId.containsKey(parentId)) {
-            throw BusinessException.error(ErrorCode.VALIDATION_ERROR);
-        }
-        for (Long current = parentId; current != null; current = byId.get(current).getParentId()) {
-            if (current.equals(movingId)) throw BusinessException.error(ErrorCode.CONFLICT);
-        }
-        int top = parentId == null ? 1 : depth(parentId, byId, new HashSet<>()) + 1;
-        int height = movingId == null ? 1 : height(movingId, children);
-        if (top + height - 1 > MAX_DEPTH) throw BusinessException.error(ErrorCode.CONFLICT);
-    }
-
-    private static void uniqueSibling(
-            DepartmentRules.Values values, Long currentId, List<DepartmentEntity> all) {
-        String normalized = values.name().toLowerCase(Locale.ROOT);
-        for (DepartmentEntity dept : all) {
-            if (!dept.getId().equals(currentId)
-                    && java.util.Objects.equals(dept.getParentId(), values.parentId())
-                    && dept.getName().toLowerCase(Locale.ROOT).equals(normalized)) {
-                throw BusinessException.error(ErrorCode.CONFLICT);
-            }
-        }
-    }
-
-    private static int depth(long id, Map<Long, DepartmentEntity> byId, Set<Long> seen) {
-        if (!seen.add(id)) throw BusinessException.error(ErrorCode.INTERNAL_ERROR);
-        DepartmentEntity node = byId.get(id);
-        if (node == null) throw BusinessException.error(ErrorCode.INTERNAL_ERROR);
-        int result = node.getParentId() == null ? 1 : 1 + depth(node.getParentId(), byId, seen);
-        if (result > MAX_DEPTH) throw BusinessException.error(ErrorCode.INTERNAL_ERROR);
-        return result;
-    }
-
-    private static int height(long id, Map<Long, List<DepartmentEntity>> children) {
-        int result = 1;
-        for (DepartmentEntity child : children.getOrDefault(id, List.of())) {
-            result = Math.max(result, 1 + height(child.getId(), children));
-        }
-        return result;
     }
 
     private Map<Long, Long> counts() {
@@ -402,50 +360,6 @@ public class DepartmentServiceImpl implements DepartmentService {
         for (var count : departments.memberCounts())
             result.put(count.deptId(), count.memberCount());
         return result;
-    }
-
-    private static Map<Long, DepartmentEntity> byId(List<DepartmentEntity> all) {
-        Map<Long, DepartmentEntity> result = new HashMap<>();
-        for (DepartmentEntity dept : all) result.put(dept.getId(), dept);
-        return result;
-    }
-
-    private static Map<Long, List<DepartmentEntity>> children(List<DepartmentEntity> all) {
-        Map<Long, List<DepartmentEntity>> result = new HashMap<>();
-        for (DepartmentEntity dept : all) {
-            result.computeIfAbsent(dept.getParentId(), ignored -> new ArrayList<>()).add(dept);
-        }
-        return result;
-    }
-
-    private static DepartmentNodeVo filtered(
-            DepartmentEntity dept,
-            Map<Long, List<DepartmentEntity>> children,
-            Map<Long, Long> counts,
-            String name) {
-        List<DepartmentNodeVo> descendants = new ArrayList<>();
-        for (DepartmentEntity child : children.getOrDefault(dept.getId(), List.of())) {
-            DepartmentNodeVo matched = filtered(child, children, counts, name);
-            if (matched != null) descendants.add(matched);
-        }
-        if (name != null && !dept.getName().contains(name) && descendants.isEmpty()) return null;
-        return node(dept, counts.getOrDefault(dept.getId(), 0L), descendants);
-    }
-
-    private static DepartmentNodeVo node(
-            DepartmentEntity dept, long memberCount, List<DepartmentNodeVo> children) {
-        return new DepartmentNodeVo(
-                dept.getId().toString(),
-                string(dept.getParentId()),
-                dept.getName(),
-                dept.getSortOrder(),
-                memberCount,
-                dept.getVersion().toString(),
-                List.copyOf(children));
-    }
-
-    private static String string(Long id) {
-        return id == null ? null : id.toString();
     }
 
     private LocalDateTime now() {

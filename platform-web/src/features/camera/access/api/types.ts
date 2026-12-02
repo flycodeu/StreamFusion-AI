@@ -157,7 +157,7 @@ export interface ScanHost {
 }
 export interface ScanInput {
   clientRequestId: string
-  networkPolicyKey: string
+  networkPolicyKey?: string
   cidr?: string
   startAddress?: string
   endAddress?: string

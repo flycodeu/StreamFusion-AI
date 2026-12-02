@@ -5,46 +5,43 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import java.time.Instant;
 import java.util.List;
 
-@Schema(description = "授权范围内的分层状态分页，无网络检查；每个设备选一路代表通道")
+@Schema(description = "授权范围内的分层状态分页结果")
 public record CameraStatusPageVo(
-        @Schema(description = "当前页条目；设备入口每个设备仅返回一路代表通道") List<Item> items,
-        @Schema(description = "当前权限及筛选下的设备总数") long total,
-        @Schema(description = "当前页码，从1开始") int page,
-        @Schema(description = "每页条目数，1至100") int size,
-        @Schema(description = "本次读取的服务器UTC时间，不续期观察事实") Instant serverNow,
-        @Schema(description = "当前页设备代表码流的排他计数") Summary summary) {
-    @Schema(name = "CameraStatusPageSummaryVo", description = "仅统计当前页条目的代表码流；设备入口不逐通道求和")
+        @Schema(description = "当前页设备状态条目") List<Item> items,
+        @Schema(description = "筛选范围内的设备总数") long total,
+        @Schema(description = "当前页码（从1开始）") int page,
+        @Schema(description = "每页条目数（1-100）") int size,
+        @Schema(description = "服务器当前 UTC 时间") Instant serverNow,
+        @Schema(description = "当前页状态汇总计数") Summary summary) {
+    @Schema(name = "CameraStatusPageSummaryVo", description = "当前页代表码流状态分布计数")
     public record Summary(
-            @Schema(description = "当前页条目数") int total,
-            @Schema(description = "代表码流所选层具有有效通过事实的条目数") int accessible,
-            @Schema(description = "代表码流所选层具有有效失败事实的条目数") int failed,
-            @Schema(description = "代表码流检查等待或执行中的条目数") int checking,
-            @Schema(description = "代表码流最近结果与当前连接配置不匹配的条目数") int stale,
-            @Schema(description = "尚无可用代表码流事实的启用条目数") int unknown,
-            @Schema(description = "未启用的条目数；设备入口仅在没有启用代表通道时计入") int disabled) {}
+            @Schema(description = "当前页条目总数") int total,
+            @Schema(description = "连接或收流正常数量") int accessible,
+            @Schema(description = "检测失败数量") int failed,
+            @Schema(description = "排队或检测中数量") int checking,
+            @Schema(description = "配置已变更待重检数量") int stale,
+            @Schema(description = "尚无检测记录数量") int unknown,
+            @Schema(description = "已停用条目数量") int disabled) {}
 
-    @Schema(name = "CameraStatusPageItemVo", description = "通道及其码流状态，禁用与观察事实分别展示")
+    @Schema(name = "CameraStatusPageItemVo", description = "设备通道及所属码流状态")
     public record Item(
-            @Schema(description = "稳定通道ID") String channelId,
-            @Schema(description = "所属本地设备ID") String deviceId,
+            @Schema(description = "通道ID") String channelId,
+            @Schema(description = "所属设备ID") String deviceId,
             @Schema(description = "通道名称") String name,
-            @Schema(description = "可靠设备名称，未关联或未知为空", nullable = true) String deviceName,
-            @Schema(description = "授权通道的接入地址；平台地址明确标识", nullable = true)
-                    CameraAddressVo accessAddress,
-            @Schema(description = "期望生命周期，不等于在线状态") String lifecycle,
-            @Schema(description = "默认预览码流ID，仅用于预览，不决定检测代表流", nullable = true)
-                    String defaultPreviewProfileId,
-            @Schema(description = "当前通道全部Profile，按低负载检测顺序返回：已知正码率优先升序，再按有效面积、用途和ID回退；允许为空")
-                    List<Profile> profiles) {}
+            @Schema(description = "设备名称", nullable = true) String deviceName,
+            @Schema(description = "接入地址摘要", nullable = true) CameraAddressVo accessAddress,
+            @Schema(description = "配置启用状态") String lifecycle,
+            @Schema(description = "默认预览码流ID", nullable = true) String defaultPreviewProfileId,
+            @Schema(description = "通道下按检测优先级排序的码流列表") List<Profile> profiles) {}
 
-    @Schema(name = "CameraStatusPageProfileVo", description = "码流档案与连接/收流事实")
+    @Schema(name = "CameraStatusPageProfileVo", description = "码流分层状态快照")
     public record Profile(
-            @Schema(description = "稳定码流ID") String streamProfileId,
-            @Schema(description = "本地码流标签，未知为空", nullable = true) String name,
-            @Schema(description = "声明的码流用途MAIN/SUB/THIRD/CUSTOM/UNKNOWN，未知可空", nullable = true)
+            @Schema(description = "码流ID") String streamProfileId,
+            @Schema(description = "码流标签", nullable = true) String name,
+            @Schema(description = "码流用途（MAIN/SUB/THIRD/CUSTOM/UNKNOWN）", nullable = true)
                     String streamKind,
-            @Schema(description = "是否允许新使用") boolean enabled,
-            @Schema(description = "RTSP控制连接检查") CameraStatusLayerVo control,
-            @Schema(description = "媒体接收检查，不证明解码或画面正常") CameraStatusLayerVo media,
-            @Schema(description = "平台官方在线状态") CameraStatusLayerVo upstream) {}
+            @Schema(description = "是否启用") boolean enabled,
+            @Schema(description = "RTSP 控制连接检测状态") CameraStatusLayerVo control,
+            @Schema(description = "媒体流接收检测状态") CameraStatusLayerVo media,
+            @Schema(description = "上级平台在线状态") CameraStatusLayerVo upstream) {}
 }

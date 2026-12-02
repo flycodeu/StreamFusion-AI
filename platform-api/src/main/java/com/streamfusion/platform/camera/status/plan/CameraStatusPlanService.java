@@ -27,7 +27,6 @@ import com.streamfusion.platform.common.validation.DecimalInput;
 import com.streamfusion.platform.system.access.service.AccessWriteLock;
 import java.security.MessageDigest;
 import java.time.Clock;
-import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -41,7 +40,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
 
-/** Fixed targets and finite slots. Dispatch is small and never replays missed slots. */
+/** 定时巡检计划管理服务，负责固定目标集创建、启停恢复及调度节拍控制。 */
 @Service
 public class CameraStatusPlanService {
     private final CameraStatusPlanMapper plans;
@@ -58,14 +57,6 @@ public class CameraStatusPlanService {
     private final CameraGroupService groups;
     private final CameraStatusPlanTargetsService targetSelection;
     private final CameraStatusPlanScheduler scheduler;
-
-    private record ValidatedCommand(
-            String name,
-            long reusedPlanId,
-            List<Long> groupIds,
-            List<Long> deviceIds,
-            Instant requested,
-            List<CameraStatusPlanCommand.Selection> selections) {}
 
     @Autowired
     public CameraStatusPlanService(
@@ -143,9 +134,9 @@ public class CameraStatusPlanService {
 
     @Transactional
     public CameraStatusPlanVo create(CameraStatusPlanCommand command, AuditContextDto context) {
-        var validated = validateCommand(command);
+        var validated = CameraStatusPlanValidator.validate(command);
         var actor = access.lockActor();
-        var input = requestFingerprintPayload(command, validated);
+        var input = CameraStatusPlanValidator.requestFingerprintPayload(command, validated);
         var prior = plans.byRequest(actor.userId(), command.clientRequestId());
         if (prior != null) {
             if (!MessageDigest.isEqual(
@@ -252,99 +243,8 @@ public class CameraStatusPlanService {
         return view(plan);
     }
 
-    private ValidatedCommand validateCommand(CameraStatusPlanCommand command) {
-        if (command == null
-                || command.deviceIds() == null
-                || command.deviceIds().isEmpty()
-                || command.deviceIds().size() > 2000
-                || command.intervalMinutes() == null
-                || command.intervalMinutes() < 5
-                || command.intervalMinutes() > 1440
-                || command.durationHours() == null
-                || command.durationHours() < 1
-                || command.durationHours() > 168
-                || command.durationHours() * 60 < command.intervalMinutes()
-                || !List.of("POLLING", "PARALLEL").contains(command.effectiveMode())
-                || command.effectiveParallelism() < 1
-                || command.effectiveParallelism() > 4
-                || "POLLING".equals(command.effectiveMode()) && command.effectiveParallelism() != 1
-                || (command.effectiveLayer() == CameraStatusLayer.MEDIA || command.includesVideo())
-                        && command.effectiveParallelism() != 1)
-            throw error(ErrorCode.VALIDATION_ERROR);
-        if (command.effectiveLayer() == CameraStatusLayer.UPSTREAM)
-            throw error(ErrorCode.VALIDATION_ERROR);
-        if (command.includesVideo() && command.effectiveLayer() != CameraStatusLayer.CONTROL)
-            throw error(ErrorCode.VALIDATION_ERROR);
-        if (command.groupIds() != null
-                && (command.groupIds().isEmpty() || command.groupIds().size() > 100))
-            throw error(ErrorCode.VALIDATION_ERROR);
-        if (command.planId() != null && command.groupIds() != null)
-            throw error(ErrorCode.VALIDATION_ERROR);
-        String name = null;
-        if (command.name() != null) {
-            name = command.name().strip();
-            if (name.isEmpty()
-                    || name.codePointCount(0, name.length()) > 80
-                    || name.codePoints().anyMatch(Character::isISOControl))
-                throw error(ErrorCode.VALIDATION_ERROR);
-        }
-        long reusedPlanId =
-                command.planId() == null ? 0L : DecimalInput.id(command.planId(), "planId");
-        var groupIds =
-                command.groupIds() == null
-                        ? List.<Long>of()
-                        : command.groupIds().stream()
-                                .map(id -> DecimalInput.id(id, "groupId"))
-                                .distinct()
-                                .sorted()
-                                .toList();
-        var deviceIds = CameraStatusPlanTargetsService.parseDeviceIds(command.deviceIds());
-        var requested = CameraRequestKey.timestamp(command.clientRequestId());
-        var selections = CameraStatusPlanTargetsService.selections(command.targetSelections());
-        if (selections.stream()
-                .anyMatch(s -> !deviceIds.contains(DecimalInput.id(s.deviceId(), "deviceId"))))
-            throw error(ErrorCode.VALIDATION_ERROR);
-        return new ValidatedCommand(name, reusedPlanId, groupIds, deviceIds, requested, selections);
-    }
-
-    private static Map<String, Object> requestFingerprintPayload(
-            CameraStatusPlanCommand command, ValidatedCommand validated) {
-        Map<String, Object> input =
-                Map.of(
-                        "deviceIds",
-                        validated.deviceIds(),
-                        "interval",
-                        command.intervalMinutes(),
-                        "hours",
-                        command.durationHours(),
-                        "layer",
-                        command.effectiveLayer().name(),
-                        "dispatchMode",
-                        command.effectiveMode(),
-                        "parallelism",
-                        command.effectiveParallelism(),
-                        "groupIds",
-                        validated.groupIds(),
-                        "planId",
-                        validated.reusedPlanId());
-        // Keep the legacy fingerprint unchanged when the new optional switch is off.
-        if (command.includesVideo()) {
-            input = new LinkedHashMap<>(input);
-            input.put("checkVideo", true);
-        }
-        if (!validated.selections().isEmpty()) {
-            input = new LinkedHashMap<>(input);
-            input.put("targetSelections", validated.selections());
-        }
-        if (validated.name() != null) {
-            input = new LinkedHashMap<>(input);
-            input.put("name", validated.name());
-        }
-        return input;
-    }
-
     private List<CameraStatusPageRow> resolveCandidateRows(
-            ValidatedCommand validated,
+            CameraStatusPlanValidator.ValidatedCommand validated,
             List<CameraStatusPlanTargetEntity> fixed,
             CameraAccessService.Visibility visibility) {
         var selectedGroups =

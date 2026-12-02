@@ -7,6 +7,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
 public record CameraManualConnectionDto(
         @Schema(description = "设备IP或主机名，不包含协议、端口和路径") String host,
         @Schema(description = "管理端口，省略使用80", nullable = true) Integer port,
+        @Schema(description = "可选的自定义视频端口", nullable = true) Integer rtspPort,
         @Schema(description = "http或https，省略使用http", nullable = true) String scheme,
         @Schema(description = "可选的已注册设备驱动提示，未知时省略", nullable = true) String adapterType,
         @Schema(description = "人工填写的厂商提示，不是设备观测事实", nullable = true) String vendorHint,

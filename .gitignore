@@ -85,6 +85,7 @@ Thumbs.db
 /platform-api/preview-node/SHA256SUMS
 /platform-api/preview-node/platform-upgrade.sql
 /platform-api/preview-node/platform-s2-to-s3.sql
+/platform-api/sql/upgrade/add-monitor-overview-menu.sql
 
 # Algorithm artifacts and runtime output
 /algorithm-node/*/model-cache/

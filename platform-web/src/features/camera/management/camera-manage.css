@@ -58,17 +58,46 @@
   gap: 14px;
 }
 
-.workspace-filter-bar {
+.workspace-header-bar {
   background: var(--sf-surface);
   border: 1px solid var(--sf-border);
   border-radius: var(--sf-radius-lg);
   box-shadow: var(--sf-shadow-xs);
-  padding: 14px var(--sf-card-padding-x);
+  padding: 12px var(--sf-card-padding-x);
   display: flex;
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 12px 16px;
+  gap: 10px 16px;
+}
+
+.workspace-primary-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.workspace-primary-actions .el-button + .el-button {
+  margin-left: 0;
+}
+
+.add-camera-split {
+  display: inline-flex;
+  align-items: center;
+}
+
+.add-camera-split__main {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+  border-right: 0;
+}
+
+.add-camera-split__more {
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+  border-left: 1px solid rgba(255, 255, 255, 0.25);
+  padding-inline: 8px;
 }
 
 .scope-indicator {
@@ -95,11 +124,11 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  max-width: 260px;
+  max-width: 300px;
 }
 
 .camera-search-form .search-field {
-  width: clamp(190px, 14vw, 240px);
+  width: clamp(185px, 14vw, 240px);
 }
 
 .camera-table-panel {
@@ -171,7 +200,13 @@
 .camera-workspace .address-host {
   display: block;
   overflow-wrap: anywhere;
+  font-family: var(--sf-font-mono);
+  font-size: var(--sf-fs-sub);
   font-variant-numeric: tabular-nums;
+}
+
+.camera-workspace .address-port {
+  color: var(--sf-text-secondary);
 }
 
 @media (max-width: 680px) {
@@ -216,11 +251,18 @@
     text-align: center;
     color: var(--sf-text-secondary);
   }
-  .workspace-filter-bar {
+  .workspace-header-bar {
     flex-direction: column;
     align-items: stretch;
   }
+  .workspace-primary-actions {
+    width: 100%;
+  }
+  .camera-table-panel .table-panel__actions {
+    width: 100%;
+  }
   .camera-search-form {
+    width: 100%;
     flex-direction: column;
     align-items: stretch;
   }

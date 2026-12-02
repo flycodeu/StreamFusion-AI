@@ -2,8 +2,8 @@ package com.streamfusion.platform.storage.s3;
 
 import static org.assertj.core.api.Assertions.*;
 
-import com.streamfusion.platform.storage.StorageProperties;
-import com.streamfusion.platform.storage.StorageRules;
+import com.streamfusion.platform.storage.config.StorageProperties;
+import com.streamfusion.platform.storage.support.StorageRules;
 import java.net.URI;
 import java.util.List;
 import org.junit.jupiter.api.Test;

@@ -105,7 +105,6 @@ public class UserManagementServiceImpl implements UserManagementService {
     @Override
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public UserVo create(UserCreateDto input, AuditContextDto context) {
-        // The controller module interceptor has already checked access before this workflow.
         String username = rules.username(input.getUsername());
         String nickname = rules.nickname(input.getNickname());
         String avatarKey = rules.avatarKey(input.getAvatarKey());

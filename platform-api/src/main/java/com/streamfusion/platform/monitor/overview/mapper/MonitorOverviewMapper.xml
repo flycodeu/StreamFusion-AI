@@ -1,0 +1,201 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.streamfusion.platform.monitor.overview.mapper.MonitorOverviewMapper">
+
+    <select id="countVisibleDevices" resultType="long">
+        SELECT COUNT(*)
+        FROM camera_device d
+        WHERE (<include refid="com.streamfusion.platform.camera.scope.mapper.CameraScopeMapper.visibleDevice"/>)
+    </select>
+
+    <select id="countVisibleChannels" resultType="long">
+        SELECT COUNT(*)
+        FROM camera_channel c
+        WHERE (<include refid="com.streamfusion.platform.camera.scope.mapper.CameraScopeMapper.visibleCamera"/>)
+    </select>
+
+    <select id="countVisibleGroups" resultType="long">
+        <choose>
+            <when test="visibility.superAdmin">
+                SELECT COUNT(*) FROM camera_group
+            </when>
+            <otherwise>
+                SELECT COUNT(DISTINCT g.id)
+                FROM camera_group g
+                WHERE
+                <if test="!visibility.groupIds.isEmpty()">
+                    g.id IN
+                    <foreach collection="visibility.groupIds" item="gid" open="(" separator="," close=")">#{gid}</foreach>
+                    OR
+                </if>
+                EXISTS (
+                    SELECT 1
+                    FROM camera_device_group placement
+                    JOIN camera_device d ON d.id = placement.device_id
+                    WHERE placement.group_id = g.id
+                      AND (<include refid="com.streamfusion.platform.camera.scope.mapper.CameraScopeMapper.visibleDevice"/>)
+                )
+            </otherwise>
+        </choose>
+    </select>
+
+    <select id="channelLifecycleCounts" resultType="com.streamfusion.platform.monitor.overview.mapper.MonitorOverviewRows$LabelCount">
+        SELECT c.lifecycle AS label, COUNT(*) AS total
+        FROM camera_channel c
+        WHERE (<include refid="com.streamfusion.platform.camera.scope.mapper.CameraScopeMapper.visibleCamera"/>)
+        GROUP BY c.lifecycle
+    </select>
+
+    <select id="channelObservationCounts" resultType="com.streamfusion.platform.monitor.overview.mapper.MonitorOverviewRows$ObservationRow">
+        SELECT
+            COALESCE(snap.observation_value, 'NEVER') AS label,
+            COUNT(*) AS total,
+            MAX(snap.observed_at) AS latest_observed_at
+        FROM camera_channel c
+        LEFT JOIN camera_stream_profile rep_profile ON rep_profile.id = (
+            SELECT p.id
+            FROM camera_stream_profile p
+            WHERE p.channel_id = c.id AND p.enabled = 1
+            ORDER BY <include refid="com.streamfusion.platform.camera.device.mapper.CameraProfileMapper.statusProfileOrder"/>
+            LIMIT 1
+        )
+        LEFT JOIN camera_profile_locator locator ON locator.profile_id = rep_profile.id
+        LEFT JOIN camera_status_snapshot snap ON snap.profile_id = rep_profile.id
+            AND snap.layer = <choose>
+                <when test="upstreamKinds != null and !upstreamKinds.isEmpty()">
+                    CASE WHEN locator.locator_kind IN
+                    <foreach collection="upstreamKinds" item="kind" open="(" separator="," close=")">#{kind}</foreach>
+                    THEN 'UPSTREAM' ELSE 'CONTROL' END
+                </when>
+                <otherwise>'CONTROL'</otherwise>
+            </choose>
+        WHERE (<include refid="com.streamfusion.platform.camera.scope.mapper.CameraScopeMapper.visibleCamera"/>)
+        GROUP BY COALESCE(snap.observation_value, 'NEVER')
+    </select>
+
+    <select id="deviceBrandCounts" resultType="com.streamfusion.platform.monitor.overview.mapper.MonitorOverviewRows$LabelCount">
+        SELECT
+            COALESCE(NULLIF(TRIM(d.manufacturer), ''), NULLIF(TRIM(ds.vendor_hint), ''), 'UNKNOWN') AS label,
+            COUNT(*) AS total
+        FROM camera_device d
+        <include refid="com.streamfusion.platform.camera.device.mapper.CameraDeviceMapper.displaySource"/>
+        WHERE (<include refid="com.streamfusion.platform.camera.scope.mapper.CameraScopeMapper.visibleDevice"/>)
+        GROUP BY COALESCE(NULLIF(TRIM(d.manufacturer), ''), NULLIF(TRIM(ds.vendor_hint), ''), 'UNKNOWN')
+        ORDER BY total DESC, label ASC
+    </select>
+
+    <select id="deviceAccessCategoryCounts" resultType="com.streamfusion.platform.monitor.overview.mapper.MonitorOverviewRows$LabelCount">
+        SELECT
+            COALESCE(ds.connection_category, 'DEVICE') AS label,
+            COUNT(*) AS total
+        FROM camera_device d
+        <include refid="com.streamfusion.platform.camera.device.mapper.CameraDeviceMapper.displaySource"/>
+        WHERE (<include refid="com.streamfusion.platform.camera.scope.mapper.CameraScopeMapper.visibleDevice"/>)
+        GROUP BY COALESCE(ds.connection_category, 'DEVICE')
+        ORDER BY total DESC, label ASC
+    </select>
+
+    <select id="todayOperationCounts" resultType="com.streamfusion.platform.monitor.overview.mapper.MonitorOverviewRows$LabelCount">
+        SELECT l.result AS label, COUNT(*) AS total
+        FROM sys_operation_log l
+        WHERE l.created_at &gt;= #{since}
+        GROUP BY l.result
+    </select>
+
+    <select id="countLoginsSince" resultType="long">
+        SELECT COUNT(*)
+        FROM sys_login_record r
+        WHERE r.login_at &gt;= #{since}
+    </select>
+
+    <select id="countActiveIpBlocks" resultType="long">
+        SELECT COUNT(*)
+        FROM sys_ip_block b
+        WHERE b.status = 'BLOCKED'
+    </select>
+
+    <select id="dailyOperationCounts" resultType="com.streamfusion.platform.monitor.overview.mapper.MonitorOverviewRows$DailyOperationRow">
+        SELECT
+            CAST(l.created_at AS DATE) AS stat_date,
+            l.result AS result,
+            COUNT(*) AS total
+        FROM sys_operation_log l
+        WHERE l.created_at &gt;= #{since}
+        GROUP BY CAST(l.created_at AS DATE), l.result
+        ORDER BY stat_date ASC
+    </select>
+
+    <select id="dailyLoginCounts" resultType="com.streamfusion.platform.monitor.overview.mapper.MonitorOverviewRows$DailyCountRow">
+        SELECT
+            CAST(r.login_at AS DATE) AS stat_date,
+            COUNT(*) AS total
+        FROM sys_login_record r
+        WHERE r.login_at &gt;= #{since}
+        GROUP BY CAST(r.login_at AS DATE)
+        ORDER BY stat_date ASC
+    </select>
+
+    <select id="topOperationTargetTypes" resultType="com.streamfusion.platform.monitor.overview.mapper.MonitorOverviewRows$LabelCount">
+        SELECT l.target_type AS label, COUNT(*) AS total
+        FROM sys_operation_log l
+        WHERE l.created_at &gt;= #{since}
+        GROUP BY l.target_type
+        ORDER BY total DESC, l.target_type ASC
+        LIMIT #{limit}
+    </select>
+
+    <select id="recentOperationFailures" resultType="com.streamfusion.platform.monitor.overview.mapper.MonitorOverviewRows$FailureRow">
+        SELECT
+            l.id,
+            l.actor_id,
+            l.action,
+            l.target_type,
+            l.result,
+            l.reason_code,
+            l.changes,
+            COALESCE(NULLIF(u.nickname, ''), u.username) AS actor_name,
+            l.created_at
+        FROM sys_operation_log l
+        LEFT JOIN sys_user u ON u.id = l.actor_id
+        WHERE l.result IN ('FAILURE', 'DENIED')
+        ORDER BY l.created_at DESC, l.id DESC
+        LIMIT #{limit}
+    </select>
+
+    <select id="userCounts" resultType="com.streamfusion.platform.monitor.overview.mapper.MonitorOverviewRows$UserCountRow">
+        SELECT
+            COUNT(*) AS total,
+            COALESCE(SUM(CASE WHEN u.status = 1 THEN 1 ELSE 0 END), 0) AS enabled,
+            COALESCE(SUM(CASE WHEN u.status = 0 THEN 1 ELSE 0 END), 0) AS pending_password,
+            COALESCE(SUM(CASE WHEN u.status = 2 THEN 1 ELSE 0 END), 0) AS disabled,
+            COALESCE(SUM(CASE WHEN u.locked_until IS NOT NULL AND u.locked_until &gt; #{now} THEN 1 ELSE 0 END), 0) AS locked
+        FROM sys_user u
+    </select>
+
+    <select id="countDepartments" resultType="long">
+        SELECT COUNT(*) FROM sys_dept
+    </select>
+
+    <select id="roleCounts" resultType="com.streamfusion.platform.monitor.overview.mapper.MonitorOverviewRows$RoleCountRow">
+        SELECT
+            COUNT(*) AS total,
+            COALESCE(SUM(CASE WHEN r.status = 'ENABLED' THEN 1 ELSE 0 END), 0) AS enabled
+        FROM sys_role r
+    </select>
+
+    <select id="menuPageCounts" resultType="com.streamfusion.platform.monitor.overview.mapper.MonitorOverviewRows$MenuPageCountRow">
+        SELECT
+            COUNT(*) AS total,
+            COALESCE(SUM(CASE WHEN m.enabled = TRUE THEN 1 ELSE 0 END), 0) AS enabled
+        FROM sys_menu m
+        WHERE m.type = 'PAGE'
+    </select>
+
+    <select id="countCameraScopeAccounts" resultType="long">
+        SELECT COUNT(*)
+        FROM sys_user u
+        WHERE EXISTS (SELECT 1 FROM camera_user_group_grant gg WHERE gg.user_id = u.id)
+           OR EXISTS (SELECT 1 FROM camera_user_device_grant dg WHERE dg.user_id = u.id)
+    </select>
+
+</mapper>

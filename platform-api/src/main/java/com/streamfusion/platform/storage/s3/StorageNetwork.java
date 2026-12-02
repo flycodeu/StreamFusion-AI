@@ -1,7 +1,7 @@
 package com.streamfusion.platform.storage.s3;
 
-import com.streamfusion.platform.storage.StorageProperties;
-import com.streamfusion.platform.storage.StorageRules;
+import com.streamfusion.platform.storage.config.StorageProperties;
+import com.streamfusion.platform.storage.support.StorageRules;
 import jakarta.annotation.PreDestroy;
 import java.net.InetAddress;
 import java.net.URI;

@@ -1,5 +1,5 @@
 import type { SourceCreate, SourcePurpose } from '../source/api/types'
-import type { ConnectionDraft } from '../access/form'
+import type { ConnectionDraft } from '../access/model/form'
 
 interface PlatformConnectionConfig {
   defaultName: string
@@ -37,7 +37,6 @@ export function platformSourceInput(
     name: draft.name.trim() || config.defaultName,
     adapterType: draft.method,
     connectionCategory: 'PLATFORM',
-    networkPolicyKey: draft.networkPolicyKey || undefined,
     enabled: true,
     credentials: [
       {

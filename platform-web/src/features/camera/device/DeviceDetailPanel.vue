@@ -1,4 +1,5 @@
 <script setup lang="ts">
+/** 相机设备详情右侧抽屉面板：聚合设备概览、授权通道切换、码流查看及来源绑定入口。 */
 import { useAccessAdapters } from '../model/useDeviceAdapters'
 import { computed, onMounted, ref, watch } from 'vue'
 import {
@@ -12,25 +13,24 @@ import {
   vLoading,
 } from 'element-plus'
 import * as api from './api/api'
-import type { Camera, CameraDeviceGroup, DeviceChannel } from './api/types'
+import type { Camera, CameraDeviceHeader, DeviceChannel } from './api/types'
 import RequestError from '../../../components/feedback/RequestError.vue'
 import StandardPagination from '../../../components/table/StandardPagination.vue'
 import { usePageScope } from '../../../composables/usePageScope'
-import { connectionLabel } from '../access/presentation'
 import { lifecycleLabel, sourceBrandLabel } from '../model/presentation'
-import { streamLabel } from '../model/streamLabels'
-import { addressLabel, addressText, streamAddress } from './address'
+import DeviceHeaderCard from './components/DeviceHeaderCard.vue'
+import DeviceStreamSummaryList from './components/DeviceStreamSummaryList.vue'
 import DetailDialog from './DetailDialog.vue'
-import ChannelLifecycleDialog from './ChannelLifecycleDialog.vue'
-import DeviceMoveDialog from './DeviceMoveDialog.vue'
-import DeviceEditor from './DeviceEditor.vue'
-import DeviceChannelCreateDialog from './DeviceChannelCreateDialog.vue'
-import CreateDialog from '../access/CreateDialog.vue'
-import type { AccessMode, ExistingCameraTarget } from '../access/useAccessWizard'
-import StatusPanel from '../status/StatusPanel.vue'
+import ChannelLifecycleDialog from './components/ChannelLifecycleDialog.vue'
+import DeviceMoveDialog from './components/DeviceMoveDialog.vue'
+import DeviceEditor from './components/DeviceEditor.vue'
+import DeviceChannelCreateDialog from './components/DeviceChannelCreateDialog.vue'
+import CreateDialog from '../access/wizard/CreateDialog.vue'
+import type { AccessMode, ExistingCameraTarget } from '../access/wizard/useAccessWizard'
+import StatusPanel from '../status/runs/StatusPanel.vue'
 
 const accessAdapters = useAccessAdapters()
-const props = defineProps<{ device: CameraDeviceGroup; canManage: boolean }>()
+const props = defineProps<{ device: CameraDeviceHeader; canManage: boolean }>()
 const emit = defineEmits<{
   close: []
   changed: []
@@ -199,7 +199,7 @@ async function remove() {
   deleting.value = true
   try {
     await ElMessageBox.confirm(
-      `删除通道“${target.name}”及其码流档案？存在授权或业务引用时不能删除。`,
+      `删除通道“${target.name}”及其码流配置？存在授权或业务引用时不能删除。`,
       '确认删除通道',
       {
         type: 'warning',
@@ -232,49 +232,16 @@ onMounted(load)
     :close-on-press-escape="!deleting"
     :show-close="!deleting"
   >
-    <div class="device-top-card">
-      <header class="device-summary">
-        <div class="device-symbol" aria-hidden="true">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6">
-            <rect x="3" y="6" width="12" height="12" rx="3" />
-            <path d="m15 10 6-3v10l-6-3" />
-          </svg>
-        </div>
-        <div class="device-title-wrap">
-          <div class="device-title-row">
-            <h2>{{ deviceName }}</h2>
-          </div>
-          <p>
-            {{ [resolvedBrand, device.model].filter(Boolean).join(' · ') || '设备资料未获取' }}
-          </p>
-        </div>
-        <div v-if="canManage" class="device-actions">
-          <ElButton :disabled="busy" @click="editingDevice = true">编辑相机</ElButton>
-          <ElButton :disabled="busy" @click="moving = true">移动分组</ElButton>
-        </div>
-      </header>
-      <dl
-        class="device-facts"
-        :class="{
-          'is-two-col': !device.sourceDisplayName || device.sourceDisplayName === deviceName,
-        }"
-      >
-        <div>
-          <dt>{{ addressLabel(device.accessAddress) }}</dt>
-          <dd>{{ addressText(device.accessAddress) }}</dd>
-        </div>
-        <div>
-          <dt>接入方式</dt>
-          <dd>
-            {{ connectionLabel(device.sourceType, device.connectionCategory, accessAdapters) }}
-          </dd>
-        </div>
-        <div v-if="device.sourceDisplayName && device.sourceDisplayName !== deviceName">
-          <dt>接入来源</dt>
-          <dd>{{ device.sourceDisplayName }}</dd>
-        </div>
-      </dl>
-    </div>
+    <DeviceHeaderCard
+      :device="device"
+      :device-name="deviceName"
+      :resolved-brand="resolvedBrand"
+      :can-manage="canManage"
+      :busy="busy"
+      :access-adapters="accessAdapters"
+      @edit="editingDevice = true"
+      @move="moving = true"
+    />
     <RequestError :error="error" />
     <section v-loading="loading" class="channel-section" aria-label="相机通道">
       <div class="section-heading">
@@ -287,7 +254,7 @@ onMounted(load)
             <ElButton :disabled="busy">从来源添加</ElButton>
             <template #dropdown>
               <ElDropdownMenu>
-                <ElDropdownItem @click="bindSource('rtsp', false)">视频源地址</ElDropdownItem>
+                <ElDropdownItem @click="bindSource('stream', false)">视频流地址</ElDropdownItem>
                 <ElDropdownItem @click="bindSource('device', false)">设备账号</ElDropdownItem>
                 <ElDropdownItem @click="bindSource('platform', false)">视频平台</ElDropdownItem>
               </ElDropdownMenu>
@@ -337,45 +304,7 @@ onMounted(load)
             <h3>码流</h3>
             <span>{{ camera.profiles.length }} 个</span>
           </div>
-          <div class="stream-summaries" aria-label="当前通道码流">
-            <article
-              v-for="profile in camera.profiles"
-              :key="profile.streamProfileId"
-              class="stream-summary"
-            >
-              <div class="stream-info">
-                <div class="stream-title">
-                  <strong :title="profile.label">{{
-                    streamLabel(profile, camera.profiles, camera.name)
-                  }}</strong
-                  ><span v-if="!profile.enabled" class="stream-state">已停用</span
-                  ><span
-                    v-else-if="profile.streamProfileId === camera.defaultPreviewProfileId"
-                    class="stream-default"
-                    >默认</span
-                  >
-                </div>
-                <p class="stream-parameters">
-                  {{ profile.videoCodec || '编码未获取'
-                  }}<template v-if="profile.width && profile.height">
-                    · {{ profile.width }} × {{ profile.height }}</template
-                  ><template v-if="profile.frameRate != null">
-                    · {{ profile.frameRate }} fps</template
-                  >
-                </p>
-                <p
-                  v-if="streamAddress(profile, camera.accessAddress) !== '未获取'"
-                  class="stream-parameters"
-                >
-                  码流地址 · {{ streamAddress(profile, camera.accessAddress) }}
-                </p>
-              </div>
-              <span class="stream-bitrate">{{
-                profile.bitrateKbps == null ? '码率未获取' : `${profile.bitrateKbps} kbps`
-              }}</span>
-            </article>
-          </div>
-          <p v-if="!camera.profiles.length" class="empty-note">尚无码流档案</p>
+          <DeviceStreamSummaryList :camera="camera" />
           <div class="channel-actions">
             <ElButton type="primary" plain :disabled="busy" @click="editingId = camera.cameraId"
               >编辑通道</ElButton
@@ -398,7 +327,7 @@ onMounted(load)
                   <ElDropdownMenu>
                     <ElDropdownItem @click="bindSource('device')">设备直连</ElDropdownItem>
                     <ElDropdownItem @click="bindSource('platform')">平台目录</ElDropdownItem>
-                    <ElDropdownItem @click="bindSource('rtsp')">视频流地址</ElDropdownItem>
+                    <ElDropdownItem @click="bindSource('stream')">视频流地址</ElDropdownItem>
                   </ElDropdownMenu>
                 </template>
               </ElDropdown>
@@ -562,97 +491,8 @@ onMounted(load)
 }
 </style>
 <style scoped>
-.device-top-card {
-  background: var(--sf-surface-subtle);
-  border: 1px solid var(--sf-border);
-  border-radius: var(--sf-radius-md);
-  padding: 14px 16px;
-  margin-bottom: var(--camera-card-section-gap);
-}
-.device-summary {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 12px;
-}
-.device-title-wrap {
-  flex: 1;
-  min-width: 180px;
-}
-.device-title-row {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-bottom: 4px;
-}
-.device-symbol {
-  display: grid;
-  place-items: center;
-  width: 44px;
-  height: 44px;
-  flex-shrink: 0;
-  border-radius: 8px;
-  color: var(--el-color-primary);
-  background: var(--el-color-primary-light-9);
-}
-.device-symbol svg {
-  width: 55%;
-  height: 55%;
-}
-.device-summary h2 {
-  margin: 0;
-  font-size: clamp(1.05rem, 0.85rem + 0.3vw, 1.3rem);
-  line-height: 1.35;
-  overflow-wrap: anywhere;
-  color: var(--text-primary);
-}
-.device-summary p,
-.stream-parameters {
-  margin: 0;
-  color: var(--text-secondary);
-  font-size: var(--camera-card-meta);
-  line-height: 1.5;
-  overflow-wrap: anywhere;
-}
-.device-facts {
-  margin: 14px 0 0;
-  padding-top: 12px;
-  border-top: 1px solid var(--sf-border);
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 12px;
-}
-.device-facts > div {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  font-size: var(--camera-card-meta);
-  line-height: 1.5;
-}
-.device-facts dt {
-  color: var(--text-secondary);
-  font-size: 12px;
-}
-.device-facts dd {
-  margin: 0;
-  font-weight: 500;
-  color: var(--text-primary);
-  overflow-wrap: anywhere;
-  font-variant-numeric: tabular-nums;
-}
 .channel-section {
   min-height: 110px;
-}
-.device-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  flex-shrink: 0;
-}
-.device-actions .el-button {
-  margin-left: 0;
 }
 .section-heading {
   display: flex;
@@ -665,8 +505,7 @@ onMounted(load)
   font-size: var(--camera-card-text);
   margin: 0;
 }
-.section-heading > span,
-.channel-caption {
+.section-heading > span {
   color: var(--text-secondary);
   font-size: var(--camera-card-meta);
 }
@@ -688,21 +527,6 @@ onMounted(load)
 .channel-detail {
   min-height: 90px;
 }
-.channel-caption {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 10px 0;
-  line-height: 1.6;
-}
-.channel-caption > span:first-child {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-.device-facts.is-two-col {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-}
 .heading-meta {
   display: flex;
   align-items: center;
@@ -712,52 +536,6 @@ onMounted(load)
 }
 .streams-heading {
   margin: 14px 0 8px;
-}
-.stream-summaries {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.stream-summary {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 10px 14px;
-  background: var(--sf-surface-subtle);
-  border: 1px solid var(--sf-border);
-  border-radius: var(--sf-radius-sm);
-}
-.stream-info {
-  min-width: 0;
-}
-.stream-title {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 3px;
-}
-.stream-title strong {
-  font-size: var(--camera-card-text);
-  overflow-wrap: anywhere;
-}
-.stream-default {
-  font-size: 12px;
-  color: var(--el-color-primary);
-  background: var(--el-color-primary-light-9);
-  padding: 1px 6px;
-  border-radius: 3px;
-}
-.stream-state {
-  font-size: 12px;
-  color: var(--text-secondary);
-}
-.stream-bitrate {
-  flex-shrink: 0;
-  color: var(--text-secondary);
-  font-size: var(--camera-card-meta);
-  font-variant-numeric: tabular-nums;
 }
 .channel-actions {
   display: flex;
@@ -777,10 +555,5 @@ onMounted(load)
   font-size: var(--camera-card-text);
   line-height: 1.7;
   margin: 16px 0;
-}
-@media (max-width: 680px) {
-  .device-facts {
-    grid-template-columns: minmax(0, 1fr);
-  }
 }
 </style>

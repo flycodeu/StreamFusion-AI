@@ -32,6 +32,21 @@ public final class UrlStreamLocatorAdapter implements StreamLocatorAdapter {
         return "STREAM".equals(purpose);
     }
 
+    @Override
+    public boolean acceptsEndpointScheme(String locatorKind, String scheme) {
+        return CameraStreamProtocol.valueOf(locatorKind).accepts(scheme);
+    }
+
+    @Override
+    public ProbeMode probeMode() {
+        return ProbeMode.MEDIA_STREAM;
+    }
+
+    @Override
+    public boolean isEditable() {
+        return true;
+    }
+
     public URI resolve(String locatorKind, JsonNode config, CameraAccessContext context) {
         return CameraStreamProtocol.valueOf(locatorKind).parse(config.path("uri").asText());
     }

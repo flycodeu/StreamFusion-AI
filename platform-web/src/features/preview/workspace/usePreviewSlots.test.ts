@@ -125,7 +125,7 @@ describe('preview slot lifetime and first frame', () => {
     await preview.stop(4)
     for (const resolve of pending) resolve(lease)
     await Promise.all(assignments)
-    expect(players[4]!.connect).not.toHaveBeenCalled()
+    expect(players).toHaveLength(4)
     expect(preview.slots[4]!.state).toBe('EMPTY')
   })
 
@@ -250,18 +250,17 @@ describe('preview slot lifetime and first frame', () => {
     preview.firstFrame(0)
     expect(preview.slots[0]!.state).toBe('EMPTY')
   })
-  it('keeps release failure visible and blocks switching until closing is confirmed', async () => {
+  it('replaces a channel even when the old lease release fails', async () => {
     const preview = usePreviewSlots()
     await preview.assign(0, channel('1'), 'MAIN')
     vi.mocked(players[0]!.close).mockRejectedValueOnce(new Error('unconfirmed'))
     await preview.assign(0, channel('2'), 'MAIN')
-    expect(preview.slots[0]!.state).toBe('ERROR')
-    expect(preview.slots[0]!.error?.message).toContain('释放未确认')
-    expect(preview.slots[0]!.channel?.channelId).toBe('1')
-    expect(players).toHaveLength(1)
-    await preview.assign(0, channel('2'), 'MAIN')
-    expect(preview.slots[0]!.channel?.channelId).toBe('2')
-    expect(players).toHaveLength(2)
+    expect(preview.slots[0]).toMatchObject({
+      channel: { channelId: '2' },
+      state: 'CONNECTING',
+      error: null,
+    })
+    expect(players[1]!.connect).toHaveBeenCalledOnce()
   })
   it('does not download a snapshot completed after the slot was cleared', async () => {
     let finishBlob!: (blob: Blob) => void
@@ -355,27 +354,112 @@ describe('preview slot lifetime and first frame', () => {
     expect(players[0]!.recoverVideoError).not.toHaveBeenCalled()
     expect(players[0]!.close).toHaveBeenCalledOnce()
   })
-  it('keeps the old profile label when a requested profile switch cannot release it', async () => {
-    const preview = usePreviewSlots(),
-      camera = channel('1')
+  it('plays the selected profile while the previous release is pending and isolates other tiles', async () => {
+    const preview = usePreviewSlots()
+    const camera = channel('1')
+    camera.profiles.push({ ...camera.profiles[0]!, streamProfileId: '2', usage: 'SUB' })
+    preview.setVideoRef(0, new HTMLVideoElement())
+    preview.setVideoRef(1, new HTMLVideoElement())
+    await preview.assign(0, camera, 'MAIN')
+    await preview.assign(1, channel('3'), 'MAIN')
+    callbacks[1]!.stream(media())
+    preview.firstFrame(1)
+    await preview.toggleAudio(1)
+    let rejectRelease!: (cause: Error) => void
+    vi.mocked(players[0]!.close).mockReturnValueOnce(
+      new Promise((_resolve, reject) => {
+        rejectRelease = reject
+      }),
+    )
+    await preview.switchProfile(0, '2')
+    expect(players[2]!.connect).toHaveBeenCalledExactlyOnceWith({
+      channelId: '1',
+      profileId: '2',
+      usage: 'SUB',
+    })
+    callbacks[2]!.stream(media())
+    preview.firstFrame(0)
+    rejectRelease(new Error('cleanup pending'))
+    await Promise.resolve()
+    callbacks[0]!.failed('LEASE_RELEASE_FAILED')
+    expect(preview.slots[0]).toMatchObject({
+      state: 'PLAYING',
+      error: null,
+      profile: { streamProfileId: '2' },
+    })
+    expect(preview.slots[1]).toMatchObject({ state: 'PLAYING', muted: false })
+    expect(players[1]!.close).not.toHaveBeenCalled()
+    await preview.switchProfile(0, '2')
+    expect(players).toHaveLength(3)
+  })
+  it('applies only the last of two rapid profile changes and ignores late frames after close', async () => {
+    const preview = usePreviewSlots()
+    const camera = channel('1')
     camera.profiles.push({ ...camera.profiles[0]!, streamProfileId: '2', usage: 'SUB' })
     await preview.assign(0, camera, 'MAIN')
-    vi.mocked(players[0]!.close).mockRejectedValueOnce(new Error('unconfirmed'))
-    await preview.switchProfile(0, '2')
-    expect(preview.slots[0]!.profile?.streamProfileId).toBe('1')
-    expect(preview.slots[0]!.usage).toBe('MAIN')
-    expect(preview.slots[0]!.state).toBe('ERROR')
-    expect(players).toHaveLength(1)
+    const sub = preview.switchProfile(0, '2')
+    const main = preview.switchProfile(0, '1')
+    await Promise.all([sub, main])
+    expect(players).toHaveLength(2)
+    expect(players[1]!.connect).toHaveBeenCalledExactlyOnceWith({
+      channelId: '1',
+      profileId: '1',
+      usage: 'MAIN',
+    })
+    expect(players[0]!.close).toHaveBeenCalledOnce()
+    preview.stop(0)
+    callbacks[1]!.stream(media())
+    callbacks[1]!.lease?.(lease)
+    expect(preview.slots[0]).toMatchObject({ state: 'EMPTY', lease: null, player: null })
   })
-  it('refuses to hide a lease whose release was not confirmed', async () => {
+  it.each([false, true])(
+    'retries a capacity-limited switch only if still selected (closed=%s)',
+    async (close) => {
+      const preview = usePreviewSlots()
+      const camera = channel('1')
+      camera.profiles.push({ ...camera.profiles[0]!, streamProfileId: '2', usage: 'SUB' })
+      await preview.assign(0, camera, 'MAIN')
+      let release!: () => void
+      vi.mocked(players[0]!.close).mockReturnValueOnce(
+        new Promise((done) => {
+          release = done
+        }),
+      )
+      const create = vi.mocked(createPreviewPlayer).getMockImplementation()!
+      vi.mocked(createPreviewPlayer).mockImplementationOnce((events) => {
+        const player = create(events)
+        vi.mocked(player.connect).mockRejectedValueOnce(
+          new ApiRequestError('PREVIEW_CAPACITY', '容量已满'),
+        )
+        return player
+      })
+      const switching = preview.switchProfile(0, '2')
+      await vi.waitUntil(() => players.length === 2)
+      if (close) preview.stop(0)
+      release()
+      await switching
+      expect(players).toHaveLength(close ? 2 : 3)
+      expect(preview.slots[0]!.state).toBe(close ? 'EMPTY' : 'CONNECTING')
+      if (!close)
+        expect(players[2]!.connect).toHaveBeenCalledExactlyOnceWith({
+          channelId: '1',
+          profileId: '2',
+          usage: 'SUB',
+        })
+    },
+  )
+  it('clears a hidden tile while its viewer awaits backend cleanup', async () => {
     const preview = usePreviewSlots()
     await preview.assign(63, channel('64'), 'MAIN')
     vi.mocked(players[0]!.close).mockRejectedValueOnce(new Error('unconfirmed'))
-    expect(await preview.trim('16')).toBe(false)
-    expect(preview.slots[63]!.state).toBe('ERROR')
-    expect(preview.slots[63]!.channel?.channelId).toBe('64')
-    expect(await preview.trim('16')).toBe(true)
-    expect(preview.slots[63]!.state).toBe('EMPTY')
+    preview.trim('16')
+    expect(preview.slots[63]).toMatchObject({
+      state: 'EMPTY',
+      error: null,
+      channel: null,
+      lease: null,
+    })
+    expect(players[0]!.close).toHaveBeenCalledOnce()
   })
   it('does not hide a newly assigned stream during an older layout cleanup', async () => {
     const preview = usePreviewSlots()
@@ -386,10 +470,10 @@ describe('preview slot lifetime and first frame', () => {
         confirm = resolve
       }),
     )
-    const pending = preview.trim('16')
+    preview.trim('16')
     await preview.assign(63, channel('65'), 'MAIN')
     confirm()
-    expect(await pending).toBe(false)
+    await Promise.resolve()
     expect(preview.slots[63]!.channel?.channelId).toBe('65')
   })
 
@@ -578,7 +662,7 @@ describe('preview slot lifetime and first frame', () => {
     })
     expect(players).toHaveLength(1)
   })
-  it('clears old account metadata immediately but keeps an unconfirmed player for release retry', async () => {
+  it('clears the previous identity and ignores late cleanup errors', async () => {
     const preview = usePreviewSlots()
     await preview.assign(0, channel('1'), 'MAIN')
     vi.mocked(players[0]!.close).mockRejectedValueOnce(new Error('unconfirmed'))
@@ -590,10 +674,7 @@ describe('preview slot lifetime and first frame', () => {
       muted: true,
     })
     await clearing
-    expect(preview.slots[0]!.error?.code).toBe('LEASE_RELEASE_FAILED')
-    expect(preview.slots[0]!.error?.cameraId).toBeNull()
-    expect(preview.slots[0]!.player).not.toBeNull()
-    await preview.stop(0)
-    expect(preview.slots[0]!.player).toBeNull()
+    expect(preview.slots[0]).toMatchObject({ state: 'EMPTY', error: null, player: null })
+    expect(players[0]!.close).toHaveBeenCalledOnce()
   })
 })

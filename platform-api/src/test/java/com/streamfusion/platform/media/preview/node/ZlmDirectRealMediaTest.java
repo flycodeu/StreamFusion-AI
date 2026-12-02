@@ -4,6 +4,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.streamfusion.platform.media.preview.PreviewDeadline;
+import com.streamfusion.platform.media.preview.node.zlm.ZlmDirectConnection;
+import com.streamfusion.platform.media.preview.node.zlm.ZlmDirectGateway;
 import java.net.URI;
 import java.nio.file.Path;
 import java.time.Duration;

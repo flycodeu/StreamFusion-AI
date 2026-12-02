@@ -1,3 +1,7 @@
+/**
+ * Reactive playback slot pool managing leases, WebRTC players, stats sampling, and snapshots.
+ */
+import { ApiRequestError } from '../../../lib/http/error'
 import { markRaw, onBeforeUnmount, reactive } from 'vue'
 import type { PreviewChannel, PreviewLease, PreviewProfile, PreviewStats } from '../api/types'
 import { createPreviewPlayer } from '../player/player'
@@ -7,6 +11,20 @@ import type { StreamUsage } from '../model'
 import { previewFailure } from '../player/failure'
 import type { PreviewFailure } from '../player/failure'
 import { layoutCount, MAX_PREVIEW_SLOTS, type PreviewLayout } from './layouts'
+import { useSlotAudio } from './model/useSlotAudio'
+import { useSlotStartQueue } from './model/useSlotStartQueue'
+
+const capacityErrors = new Set([
+  'RATE_LIMITED',
+  'PREVIEW_CAPACITY',
+  'PREVIEW_CAPACITY_EXCEEDED',
+  'TRANSCODE_CAPACITY',
+  'TRANSCODE_CAPACITY_EXCEEDED',
+  'NODE_NO_CAPACITY',
+  'NODE_SOURCE_CAPACITY',
+  'NODE_EGRESS_CAPACITY',
+  'NODE_INGRESS_CAPACITY',
+])
 
 export interface PreviewSlot {
   channel: PreviewChannel | null
@@ -15,12 +33,13 @@ export interface PreviewSlot {
   lease: PreviewLease | null
   player: PreviewPlayer | null
   stats: PreviewStats | null
-  state: 'EMPTY' | 'CONNECTING' | 'PLAYING' | 'CLOSING' | 'ERROR'
+  state: 'EMPTY' | 'CONNECTING' | 'PLAYING' | 'ERROR'
   error: PreviewFailure | null
   muted: boolean
   audio: 'UNKNOWN' | 'AVAILABLE' | 'BLOCKED'
   savedProfileId?: string
 }
+
 export function usePreviewSlots() {
   const slots = reactive<PreviewSlot[]>(
     Array.from({ length: MAX_PREVIEW_SLOTS }, () => ({
@@ -43,40 +62,15 @@ export function usePreviewSlots() {
   const videoErrors = new Map<number, { video: HTMLVideoElement; listener: () => void }>()
   const recovering = new Map<number, number>()
   const videoFrames = new Map<number, { video: HTMLVideoElement; handle: number }>()
-  let soundSequence = 0
-  const waitingStarts = new Map<
-    number,
-    { revision: number; resolve: (release: (() => void) | null) => void }
-  >()
-  let starting = 0
+  // A retired viewer only owns its own lease. Capacity recovery may wait on that release.
+  const releases = new Map<number, Promise<boolean>>()
   let active = true,
     statsBusy = false
   const current = (index: number, revision: number) => active && revisions.get(index) === revision
-  function drainStarts() {
-    while (starting < 4 && waitingStarts.size) {
-      const [index, pending] = waitingStarts.entries().next().value!
-      waitingStarts.delete(index)
-      if (!current(index, pending.revision)) {
-        pending.resolve(null)
-        continue
-      }
-      starting++
-      let released = false
-      pending.resolve(() => {
-        if (released) return
-        released = true
-        starting--
-        drainStarts()
-      })
-    }
-  }
-  function startWhenReady(index: number, revision: number) {
-    return new Promise<(() => void) | null>((resolve) => {
-      waitingStarts.get(index)?.resolve(null)
-      waitingStarts.set(index, { revision, resolve })
-      drainStarts()
-    })
-  }
+
+  const { startWhenReady, cancelStart } = useSlotStartQueue(current)
+  const { muteAll, toggleAudio } = useSlotAudio(slots, videoRefs, streams, revisions, current)
+
   function fail(index: number, revision: number, cause: unknown, code?: string) {
     if (!current(index, revision)) return
     const slot = slots[index]!
@@ -90,15 +84,18 @@ export function usePreviewSlots() {
       leaseId: slot.lease?.leaseId,
     })
   }
+
   function bindVideo(video: HTMLVideoElement, stream: MediaStream | null) {
     // Function refs run on each render; reassigning even the same stream resets playback.
     if (video.srcObject !== stream) video.srcObject = stream
   }
+
   function cancelVideoFrame(index: number) {
     const pending = videoFrames.get(index)
     pending?.video.cancelVideoFrameCallback?.(pending.handle)
     videoFrames.delete(index)
   }
+
   function observeVideoFrame(index: number) {
     const video = videoRefs.get(index),
       stream = streams.get(index),
@@ -117,50 +114,7 @@ export function usePreviewSlots() {
     })
     videoFrames.set(index, { video, handle })
   }
-  function muteAll() {
-    soundSequence++
-    for (let index = 0; index < slots.length; index++) {
-      slots[index]!.muted = true
-      const video = videoRefs.get(index)
-      if (video) video.muted = true
-    }
-  }
-  async function toggleAudio(index: number): Promise<void> {
-    const slot = slots[index],
-      video = videoRefs.get(index)
-    if (!slot || !video || slot.state !== 'PLAYING') return
-    if (!slot.muted) {
-      muteAll()
-      return
-    }
-    if (
-      !streams
-        .get(index)
-        ?.getAudioTracks?.()
-        .some((track) => track.readyState !== 'ended')
-    )
-      return
-    muteAll()
-    const sequence = soundSequence,
-      revision = revisions.get(index) || 0
-    slot.muted = false
-    video.muted = false
-    try {
-      await video.play()
-      if (sequence === soundSequence && current(index, revision)) slot.audio = 'AVAILABLE'
-    } catch {
-      if (!current(index, revision)) return
-      if (sequence === soundSequence) {
-        slot.muted = true
-        video.muted = true
-        slot.audio = 'BLOCKED'
-      }
-      // Some browsers pause a playing element when unmuting is denied. Resume only
-      // this still-current, now-muted video; an audio policy error must not kill it.
-      if (slot.muted && slot.state === 'PLAYING' && videoRefs.get(index) === video)
-        void video.play().catch(() => {})
-    }
-  }
+
   function setVideoRef(index: number, value: unknown) {
     const previous = videoErrors.get(index)
     if (previous?.video === value) return
@@ -177,7 +131,8 @@ export function usePreviewSlots() {
       videoErrors.set(index, { video: value, listener })
     } else videoRefs.delete(index)
   }
-  async function stop(index: number, clear = true): Promise<number> {
+
+  function stop(index: number, clear = true): number {
     const slot = slots[index]
     if (!slot) return -1
     const revision = (revisions.get(index) || 0) + 1
@@ -185,8 +140,7 @@ export function usePreviewSlots() {
     slot.muted = true
     slot.audio = 'UNKNOWN'
     revisions.set(index, revision)
-    waitingStarts.get(index)?.resolve(null)
-    waitingStarts.delete(index)
+    cancelStart(index)
     clearTimeout(frameTimers.get(index))
     frameTimers.delete(index)
     const player = slot.player
@@ -197,19 +151,18 @@ export function usePreviewSlots() {
       video.muted = true
       video.srcObject = null
     }
-    if (player) {
-      slot.state = 'CLOSING'
-      slot.error = null
-    }
-    try {
-      await player?.close()
-    } catch (cause) {
-      fail(index, revision, cause, 'LEASE_RELEASE_FAILED')
-      return -1
-    }
-    if (!current(index, revision)) return revision
     slot.player = null
     slot.lease = null
+    if (player) {
+      const released = player.close().then(
+        () => true,
+        () => false,
+      )
+      releases.set(index, released)
+      void released.then(() => {
+        if (releases.get(index) === released) releases.delete(index)
+      })
+    }
     if (clear) {
       slot.channel = null
       slot.profile = null
@@ -219,6 +172,7 @@ export function usePreviewSlots() {
     }
     return revision
   }
+
   function armFrameTimeout(index: number, revision: number, player: PreviewPlayer) {
     clearTimeout(frameTimers.get(index))
     if (slots[index]!.state === 'PLAYING') return
@@ -227,10 +181,11 @@ export function usePreviewSlots() {
       setTimeout(() => {
         if (!current(index, revision) || slots[index]!.state === 'PLAYING') return
         fail(index, revision, 'FIRST_FRAME_TIMEOUT')
-        void player.close().catch((cause) => fail(index, revision, cause, 'LEASE_RELEASE_FAILED'))
+        void player.close().catch(() => {})
       }, 20000),
     )
   }
+
   async function videoError(index: number, video: HTMLVideoElement): Promise<void> {
     const slot = slots[index]!,
       player = slot.player,
@@ -249,7 +204,8 @@ export function usePreviewSlots() {
     const errorCode = video.error.code
     recovering.set(index, revision)
     cancelVideoFrame(index)
-    muteAll()
+    slot.muted = true
+    video.muted = true
     slot.audio = 'UNKNOWN'
     clearTimeout(frameTimers.get(index))
     streams.delete(index)
@@ -267,25 +223,34 @@ export function usePreviewSlots() {
       slot.lease = lease
       armFrameTimeout(index, revision, player)
     } catch (cause) {
-      let failure = cause
-      try {
-        await player.close()
-      } catch (cause) {
-        failure = new Error('LEASE_RELEASE_FAILED', { cause })
-      }
-      fail(index, revision, failure)
+      fail(index, revision, cause)
+      void player.close().catch(() => {})
     } finally {
       releaseStart?.()
       if (recovering.get(index) === revision) recovering.delete(index)
     }
   }
-  async function play(index: number): Promise<void> {
-    const slot = slots[index]
-    if (!slot.channel || !slot.profile) return
-    const revision = await stop(index, false)
-    if (!current(index, revision) || !slot.channel || !slot.profile) return
+
+  function play(index: number) {
+    const revision = stop(index, false)
+    return startPlayback(index, revision, releases.get(index))
+  }
+
+  async function startPlayback(
+    index: number,
+    revision: number,
+    previousRelease?: Promise<boolean>,
+  ): Promise<void> {
+    const slot = slots[index]!
+    if (!slot.channel || !slot.profile || !current(index, revision)) return
     slot.state = 'CONNECTING'
     slot.error = null
+    const releaseStart = await startWhenReady(index, revision)
+    if (!releaseStart) return
+    if (!current(index, revision)) {
+      releaseStart()
+      return
+    }
     const player = markRaw(
       createPreviewPlayer({
         stream(stream) {
@@ -330,10 +295,7 @@ export function usePreviewSlots() {
       }),
     )
     slot.player = player
-    let releaseStart: (() => void) | null = null
     try {
-      releaseStart = await startWhenReady(index, revision)
-      if (!releaseStart || !current(index, revision)) return
       const lease = await player.connect({
         channelId: slot.channel.channelId,
         profileId: slot.profile.streamProfileId,
@@ -343,18 +305,25 @@ export function usePreviewSlots() {
       slot.lease = lease
       armFrameTimeout(index, revision, player)
     } catch (cause) {
-      let failure = cause
-      try {
-        await player.close()
-      } catch (cause) {
-        failure = new Error('LEASE_RELEASE_FAILED', { cause })
-      }
       if (!current(index, revision)) return
-      fail(index, revision, failure)
+      // At full capacity the retiring viewer may briefly occupy the last place.
+      // Retry once, after that specific release, unless the user has moved on.
+      if (previousRelease && cause instanceof ApiRequestError && capacityErrors.has(cause.code)) {
+        releaseStart()
+        const released = await previousRelease
+        if (!current(index, revision)) return
+        if (released) {
+          await startPlayback(index, stop(index, false))
+          return
+        }
+      }
+      fail(index, revision, cause)
+      void player.close().catch(() => {})
     } finally {
       releaseStart?.()
     }
   }
+
   function firstFrame(index: number, rendered = false) {
     const slot = slots[index],
       video = videoRefs.get(index),
@@ -376,6 +345,7 @@ export function usePreviewSlots() {
       slot.state = 'PLAYING'
     }
   }
+
   async function assign(
     index: number,
     channel: PreviewChannel,
@@ -383,7 +353,7 @@ export function usePreviewSlots() {
     profileId?: string,
   ): Promise<void> {
     const slot = slots[index],
-      revision = await stop(index)
+      revision = stop(index)
     if (!current(index, revision)) return
     slot.channel = channel
     slot.usage = usage
@@ -408,21 +378,19 @@ export function usePreviewSlots() {
     }
     if (profileId && (slot.profile.usage === 'MAIN' || slot.profile.usage === 'SUB'))
       slot.usage = slot.profile.usage
-    await play(index)
+    await startPlayback(index, revision, releases.get(index))
   }
+
   async function switchProfile(index: number, profileId: string): Promise<void> {
     const slot = slots[index],
       profile = slot.channel?.profiles.find(
-        (profile) => profile.streamProfileId === profileId && profile.enabled && profile.configured,
+        (item) => item.streamProfileId === profileId && item.enabled && item.configured,
       )
-    if (!profile) return
-    const revision = await stop(index, false)
-    if (!current(index, revision)) return
-    slot.profile = profile
-    slot.savedProfileId = profileId
-    if (profile.usage === 'MAIN' || profile.usage === 'SUB') slot.usage = profile.usage
-    await play(index)
+    if (!profile || !slot.channel) return
+    if (profile.streamProfileId === slot.profile?.streamProfileId && slot.state !== 'ERROR') return
+    await assign(index, slot.channel, slot.usage, profileId)
   }
+
   async function sampleStats(): Promise<void> {
     if (!active || statsBusy) return
     statsBusy = true
@@ -440,16 +408,11 @@ export function usePreviewSlots() {
       statsBusy = false
     }
   }
-  async function trim(layout: PreviewLayout): Promise<boolean> {
-    const closing: Promise<number>[] = []
-    const count = layoutCount(layout)
-    for (let index = count; index < MAX_PREVIEW_SLOTS; index++) closing.push(stop(index))
-    const results = await Promise.all(closing)
-    return (
-      results.every((revision) => revision >= 0) &&
-      slots.slice(count).every((slot) => !slot.channel && !slot.player)
-    )
+
+  function trim(layout: PreviewLayout) {
+    for (let index = layoutCount(layout); index < MAX_PREVIEW_SLOTS; index++) stop(index)
   }
+
   async function snapshot(index: number): Promise<boolean> {
     const video = videoRefs.get(index),
       stream = streams.get(index),
@@ -476,21 +439,13 @@ export function usePreviewSlots() {
     setTimeout(() => URL.revokeObjectURL(url), 1000)
     return true
   }
-  async function clearIdentity(): Promise<void> {
+
+  function clearIdentity() {
     muteAll()
-    await Promise.all(
-      slots.map((slot, index) => {
-        // Hide the previous account's display data immediately, but retain the player until
-        // release is confirmed. An unconfirmed old responsibility still blocks replacement.
-        slot.channel = null
-        slot.profile = null
-        slot.savedProfileId = undefined
-        slot.lease = null
-        slot.error = null
-        return stop(index)
-      }),
-    )
+    for (let index = 0; index < slots.length; index++) stop(index)
+    releases.clear()
   }
+
   onBeforeUnmount(() => {
     active = false
     for (const { video, listener } of videoErrors.values())
@@ -499,6 +454,7 @@ export function usePreviewSlots() {
     muteAll()
     for (let index = 0; index < slots.length; index++) void stop(index)
   })
+
   return {
     slots,
     setVideoRef,

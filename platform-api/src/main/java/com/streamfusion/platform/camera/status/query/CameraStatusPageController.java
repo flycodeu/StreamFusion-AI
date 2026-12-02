@@ -18,7 +18,7 @@ public class CameraStatusPageController {
     private final CameraStatusQueryService service;
 
     @GetMapping("/camera-status/devices")
-    @Operation(summary = "按当前授权设备分页读取代表通道状态；每设备仅选一路，不推断所有通道健康")
+    @Operation(summary = "分页读取授权设备的代表通道状态")
     public R<CameraStatusPageVo> devices(
             @ParameterObject @ModelAttribute CameraStatusPageQuery query) {
         return R.success(service.devicePage(query));

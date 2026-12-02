@@ -2,6 +2,7 @@ package com.streamfusion.platform.media.runtime.service;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.streamfusion.platform.media.preview.media.BoundedHttpBodies;
 import com.streamfusion.platform.media.runtime.config.MediaRuntimeProperties;
 import com.streamfusion.platform.media.runtime.model.MediaRuntimeSnapshot.Candidate;
 import com.streamfusion.platform.media.runtime.model.MediaRuntimeSnapshot.Diagnostic;
@@ -15,26 +16,20 @@ import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
-import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.time.Instant;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionStage;
-import java.util.concurrent.Flow;
 import java.util.concurrent.TimeUnit;
 
-/** Fixed FFmpeg version command and authenticated ZLM read APIs, with bounded input and output. */
+/** 探测本地 FFmpeg 版本命令行与 ZLM 运行态配置、端口可达性及鉴权 API 版本。 */
 final class RuntimeProbe {
-    private static final int MAX_CONFIG_BYTES = 262144;
     private static final int MAX_OUTPUT_BYTES = 32768;
     private final MediaRuntimeProperties properties;
     private final ObjectMapper mapper;
@@ -176,50 +171,11 @@ final class RuntimeProbe {
     }
 
     ZlmConfig readZlm(Path config) throws IOException {
-        if (Files.size(config) > MAX_CONFIG_BYTES) throw new IOException("Config exceeds limit");
-        byte[] bytes;
-        try (var input = Files.newInputStream(config)) {
-            bytes = input.readNBytes(MAX_CONFIG_BYTES + 1);
-        }
-        if (bytes.length > MAX_CONFIG_BYTES) throw new IOException("Config exceeds limit");
-        Map<String, String> values = parseIni(new String(bytes, StandardCharsets.UTF_8));
-        List<Port> ports = new ArrayList<>();
-        addPort(ports, "HTTP", values, "http.port", 80);
-        addPort(ports, "HTTPS", values, "http.sslport", 0);
-        addPort(ports, "RTSP", values, "rtsp.port", 554);
-        addPort(ports, "RTMP", values, "rtmp.port", 1935);
-        addPort(ports, "WEBRTC_UDP", values, "rtc.port", 8000);
-        addPort(
-                ports,
-                "WEBRTC_TCP",
-                values,
-                values.containsKey("rtc.tcpport") ? "rtc.tcpport" : "rtc.tcp.port",
-                8000);
-        int httpPort = number(values, "http.port", 80);
-        // Local inventory only probes loopback, even when ZLM listens on all network interfaces.
-        URI api = httpPort > 0 ? URI.create("http://127.0.0.1:" + httpPort) : null;
-        return new ZlmConfig(
-                api, values.getOrDefault("api.secret", ""), ports, values.get("ffmpeg.bin"));
+        return ZlmIniConfigReader.read(config);
     }
 
     static Map<String, String> parseIni(String input) {
-        Map<String, String> values = new HashMap<>();
-        String section = "";
-        for (String raw : input.split("\\R")) {
-            String line = raw.strip().replace("\uFEFF", "");
-            if (line.isEmpty() || line.startsWith(";") || line.startsWith("#")) continue;
-            if (line.startsWith("[") && line.endsWith("]")) {
-                section = line.substring(1, line.length() - 1).strip().toLowerCase(Locale.ROOT);
-                continue;
-            }
-            int split = line.indexOf('=');
-            if (split <= 0) continue;
-            String key = line.substring(0, split).strip().toLowerCase(Locale.ROOT);
-            values.put(
-                    section.isEmpty() ? key : section + "." + key,
-                    line.substring(split + 1).strip());
-        }
-        return values;
+        return ZlmIniConfigReader.parseIni(input);
     }
 
     private ApiResult apiVersion(ZlmConfig config, long deadline) {
@@ -237,7 +193,12 @@ final class RuntimeProbe {
                             .timeout(java.time.Duration.ofMillis(remainingMillis(deadline)))
                             .GET()
                             .build();
-            future = http.sendAsync(request, ignored -> new LimitedBody());
+            future =
+                    http.sendAsync(
+                            request,
+                            BoundedHttpBodies.handler(
+                                    MAX_OUTPUT_BYTES,
+                                    () -> new IOException("Media API response exceeds limit")));
             var response = future.get(remainingMillis(deadline), TimeUnit.MILLISECONDS);
             if (response.statusCode() != 200 || response.body().length > MAX_OUTPUT_BYTES)
                 return new ApiResult(null, false, "API_INVALID");
@@ -363,23 +324,6 @@ final class RuntimeProbe {
         }
     }
 
-    private static void addPort(
-            List<Port> ports,
-            String protocol,
-            Map<String, String> values,
-            String key,
-            int fallback) {
-        int port = number(values, key, fallback);
-        if (port > 0) ports.add(new Port(protocol, port, null));
-    }
-
-    private static int number(Map<String, String> values, String key, int fallback) {
-        int value = Integer.parseInt(values.getOrDefault(key, Integer.toString(fallback)));
-        if (value < 0 || value > 65535)
-            throw new IllegalArgumentException("Invalid configured port");
-        return value;
-    }
-
     record Probed(Candidate candidate, ZlmConfig zlm) {}
 
     record ZlmConfig(URI apiBase, String secret, List<Port> ports, String ffmpegBin) {
@@ -390,47 +334,4 @@ final class RuntimeProbe {
     }
 
     private record ApiResult(String version, boolean ready, String diagnostic) {}
-
-    private static final class LimitedBody implements HttpResponse.BodySubscriber<byte[]> {
-        private final CompletableFuture<byte[]> result = new CompletableFuture<>();
-        private final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
-        private Flow.Subscription subscription;
-
-        @Override
-        public CompletionStage<byte[]> getBody() {
-            return result;
-        }
-
-        @Override
-        public void onSubscribe(Flow.Subscription value) {
-            subscription = value;
-            subscription.request(1);
-        }
-
-        @Override
-        public void onNext(List<ByteBuffer> buffers) {
-            for (ByteBuffer buffer : buffers) {
-                if (bytes.size() + buffer.remaining() > MAX_OUTPUT_BYTES) {
-                    subscription.cancel();
-                    result.completeExceptionally(
-                            new IOException("Media API response exceeds limit"));
-                    return;
-                }
-                byte[] chunk = new byte[buffer.remaining()];
-                buffer.get(chunk);
-                bytes.writeBytes(chunk);
-            }
-            subscription.request(1);
-        }
-
-        @Override
-        public void onError(Throwable failure) {
-            result.completeExceptionally(failure);
-        }
-
-        @Override
-        public void onComplete() {
-            result.complete(bytes.toByteArray());
-        }
-    }
 }

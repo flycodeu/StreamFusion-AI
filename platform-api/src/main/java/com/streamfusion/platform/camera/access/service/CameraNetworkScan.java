@@ -33,7 +33,6 @@ public class CameraNetworkScan {
                 || input.ports().size() > 4
                 || new HashSet<>(input.ports()).size() != input.ports().size())
             throw CameraSourceRules.invalid();
-        rules.policy(input.networkPolicyKey());
         for (Integer port : input.ports()) {
             if (port == null) throw CameraSourceRules.invalid();
             CameraNetworkPolicy.port(port);
@@ -46,7 +45,6 @@ public class CameraNetworkScan {
             if (parts.length != 2 || !parts[1].matches("(?:[0-9]|[12][0-9]|3[0-2])"))
                 throw CameraSourceRules.invalid();
             int prefix = Integer.parseInt(parts[1]);
-            if (prefix < 25) throw CameraSourceRules.invalid();
             long mask = (0xffffffffL << (32 - prefix)) & 0xffffffffL;
             start = ipv4(parts[0]) & mask;
             end = start | (~mask & 0xffffffffL);
@@ -54,14 +52,12 @@ public class CameraNetworkScan {
             start = ipv4(input.startAddress());
             end = ipv4(input.endAddress());
         }
-        if (end < start || end - start >= 128) throw CameraSourceRules.invalid();
+        if (end < start || end - start + 1 > CameraScanRequest.MAX_ADDRESSES)
+            throw CameraSourceRules.invalid();
         var hosts = new ArrayList<String>();
-        for (long value = start; value <= end; value++) {
-            String host = address(value);
-            rules.host(host, input.networkPolicyKey());
-            hosts.add(host);
-        }
-        return new Plan(input.networkPolicyKey(), List.copyOf(hosts), List.copyOf(input.ports()));
+        for (long value = start; value <= end; value++) hosts.add(address(value));
+        String policy = rules.resolvePolicy(input.networkPolicyKey(), hosts);
+        return new Plan(policy, List.copyOf(hosts), List.copyOf(input.ports()));
     }
 
     public Result execute(Plan plan, Runnable authorizationCheck) {

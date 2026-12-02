@@ -18,8 +18,8 @@ const api = vi.hoisted(() => ({
 vi.mock('vue-router', () => ({ useRoute: () => ({ query: {} }) }))
 vi.mock('../device/api/api', () => api)
 vi.mock('./api/api', () => api)
-vi.mock('./PlanDialog.vue', () => ({ default: { render: () => null } }))
-vi.mock('./useStatusPage', async () => {
+vi.mock('./plans/PlanDialog.vue', () => ({ default: { render: () => null } }))
+vi.mock('./runs/useStatusPage', async () => {
   const { ref } = await import('vue')
   return {
     useStatusPage: () => ({
@@ -42,7 +42,7 @@ vi.mock('./useStatusPage', async () => {
     }),
   }
 })
-vi.mock('./StatusPanel.vue', async () => {
+vi.mock('./runs/StatusPanel.vue', async () => {
   const { defineComponent, h } = await import('vue')
   return {
     default: defineComponent({

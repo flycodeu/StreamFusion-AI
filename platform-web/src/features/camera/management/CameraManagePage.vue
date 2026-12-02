@@ -1,15 +1,13 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+/** 相机管理工作台主页面：协调左侧分组树、设备分页表格、批量删除、详单抽屉及接入向导。 */
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { sessionState } from '../../../session/state'
 import { findPreviewPath } from '../../../router/menuPath'
-import { useDeviceRefresh } from '../status/useDeviceRefresh'
-import PlanDialog from '../status/PlanDialog.vue'
+import { useDeviceRefresh } from '../status/runs/useDeviceRefresh'
+import PlanDialog from '../status/plans/PlanDialog.vue'
 import {
   ElButton,
-  ElDropdown,
-  ElDropdownMenu,
-  ElDropdownItem,
   ElCheckbox,
   ElFormItem,
   ElInput,
@@ -17,8 +15,9 @@ import {
   ElOption,
   ElSelect,
 } from 'element-plus'
+import type { AccessEntry } from '../access/wizard/useAccessWizard'
 import * as api from '../device/api/api'
-import type { CameraDeviceGroup, Lifecycle } from '../device/api/types'
+import type { CameraDeviceGroup, CameraDeviceHeader, Lifecycle } from '../device/api/types'
 import RequestError from '../../../components/feedback/RequestError.vue'
 import TablePanel from '../../../components/table/TablePanel.vue'
 import ColumnPicker from '../../../components/table/ColumnPicker.vue'
@@ -30,18 +29,17 @@ import { useAsyncLoader } from '../../../composables/useAsyncLoader'
 import { useCameraDevicePage } from '../device/useCameraDevicePage'
 import { confirmDanger } from '../../../utils/confirm'
 import { lifecycleLabels } from '../model/presentation'
-import CameraDeviceTable from '../device/CameraDeviceTable.vue'
-import MobileDeviceList from '../device/MobileDeviceList.vue'
-import CreateDialog from '../access/CreateDialog.vue'
-import ManualCreateDialog from '../device/ManualCreateDialog.vue'
-import ScanDialog from '../access/ScanDialog.vue'
-import ImportTasksDialog from '../access/ImportTasksDialog.vue'
+import CameraDeviceTable from '../device/components/CameraDeviceTable.vue'
+import MobileDeviceList from '../device/components/MobileDeviceList.vue'
+import CameraAddDialog from '../access/wizard/CameraAddDialog.vue'
+import ImportTasksDialog from '../access/jobs/ImportTasksDialog.vue'
 import DeviceDetailPanel from '../device/DeviceDetailPanel.vue'
 import CameraGroupSidebar from '../groups/CameraGroupSidebar.vue'
 import GroupEditor from '../groups/GroupEditor.vue'
-import DeviceMoveDialog from '../device/DeviceMoveDialog.vue'
-import DeviceEditor from '../device/DeviceEditor.vue'
-import DeviceDeleteDialog from '../device/DeviceDeleteDialog.vue'
+import CameraWorkspaceHeader from './CameraWorkspaceHeader.vue'
+import DeviceMoveDialog from '../device/components/DeviceMoveDialog.vue'
+import DeviceEditor from '../device/components/DeviceEditor.vue'
+import DeviceDeleteDialog from '../device/components/DeviceDeleteDialog.vue'
 import { getGroupTree, deleteGroup } from '../groups/api/api'
 import type { CameraGroup } from '../groups/api/types'
 import './camera-manage.css'
@@ -81,9 +79,9 @@ const groupPath = computed(() => {
   }
   return names.join(' / ') || '全部相机'
 })
-const creating = ref<'manual' | 'scan' | 'platform' | 'rtsp' | null>(null),
+const creating = ref<AccessEntry | null>(null),
   importTasksOpen = ref(false)
-const selectedDevice = ref<CameraDeviceGroup | null>(null)
+const selectedDevice = ref<CameraDeviceHeader | null>(null)
 const plansOpen = ref(false)
 const editingDevice = ref<CameraDeviceGroup | null>(null)
 function updateDeviceVendor(deviceId: string | undefined, vendorHint: string | null) {
@@ -106,7 +104,7 @@ async function deviceSaved(savedName: string) {
 }
 const columns = useColumns(
   'camera-device-workspace-v4',
-  ['name', 'source', 'model', 'connection'],
+  ['name', 'source', 'channels', 'connection'],
   ['name', 'channels', 'source', 'model', 'connection', 'lifecycle'],
 )
 const { rows, total, canManage, storageReady, loading, error, loadDevices } = useCameraDevicePage(
@@ -149,6 +147,56 @@ function search() {
 async function created() {
   creating.value = null
   await refresh()
+}
+let entryTrigger: globalThis.HTMLElement | null = null
+watch(
+  creating,
+  (next) => {
+    if (next || !entryTrigger) return
+    if (entryTrigger.isConnected) entryTrigger.focus({ preventScroll: true })
+    entryTrigger = null
+  },
+  { flush: 'post' },
+)
+function openEntry(entry: AccessEntry) {
+  if (
+    !creating.value &&
+    typeof globalThis.HTMLElement !== 'undefined' &&
+    globalThis.document.activeElement instanceof globalThis.HTMLElement
+  )
+    entryTrigger = globalThis.document.activeElement
+  creating.value = entry
+}
+async function viewImportedDevice(deviceId: string, channelId: string) {
+  const active = captureScope()
+  await created()
+  if (!active()) return
+  const row = rows.value.find((item) => item.deviceId === deviceId)
+  if (row) {
+    selectedDevice.value = row
+    return
+  }
+  try {
+    const [device, channel] = await Promise.all([
+      api.getCameraDevice(deviceId),
+      api.getCamera(channelId),
+    ])
+    if (!active() || channel.deviceId !== device.deviceId) return
+    const sameSource = channel.sourceId === device.sourceId
+    selectedDevice.value = {
+      deviceId,
+      name: device.name,
+      manufacturer: device.manufacturer ?? null,
+      model: device.model ?? null,
+      vendorHint: device.vendorHint,
+      sourceType: sameSource ? channel.sourceType : null,
+      sourceDisplayName: sameSource ? channel.sourceDisplayName : '',
+      connectionCategory: sameSource ? (channel.connectionCategory ?? '') : '',
+      accessAddress: sameSource ? channel.accessAddress : null,
+    }
+  } catch (cause) {
+    if (active()) error.value = cause
+  }
 }
 async function previewChannel(cameraId: string) {
   if (!previewPath.value) return
@@ -298,82 +346,64 @@ onMounted(() => {
       @action="groupAction"
     />
     <section class="camera-list-pane" aria-label="相机管理">
-      <div class="workspace-filter-bar">
-        <div class="scope-indicator">
-          <span class="scope-label">{{ focusGroups ? '分组视图' : '当前视图' }}</span>
-          <span class="scope-name" :title="groupPath">{{ groupPath }}</span>
-          <span class="sf-count-pill">共 {{ total }} 台</span>
-        </div>
-        <FilterBar
-          embedded
-          class="camera-search-form"
-          :loading="loading"
-          @search="search"
-          @reset="resetSearch"
-        >
-          <ElFormItem label="相机"
-            ><ElInput
-              v-model="name"
-              class="search-field"
-              placeholder="搜索相机名称 / IP"
-              clearable
-              maxlength="128"
-          /></ElFormItem>
-          <ElFormItem v-if="groupId"
-            ><ElCheckbox v-model="includeDescendants" @change="search"
-              >包含下级</ElCheckbox
-            ></ElFormItem
-          >
-          <ElFormItem label="配置状态"
-            ><ElSelect
-              v-model="lifecycle"
-              class="status-field"
-              clearable
-              placeholder="全部状态"
-              :disabled="pendingOnly"
-              ><ElOption
-                v-for="(label, value) in lifecycleLabels"
-                :key="value"
-                :value="value"
-                :label="label" /></ElSelect
-          ></ElFormItem>
-        </FilterBar>
-      </div>
+      <CameraWorkspaceHeader
+        :focus-groups="focusGroups"
+        :group-path="groupPath"
+        :total="total"
+        :can-manage="canManage"
+        @create-group="groupEditor = { group: null, parentId: groupId }"
+        @open-entry="openEntry"
+        @open-import-tasks="importTasksOpen = true"
+        @open-plans="plansOpen = true"
+      />
       <RequestError :error="error" />
       <TablePanel class="camera-table-panel" :initial-loading="loading && !rows.length">
-        <template #actions
-          ><template v-if="canManage"
-            ><ElButton
-              v-if="focusGroups"
-              type="primary"
-              plain
-              @click="groupEditor = { group: null, parentId: groupId }"
-              >新建分组</ElButton
-            ><ElDropdown split-button type="primary" trigger="click" @click="creating = 'rtsp'">
-              添加 RTSP 相机
-              <template #dropdown
-                ><ElDropdownMenu>
-                  <ElDropdownItem @click="creating = 'rtsp'">填写 RTSP 地址</ElDropdownItem>
-                  <ElDropdownItem @click="creating = 'scan'">搜索设备</ElDropdownItem>
-                  <ElDropdownItem @click="creating = 'platform'">从平台导入</ElDropdownItem>
-                  <ElDropdownItem @click="creating = 'manual'">仅登记设备档案</ElDropdownItem>
-                </ElDropdownMenu></template
-              > </ElDropdown
-            ><ElButton @click="importTasksOpen = true">导入任务</ElButton
-            ><ElButton
-              type="danger"
-              plain
-              :loading="deviceDeleting"
-              :disabled="!selectedRows.length || loading || deviceDeleting"
-              @click="removeDevices(selectedRows)"
-              >{{
-                selectedRows.length ? `批量删除 (${selectedRows.length})` : '批量删除'
-              }}</ElButton
-            ></template
-          ></template
-        >
+        <template #actions>
+          <FilterBar
+            embedded
+            class="camera-search-form"
+            :loading="loading"
+            @search="search"
+            @reset="resetSearch"
+          >
+            <ElFormItem label="相机"
+              ><ElInput
+                v-model="name"
+                class="search-field"
+                placeholder="搜索相机名称 / IP"
+                clearable
+                maxlength="128"
+            /></ElFormItem>
+            <ElFormItem v-if="groupId"
+              ><ElCheckbox v-model="includeDescendants" @change="search"
+                >包含下级</ElCheckbox
+              ></ElFormItem
+            >
+            <ElFormItem label="配置状态"
+              ><ElSelect
+                v-model="lifecycle"
+                class="status-field"
+                clearable
+                placeholder="全部状态"
+                :disabled="pendingOnly"
+                ><ElOption
+                  v-for="(label, value) in lifecycleLabels"
+                  :key="value"
+                  :value="value"
+                  :label="label" /></ElSelect
+            ></ElFormItem>
+          </FilterBar>
+          <ElButton
+            v-if="canManage && selectedRows.length"
+            type="danger"
+            plain
+            :loading="deviceDeleting"
+            :disabled="!selectedRows.length || loading || deviceDeleting"
+            @click="removeDevices(selectedRows)"
+            >批量删除 ({{ selectedRows.length }})</ElButton
+          >
+        </template>
         <template #tools
-          ><ElButton @click="plansOpen = true">巡检计划</ElButton
           ><ElButton :loading="loading || treeLoading" @click="refresh">刷新</ElButton
           ><span class="desktop-column-picker"
             ><ColumnPicker
@@ -399,7 +429,7 @@ onMounted(() => {
           @selection-change="setSelection"
           @reload="load"
           @reset="resetSearch"
-          @create-rtsp="creating = 'rtsp'"
+          @create="openEntry('device')"
           @preview="openPreview"
           @detail="selectedDevice = $event"
           @move="movingDevice = $event"
@@ -465,27 +495,16 @@ onMounted(() => {
       @close="deleteTargets = []"
       @changed="devicesRemoved"
     />
-    <ManualCreateDialog
-      v-if="creating === 'manual'"
-      :storage-ready="storageReady"
+    <CameraAddDialog
+      v-if="creating"
+      :initial-method="creating"
       :initial-group-id="groupId"
-      @close="creating = null"
-      @saved="created"
-      @rtsp="creating = 'rtsp'"
-    />
-    <ScanDialog
-      v-else-if="creating === 'scan'"
       :storage-ready="storageReady"
-      @close="creating = null"
-      @saved="created"
-    />
-    <CreateDialog
-      v-else-if="creating === 'platform' || creating === 'rtsp'"
-      :mode="creating"
-      :initial-group-id="groupId"
       :can-preview="Boolean(previewPath)"
-      @close="creating = null"
+      @changed="refresh"
+      @close="created"
       @saved="created"
+      @detail="viewImportedDevice"
       @preview="previewChannel"
     />
   </div>

@@ -6,8 +6,11 @@ import com.streamfusion.platform.camera.driver.spi.CameraAdapterDescriptor;
 import com.streamfusion.platform.camera.driver.spi.CameraAdapterException;
 import com.streamfusion.platform.camera.driver.spi.StreamLocatorAdapter;
 import java.net.URI;
+import java.util.Map;
+import java.util.function.Consumer;
 import org.springframework.stereotype.Component;
 
+/** 直连 RTSP 流定位适配器，封装显式/继承主机模式及脱敏摘要输出。 */
 @Component
 public class RtspStreamLocatorAdapter implements StreamLocatorAdapter {
     @Override
@@ -19,6 +22,68 @@ public class RtspStreamLocatorAdapter implements StreamLocatorAdapter {
     public CameraAdapterDescriptor descriptor(String kind) {
         return new CameraAdapterDescriptor(
                 "RTSP", "已知 RTSP 地址", "RTSP", "RTSP_URL", false, 100, false, "", "RTSP");
+    }
+
+    @Override
+    public ProbeMode probeMode() {
+        return ProbeMode.DIRECT_RTSP;
+    }
+
+    @Override
+    public boolean acceptsEndpointScheme(String locatorKind, String scheme) {
+        return "rtsp".equals(scheme);
+    }
+
+    @Override
+    public String missingEndpointReason() {
+        return "RTSP_ENDPOINT_NOT_CONFIGURED";
+    }
+
+    @Override
+    public TargetEndpoint resolveTargetEndpoint(
+            JsonNode config, TargetEndpoint sourceEndpoint, int defaultRtspPort) {
+        var c = configuration(config);
+        if ("SOURCE".equals(c.hostMode())) return sourceEndpoint;
+        return new TargetEndpoint(c.host(), c.port());
+    }
+
+    @Override
+    public String controlEndpointHost(TargetEndpoint sourceEndpoint, String validatedTargetHost) {
+        return sourceEndpoint.host();
+    }
+
+    @Override
+    public boolean isEditable() {
+        return true;
+    }
+
+    @Override
+    public boolean summaryRequiresConfig() {
+        return true;
+    }
+
+    @Override
+    public void appendSummary(JsonNode config, boolean admin, Map<String, Object> summary) {
+        var c = configuration(config);
+        summary.put("hostMode", c.hostMode());
+        summary.put("transport", c.transport());
+        summary.put("host", c.host());
+        summary.put("port", c.port());
+        if (admin) {
+            summary.put("pathConfigured", true);
+            summary.put("queryConfigured", !c.rawQuery().isEmpty());
+        }
+    }
+
+    @Override
+    public boolean requiresLocatorPolicyCheck() {
+        return true;
+    }
+
+    @Override
+    public void validateNetworkPolicy(JsonNode config, Consumer<String> hostValidator) {
+        var c = configuration(config);
+        if ("EXPLICIT".equals(c.hostMode())) hostValidator.accept(c.host());
     }
 
     public record Configuration(

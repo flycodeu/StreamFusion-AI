@@ -1,12 +1,12 @@
 package com.streamfusion.platform.media.preview.source;
 
-import com.streamfusion.platform.camera.device.CameraStreamProfile;
+import com.streamfusion.platform.camera.device.service.CameraStreamProfile;
 import com.streamfusion.platform.camera.driver.spi.CameraAdapterException;
 import com.streamfusion.platform.camera.locator.CameraStreamLocator;
 import com.streamfusion.platform.camera.network.CameraNetworkPolicy;
 import com.streamfusion.platform.camera.protocol.CameraStreamProtocol;
 import com.streamfusion.platform.common.exception.BusinessException;
-import com.streamfusion.platform.media.ingress.CameraIngressService;
+import com.streamfusion.platform.media.ingress.service.CameraIngressService;
 import com.streamfusion.platform.media.preview.PreviewDeadline;
 import com.streamfusion.platform.media.preview.PreviewFailure;
 import jakarta.annotation.PreDestroy;

@@ -6,10 +6,13 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 
+/**
+ * Translates domain {@link PreviewFailure} exceptions from preview endpoints into HTTP responses.
+ */
 @RestControllerAdvice(
         assignableTypes = {
             PreviewController.class,
-            com.streamfusion.platform.media.preview.node.PreviewNodeController.class
+            com.streamfusion.platform.media.preview.node.controller.PreviewNodeController.class
         })
 public class PreviewExceptionHandler {
     @ExceptionHandler(PreviewFailure.class)

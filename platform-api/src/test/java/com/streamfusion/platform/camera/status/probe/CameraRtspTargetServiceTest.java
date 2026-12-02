@@ -69,6 +69,11 @@ class CameraRtspTargetServiceTest {
         onvif = mock(OnvifStreamLocatorAdapter.class);
         when(onvif.requiresLiveResolution()).thenReturn(true);
         when(onvif.acceptsEndpoint("ONVIF")).thenReturn(true);
+        when(onvif.acceptsEndpointScheme(any(), any())).thenCallRealMethod();
+        when(onvif.probeMode()).thenCallRealMethod();
+        when(onvif.missingEndpointReason()).thenCallRealMethod();
+        when(onvif.resolveTargetEndpoint(any(), any(), anyInt())).thenCallRealMethod();
+        when(onvif.controlEndpointHost(any(), any())).thenCallRealMethod();
         doCallRealMethod().when(onvif).validateConfiguration(any(), any());
         when(onvif.type()).thenReturn("ONVIF");
         when(onvif.types()).thenReturn(List.of("ONVIF"));

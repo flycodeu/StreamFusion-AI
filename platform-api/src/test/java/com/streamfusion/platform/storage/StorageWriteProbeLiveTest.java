@@ -4,8 +4,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 
-import com.streamfusion.platform.storage.tasks.StorageTaskService;
-import com.streamfusion.platform.storage.tasks.StorageWorker;
+import com.streamfusion.platform.storage.tasks.service.StorageTaskService;
+import com.streamfusion.platform.storage.tasks.service.StorageWorker;
 import com.streamfusion.platform.support.CameraTestSupport;
 import java.util.List;
 import java.util.Map;

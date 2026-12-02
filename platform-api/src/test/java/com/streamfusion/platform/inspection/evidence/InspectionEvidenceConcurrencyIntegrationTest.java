@@ -9,6 +9,8 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.streamfusion.platform.common.exception.BusinessException;
+import com.streamfusion.platform.inspection.evidence.dto.InspectionEvidenceCommands;
+import com.streamfusion.platform.inspection.evidence.service.InspectionEvidenceService;
 import com.streamfusion.platform.storage.s3.StorageHttpTransport;
 import com.streamfusion.platform.storage.s3.StorageS3Client;
 import com.streamfusion.platform.support.CameraTestSupport;

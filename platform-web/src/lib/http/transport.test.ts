@@ -154,6 +154,17 @@ describe('HTTP transport', () => {
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
+  it.each(['*', '42', 'W/"4"', '"4", "5"', '"x\r\ny"', '""', '"' + 'a'.repeat(129) + '"'])(
+    'rejects invalid single-revision headers before sending: %j',
+    async (ifMatch) => {
+      const fetchMock = vi.fn()
+      vi.stubGlobal('fetch', fetchMock)
+      await expect(
+        send({ path: '/camera-devices/1/asset', method: 'DELETE', ifMatch }),
+      ).rejects.toMatchObject({ code: 'INVALID_REQUEST' })
+      expect(fetchMock).not.toHaveBeenCalled()
+    },
+  )
   it('rejects unserializable inputs without leaking them or sending', async () => {
     const fetchMock = vi.fn()
     vi.stubGlobal('fetch', fetchMock)

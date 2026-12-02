@@ -21,6 +21,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
+/** 单通道相机状态控制器，提供手动巡检触发、任务状态查询与分页留存历史读取。 */
 @RestController
 @Tag(name = "相机状态")
 @RequiredArgsConstructor
@@ -32,7 +33,7 @@ public class CameraStatusController {
     private final CameraStatusHistoryService history;
 
     @GetMapping("/status-checks")
-    @Operation(summary = "分页读取指定码流留存的分层检查记录与有界采样统计，不推算连续在线时长")
+    @Operation(summary = "分页读取码流分层检查记录与采样统计")
     public R<CameraStatusHistoryService.History> history(
             @PathVariable String cameraId,
             @org.springframework.web.bind.annotation.ModelAttribute
@@ -41,13 +42,13 @@ public class CameraStatusController {
     }
 
     @GetMapping("/status")
-    @Operation(summary = "读取当前授权通道的分层状态，不外呼相机")
+    @Operation(summary = "读取授权通道分层状态")
     public R<CameraStatusSnapshotVo> status(@PathVariable String cameraId) {
         return R.success(query.status(cameraId));
     }
 
     @PostMapping("/status-checks")
-    @Operation(summary = "手动检查指定码流的连接或媒体接收，返回后台执行回执")
+    @Operation(summary = "触发指定码流的连接或媒体接收检查")
     @ResponseStatus(HttpStatus.ACCEPTED)
     public R<CameraStatusCheckVo> create(
             @PathVariable String cameraId,

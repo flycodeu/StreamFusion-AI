@@ -9,11 +9,11 @@ import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.streamfusion.platform.camera.device.CameraPlaybackProfiles;
 import com.streamfusion.platform.camera.device.entity.CameraChannelEntity;
 import com.streamfusion.platform.camera.device.entity.CameraProfileEntity;
 import com.streamfusion.platform.camera.device.mapper.CameraChannelMapper;
 import com.streamfusion.platform.camera.device.mapper.CameraProfileMapper;
+import com.streamfusion.platform.camera.device.service.CameraPlaybackProfiles;
 import com.streamfusion.platform.camera.status.probe.CameraProbeResult;
 import com.streamfusion.platform.camera.status.probe.RtspDescribeProbe;
 import com.streamfusion.platform.common.config.PlatformProperties;

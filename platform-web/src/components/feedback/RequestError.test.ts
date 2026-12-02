@@ -24,7 +24,7 @@ describe('request error feedback', () => {
     const html = await renderToString(createSSRApp(RequestError, { error }))
     expect(html).toContain('新建页面的唯一标识须对应已实现的模块')
     expect(html).toContain('电话：格式不正确')
-    expect(html).toContain('a'.repeat(32))
+    expect(html).not.toContain('查看详情')
     expect(html).not.toContain('private-value')
     expect(html).not.toContain('private-error-detail')
   })
@@ -56,7 +56,7 @@ describe('request error feedback', () => {
         }),
       )
       expect(html).toContain(advice)
-      expect(html).toContain('排查信息')
+      expect(html).toContain('查看详情')
       expect(html).toContain(code)
       expect(html).toContain('2026/9/26 10:30:00')
       expect(html).toContain('a'.repeat(32))

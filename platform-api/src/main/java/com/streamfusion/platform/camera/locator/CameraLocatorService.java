@@ -2,7 +2,6 @@ package com.streamfusion.platform.camera.locator;
 
 import com.streamfusion.platform.camera.driver.registry.CameraAccessAdapterRegistry;
 import com.streamfusion.platform.camera.driver.registry.StreamLocatorAdapterRegistry;
-import com.streamfusion.platform.camera.driver.rtsp.RtspStreamLocatorAdapter;
 import com.streamfusion.platform.camera.driver.spi.CameraAccessCatalog;
 import com.streamfusion.platform.camera.driver.spi.CameraAccessContext;
 import com.streamfusion.platform.camera.driver.spi.CameraAdapterException;
@@ -15,7 +14,7 @@ import com.streamfusion.platform.camera.source.CameraCryptoService;
 import com.streamfusion.platform.camera.source.CameraSourceQueries;
 import com.streamfusion.platform.camera.source.CameraSourceRules;
 import com.streamfusion.platform.camera.source.CameraSourceService;
-import com.streamfusion.platform.camera.source.dto.SecretWrite;
+import com.streamfusion.platform.common.crypto.SecretWrite;
 import com.streamfusion.platform.common.exception.BusinessException;
 import com.streamfusion.platform.common.exception.ErrorCode;
 import com.streamfusion.platform.common.util.PlatformTime;
@@ -94,25 +93,16 @@ public class CameraLocatorService {
     private Map<String, Object> formatSummary(CameraLocatorEntity locator, boolean admin) {
         if (!CameraLocatorConfiguration.stored(locator)
                 || !drivers.supports(locator.getLocatorKind())) return Map.of("configured", false);
+        var driver = drivers.required(locator.getLocatorKind());
         var summary = new LinkedHashMap<String, Object>();
         summary.put("locatorKind", locator.getLocatorKind());
         summary.put("configured", true);
-        summary.put("editable", CameraStreamProtocol.supports(locator.getLocatorKind()));
-        if (!"RTSP".equals(locator.getLocatorKind())) return summary;
+        summary.put("editable", driver.isEditable());
+        if (!driver.summaryRequiresConfig()) return summary;
         try {
-            var c =
-                    RtspStreamLocatorAdapter.configuration(
-                            CameraLocatorConfiguration.read(crypto, locator));
-            summary.put("hostMode", c.hostMode());
-            summary.put("transport", c.transport());
-            summary.put("host", c.host());
-            summary.put("port", c.port());
-            if (admin) {
-                summary.put("pathConfigured", true);
-                summary.put("queryConfigured", !c.rawQuery().isEmpty());
-            }
+            driver.appendSummary(CameraLocatorConfiguration.read(crypto, locator), admin, summary);
         } catch (CameraAdapterException ex) {
-            summary.put("configured", false);
+            return Map.of("configured", false);
         }
         return summary;
     }

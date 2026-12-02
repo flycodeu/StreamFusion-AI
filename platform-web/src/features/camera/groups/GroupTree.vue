@@ -140,7 +140,7 @@ function select(node: GroupNode) {
   overflow-y: auto;
 }
 .group-tree :deep(.el-tree-node__content) {
-  border-radius: 5px;
+  border-radius: var(--sf-radius-sm);
 }
 .group-node {
   display: flex;
@@ -184,18 +184,24 @@ function select(node: GroupNode) {
 .group-shortcuts {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 6px;
+  gap: 4px;
   margin-top: 10px;
   padding: 3px;
-  background: #f7f8fa;
-  border: 1px solid #e5e8ef;
-  border-radius: 5px;
+  background: var(--sf-surface-muted);
+  border: 1px solid var(--sf-border);
+  border-radius: var(--sf-radius-md);
 }
 .group-shortcuts :deep(.el-button) {
   margin: 0;
   width: 100%;
   height: 30px;
-  font-size: 13px;
+  font-size: var(--sf-fs-sub);
+  border-radius: var(--sf-radius-sm);
+}
+.group-shortcuts :deep(.el-button.is-has-bg) {
+  background: var(--sf-surface);
+  font-weight: 600;
+  box-shadow: var(--sf-shadow-xs);
 }
 .group-shortcuts :deep(.el-button + .el-button) {
   margin-left: 0;

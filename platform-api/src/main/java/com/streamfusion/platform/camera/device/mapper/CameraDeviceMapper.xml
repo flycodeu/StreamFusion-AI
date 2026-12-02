@@ -2,6 +2,14 @@
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.streamfusion.platform.camera.device.mapper.CameraDeviceMapper">
     <sql id="deviceLifecycle">d.lifecycle</sql>
+    <sql id="displaySource">
+        LEFT JOIN camera_source ds ON ds.id=(
+            SELECT MIN(b.source_id) FROM camera_device_source b WHERE b.device_id=d.id)
+    </sql>
+    <sql id="displayName">
+        COALESCE(NULLIF(d.local_name,''),CASE WHEN ds.connection_category='DEVICE' THEN NULLIF(ds.name,'') END,
+                 NULLIF(d.source_name,''),CONCAT('设备 ',d.id))
+    </sql>
     <sql id="deviceChannels">
         FROM camera_channel c WHERE c.device_id=d.id
         AND (<include refid="com.streamfusion.platform.camera.scope.mapper.CameraScopeMapper.visibleCamera"/>)
@@ -12,11 +20,11 @@
     <select id="pageVisibleDevices" resultType="com.streamfusion.platform.camera.device.mapper.CameraDeviceGroupRow">
         SELECT d.id AS device_id,
                TRUE AS identified,
-               COALESCE(NULLIF(d.local_name,''),NULLIF(d.source_name,''),s.name,CONCAT('设备 ',d.id)) AS name,
+               <include refid="displayName"/> AS name,
                d.version,<include refid="deviceLifecycle"/> AS lifecycle,
-               d.manufacturer,d.model,s.id AS source_id,s.vendor_hint,s.adapter_type AS source_type,
-               COALESCE(s.name,'未配置连接') AS source_display_name,
-               COALESCE(s.connection_category,'DEVICE') AS connection_category,
+               d.manufacturer,d.model,ds.id AS source_id,ds.vendor_hint,ds.adapter_type AS source_type,
+               COALESCE(ds.name,'未配置连接') AS source_display_name,
+               COALESCE(ds.connection_category,'DEVICE') AS connection_category,
                (SELECT COUNT(*) <include refid="deviceChannels"/>) AS channel_count,
                (SELECT COUNT(*) <include refid="deviceChannels"/> AND c.lifecycle='ENABLED') AS enabled_count,
                (SELECT COUNT(*) <include refid="deviceChannels"/> AND c.lifecycle='DISABLED') AS disabled_count,
@@ -24,14 +32,13 @@
                (SELECT COUNT(*) FROM camera_device_group membership WHERE membership.device_id=d.id) AS group_count,
                (SELECT MIN(membership.group_id) FROM camera_device_group membership WHERE membership.device_id=d.id) AS group_id
         FROM camera_device d
-        LEFT JOIN camera_source s ON s.id=(
-            SELECT MIN(binding.source_id) FROM camera_device_source binding WHERE binding.device_id=d.id)
+        <include refid="displaySource"/>
         <where>
             <if test="!visibility.superAdmin">
                 AND (<include refid="com.streamfusion.platform.camera.scope.mapper.CameraScopeMapper.visibleDevice"/>)
             </if>
             <if test="filter.name != null">
-                AND (LOWER(d.local_name) LIKE CONCAT('%',LOWER(#{filter.name}),'%') ESCAPE '!'
+                AND (LOWER(<include refid="displayName"/>) LIKE CONCAT('%',LOWER(#{filter.name}),'%') ESCAPE '!'
                      OR LOWER(d.source_name) LIKE CONCAT('%',LOWER(#{filter.name}),'%') ESCAPE '!'
                      OR EXISTS (SELECT 1 FROM camera_channel c JOIN camera_source s ON s.id=c.source_id
                              WHERE c.device_id=d.id

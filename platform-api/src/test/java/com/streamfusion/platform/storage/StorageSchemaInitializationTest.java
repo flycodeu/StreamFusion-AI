@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.streamfusion.platform.storage.config.StorageSchemaCheck;
 import com.streamfusion.platform.support.IdentitySchema;
 import java.util.UUID;
 import org.h2.jdbcx.JdbcDataSource;

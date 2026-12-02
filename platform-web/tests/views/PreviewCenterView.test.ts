@@ -380,7 +380,7 @@ describe('preview actions and diagnostics', () => {
     expect(text(tiles[35]!)).toContain('通道2')
     expect(text(tiles[1]!)).not.toContain('通道')
   })
-  it('stops before lookup when old resources cannot be released and permits retry', async () => {
+  it('restores a saved view while its retired viewer is still being reclaimed', async () => {
     const root = await mount()
     await add(root)
     api.close.mockRejectedValueOnce(new Error('unconfirmed'))
@@ -388,11 +388,9 @@ describe('preview actions and diagnostics', () => {
     await vi.waitFor(() =>
       expect(nodes(root).find((item) => item.type === 'saved-views')?.props.busy).toBe(false),
     )
-    expect(api.camera).not.toHaveBeenCalled()
-    expect(api.connect).toHaveBeenCalledOnce()
-    expect(text(root)).toContain('释放未确认')
-    await (button(root, '打开收藏测试').props.onClick as () => void)()
-    await vi.waitFor(() => expect(api.connect).toHaveBeenCalledTimes(3))
+    expect(api.camera).toHaveBeenCalledTimes(2)
+    expect(api.connect).toHaveBeenCalledTimes(3)
+    expect(text(root)).not.toContain('重试关闭')
   })
   it('keeps unavailable profiles and unauthorized cameras in place without silently switching streams', async () => {
     api.camera.mockImplementation(async (id: string) => {

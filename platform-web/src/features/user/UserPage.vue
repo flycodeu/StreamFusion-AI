@@ -1,3 +1,4 @@
+<!-- User management page supporting search, creation/edit dialogs, batch password reset, and login records. -->
 <script setup lang="ts">
 import { userStatusLabel, userStatusTone, userStatusOptions } from './presentation'
 import { computed, onMounted, ref } from 'vue'
@@ -5,15 +6,14 @@ import { useRoute, useRouter } from 'vue-router'
 import {
   ElButton,
   ElDialog,
+  ElDropdown,
+  ElDropdownItem,
+  ElDropdownMenu,
+  ElEmpty,
   ElFormItem,
   ElInput,
-  ElMessage,
-  ElDropdown,
-  ElDropdownMenu,
-  ElDropdownItem,
   ElOption,
   ElSelect,
-  ElEmpty,
   ElTable,
   ElTableColumn,
   ElTag,
@@ -23,13 +23,13 @@ import * as api from './api/api'
 import type { DepartmentOption } from '../department/api/types'
 import type { RoleOption } from '../role/api/types'
 import type { UserCredentialResult, UserSummary } from './api/types'
-import { ApiRequestError } from '../../lib/http/error'
 import RequestError from '../../components/feedback/RequestError.vue'
 import ColumnPicker from '../../components/table/ColumnPicker.vue'
 import { useColumns } from '../../composables/table/useColumns'
 import LoginRecordTable from '../login-records/LoginRecordTable.vue'
 import UserEditorDialog from './UserEditorDialog.vue'
-import PasswordResultDialog, { type PasswordResultItem } from './PasswordResultDialog.vue'
+import PasswordResultDialog from './PasswordResultDialog.vue'
+import { successfulPasswordResult, useUserActions } from './useUserActions'
 import { refreshIdentity } from '../../session/session'
 import { sessionState } from '../../session/state'
 import { formatDateTime } from '../../utils/dateTime'
@@ -39,7 +39,6 @@ import StandardPagination from '../../components/table/StandardPagination.vue'
 import FilterBar from '../../components/ui/FilterBar.vue'
 import { useTableSelection } from '../../composables/table/useTableSelection'
 import { useAsyncLoader } from '../../composables/useAsyncLoader'
-import { confirmDanger } from '../../utils/confirm'
 
 defineOptions({ name: 'SystemUser' })
 
@@ -59,8 +58,6 @@ const size = ref(20)
 const total = ref(0)
 const keyword = ref('')
 const status = ref<number | null>(null)
-const deleting = ref(false)
-const forcingLogout = ref<string[]>([])
 const { loading, error, captureScope, revision, run: runLoad } = useAsyncLoader()
 const editorDialog = ref<InstanceType<typeof UserEditorDialog> | null>(null)
 const loginRecordsUser = ref<UserSummary | null>(null)
@@ -73,11 +70,6 @@ const { selectedRows, singleSelected, setSelection, clearSelection } =
 const resetCandidates = computed(() =>
   selectedRows.value.filter((user) => !isProtectedAccount(user)),
 )
-const resetting = ref(false)
-const statusChanging = ref<string[]>([])
-const resultDialog = ref(false)
-const resultTitle = ref('密码重置结果')
-const passwordResults = ref<PasswordResultItem[]>([])
 
 let detailSequence = 0
 let optionsLoaded = false
@@ -112,6 +104,29 @@ async function load(): Promise<void> {
     },
   )
 }
+
+const {
+  deleting,
+  forcingLogout,
+  resetting,
+  statusChanging,
+  resultDialog,
+  resultTitle,
+  passwordResults,
+  changeStatus,
+  forceLogout,
+  resetPasswords,
+  remove,
+} = useUserActions({
+  rows,
+  page,
+  status,
+  error,
+  captureScope,
+  revision,
+  load,
+  isProtectedAccount,
+})
 
 function search(): void {
   page.value = 1
@@ -190,130 +205,6 @@ async function onUserSaved(payload: {
     }
   }
   if (inScope()) await load()
-}
-
-async function changeStatus(row: UserSummary, enabled: boolean): Promise<void> {
-  if (isProtectedAccount(row) || statusChanging.value.includes(row.id) || resetting.value) return
-  const inScope = captureScope()
-  const current = revision()
-  statusChanging.value.push(row.id)
-  error.value = null
-  try {
-    const updated = await api.changeUserStatus(row, enabled)
-    if (!inScope()) return
-    if (
-      current === revision() &&
-      typeof status.value === 'number' &&
-      status.value !== updated.status &&
-      rows.value.length === 1 &&
-      rows.value[0]?.id === row.id &&
-      page.value > 1
-    )
-      page.value--
-    await load()
-  } catch (cause) {
-    if (inScope()) error.value = cause
-  } finally {
-    statusChanging.value = statusChanging.value.filter((id) => id !== row.id)
-  }
-}
-
-async function forceLogout(row: UserSummary): Promise<void> {
-  if (isProtectedAccount(row) || forcingLogout.value.includes(row.id)) return
-  const inScope = captureScope()
-  forcingLogout.value.push(row.id)
-  try {
-    const confirmed = await confirmDanger(
-      `将结束账号「${row.username}」的当前登录，对方会收到登出提示。账号仍可重新登录。`,
-      '强制登出',
-      '确认登出',
-    )
-    if (!confirmed || !inScope()) return
-    error.value = null
-    await api.forceLogoutUser(row)
-    if (!inScope()) return
-    ElMessage.success('已强制登出')
-    await load()
-  } catch (cause) {
-    if (inScope()) error.value = cause
-  } finally {
-    forcingLogout.value = forcingLogout.value.filter((id) => id !== row.id)
-  }
-}
-
-function successfulPasswordResult(user: UserCredentialResult): PasswordResultItem {
-  return {
-    id: user.id,
-    username: user.username,
-    success: true,
-    temporaryPassword: user.temporaryPassword,
-    error: null,
-  }
-}
-
-async function resetPasswords(users: UserSummary[]): Promise<void> {
-  const targets = users.filter((user) => !isProtectedAccount(user))
-  if (!targets.length || resetting.value) return
-  const inScope = captureScope()
-  resetting.value = true
-  try {
-    const confirmed = await confirmDanger(
-      `确认重置 ${targets.length} 个用户的密码？`,
-      '重置密码',
-      '确认重置',
-    )
-    if (!confirmed || !inScope()) return
-    passwordResults.value = []
-    for (const user of targets) {
-      if (!inScope()) return
-      try {
-        const result = await api.resetUserPassword(user)
-        if (!inScope()) return
-        passwordResults.value.push(successfulPasswordResult(result))
-      } catch (cause) {
-        if (!inScope()) return
-        passwordResults.value.push({
-          id: user.id,
-          username: user.username,
-          success: false,
-          temporaryPassword: null,
-          error: cause,
-        })
-        if (cause instanceof ApiRequestError && cause.status === 401) break
-      }
-    }
-    resultTitle.value = '密码重置结果'
-    resultDialog.value = true
-    await load()
-  } catch (cause) {
-    if (inScope()) error.value = cause
-  } finally {
-    resetting.value = false
-  }
-}
-
-async function remove(row: UserSummary): Promise<void> {
-  if (deleting.value) return
-  const inScope = captureScope()
-  const current = revision()
-  deleting.value = true
-  try {
-    if (!(await confirmDanger(`删除用户“${row.username}”？`, '确认删除')) || !inScope()) return
-    await api.deleteUser(row)
-    if (!inScope()) return
-    if (
-      current === revision() &&
-      rows.value.length === 1 &&
-      rows.value[0]?.id === row.id &&
-      page.value > 1
-    )
-      page.value--
-    await load()
-  } catch (cause) {
-    if (inScope()) error.value = cause
-  } finally {
-    deleting.value = false
-  }
 }
 
 function showLoginRecords(row: UserSummary): void {

@@ -1,5 +1,5 @@
 import type { DiagnosticEvent } from './api/api'
-import { reasonLabel, executionLabels } from '../camera/status/model'
+import { reasonLabel, executionLabels } from '../camera/status/model/model'
 import { errorCodeLabels } from '../../lib/http/presentation'
 import { labelOf } from '../../utils/display'
 

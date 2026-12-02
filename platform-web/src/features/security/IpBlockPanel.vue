@@ -24,7 +24,7 @@ import FilterBar from '../../components/ui/FilterBar.vue'
 import { useColumns } from '../../composables/table/useColumns'
 import { usePageScope } from '../../composables/usePageScope'
 import { sessionState } from '../../session/state'
-import AuditReferenceList from '../audit/AuditReferenceList.vue'
+import AuditReferenceList from '../audit/components/AuditReferenceList.vue'
 import { auditReason } from '../audit/presentation'
 import { formatDateTime } from '../../utils/dateTime'
 

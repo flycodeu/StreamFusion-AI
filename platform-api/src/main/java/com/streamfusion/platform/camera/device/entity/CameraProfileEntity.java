@@ -3,7 +3,7 @@ package com.streamfusion.platform.camera.device.entity;
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
-import com.streamfusion.platform.camera.device.CameraStreamProfile;
+import com.streamfusion.platform.camera.device.service.CameraStreamProfile;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import lombok.Getter;

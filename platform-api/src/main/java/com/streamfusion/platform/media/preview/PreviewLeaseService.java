@@ -1,7 +1,7 @@
 package com.streamfusion.platform.media.preview;
 
-import com.streamfusion.platform.camera.device.CameraPlaybackProfiles;
-import com.streamfusion.platform.camera.device.CameraStreamProfile;
+import com.streamfusion.platform.camera.device.service.CameraPlaybackProfiles;
+import com.streamfusion.platform.camera.device.service.CameraStreamProfile;
 import com.streamfusion.platform.camera.driver.spi.CameraAdapterException;
 import com.streamfusion.platform.common.exception.BusinessException;
 import com.streamfusion.platform.common.exception.ErrorCode;
@@ -18,30 +18,19 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.ArrayBlockingQueue;
-import java.util.concurrent.Executors;
-import java.util.concurrent.ScheduledExecutorService;
-import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
-import org.springframework.boot.web.context.WebServerApplicationContext;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Service;
 
 /** Owns authorized viewer leases and delegates media ownership to a preview executor. */
 @Service
 public class PreviewLeaseService {
-    private static final Logger LOG = LoggerFactory.getLogger(PreviewLeaseService.class);
     private static final Duration TTL = Duration.ofSeconds(90);
     private static final Duration CREATE_TIMEOUT = Duration.ofSeconds(18);
     private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(10);
-    private static final Duration CLEANUP_TIMEOUT = Duration.ofSeconds(12);
-    private static final int MAX_LEASES = 64;
-    private static final int MAX_CLEANUP_ATTEMPTS = 6;
     private final PreviewAuthorization authorization;
     private final CameraPlaybackProfiles playbackProfiles;
     private final PreviewLocatorService locators;
@@ -53,29 +42,7 @@ public class PreviewLeaseService {
     private final Object guard = new Object();
     private final Map<String, Lease> leases = new HashMap<>();
     private final PreviewCreateRequests requests = new PreviewCreateRequests();
-    private volatile boolean shuttingDown;
-    private volatile boolean recoveryEnabled;
-    private String lastRecoveryFailure;
-    private final ThreadPoolExecutor cleanupWorkers =
-            new ThreadPoolExecutor(
-                    4,
-                    4,
-                    0,
-                    TimeUnit.SECONDS,
-                    new ArrayBlockingQueue<>(MAX_LEASES),
-                    r -> {
-                        var t = new Thread(r, "preview-cleanup");
-                        t.setDaemon(true);
-                        return t;
-                    },
-                    new ThreadPoolExecutor.AbortPolicy());
-    private final ScheduledExecutorService reaper =
-            Executors.newSingleThreadScheduledExecutor(
-                    r -> {
-                        var t = new Thread(r, "preview-lease-reaper");
-                        t.setDaemon(true);
-                        return t;
-                    });
+    private final PreviewLeaseCleanupCoordinator cleanupCoordinator;
 
     public PreviewLeaseService(
             PreviewAuthorization authorization,
@@ -90,7 +57,15 @@ public class PreviewLeaseService {
         this.executor = executor;
         this.clock = clock;
         this.limits = limits;
-        reaper.scheduleWithFixedDelay(this::reapSafely, 1, 10, TimeUnit.SECONDS);
+        this.cleanupCoordinator =
+                new PreviewLeaseCleanupCoordinator(
+                        authorization,
+                        executor,
+                        clock,
+                        guard,
+                        leases,
+                        requests,
+                        this::requireEnabled);
     }
 
     public PreviewModels.LeaseView create(PreviewModels.CreateLease input) {
@@ -101,7 +76,8 @@ public class PreviewLeaseService {
         PreviewCreateRequests.Entry entry;
         boolean existing;
         synchronized (guard) {
-            if (shuttingDown) throw new PreviewFailure("PREVIEW_UNAVAILABLE");
+            if (cleanupCoordinator.isShuttingDown())
+                throw new PreviewFailure("PREVIEW_UNAVAILABLE");
             requests.removeExpired(clock);
             entry = requests.find(key, input);
             existing = entry != null;
@@ -442,57 +418,15 @@ public class PreviewLeaseService {
     }
 
     private void release(Lease lease) {
-        release(lease, false);
+        cleanupCoordinator.release(lease, false);
     }
 
     private void release(Lease lease, boolean manual) {
-        synchronized (lease) {
-            lease.closing = true;
-            lease.ready = false;
-            lease.operations.forEach(PreviewDeadline::cancel);
-            if (!lease.operations.isEmpty()
-                    || lease.cleanupComplete
-                    || lease.cleanupRunning
-                    || lease.nextCleanupAt != null && now().isBefore(lease.nextCleanupAt)
-                    || !manual && lease.cleanupAttempts >= MAX_CLEANUP_ATTEMPTS) return;
-            lease.cleanupRunning = true;
-            lease.cleanupAttempts = Math.min(MAX_CLEANUP_ATTEMPTS, lease.cleanupAttempts + 1);
-        }
-        try {
-            var deadline = PreviewDeadline.after(CLEANUP_TIMEOUT);
-            executor.close(lease.id, deadline);
-            synchronized (lease) {
-                lease.cleanupComplete = true;
-            }
-            synchronized (guard) {
-                leases.remove(lease.id, lease);
-            }
-        } catch (RuntimeException ex) {
-            synchronized (lease) {
-                lease.nextCleanupAt = now().plusSeconds(Math.min(60, 5L << lease.cleanupAttempts));
-            }
-            LOG.warn(
-                    "Preview cleanup pending traceId={} leaseId={} attempt={} reasonCode={}",
-                    lease.traceId,
-                    lease.id,
-                    lease.cleanupAttempts,
-                    ex instanceof PreviewFailure failure
-                            ? failure.reason()
-                            : "DEPENDENCY_UNAVAILABLE");
-        } finally {
-            synchronized (lease) {
-                lease.cleanupRunning = false;
-            }
-        }
+        cleanupCoordinator.release(lease, manual);
     }
 
     private void closeLater(Lease lease) {
-        synchronized (lease) {
-            lease.closing = true;
-            lease.ready = false;
-            lease.operations.forEach(PreviewDeadline::cancel);
-        }
-        queueCleanup(lease);
+        cleanupCoordinator.closeLater(lease);
     }
 
     private void beginOperation(Lease lease, PreviewDeadline deadline) {
@@ -509,8 +443,8 @@ public class PreviewLeaseService {
             cleanup = lease.closing && lease.operations.isEmpty();
         }
         if (cleanup) {
-            if (shuttingDown) release(lease);
-            else queueCleanup(lease);
+            if (cleanupCoordinator.isShuttingDown()) release(lease);
+            else cleanupCoordinator.queueCleanup(lease);
         }
     }
 
@@ -523,117 +457,24 @@ public class PreviewLeaseService {
     }
 
     void reap() {
-        sweep(false);
-    }
-
-    private void sweep(boolean asynchronous) {
-        List<Lease> values;
-        synchronized (guard) {
-            values = List.copyOf(leases.values());
-            requests.removeExpired(clock);
-        }
-        for (var lease : values) {
-            if (lease.closing) {
-                if (lease.cleanupAttempts < MAX_CLEANUP_ATTEMPTS
-                        && (lease.nextCleanupAt == null || !now().isBefore(lease.nextCleanupAt)))
-                    if (asynchronous) queueCleanup(lease);
-                    else release(lease);
-            } else if (!now().isBefore(lease.expiresAt)
-                    || !authorization.stillAllowed(lease.owner, lease.cameraId)) {
-                synchronized (lease) {
-                    lease.closing = true;
-                    lease.operations.forEach(PreviewDeadline::cancel);
-                }
-                if (asynchronous) queueCleanup(lease);
-                else release(lease);
-            } else if (lease.ready) {
-                try {
-                    requireEnabled(lease);
-                } catch (RuntimeException invalid) {
-                    if (asynchronous) queueCleanup(lease);
-                    else release(lease);
-                }
-            }
-        }
-    }
-
-    private void queueCleanup(Lease lease) {
-        synchronized (lease) {
-            if (!lease.operations.isEmpty() || lease.cleanupComplete) return;
-        }
-        if (!lease.cleanupQueued.compareAndSet(false, true)) return;
-        try {
-            cleanupWorkers.execute(
-                    () -> {
-                        try {
-                            release(lease);
-                        } finally {
-                            lease.cleanupQueued.set(false);
-                        }
-                    });
-        } catch (java.util.concurrent.RejectedExecutionException ex) {
-            lease.cleanupQueued.set(false);
-        }
-    }
-
-    private void reapSafely() {
-        try {
-            if (recoveryEnabled) {
-                reconcile();
-                lastRecoveryFailure = null;
-            }
-        } catch (RuntimeException ex) {
-            String reason =
-                    ex instanceof PreviewFailure known ? known.reason() : "DEPENDENCY_UNAVAILABLE";
-            if (!reason.equals(lastRecoveryFailure))
-                LOG.warn(
-                        "Preview recovery deferred traceId={} reasonCode={}",
-                        "preview-recovery",
-                        reason);
-            lastRecoveryFailure = reason;
-        }
-        try {
-            sweep(true);
-        } catch (RuntimeException ex) {
-            LOG.warn("Preview lease sweep deferred reasonCode={}", "DEPENDENCY_UNAVAILABLE");
-        }
+        cleanupCoordinator.sweep(false);
     }
 
     @EventListener(ApplicationReadyEvent.class)
     public void ready(ApplicationReadyEvent event) {
-        recoveryEnabled = event.getApplicationContext() instanceof WebServerApplicationContext;
+        cleanupCoordinator.ready(event);
     }
 
     void reconcile() {
-        executor.reconcile(() -> shuttingDown);
+        cleanupCoordinator.reconcile();
     }
 
     @PreDestroy
     public void close() {
-        reaper.shutdownNow();
-        List<Lease> values;
-        synchronized (guard) {
-            shuttingDown = true;
-            values = List.copyOf(leases.values());
-        }
-        for (var lease : values) {
-            synchronized (lease) {
-                lease.closing = true;
-                lease.operations.forEach(PreviewDeadline::cancel);
-            }
-        }
-        values.forEach(this::queueCleanup);
-        cleanupWorkers.shutdown();
-        try {
-            if (!cleanupWorkers.awaitTermination(15, TimeUnit.SECONDS))
-                cleanupWorkers.shutdownNow();
-        } catch (InterruptedException ex) {
-            Thread.currentThread().interrupt();
-            cleanupWorkers.shutdownNow();
-        }
+        cleanupCoordinator.close();
     }
 
-    private static final class Lease {
+    static final class Lease {
         final String id;
         final SessionPrincipalDto owner;
         final long cameraId;

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+/** 相机通道详情与资料维护弹窗，管理基础档案、码流表格编辑与设备连接来源重读。 */
 import { useAccessAdapters } from '../model/useDeviceAdapters'
 import { formError as validationError } from '../model/forms'
 import { computed, onMounted, reactive, ref } from 'vue'
@@ -22,12 +23,12 @@ import * as api from './api/api'
 import type { Camera, CameraProfile } from './api/types'
 import RequestError from '../../../components/feedback/RequestError.vue'
 import TableActions from '../../../components/table/TableActions.vue'
-import ProfileEditor from './ProfileEditor.vue'
+import ProfileEditor from './components/ProfileEditor.vue'
 import SourceEditor from '../source/SourceEditor.vue'
-import CreateDialog from '../access/CreateDialog.vue'
-import type { ExistingCameraTarget } from '../access/useAccessWizard'
-import { connectionLabel } from '../access/presentation'
-import { lifecycleLabel } from '../model/presentation'
+import CreateDialog from '../access/wizard/CreateDialog.vue'
+import type { ExistingCameraTarget } from '../access/wizard/useAccessWizard'
+import { connectionLabel } from '../access/model/presentation'
+import { isDeviceAccessType, lifecycleLabel } from '../model/presentation'
 import { usageLabel, effectiveUsage, streamLabel } from '../model/streamLabels'
 import { usePageScope } from '../../../composables/usePageScope'
 import { formatDateTime } from '../../../utils/dateTime'
@@ -159,7 +160,7 @@ async function removeProfile(profile: CameraProfile) {
   saving.value = true
   try {
     await ElMessageBox.confirm(
-      `删除码流“${streamLabel(profile, camera.value.profiles, camera.value.name)}”？此操作只删除本地档案。`,
+      `删除码流“${streamLabel(profile, camera.value.profiles, camera.value.name)}”？将移除本地码流配置。`,
       '确认删除码流',
       {
         type: 'warning',
@@ -258,7 +259,7 @@ onMounted(load)
             </div>
           </dl>
           <details class="camera-record-meta">
-            <summary>档案信息</summary>
+            <summary>设备信息</summary>
             <dl class="detail-facts">
               <div>
                 <dt>相机 ID</dt>
@@ -275,7 +276,7 @@ onMounted(load)
             </dl>
           </details>
         </ElTabPane>
-        <ElTabPane label="码流档案" name="profiles">
+        <ElTabPane label="码流配置" name="profiles">
           <div v-if="canManage && camera.sourceType === 'RTSP'" class="detail-section-heading">
             <ElButton
               :disabled="saving || loading || dirty"
@@ -305,7 +306,7 @@ onMounted(load)
             :data="camera.profiles"
             row-key="streamProfileId"
             border
-            empty-text="暂无码流档案"
+            empty-text="暂无码流配置"
           >
             <ElTableColumn label="码流" min-width="200"
               ><template #default="{ row }"
@@ -416,8 +417,7 @@ onMounted(load)
               <ElButton
                 v-if="
                   camera.sourceVersion &&
-                  (camera.connectionCategory === 'DEVICE' ||
-                    ['ONVIF', 'HIKVISION', 'DAHUA'].includes(camera.sourceType || ''))
+                  isDeviceAccessType(camera.sourceType, camera.connectionCategory, accessAdapters)
                 "
                 :disabled="saving || loading || dirty"
                 @click="identifyChannel"

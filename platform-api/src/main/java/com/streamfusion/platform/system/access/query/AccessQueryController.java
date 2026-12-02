@@ -16,6 +16,10 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+/**
+ * Read-only HTTP endpoints for querying role, user, page permission relationships, and workbook
+ * exports.
+ */
 @RestController
 @RequiredArgsConstructor
 @RequestMapping("/access-query")
@@ -89,7 +93,7 @@ public class AccessQueryController {
     }
 
     @GetMapping("/pages/{pageId}/users")
-    @Operation(summary = "反查当前被授予PAGE的用户，不代表实际访问记录")
+    @Operation(summary = "反查当前获授PAGE的用户")
     public R<AccessQueryViews.Result<AccessQueryViews.PageUser>> pageUsers(
             @PathVariable String pageId, @ParameterObject @ModelAttribute AccessQueryDto query) {
         return R.success(service.pageUsers(pageId, query));

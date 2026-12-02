@@ -17,7 +17,8 @@ function prepare(options: TransportOptions): {
   if (!['GET', 'POST', 'PUT', 'DELETE'].includes(method)) invalid()
   if (!isTransportApiPath(path)) invalid()
   if (method === 'GET' && (body !== undefined || ifMatch !== undefined)) invalid()
-  if (ifMatch !== undefined && !/^"(?:0|[1-9]\d*)"$/.test(ifMatch)) invalid()
+  // Callers validate their own version format. Transport sends one quoted, strong entity tag.
+  if (ifMatch !== undefined && !/^"[A-Za-z0-9._~-]{1,128}"$/.test(ifMatch)) invalid()
 
   const query = new URLSearchParams()
   for (const [key, value] of Object.entries(params ?? {})) {

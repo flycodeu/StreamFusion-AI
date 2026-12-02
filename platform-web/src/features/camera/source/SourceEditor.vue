@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useCameraDialogDismiss } from '../components/useCameraDialogDismiss'
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import {
   ElButton,
@@ -64,7 +65,6 @@ const form = reactive({
   vendorHint: '',
   name: '',
   remark: '',
-  networkPolicyKey: '',
   enabled: true,
   host: '',
   port: 554,
@@ -88,7 +88,6 @@ async function openEdit() {
     Object.assign(form, {
       name: current.name,
       remark: current.remark ?? '',
-      networkPolicyKey: current.networkPolicyKey ?? '',
       adapterType: current.adapterType ?? '',
       vendorHint: current.vendorHint ?? '',
       enabled: current.enabled,
@@ -124,6 +123,7 @@ async function close() {
   const active = captureScope()
   if ((await confirmLeave()) && active()) emit('close')
 }
+useCameraDialogDismiss(() => saving.value, confirmLeave)
 defineExpose({ confirmLeave, saving })
 async function save() {
   if (saving.value || !options.value || !editing.value) return
@@ -186,7 +186,6 @@ async function save() {
       name: form.name.trim(),
       remark: form.remark.trim() || null,
       enabled: form.enabled,
-      networkPolicyKey: form.networkPolicyKey,
     }
     {
       const original = editing.value
@@ -194,8 +193,6 @@ async function save() {
       if (common.name !== original.name) input.name = common.name
       if (common.remark !== original.remark) input.remark = common.remark
       if (common.enabled !== original.enabled) input.enabled = common.enabled
-      if (common.networkPolicyKey && common.networkPolicyKey !== original.networkPolicyKey)
-        input.networkPolicyKey = common.networkPolicyKey
       if (original.rtspPort != null && form.rtspPort !== original.rtspPort)
         input.rtspPort = form.rtspPort
       if (original.connectionCategory === 'DEVICE' && original.endpointEditable) {
@@ -277,6 +274,9 @@ onBeforeUnmount(() => {
     "
   >
     <RequestError :error="formError" :field-labels="sourceFieldLabels" />
+    <p v-if="editing?.connectionCategory === 'PLATFORM'">
+      修改平台连接“{{ editing.name }}”会影响使用该连接的设备。
+    </p>
     <ElForm label-position="top" :disabled="saving || loading" @submit.prevent="save">
       <div class="connection-fields">
         <ElFormItem label="连接名称" required
@@ -357,16 +357,6 @@ onBeforeUnmount(() => {
             </ElSelect>
           </ElFormItem>
         </template>
-        <ElFormItem v-if="options?.networkPolicies.length" label="接入网络">
-          <ElSelect v-model="form.networkPolicyKey" placeholder="可暂不设置">
-            <ElOption
-              v-for="item in options?.networkPolicies"
-              :key="item.key"
-              :value="item.key"
-              :label="item.name"
-            />
-          </ElSelect>
-        </ElFormItem>
         <div class="connection-fields">
           <ElFormItem v-if="editing && editing.adapterType !== 'RTSP'" label="连接协议">
             <ElSelect v-model="form.scheme" :disabled="editing?.endpointEditable === false">

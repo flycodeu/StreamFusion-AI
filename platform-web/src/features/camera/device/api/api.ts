@@ -204,6 +204,8 @@ export async function getChannelsForDevice(deviceId: string, query: CameraSearch
   ).data
 }
 
+const assetRevision = /^[rk]-[a-f0-9]{64}$/
+
 export async function getDeviceDeleteImpact(deviceId: string) {
   return (
     await request({
@@ -216,7 +218,7 @@ export async function getDeviceDeleteImpact(deviceId: string) {
         const channelCount = integer(row.channelCount)
         if (
           row.deviceId !== deviceId ||
-          !/^[rk]-[a-f0-9]{64}$/.test(revision) ||
+          !assetRevision.test(revision) ||
           channelCount < 1 ||
           channelCount > 10000
         )
@@ -231,7 +233,7 @@ export async function deleteCameraDeviceAsset(
   deviceId: string,
   revision: string,
 ): Promise<boolean> {
-  if (!/^[rk]-[a-f0-9]{64}$/.test(revision)) throw new Error('delete impact')
+  if (!assetRevision.test(revision)) throw new Error('delete impact')
   return (
     await request({
       path: `/camera-devices/${id(deviceId)}/asset`,

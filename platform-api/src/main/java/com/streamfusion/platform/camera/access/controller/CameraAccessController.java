@@ -23,6 +23,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.*;
 
+/** 相机接入控制层，提供网段扫描、设备发现、目录导入及后台整批导入接口。 */
 @RestController
 @RequiredArgsConstructor
 @RequestMapping("/camera-access")
@@ -33,12 +34,12 @@ public class CameraAccessController {
     private final CameraAccessWorker worker;
     private final CameraBulkImportService bulk;
 
-    @Schema(description = "整批平台目录导入的范围与一次授权确认")
+    @Schema(description = "平台目录批量导入请求")
     public record BulkImportRequest(
-            @Schema(description = "首次读取目录任务的当前版本") String version,
-            @Schema(description = "新相机目标视频组；空值表示待归档") String groupId,
-            @Schema(description = "影响预览返回的五分钟确认令牌") String confirmation,
-            @Schema(description = "带时间前缀的幂等请求键；未知结果须使用原键重试") String clientRequestId) {}
+            @Schema(description = "目录任务当前版本") String version,
+            @Schema(description = "目标视频组ID（为空表示待归档）") String groupId,
+            @Schema(description = "影响预览确认令牌") String confirmation,
+            @Schema(description = "幂等请求键") String clientRequestId) {}
 
     @Schema(description = "连接设备并获取有界通道目录")
     public record ConnectRequest(String clientRequestId, CameraConnection connection) {
@@ -82,7 +83,7 @@ public class CameraAccessController {
 
     @PostMapping("/scan-jobs")
     @ResponseStatus(HttpStatus.ACCEPTED)
-    @Operation(summary = "提交有界IPv4端口候选探测，不识别或创建相机")
+    @Operation(summary = "提交网段端口扫描任务")
     public R<Map<String, Object>> scan(
             @RequestBody CameraScanRequest input,
             HttpServletRequest request,
@@ -95,14 +96,14 @@ public class CameraAccessController {
     }
 
     @GetMapping("/options")
-    @Operation(summary = "读取可用接入方式与服务准备状态")
+    @Operation(summary = "获取可用接入方式与服务状态")
     public R<Map<String, Object>> options() {
         return R.success(jobs.options());
     }
 
     @PostMapping("/jobs")
     @ResponseStatus(HttpStatus.ACCEPTED)
-    @Operation(summary = "提交设备发现或RTSP地址整理任务")
+    @Operation(summary = "提交设备发现或流地址解析任务")
     public R<Map<String, Object>> create(
             @RequestBody ConnectRequest input,
             HttpServletRequest request,
@@ -117,13 +118,13 @@ public class CameraAccessController {
     }
 
     @GetMapping("/jobs/{id}")
-    @Operation(summary = "查看当前会话设备发现结果")
+    @Operation(summary = "查询设备发现任务详情")
     public R<Map<String, Object>> read(@PathVariable String id, HttpServletRequest request) {
         return R.success(jobs.read(id, session(request)));
     }
 
     @GetMapping("/jobs")
-    @Operation(summary = "分页恢复当前登录会话本人的后台整批导入任务")
+    @Operation(summary = "分页查询当前会话的批量导入任务")
     public R<PageResultVo<Map<String, Object>>> list(
             @RequestParam(defaultValue = "BULK_IMPORT") String kind,
             @RequestParam(defaultValue = "1") int page,
@@ -133,7 +134,7 @@ public class CameraAccessController {
     }
 
     @GetMapping("/jobs/{id}/import-items")
-    @Operation(summary = "分页查询整批导入逐项结果；任务凭据清除后结果仍按当前权限保护")
+    @Operation(summary = "分页查询批量导入逐项结果")
     public R<PageResultVo<Map<String, Object>>> items(
             @PathVariable String id,
             @RequestParam(required = false) String status,
@@ -144,7 +145,7 @@ public class CameraAccessController {
     }
 
     @PostMapping("/jobs/{id}/bulk-import-preview")
-    @Operation(summary = "预览整批平台目录导入范围与新相机分组授权影响")
+    @Operation(summary = "预览平台目录批量导入影响")
     public R<Map<String, Object>> bulkPreview(
             @PathVariable String id,
             @RequestBody BulkImportRequest input,
@@ -155,7 +156,7 @@ public class CameraAccessController {
 
     @PostMapping("/jobs/{id}/bulk-import")
     @ResponseStatus(HttpStatus.ACCEPTED)
-    @Operation(summary = "一次确认后后台分页导入平台目录；已提交相机不随取消回滚")
+    @Operation(summary = "启动平台目录后台批量导入")
     public R<Map<String, Object>> bulkStart(
             @PathVariable String id,
             @RequestBody BulkImportRequest input,
@@ -177,13 +178,13 @@ public class CameraAccessController {
     }
 
     @PostMapping("/jobs/{id}/cancel")
-    @Operation(summary = "取消当前会话设备发现并清除暂存凭据")
+    @Operation(summary = "取消接入任务并清除暂存凭据")
     public R<Map<String, Object>> cancel(@PathVariable String id, HttpServletRequest request) {
         return R.success(jobs.cancel(id, session(request)));
     }
 
     @PostMapping("/jobs/{id}/import-preview")
-    @Operation(summary = "预览通道导入与分组授权影响")
+    @Operation(summary = "预览所选通道导入影响")
     public R<Map<String, Object>> preview(
             @PathVariable String id, @RequestBody ImportRequest input, HttpServletRequest request) {
         validate(input);
@@ -191,7 +192,7 @@ public class CameraAccessController {
     }
 
     @PostMapping("/jobs/{id}/import")
-    @Operation(summary = "按确认结果原子导入所选通道和码流")
+    @Operation(summary = "导入所选通道与码流")
     public R<Map<String, Object>> importSelected(
             @PathVariable String id, @RequestBody ImportRequest input, HttpServletRequest request) {
         validate(input);

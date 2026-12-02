@@ -5,11 +5,11 @@ import static org.assertj.core.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
-import com.streamfusion.platform.camera.device.CameraPlaybackProfiles;
 import com.streamfusion.platform.camera.device.entity.CameraChannelEntity;
 import com.streamfusion.platform.camera.device.entity.CameraProfileEntity;
 import com.streamfusion.platform.camera.device.mapper.CameraChannelMapper;
 import com.streamfusion.platform.camera.device.mapper.CameraProfileMapper;
+import com.streamfusion.platform.camera.device.service.CameraPlaybackProfiles;
 import com.streamfusion.platform.camera.scope.CameraAccessService;
 import com.streamfusion.platform.common.exception.BusinessException;
 import com.streamfusion.platform.common.exception.ErrorCode;

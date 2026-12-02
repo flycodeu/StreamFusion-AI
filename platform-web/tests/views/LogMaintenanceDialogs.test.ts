@@ -2,8 +2,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick, type App, type Component } from 'vue'
 import { node, nodes, renderer, text, type Host } from '../support/renderer'
-import RetentionDialog from '../../src/features/audit/RetentionDialog.vue'
-import ExportDialog from '../../src/features/audit/ExportDialog.vue'
+import RetentionDialog from '../../src/features/audit/components/RetentionDialog.vue'
+import ExportDialog from '../../src/features/audit/components/ExportDialog.vue'
 import CaptureDialog from '../../src/features/diagnostics/CaptureDialog.vue'
 
 const api = vi.hoisted(() => ({

@@ -1,12 +1,12 @@
 package com.streamfusion.platform.camera.device.controller;
 
 import com.streamfusion.platform.audit.pojo.dto.AuditContextDto;
-import com.streamfusion.platform.camera.device.CameraAssetService;
 import com.streamfusion.platform.camera.device.dto.CameraCreateDto;
 import com.streamfusion.platform.camera.device.dto.CameraProfileCreateDto;
 import com.streamfusion.platform.camera.device.dto.CameraProfileUpdateDto;
 import com.streamfusion.platform.camera.device.dto.CameraQueryDto;
 import com.streamfusion.platform.camera.device.dto.CameraUpdateDto;
+import com.streamfusion.platform.camera.device.service.CameraAssetService;
 import com.streamfusion.platform.camera.device.vo.CameraProfileVo;
 import com.streamfusion.platform.camera.device.vo.CameraVo;
 import com.streamfusion.platform.camera.group.CameraGroupService;
@@ -28,6 +28,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.*;
 
+/** 相机通道管理控制器，提供相机列表查询、建档、编辑、停启用及归属分组调整接口。 */
 @Tag(name = "相机管理")
 @RestController
 @RequiredArgsConstructor
@@ -57,7 +58,7 @@ public class CameraController {
 
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
-    @Operation(summary = "手工登记待归档相机；设备连接保存不联网，码流可以为空")
+    @Operation(summary = "手工登记待归档相机")
     public R<Map<String, Object>> create(
             @RequestBody CameraCreateDto input,
             HttpServletRequest request,
@@ -96,7 +97,8 @@ public class CameraController {
     public R<CameraImpactVo> lifecyclePreview(
             @PathVariable String cameraId, @RequestBody LifecyclePreviewDto input) {
         if (input == null)
-            throw com.streamfusion.platform.camera.device.CameraAssetRules.invalid("preview");
+            throw com.streamfusion.platform.camera.device.service.CameraAssetRules.invalid(
+                    "preview");
         return R.success(
                 groups.cameraLifecyclePreview(
                         cameraId, input.cameraVersion(), input.targetLifecycle()));

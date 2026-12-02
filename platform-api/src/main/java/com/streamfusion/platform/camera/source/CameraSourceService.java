@@ -5,11 +5,10 @@ import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.streamfusion.platform.audit.pojo.dto.AuditContextDto;
 import com.streamfusion.platform.audit.service.AuditService;
 import com.streamfusion.platform.camera.access.model.CameraConnection;
-import com.streamfusion.platform.camera.config.CameraProperties;
-import com.streamfusion.platform.camera.device.CameraCreateService;
 import com.streamfusion.platform.camera.device.dto.CameraManualConnectionDto;
+import com.streamfusion.platform.camera.device.service.CameraCreateService;
 import com.streamfusion.platform.camera.driver.registry.CameraAccessAdapterRegistry;
-import com.streamfusion.platform.camera.driver.rtsp.RtspStreamLocatorAdapter;
+import com.streamfusion.platform.camera.driver.registry.StreamLocatorAdapterRegistry;
 import com.streamfusion.platform.camera.driver.spi.CameraAdapterException;
 import com.streamfusion.platform.camera.locator.CameraLocatorConfiguration;
 import com.streamfusion.platform.camera.locator.entity.CameraLocatorEntity;
@@ -20,11 +19,11 @@ import com.streamfusion.platform.camera.scope.CameraAccessService;
 import com.streamfusion.platform.camera.scope.CameraAccessService.Actor;
 import com.streamfusion.platform.camera.source.dto.CameraSourceUpdateDto;
 import com.streamfusion.platform.camera.source.dto.CameraSourceWriteDto;
-import com.streamfusion.platform.camera.source.dto.SecretWrite;
 import com.streamfusion.platform.camera.source.entity.CameraCredentialEntity;
 import com.streamfusion.platform.camera.source.entity.CameraEndpointEntity;
 import com.streamfusion.platform.camera.source.entity.CameraSourceEntity;
 import com.streamfusion.platform.camera.source.mapper.CameraSourceMapper;
+import com.streamfusion.platform.common.crypto.SecretWrite;
 import com.streamfusion.platform.common.exception.BusinessException;
 import com.streamfusion.platform.common.exception.ErrorCode;
 import com.streamfusion.platform.common.util.PlatformTime;
@@ -42,6 +41,7 @@ import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
+/** 相机接入源（Source）聚合服务，负责接入源档案、凭据/端点生命周期及策略一致性维护。 */
 @Service
 @RequiredArgsConstructor
 public class CameraSourceService {
@@ -51,10 +51,11 @@ public class CameraSourceService {
     private final CameraAccessService access;
     private final CameraNetworkPolicy rules;
     private final CameraSourceQueries queries;
-    private final CameraProperties properties;
     private final CameraAccessAdapterRegistry adapters;
+    private final StreamLocatorAdapterRegistry drivers;
     private final CameraCreateService creates;
     private final CameraSourceEndpointStore endpointStore;
+    private final CameraSourceConnectionResolver connectionResolver;
     private final AuditService audit;
     private final Clock clock;
 
@@ -90,8 +91,14 @@ public class CameraSourceService {
         source.setAdapterType(input.adapterType());
         source.setVendorHint(CameraSourceRules.text(input.vendorHint(), 128, false));
         source.setRtspPort(CameraStreamProtocol.supports(input.adapterType()) ? null : mediaPort);
-        if (input.networkPolicyKey() != null) rules.policy(input.networkPolicyKey());
-        source.setNetworkPolicyKey(input.networkPolicyKey());
+        var initialEndpoint = input.endpoints().getFirst();
+        if (initialEndpoint == null) throw CameraSourceRules.invalid();
+        // Device archives can be saved offline. Select their policy when they first connect.
+        if (input.networkPolicyKey() != null || !"DEVICE".equals(category))
+            source.setNetworkPolicyKey(
+                    rules.resolvePolicy(
+                            input.networkPolicyKey(),
+                            List.of(rules.storedHost(initialEndpoint.host()))));
         source.setEnabled(input.enabled() == null || input.enabled());
         source.setRemark(CameraSourceRules.text(input.remark(), 500, false));
         source.setVersion(0L);
@@ -137,7 +144,25 @@ public class CameraSourceService {
                         endpoint,
                         sources.channelCount(sourceId) > 0,
                         sources.boundChannelCount(sourceId) > 0);
-        boolean enabling = applySourceFieldUpdates(sourceId, source, input, purpose, editable);
+        boolean enabling = applySourceFieldUpdates(source, input, purpose, editable);
+        var upserts = input.getEndpointsUpsert();
+        String host = endpoint.getHost();
+        if (upserts != null && !upserts.isEmpty()) {
+            if (upserts.size() != 1 || upserts.getFirst() == null)
+                throw CameraSourceRules.invalid();
+            host = rules.storedHost(upserts.getFirst().host());
+        }
+        boolean moved = !host.equals(endpoint.getHost());
+        boolean offlineArchive =
+                source.getNetworkPolicyKey() == null && "DEVICE_HTTP".equals(purpose);
+        boolean needsBinding =
+                source.getNetworkPolicyKey() == null
+                        && (enabling || upserts != null && !upserts.isEmpty());
+        if (input.getNetworkPolicyKey() != null || !offlineArchive && (moved || needsBinding)) {
+            String key = rules.resolvePolicy(input.getNetworkPolicyKey(), List.of(host));
+            validateLocatorPolicy(sourceId, key);
+            source.setNetworkPolicyKey(key);
+        }
         var credChange = applyCredentialChanges(sourceId, input, purpose);
         applyEndpointChanges(
                 source,
@@ -184,7 +209,6 @@ public class CameraSourceService {
     }
 
     private boolean applySourceFieldUpdates(
-            long sourceId,
             CameraSourceEntity source,
             CameraSourceUpdateDto input,
             String purpose,
@@ -211,27 +235,26 @@ public class CameraSourceService {
         if (input.hasRemark())
             source.setRemark(CameraSourceRules.text(input.getRemark(), 500, false));
         if (input.getEnabled() != null) source.setEnabled(input.getEnabled());
-        if (input.getNetworkPolicyKey() != null) {
-            rules.policy(input.getNetworkPolicyKey());
-            source.setNetworkPolicyKey(input.getNetworkPolicyKey());
-            var explicit =
-                    locators.selectList(
-                            new LambdaQueryWrapper<CameraLocatorEntity>()
-                                    .eq(CameraLocatorEntity::getSourceId, sourceId)
-                                    .eq(CameraLocatorEntity::getLocatorKind, "RTSP"));
-            for (var locator : explicit) {
-                try {
-                    var c =
-                            RtspStreamLocatorAdapter.configuration(
-                                    CameraLocatorConfiguration.read(crypto, locator));
-                    if ("EXPLICIT".equals(c.hostMode()))
-                        rules.host(c.host(), source.getNetworkPolicyKey());
-                } catch (CameraAdapterException ex) {
-                    throw BusinessException.error(ErrorCode.CONFLICT);
-                }
+        return enabling;
+    }
+
+    private void validateLocatorPolicy(long sourceId, String policy) {
+        var sourceLocators =
+                locators.selectList(
+                        new LambdaQueryWrapper<CameraLocatorEntity>()
+                                .eq(CameraLocatorEntity::getSourceId, sourceId));
+        for (var locator : sourceLocators) {
+            if (!drivers.supports(locator.getLocatorKind())) continue;
+            var driver = drivers.required(locator.getLocatorKind());
+            if (!driver.requiresLocatorPolicyCheck()) continue;
+            try {
+                driver.validateNetworkPolicy(
+                        CameraLocatorConfiguration.read(crypto, locator),
+                        host -> rules.host(host, policy));
+            } catch (CameraAdapterException ex) {
+                throw BusinessException.error(ErrorCode.CONFLICT);
             }
         }
-        return enabling;
     }
 
     private CredentialChange applyCredentialChanges(
@@ -309,6 +332,7 @@ public class CameraSourceService {
         if (connection == null
                 || (connection.username() == null) != (connection.password() == null))
             throw CameraSourceRules.invalid();
+        if (connection.rtspPort() != null) CameraNetworkPolicy.port(connection.rtspPort());
         String scheme = connection.scheme() == null ? "http" : connection.scheme();
         int port = connection.port() == null ? 80 : connection.port();
         boolean anonymous = connection.username() == null;
@@ -349,7 +373,7 @@ public class CameraSourceService {
                                 connection.vendorHint()),
                         actor,
                         context,
-                        null);
+                        connection.rtspPort());
         return queries.requireSource(Long.parseLong(result.get("sourceId").toString()));
     }
 
@@ -429,79 +453,9 @@ public class CameraSourceService {
         return source;
     }
 
-    /** An explicit source ID is the only reuse operation; discovery never edits its credentials. */
+    /** 显式传入 sourceId 时解析已保存接入源的完整连接配置，发现过程不会修改原有凭据。 */
     public CameraConnection resolveConnection(CameraConnection input) {
-        if (input == null) throw CameraSourceRules.invalid();
-        if (input.sourceId() == null) {
-            if (input.sourceVersion() != null) throw CameraSourceRules.invalid();
-            return input;
-        }
-        var source = queries.requireSource(DecimalInput.id(input.sourceId(), "sourceId"));
-        checkVersion(source, DecimalInput.version(input.sourceVersion(), "sourceVersion"), false);
-        if (!Boolean.TRUE.equals(source.getEnabled()))
-            throw BusinessException.error(ErrorCode.CONFLICT);
-        var endpoint = queries.endpoint(source.getId());
-        if (endpoint == null) throw BusinessException.error(ErrorCode.CONFLICT);
-        var decrypted = endpointStore.decryptForEndpoint(source.getId(), endpoint);
-        boolean manualUnbound =
-                "DEVICE_HTTP".equals(endpoint.getPurpose())
-                        && sources.boundChannelCount(source.getId()) == 0;
-        String method = source.getAdapterType();
-        if (manualUnbound) {
-            method = input.method() == null ? (method == null ? "AUTO" : method) : input.method();
-            if (!"AUTO".equals(method) && !adapters.supportsCategory(method, "DEVICE"))
-                throw CameraSourceRules.invalid();
-        } else if (method == null
-                || input.method() != null
-                        && !"AUTO".equals(input.method())
-                        && !method.equals(input.method())) throw CameraSourceRules.invalid();
-        sameOptional(input.host(), endpoint.getHost());
-        sameOptional(input.port(), endpoint.getPort());
-        sameOptional(input.scheme(), endpoint.getScheme());
-        sameOptional(input.username(), decrypted.username());
-        sameOptional(input.password(), decrypted.password());
-        String policy = source.getNetworkPolicyKey();
-        if (policy == null) policy = input.networkPolicyKey();
-        else sameOptional(input.networkPolicyKey(), policy);
-        policy = properties.defaultNetworkPolicyKey(policy);
-        int mediaPort =
-                CameraStreamProtocol.supports(source.getAdapterType())
-                        ? endpoint.getPort()
-                        : source.getRtspPort() == null ? 554 : source.getRtspPort();
-        sameOptional(input.rtspPort(), mediaPort);
-        boolean rtsp = CameraStreamProtocol.supports(source.getAdapterType());
-        if (CameraStreamProtocol.stream(method) && input.rtspUrls() != null
-                || "RTSP".equals(method) && input.streamUrls() != null)
-            throw CameraSourceRules.invalid();
-        if (!rtsp) {
-            sameOptional(input.name(), source.getName());
-            if (input.rtspUrls() != null && !input.rtspUrls().isEmpty())
-                throw CameraSourceRules.invalid();
-            if (input.streamUrls() != null) throw CameraSourceRules.invalid();
-        }
-        rules.host(endpoint.getHost(), policy);
-        return new CameraConnection(
-                method,
-                rtsp ? input.name() : source.getName(),
-                endpoint.getHost(),
-                endpoint.getPort(),
-                endpoint.getScheme(),
-                decrypted.username(),
-                decrypted.password(),
-                mediaPort,
-                policy,
-                input.sourceId(),
-                input.sourceVersion(),
-                "RTSP".equals(method) ? input.rtspUrls() : null,
-                input.pageNumber(),
-                input.pageSize(),
-                input.regionIndexCode(),
-                input.includeSubRegions(),
-                CameraStreamProtocol.stream(method) ? input.streamUrls() : null);
-    }
-
-    private static void sameOptional(Object input, Object saved) {
-        if (input != null && !Objects.equals(input, saved)) throw CameraSourceRules.invalid();
+        return connectionResolver.resolve(input);
     }
 
     @Transactional(propagation = Propagation.MANDATORY)
@@ -586,7 +540,8 @@ public class CameraSourceService {
             throw CameraSourceRules.invalid();
         rules.host(endpoint.getHost(), networkPolicyKey);
         if (source.getNetworkPolicyKey() != null)
-            sameOptional(networkPolicyKey, source.getNetworkPolicyKey());
+            CameraSourceConnectionResolver.sameOptional(
+                    networkPolicyKey, source.getNetworkPolicyKey());
         boolean changedType = !Objects.equals(source.getAdapterType(), observedType);
         if (!changedType && Objects.equals(source.getNetworkPolicyKey(), networkPolicyKey))
             return source;
@@ -627,7 +582,7 @@ public class CameraSourceService {
         return endpoint.getPurpose();
     }
 
-    private static void checkVersion(CameraSourceEntity source, long expected, boolean deletion) {
+    static void checkVersion(CameraSourceEntity source, long expected, boolean deletion) {
         if (source.getVersion() != expected)
             throw BusinessException.error(
                     deletion ? ErrorCode.PRECONDITION_FAILED : ErrorCode.VERSION_CONFLICT);

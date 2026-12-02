@@ -18,7 +18,7 @@ USE streamfusion;
 SOURCE platform-api/sql/streamfusion-mysql.sql;
 ```
 
-如果已创建专用空库，从 `USE` 开始。自定义库名时同步配置 [JDBC URL](../config/README.md)。初始化预置 `SUPER_ADMIN`、三个菜单目录、十六个页面和示例部门。首个管理员按[快速开始](../../README.md#快速开始)创建。
+如果已创建专用空库，从 `USE` 开始。自定义库名时同步配置 [JDBC URL](../config/README.md)。初始化预置 `SUPER_ADMIN`、三个菜单目录、十七个页面和示例部门。首个管理员按[快速开始](../../README.md#快速开始)创建。
 
 旧实验库的数据可以通过 [设备模型升级 SQL](upgrade/README.md) 转入新库，保留原库供回退。
 

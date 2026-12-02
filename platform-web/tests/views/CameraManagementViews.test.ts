@@ -8,24 +8,24 @@ import { clearIdentity } from '../../src/session/state'
 import CameraManage from '../../src/views/camera/Manage.vue'
 import CameraGroupManage from '../../src/views/camera-group/Manage.vue'
 import ScopeManage from '../../src/views/camera-scope/Manage.vue'
-import CreateDialog from '../../src/features/camera/access/CreateDialog.vue'
+import CreateDialog from '../../src/features/camera/access/wizard/CreateDialog.vue'
 import DetailDialog from '../../src/features/camera/device/DetailDialog.vue'
-import PlanDialog from '../../src/features/camera/status/PlanDialog.vue'
-import PlanCameraPicker from '../../src/features/camera/status/PlanCameraPicker.vue'
+import PlanDialog from '../../src/features/camera/status/plans/PlanDialog.vue'
+import PlanCameraPicker from '../../src/features/camera/status/plans/PlanCameraPicker.vue'
 import DeviceDetailPanel from '../../src/features/camera/device/DeviceDetailPanel.vue'
-import DeviceMoveDialog from '../../src/features/camera/device/DeviceMoveDialog.vue'
-import DeviceEditor from '../../src/features/camera/device/DeviceEditor.vue'
-import ProfileEditor from '../../src/features/camera/device/ProfileEditor.vue'
-import ChannelLifecycleDialog from '../../src/features/camera/device/ChannelLifecycleDialog.vue'
-import ManualCreateDialog from '../../src/features/camera/device/ManualCreateDialog.vue'
-import ScanDialog from '../../src/features/camera/access/ScanDialog.vue'
+import DeviceMoveDialog from '../../src/features/camera/device/components/DeviceMoveDialog.vue'
+import DeviceEditor from '../../src/features/camera/device/components/DeviceEditor.vue'
+import ProfileEditor from '../../src/features/camera/device/components/ProfileEditor.vue'
+import ChannelLifecycleDialog from '../../src/features/camera/device/components/ChannelLifecycleDialog.vue'
+import CameraAddDialog from '../../src/features/camera/access/wizard/CameraAddDialog.vue'
+import ScanPanel from '../../src/features/camera/access/scan/ScanPanel.vue'
 import SourceEditor from '../../src/features/camera/source/SourceEditor.vue'
-import CandidateSelection from '../../src/features/camera/access/CandidateSelection.vue'
-import ConnectionForm from '../../src/features/camera/access/ConnectionForm.vue'
-import { newConnection } from '../../src/features/camera/access/form'
-import BulkImportPanel from '../../src/features/camera/access/BulkImportPanel.vue'
-import ImportTasksDialog from '../../src/features/camera/access/ImportTasksDialog.vue'
-import PlatformDirectory from '../../src/features/camera/access/PlatformDirectory.vue'
+import CandidateSelection from '../../src/features/camera/access/wizard/CandidateSelection.vue'
+import ConnectionForm from '../../src/features/camera/access/wizard/ConnectionForm.vue'
+import { newConnection } from '../../src/features/camera/access/model/form'
+import BulkImportPanel from '../../src/features/camera/access/jobs/BulkImportPanel.vue'
+import ImportTasksDialog from '../../src/features/camera/access/jobs/ImportTasksDialog.vue'
+import PlatformDirectory from '../../src/features/camera/access/wizard/PlatformDirectory.vue'
 import { ApiRequestError } from '../../src/lib/http/error'
 
 const api = vi.hoisted(() => ({
@@ -396,6 +396,26 @@ const button = (root: Host, label: string) =>
 const click = async (root: Host, label: string) => {
   await (button(root, label).props.onClick as (event: unknown) => unknown)({
     stopPropagation() {},
+    preventDefault() {},
+  })
+  await nextTick()
+}
+function accessMethod(dialog: Host, label: string) {
+  const picker = nodes(dialog).find(
+    (n) => n.type === 'nav' && n.props['aria-label'] === '添加相机方式',
+  )!
+  return nodes(picker).find((n) => n.type === 'button' && text(n).trim() === label)!
+}
+async function chooseAccessMethod(dialog: Host, label: string) {
+  ;(accessMethod(dialog, label).props.onClick as () => void)()
+  await settle()
+}
+async function setScanAddress(root: Host, label: string, value: string) {
+  const first = nodes(root).find(
+    (n) => n.type === 'input' && n.props['aria-label'] === label + ' 第 1 段',
+  )!
+  ;(first.props.onPaste as (e: unknown) => void)({
+    clipboardData: { getData: () => value },
     preventDefault() {},
   })
   await nextTick()
@@ -1141,18 +1161,15 @@ describe('camera management interaction boundaries', () => {
       )
       await settle()
       expect(method().props.disabled).toBe(true)
-      const reuse = nodes(root).find(
-        (item) => item.type === 'ElCheckbox' && text(item) === '使用已保存连接',
-      )!
       if (exitReuse) {
-        ;(reuse.props['onUpdate:modelValue'] as (value: boolean) => void)(false)
+        await click(root, '改用新连接')
         await settle()
         expect(method().props.disabled).toBe(false)
       }
       resolveDetail({ ...source, connectionCategory: 'DEVICE', adapterType: null })
       await settle()
       expect(method().props.disabled).toBe(false)
-      if (exitReuse) expect(field(root, '设备地址')).toBeDefined()
+      if (exitReuse) expect(field(root, '设备IP')).toBeDefined()
       else {
         expect(
           nodes(root).some(
@@ -1171,7 +1188,7 @@ describe('camera management interaction boundaries', () => {
         expect(
           nodes(root).some((item) => item.type === 'ElOption' && item.props.value === '1'),
         ).toBe(true)
-        await click(root, '读取设备')
+        await click(root, '读取设备信息')
         expect(api.createAccessJob.mock.calls[0]![0].connection).toMatchObject({
           sourceId: '1',
           sourceVersion: '4',
@@ -1221,7 +1238,7 @@ describe('camera management interaction boundaries', () => {
       await (method.props.onClick as () => void)()
       await settle()
       expect(api.getSources).toHaveBeenCalledTimes(searchCalls)
-      await click(root, '读取设备')
+      await click(root, '读取设备信息')
       if (retained) {
         expect(api.createAccessJob.mock.calls[0]![0].connection).toMatchObject({
           method: 'DAHUA',
@@ -1442,7 +1459,7 @@ describe('camera management interaction boundaries', () => {
     await settle()
     expect(api.previewBulkImport).toHaveBeenLastCalledWith('902', { version: '2', groupId: '30' })
   })
-  it('opens RTSP from the main action and keeps registration available without a connection', async () => {
+  it('saves an offline archive from IP addition without creating a discovery job', async () => {
     api.getAccessOptions.mockResolvedValue({
       ready: false,
       methods: [],
@@ -1463,27 +1480,32 @@ describe('camera management interaction boundaries', () => {
       diagnostics: ['未配置联网策略'],
     })
     const root = await mount(CameraManage)
-    for (const label of ['搜索设备', '从平台导入', '仅登记设备档案']) {
-      expect(
-        nodes(root).find((item) => item.type === 'ElDropdownItem' && text(item) === label),
-      ).toBeDefined()
+    expect(text(root)).not.toContain('其他操作')
+    expect(button(root, '网段搜索')).toBeUndefined()
+    expect(text(root)).not.toContain('登记主动接入设备')
+    await click(root, '添加相机')
+    await settle()
+    const dialog = nodes(root).find((n) => n.type === 'ElDialog')!
+    for (const label of ['按 IP 添加', '网段搜索', '从平台导入', '使用视频流地址']) {
+      expect(accessMethod(dialog, label)).toBeDefined()
     }
-    const add = nodes(root).find(
-      (item) => item.type === 'ElDropdown' && item.props['split-button'] !== undefined,
-    )!
-    expect(text(add)).toContain('添加 RTSP 相机')
-    const register = nodes(root).find(
-      (item) => item.type === 'ElDropdownItem' && text(item) === '仅登记设备档案',
-    )!
-    await (register.props.onClick as () => void)()
-    await nextTick()
-    await setField(
-      nodes(root).find((item) => item.type === 'ElDialog')!,
-      '相机名称',
-      '设备档案',
-    )
-    await setField(root, '设备地址', '192.0.2.20')
-    await click(root, '保存相机档案')
+    expect(accessMethod(dialog, '仅建档')).toBeUndefined()
+    expect(text(dialog)).not.toContain('使用已保存连接')
+    expect(
+      nodes(dialog)
+        .filter((node) => node.type === 'ElFormItem' && node.props.label)
+        .slice(0, 4)
+        .map((node) => node.props.label),
+    ).toEqual(['设备IP', '管理端口', '用户名', '密码'])
+    expect(
+      nodes(dialog).find((node) => node.type === 'ElFormItem' && node.props.label === '管理端口')
+        ?.props.required,
+    ).toBeUndefined()
+    expect(field(dialog, '管理端口', 'ElInputNumber').props.controls).toBe(false)
+    expect(field(dialog, '视频分组', 'ElTreeSelect').props['show-checkbox']).toBeUndefined()
+    await setField(dialog, '相机名称', '设备档案')
+    await setField(root, '设备IP', '192.0.2.20')
+    await click(root, '保存设备')
     expect(api.createCameraDevice.mock.calls[0]![0]).toEqual({
       clientRequestId: expect.any(String),
       localName: '设备档案',
@@ -1501,6 +1523,236 @@ describe('camera management interaction boundaries', () => {
     await settle()
     expect(nodes(root).filter((item) => item.type === 'ElDialog')).toHaveLength(0)
     expect(api.getCamera).not.toHaveBeenCalled()
+  })
+  it('saves a name-only device or an addressed device using its current connection fields', async () => {
+    const root = await mount(CreateDialog, { adding: true })
+    await setField(root, '相机名称', '北门录像机')
+    await click(root, '保存设备')
+    expect(api.createCameraDevice.mock.calls[0]![0]).toEqual({
+      clientRequestId: expect.any(String),
+      localName: '北门录像机',
+      remark: null,
+      deviceType: 'UNKNOWN',
+    })
+    expect(api.createAccessJob).not.toHaveBeenCalled()
+    app?.unmount()
+    app = null
+    const second = await mount(CreateDialog, { adding: true })
+    await setField(second, '设备IP', '192.0.2.41')
+    await setField(second, '用户名', 'operator')
+    await setField(second, '密码', 'fixture')
+    await setField(second, '视频端口', 8554, 'ElInputNumber')
+    await click(second, '保存设备')
+    expect(api.createCameraDevice.mock.lastCall![0]).toMatchObject({
+      localName: '192.0.2.41',
+      firstChannel: {
+        connection: {
+          host: '192.0.2.41',
+          username: 'operator',
+          password: 'fixture',
+          rtspPort: 8554,
+        },
+      },
+    })
+  })
+  it('shows missing fields inline and continues from a confirmed save in the same dialog', async () => {
+    const changed = vi.fn()
+    const root = await mount(CameraAddDialog, {
+      initialMethod: 'device',
+      initialGroupId: null,
+      canPreview: false,
+      storageReady: true,
+      onChanged: changed,
+    })
+    const dialog = nodes(root).find((n) => n.type === 'ElDialog')
+    const continueCheckbox = () =>
+      nodes(root).find((n) => n.type === 'ElCheckbox' && text(n) === '保存后继续录入下一台')!
+    await click(root, '读取设备信息')
+    expect(nodes(root).find((n) => n.props.label === '设备IP')?.props.error).toContain('请填写')
+    ;(continueCheckbox().props['onUpdate:modelValue'] as (value: boolean) => void)(true)
+    await nextTick()
+    await click(root, '保存设备')
+    expect(nodes(root).find((n) => n.props.label === '相机名称')?.props.error).toContain('相机名称')
+    expect(text(root)).not.toContain('排查信息')
+    expect(api.createCameraDevice).not.toHaveBeenCalled()
+    await setField(root, '设备IP', '192.0.2.31')
+    await setField(root, '用户名', 'operator')
+    await click(root, '保存设备')
+    expect(nodes(root).find((n) => n.props.label === '密码')?.props.error).toContain('密码')
+    await setField(root, '密码', 'temporary')
+    await click(root, '保存设备')
+    await settle()
+    expect(changed).toHaveBeenCalledOnce()
+    expect(api.createCameraDevice).toHaveBeenCalledOnce()
+    expect(nodes(root).find((n) => n.type === 'ElDialog')).toBe(dialog)
+    expect(continueCheckbox().props.modelValue).toBe(true)
+    for (const label of ['设备IP', '用户名', '密码', '相机名称'])
+      expect(field(root, label).props.modelValue).toBe('')
+    ;(continueCheckbox().props['onUpdate:modelValue'] as (value: boolean) => void)(false)
+    await nextTick()
+    await setField(root, '相机名称', '下一台')
+    await click(root, '保存设备')
+    const [first, second] = api.createCameraDevice.mock.calls
+    expect(first![0].clientRequestId).not.toBe(second![0].clientRequestId)
+    expect(second![0]).not.toHaveProperty('firstChannel')
+  })
+  it('continues with the confirmed group only after placement succeeds', async () => {
+    const changed = vi.fn()
+    api.previewDeviceMove.mockResolvedValue({
+      current: { version: '4', groupIds: [] },
+      groupIds: ['30'],
+      affectedDeviceCount: 1,
+      gainedUserCount: 0,
+      lostUserCount: 0,
+      confirmation: 'review',
+    })
+    const root = await mount(CameraAddDialog, {
+      initialMethod: 'device',
+      initialGroupId: '30',
+      storageReady: true,
+      canPreview: false,
+      onChanged: changed,
+    })
+    await setField(root, '相机名称', '北门')
+    const continueCheck = nodes(root).find(
+      (n) => n.type === 'ElCheckbox' && text(n) === '保存后继续录入下一台',
+    )!
+    ;(continueCheck.props['onUpdate:modelValue'] as (value: boolean) => void)(true)
+    await nextTick()
+    await click(root, '保存设备')
+    await settle()
+    expect(changed).not.toHaveBeenCalled()
+    await click(root, '下一步：确认影响')
+    await click(root, '保存设备分组')
+    await settle()
+    expect(api.moveDevice).toHaveBeenCalledOnce()
+    expect(api.createCameraDevice).toHaveBeenCalledOnce()
+    expect(changed).toHaveBeenCalledOnce()
+    expect(field(root, '视频分组', 'ElTreeSelect').props.modelValue).toBe('30')
+    expect(field(root, '相机名称').props.modelValue).toBe('')
+  })
+  it('returns a failed device read to the same draft and saves it without another network job', async () => {
+    api.getAccessOptions.mockResolvedValue({
+      ready: true,
+      methods: ['AUTO'],
+      adapters: [],
+      networkPolicies: [{ key: 'w', name: '现场' }],
+      diagnostics: [],
+    })
+    api.getAccessJob.mockResolvedValueOnce({
+      ...accessJob,
+      status: 'FAILED',
+      candidates: [],
+      diagnostic: { reasonCode: 'NETWORK_UNREACHABLE', actionHint: '检查设备网络' },
+    })
+    const root = await mount(CreateDialog, { adding: true })
+    await setField(root, '设备IP', '192.0.2.7')
+    await setField(root, '用户名', 'operator')
+    await setField(root, '密码', 'fixture')
+    await click(root, '读取设备信息')
+    await settle()
+    expect(button(root, '保存设备').props.disabled).toBe(false)
+    expect(text(root)).toContain('检查设备网络')
+    expect(field(root, '密码').props.modelValue).toBe('fixture')
+    await click(root, '保存设备')
+    expect(api.createCameraDevice.mock.lastCall![0].firstChannel.connection).toMatchObject({
+      host: '192.0.2.7',
+      username: 'operator',
+      password: 'fixture',
+    })
+    expect(api.createAccessJob).toHaveBeenCalledOnce()
+    expect(api.importCandidates).not.toHaveBeenCalled()
+  })
+  it('blocks accidental dismissal during registration and refreshes saved data when dismissed', async () => {
+    let finish!: (value: { deviceId: string; channelId: string }) => void
+    api.createCameraDevice.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve
+        }),
+    )
+    const root = await mount(CameraManage)
+    await click(root, '添加相机')
+    await settle()
+    const dialog = nodes(root).find((n) => n.type === 'ElDialog')!
+    expect(accessMethod(dialog, '仅建档')).toBeUndefined()
+    expect(text(dialog)).not.toContain('使用已保存连接')
+    expect(
+      nodes(dialog)
+        .filter((node) => node.type === 'ElFormItem' && node.props.label)
+        .slice(0, 4)
+        .map((node) => node.props.label),
+    ).toEqual(['设备IP', '管理端口', '用户名', '密码'])
+    expect(
+      nodes(dialog).find((node) => node.type === 'ElFormItem' && node.props.label === '管理端口')
+        ?.props.required,
+    ).toBeUndefined()
+    expect(field(dialog, '管理端口', 'ElInputNumber').props.controls).toBe(false)
+    expect(field(dialog, '视频分组', 'ElTreeSelect').props['show-checkbox']).toBeUndefined()
+    await setField(dialog, '相机名称', '仓库相机')
+    await setField(root, '设备IP', '192.0.2.20')
+    const saving = click(root, '保存设备')
+    await nextTick()
+    const dismiss = dialog.props['before-close'] as () => Promise<void>
+    expect(accessMethod(dialog, '按 IP 添加').props.disabled).toBe(true)
+    await dismiss()
+    expect(nodes(root).find((n) => n.type === 'ElDialog')).toBe(dialog)
+    finish({ deviceId: '22', channelId: '23' })
+    await saving
+    await settle()
+    const previousReads = api.getCameraDevices.mock.calls.length
+    await dismiss()
+    await settle()
+    expect(nodes(root).some((n) => n.type === 'ElDialog')).toBe(false)
+    expect(api.getCameraDevices.mock.calls.length).toBeGreaterThan(previousReads)
+    expect(api.createCameraDevice).toHaveBeenCalledOnce()
+  })
+  it('keeps the scan and manual registration forms outside inert HTML templates', async () => {
+    for (const component of [CreateDialog, ScanPanel]) {
+      const root = await mount(component, { adding: true })
+      const inputs = nodes(root).filter((n) => n.type === 'ElInput' || n.type === 'input')
+      expect(inputs.length).toBeGreaterThan(0)
+      for (const template of nodes(root).filter((n) => n.type === 'template')) {
+        expect(nodes(template).some((n) => inputs.includes(n))).toBe(false)
+      }
+      app?.unmount()
+      app = null
+    }
+  })
+  it('changes default management ports, preserves a custom port and retries a rejected device login', async () => {
+    api.getAccessOptions.mockResolvedValue({
+      ready: true,
+      methods: ['AUTO'],
+      adapters: [],
+      networkPolicies: [{ key: 'w', name: '现场' }],
+      diagnostics: [],
+    })
+    api.getAccessJob.mockResolvedValueOnce({
+      ...accessJob,
+      method: 'AUTO',
+      status: 'FAILED',
+      candidates: [],
+      diagnostic: { reasonCode: 'AUTHENTICATION_FAILED', actionHint: '请检查账号和密码' },
+    })
+    const root = await mount(CreateDialog, { mode: 'device', adding: true })
+    await setField(root, '设备IP', '192.0.2.2')
+    await setField(root, '连接协议', 'https', 'ElSelect')
+    expect(field(root, '管理端口', 'ElInputNumber').props.modelValue).toBe(443)
+    await setField(root, '管理端口', 8443, 'ElInputNumber')
+    ;(field(root, '管理端口', 'ElInputNumber').props.onChange as () => void)()
+    await setField(root, '连接协议', 'http', 'ElSelect')
+    expect(field(root, '管理端口', 'ElInputNumber').props.modelValue).toBe(8443)
+    await setField(root, '用户名', 'operator')
+    await setField(root, '密码', 'first')
+    await click(root, '读取设备信息')
+    expect(button(root, '保存设备')).toBeDefined()
+    expect(api.importCandidates).not.toHaveBeenCalled()
+    expect(field(root, '设备IP').props.modelValue).toBe('192.0.2.2')
+    expect(field(root, '密码').props.modelValue).toBe('')
+    await setField(root, '用户名', 'operator')
+    await setField(root, '密码', 'second')
+    await click(root, '读取设备信息')
+    expect(api.createAccessJob.mock.calls[1]![0].connection.password).toBe('second')
   })
   it('resets device pagination when the user changes the page size', async () => {
     api.getCameraDevices.mockResolvedValue({ items: [device], total: 200, page: 1, size: 20 })
@@ -1539,30 +1791,36 @@ describe('camera management interaction boundaries', () => {
     )
   })
   it('reports missing storage keys separately from network-policy readiness even without credentials', async () => {
-    const root = await mount(ManualCreateDialog, { storageReady: false })
+    const root = await mount(CreateDialog, { adding: true, storageReady: false })
     await setField(root, '相机名称', '手工登记')
-    await setField(root, '设备地址', '192.0.2.20')
-    await setField(root, '设备账号', 'operator')
-    await setField(root, '设备密码', 'example-only')
-    await click(root, '保存相机档案')
+    await setField(root, '设备IP', '192.0.2.20')
+    await setField(root, '用户名', 'operator')
+    await setField(root, '密码', 'example-only')
+    await click(root, '保存设备')
     expect(text(root)).toContain('部署密钥尚未配置')
     expect(api.createCameraDevice).not.toHaveBeenCalled()
-    await setField(root, '设备账号', '')
-    await setField(root, '设备密码', '')
-    await click(root, '保存相机档案')
+    await setField(root, '用户名', '')
+    await setField(root, '密码', '')
+    await click(root, '保存设备')
     expect(api.createCameraDevice).not.toHaveBeenCalled()
     expect(api.createAccessJob).not.toHaveBeenCalled()
   })
   it('keeps a created manual camera when group placement is cancelled and never resubmits creation', async () => {
     const saved = vi.fn(),
-      root = await mount(ManualCreateDialog, { onSaved: saved })
+      root = await mount(CameraAddDialog, {
+        initialMethod: 'device',
+        storageReady: true,
+        canPreview: false,
+        initialGroupId: null,
+        onSaved: saved,
+      })
     await setField(root, '相机名称', '待归档档案')
-    await setField(root, '设备地址', '192.0.2.20')
+    await setField(root, '设备IP', '192.0.2.20')
     await setField(root, '视频分组', '30', 'ElTreeSelect')
-    await click(root, '保存相机档案')
+    await click(root, '保存设备')
     await settle()
     expect(nodes(root).filter((item) => item.type === 'ElDialog')).toHaveLength(1)
-    expect(button(root, '保存相机档案')).toBeUndefined()
+    expect(button(root, '保存设备')).toBeUndefined()
     expect(api.createCameraDevice).toHaveBeenCalledOnce()
     await click(root, '取消')
     await click(root, '完成')
@@ -1632,7 +1890,7 @@ describe('camera management interaction boundaries', () => {
   })
   it('edits a saved connection in the access container and returns without opening another dialog', async () => {
     const root = await mount(CreateDialog, {
-      mode: 'rtsp',
+      mode: 'stream',
       initialConnection: { sourceId: '1', sourceVersion: '4', method: 'RTSP' },
     })
     await click(root, '连接设置')
@@ -1651,14 +1909,14 @@ describe('camera management interaction boundaries', () => {
         new ApiRequestError('VALIDATION_ERROR', 'invalid host', { status: 400 }),
       )
       .mockResolvedValueOnce({ deviceId: '20', channelId: '10', version: '0' })
-    const root = await mount(ManualCreateDialog)
+    const root = await mount(CreateDialog, { adding: true })
     await setField(root, '相机名称', '档案')
-    await setField(root, '设备地址', 'bad-host')
-    await click(root, '保存相机档案')
+    await setField(root, '设备IP', 'bad-host')
+    await click(root, '保存设备')
     await click(root, '重试原保存')
     expect(api.createCameraDevice.mock.calls[1]).toEqual(api.createCameraDevice.mock.calls[0])
-    await setField(root, '设备地址', '192.0.2.20')
-    await click(root, '保存相机档案')
+    await setField(root, '设备IP', '192.0.2.20')
+    await click(root, '保存设备')
     expect(api.createCameraDevice.mock.calls[2]![0].clientRequestId).not.toBe(
       api.createCameraDevice.mock.calls[0]![0].clientRequestId,
     )
@@ -1732,7 +1990,7 @@ describe('camera management interaction boundaries', () => {
           name: '既有档案',
         },
       })
-      await click(root, '读取设备')
+      await click(root, '读取设备信息')
       expect(text(root)).toContain(mappingRequired ? '通道映射待确认' : '暂无码流资料')
       expect(text(root)).toContain('已选 0 个')
       expect(button(root, '选择可导入通道')).toBeUndefined()
@@ -1763,8 +2021,9 @@ describe('camera management interaction boundaries', () => {
     api.cancelAccessJob
       .mockRejectedValueOnce(new Error('cancel response lost'))
       .mockResolvedValueOnce({ ...running, status: 'CANCELLED' })
-    const root = await mount(ScanDialog)
-    await setField(root, 'IPv4 网段', '192.0.2.0/31')
+    const root = await mount(ScanPanel)
+    await setScanAddress(root, '起始 IP', '192.0.2.0')
+    await setScanAddress(root, '结束 IP', '192.0.2.1')
     await click(root, '开始搜索')
     await click(root, '取消搜索')
     expect(button(root, '刷新搜索状态')).toBeDefined()
@@ -1786,6 +2045,160 @@ describe('camera management interaction boundaries', () => {
     await vi.advanceTimersByTimeAsync(5000)
     expect(button(root, '取消搜索')).toBeUndefined()
     expect(api.getAccessJob).toHaveBeenCalledTimes(2)
+  })
+  it('returns from a scan candidate to the same results and imports one NVR with sixteen channels', async () => {
+    api.getAccessOptions.mockResolvedValue({
+      ready: true,
+      methods: ['AUTO'],
+      adapters: [],
+      networkPolicies: [
+        { key: 'a', name: '一厂' },
+        { key: 'b', name: '二厂' },
+      ],
+      diagnostics: [],
+    })
+    const scan = {
+      ...accessJob,
+      kind: 'SCAN',
+      hosts: [
+        {
+          candidateId: 'h1',
+          host: '192.0.2.1',
+          openPorts: [443],
+          identityConfidence: 'PORT_OPEN_ONLY',
+        },
+      ],
+      scannedTargets: 2,
+      totalTargets: 2,
+      candidates: [],
+    }
+    const channels = Array.from({ length: 16 }, (_, i) => ({
+      ...accessJob.candidates[0],
+      candidateId: 'ch' + i,
+      name: '通道' + i,
+    }))
+    api.getAccessJob
+      .mockResolvedValueOnce(scan)
+      .mockResolvedValue({ ...accessJob, method: 'DAHUA', candidates: channels })
+    api.previewImport.mockResolvedValue({
+      deviceCount: 1,
+      selectedChannelCount: 16,
+      unresolvedCount: 0,
+      affectedUserCount: 0,
+      confirmation: 'proof',
+      groupPath: null,
+    })
+    const root = await mount(ScanPanel)
+    expect(text(root)).not.toContain('接入网络')
+    await setScanAddress(root, '起始 IP', '192.0.2.0')
+    await setScanAddress(root, '结束 IP', '192.0.3.0')
+    await click(root, '开始搜索')
+    expect(api.createScanJob).not.toHaveBeenCalled()
+    expect(text(root)).toContain('256')
+    await setScanAddress(root, '结束 IP', '192.0.2.255')
+    await click(root, '开始搜索')
+    await click(root, '读取设备信息')
+    await settle()
+    expect(field(root, '设备IP').props.modelValue).toBe('192.0.2.1')
+    expect(field(root, '管理端口', 'ElInputNumber').props.modelValue).toBe(443)
+    await setField(root, '密码', 'temporary')
+    await click(root, '返回搜索结果')
+    await settle()
+    await click(root, '读取设备信息')
+    await settle()
+    expect(field(root, '密码').props.modelValue).toBe('')
+    await setField(root, '用户名', 'operator')
+    await setField(root, '密码', 'fixture')
+    await click(root, '读取设备信息')
+    expect(api.createScanJob).toHaveBeenCalledOnce()
+    expect(api.createScanJob.mock.calls[0]![0]).toMatchObject({
+      startAddress: '192.0.2.0',
+      endAddress: '192.0.2.255',
+    })
+    expect(api.createScanJob.mock.calls[0]![0]).not.toHaveProperty('networkPolicyKey')
+    expect(api.createAccessJob.mock.calls[0]![0].connection).not.toHaveProperty('networkPolicyKey')
+    expect(api.createAccessJob.mock.calls[0]![0].connection).toMatchObject({
+      method: 'AUTO',
+      host: '192.0.2.1',
+      port: 443,
+      scheme: 'https',
+      username: 'operator',
+      password: 'fixture',
+    })
+    expect(api.importCandidates).not.toHaveBeenCalled()
+    await click(root, '查看导入影响')
+    expect(text(root)).toContain('确认导入 1 台相机')
+    expect(text(root)).toContain('已选 16 路通道')
+    expect(api.previewImport.mock.calls[0]![1].selections).toHaveLength(16)
+    await click(root, '确认导入')
+    expect(api.importCandidates).toHaveBeenCalledOnce()
+    expect(api.createCameraDevice).not.toHaveBeenCalled()
+  })
+  it('submits a pasted subnet using the CIDR field alone', async () => {
+    const root = await mount(ScanPanel)
+    const cidrMode = nodes(root).find(
+      (item) => item.type === 'button' && text(item).trim() === 'CIDR 网段',
+    )!
+    ;(cidrMode.props.onClick as () => void)()
+    await nextTick()
+    await setScanAddress(root, 'IPv4 网段', '192.0.2.0/24')
+    const preset8000 = nodes(root).find(
+      (item) => item.type === 'button' && text(item).trim() === '+ 8000',
+    )!
+    ;(preset8000.props.onClick as () => void)()
+    await nextTick()
+    await click(root, '开始搜索')
+    const payload = api.createScanJob.mock.calls[0]![0]
+    expect(payload).toMatchObject({ cidr: '192.0.2.0/24', ports: [80, 443, 8000] })
+    expect(payload).not.toHaveProperty('startAddress')
+    expect(payload).not.toHaveProperty('endAddress')
+  })
+  it('starts on device login and offers pull and push protocols in the same stream form', async () => {
+    const protocols = ['CRTSP', 'GB28181', 'RTSP', 'HLS']
+    api.getAccessOptions.mockResolvedValue({
+      ready: true,
+      methods: ['AUTO', ...protocols],
+      adapters: protocols.map((type) => ({
+        type,
+        label: type,
+        category: type === 'RTSP' ? 'RTSP' : 'STREAM',
+        inputKind: 'STREAM_URL',
+        resolve: true,
+        discover: false,
+      })),
+      networkPolicies: [{ key: 'a', name: '厂区' }],
+      diagnostics: [],
+    })
+    const root = await mount(CameraManage)
+    await click(root, '添加相机')
+    await settle()
+    expect(field(root, '设备IP')).toBeDefined()
+    const dialog = nodes(root).find((n) => n.type === 'ElDialog')!
+    const select = async (label: string) => {
+      await chooseAccessMethod(dialog, label)
+      const dialogs = nodes(root).filter((n) => n.type === 'ElDialog')
+      expect(dialogs).toHaveLength(1)
+      expect(dialogs[0]).toBe(dialog)
+      expect(accessMethod(dialog, label).props['aria-pressed']).toBe(true)
+    }
+    await select('网段搜索')
+    expect(nodes(root).some((n) => n.props['aria-label'] === '起始 IP 第 1 段')).toBe(true)
+    await select('从平台导入')
+    await select('使用视频流地址')
+    expect(field(root, 'RTSP 地址')).toBeDefined()
+    expect(text(root)).not.toContain('读取主动接入配置')
+    expect(text(root)).not.toContain('高级设置')
+    await select('按 IP 添加')
+    expect(button(root, '保存设备')).toBeDefined()
+    expect(field(dialog, '设备IP')).toBeDefined()
+    await select('使用视频流地址')
+    expect(accessMethod(dialog, '登记主动接入设备')).toBeUndefined()
+    const protocol = nodes(dialog).find((n) => n.props['aria-label'] === '视频流协议')!
+    const method = nodes(protocol).find((n) => n.type === 'button' && text(n).trim() === 'CRTSP')!
+    ;(method.props.onClick as () => void)()
+    await settle()
+    expect(button(root, '读取主动接入配置')).toBeDefined()
+    expect(text(root)).not.toContain('登记地址无需推流令牌')
   })
   it('preserves successful scan registrations and retries only an uncertain row with its original request', async () => {
     api.getAccessJob.mockResolvedValue({
@@ -1813,10 +2226,14 @@ describe('camera management interaction boundaries', () => {
       .mockResolvedValueOnce({ deviceId: '21', channelId: '11', version: '0' })
       .mockRejectedValueOnce(new Error('lost'))
       .mockResolvedValueOnce({ deviceId: '22', channelId: '12', version: '0' })
-    const root = await mount(ScanDialog)
-    await setField(root, 'IPv4 网段', '192.0.2.0/31')
+    const root = await mount(ScanPanel)
+    await setScanAddress(root, '起始 IP', '192.0.2.0')
+    await setScanAddress(root, '结束 IP', '192.0.2.1')
     await click(root, '开始搜索')
     expect(api.createCameraDevice).not.toHaveBeenCalled()
+    expect(text(root)).toContain('2 个地址端口可达')
+    expect(text(root)).toContain('待识别设备')
+    await click(root, '批量添加设备')
     expect(text(root)).toContain('端口可达，未识别设备')
     const choices = nodes(root).filter((item) => item.type === 'ElCheckbox')
     choices.forEach((item) => (item.props['onUpdate:modelValue'] as (v: boolean) => void)(true))
@@ -1893,7 +2310,6 @@ describe('camera management interaction boundaries', () => {
       name: '海康平台',
       adapterType: 'HIK_PLATFORM',
       connectionCategory: 'PLATFORM',
-      networkPolicyKey: 'approved',
       enabled: true,
       credentials: [
         {
@@ -2121,9 +2537,14 @@ describe('camera management interaction boundaries', () => {
     const selector = nodes(root).find(
       (item) => item.type === 'ElSelect' && item.props.id === 'camera-platform-product',
     )!
+    expect(
+      nodes(selector)
+        .filter((item) => item.type === 'ElOption')
+        .map((item) => item.props.value),
+    ).toEqual(['HIK_PLATFORM'])
     await (selector.props.onChange as (value: string) => void)('DAHUA_ICC')
     await settle()
-    expect(text(root)).toContain('尚未适配')
+    expect(text(root)).not.toContain('大华 ICC')
     expect(button(root, '保存密钥并打开目录').props.disabled).toBe(true)
     expect(
       nodes(root).some(
@@ -2295,7 +2716,7 @@ describe('camera management interaction boundaries', () => {
     expect(nodes(root).some((n) => n.type === 'ElTreeSelect')).toBe(false)
     expect(api.previewDeviceMove).not.toHaveBeenCalled()
   })
-  it('hides channel counts by default and shows only the source brand', async () => {
+  it('shows visible channel counts and the source brand by default', async () => {
     api.getCameraDevices.mockResolvedValue({
       items: [{ ...device, sourceType: 'HIKVISION', sourceDisplayName: '不应展示的来源名称' }],
       total: 1,
@@ -2305,11 +2726,11 @@ describe('camera management interaction boundaries', () => {
       .filter((node) => node.type === 'ElTableColumn')
       .map((node) => node.props.label)
     expect(labels).toContain('品牌')
-    expect(labels).not.toContain('可见通道')
+    expect(labels).toContain('可见通道')
     expect(labels).toContain('连接状态')
     expect(labels).not.toContain('所属分组')
-    expect(labels).toContain('IP / 主机')
-    expect(labels).toContain('端口')
+    expect(labels).toContain('接入地址')
+    expect(labels).not.toContain('端口')
     expect(labels).not.toContain('配置状态')
     expect(labels).not.toContain('通道状态')
     expect(text(root)).toContain('未检测')
@@ -3371,7 +3792,7 @@ describe('camera management interaction boundaries', () => {
     })
     const reading = click(root, '读取主动接入配置')
     await settle()
-    for (const label of ['已知 RTSP 地址', 'cRTSP（相机主动推流）']) {
+    for (const label of ['RTSP', 'CRTSP']) {
       const method = nodes(root).find((item) => item.type === 'button' && text(item) === label)!
       ;(method.props.onClick as () => void)()
       await settle()
@@ -3415,7 +3836,7 @@ describe('camera management interaction boundaries', () => {
     api.createAccessJob
       .mockRejectedValueOnce(new Error('response lost'))
       .mockResolvedValueOnce({ jobId: '900' })
-    const root = await mount(CreateDialog, { mode: 'rtsp' })
+    const root = await mount(CreateDialog, { mode: 'stream' })
     await setField(root, '相机名称', '炉前')
     await setField(root, 'RTSP 地址', 'rtsp://camera.test/channel%2F2?channel=1')
     await click(root, '解析视频地址')
@@ -3446,7 +3867,7 @@ describe('camera management interaction boundaries', () => {
       reusedDeviceCount: 0,
     })
     const saved = vi.fn(),
-      root = await mount(CreateDialog, { mode: 'rtsp', onSaved: saved })
+      root = await mount(CreateDialog, { mode: 'stream', onSaved: saved })
     await setField(root, '相机名称', '炉前')
     await setField(root, 'RTSP 地址', 'rtsp://camera.test/main')
     await click(root, '解析视频地址')
@@ -3457,7 +3878,7 @@ describe('camera management interaction boundaries', () => {
       nodes(root).some(
         (item) => item.type === 'ElTooltip' && item.props.content === '保存后可预览视频。',
       ),
-    ).toBe(true)
+    ).toBe(false)
     await setField(root, '默认码流', 'stream-b', 'ElSelect')
     const select = nodes(root).find((item) => item.type === 'ElTreeSelect')!
     ;(select.props['onUpdate:modelValue'] as (value: string) => void)('30')
@@ -3483,7 +3904,7 @@ describe('camera management interaction boundaries', () => {
     expect(saved).toHaveBeenCalledWith(['10'])
   })
   it('imports selected profiles without a default while rejecting a default outside the selection', async () => {
-    const root = await mount(CreateDialog, { mode: 'rtsp' })
+    const root = await mount(CreateDialog, { mode: 'stream' })
     await setField(root, '相机名称', '仅登记码流')
     await setField(root, 'RTSP 地址', 'rtsp://camera.test/main')
     await click(root, '解析视频地址')
@@ -3503,7 +3924,7 @@ describe('camera management interaction boundaries', () => {
     api.createAccessJob.mockRejectedValueOnce(
       new ApiRequestError('VALIDATION_ERROR', '地址错误', { status: 400 }),
     )
-    const root = await mount(CreateDialog, { mode: 'rtsp' })
+    const root = await mount(CreateDialog, { mode: 'stream' })
     expect(text(root)).not.toContain('海康设备')
     await setField(root, '相机名称', '炉前')
     await setField(root, 'RTSP 地址', 'rtsp://camera.test/main')
@@ -3518,7 +3939,7 @@ describe('camera management interaction boundaries', () => {
         complete = resolve
       }),
     )
-    const root = await mount(CreateDialog, { mode: 'rtsp' })
+    const root = await mount(CreateDialog, { mode: 'stream' })
     await setField(root, '相机名称', '炉前')
     await setField(root, 'RTSP 地址', 'rtsp://camera.test/main')
     await click(root, '解析视频地址')
@@ -3562,7 +3983,7 @@ describe('camera management interaction boundaries', () => {
       networkPolicies: [],
       diagnostics: ['请配置接入密钥'],
     })
-    const root = await mount(CreateDialog, { mode: 'rtsp' })
+    const root = await mount(CreateDialog, { mode: 'stream' })
     expect(text(root)).toContain('请联系系统管理员')
     expect(nodes(root).filter((item) => item.type === 'ElInput')).toHaveLength(0)
     expect(button(root, '解析视频地址')).toBeUndefined()
@@ -3570,7 +3991,7 @@ describe('camera management interaction boundaries', () => {
   it('cancels a running job on explicit close and stops further reads', async () => {
     api.getAccessJob.mockResolvedValue({ ...accessJob, status: 'RUNNING', candidates: [] })
     const close = vi.fn(),
-      root = await mount(CreateDialog, { mode: 'rtsp', onClose: close })
+      root = await mount(CreateDialog, { mode: 'stream', onClose: close })
     await setField(root, '相机名称', '炉前')
     await setField(root, 'RTSP 地址', 'rtsp://camera.test/main')
     await click(root, '解析视频地址')
@@ -3700,7 +4121,7 @@ describe('camera management interaction boundaries', () => {
         },
       ],
     })
-    const root = await mount(CreateDialog, { mode: 'rtsp' })
+    const root = await mount(CreateDialog, { mode: 'stream' })
     await setField(root, '相机名称', '炉前')
     await setField(root, 'RTSP 地址', 'rtsp://camera.test/main')
     await click(root, '解析视频地址')
@@ -3721,7 +4142,7 @@ describe('camera management interaction boundaries', () => {
         occurredAt: '2026-10-06T00:00:00Z',
       },
     })
-    const root = await mount(CreateDialog, { mode: 'rtsp' })
+    const root = await mount(CreateDialog, { mode: 'stream' })
     await setField(root, '相机名称', '炉前')
     await setField(root, 'RTSP 地址', 'rtsp://camera.test/main')
     await click(root, '解析视频地址')
@@ -3823,7 +4244,7 @@ describe('camera management interaction boundaries', () => {
       )
     const root = await mount(CameraManage)
     const table = nodes(root).find((item) => item.type === 'ElTable')!
-    expect(button(root, '批量删除').props.disabled).toBe(true)
+    expect(button(root, '批量删除')).toBeUndefined()
     ;(table.props.onSelectionChange as (rows: unknown[]) => void)([device, secondDevice])
     await nextTick()
     expect(button(root, '批量删除 (2)').props.disabled).toBe(false)
@@ -3840,6 +4261,19 @@ describe('camera management interaction boundaries', () => {
     ])
     expect(text(root)).toContain('已确认删除 1 台')
     expect(text(root)).toContain('设备资料已变化')
+    api.getDeviceDeleteImpact.mockResolvedValueOnce({
+      deviceId: '200',
+      channelCount: 3,
+      removesSource: false,
+      revision: 'k-current',
+    })
+    await click(root, '重新核对')
+    expect(text(root)).toContain('3 个通道')
+    expect(api.deleteCameraDeviceAsset).toHaveBeenCalledTimes(2)
+    api.deleteCameraDeviceAsset.mockResolvedValueOnce(false)
+    await click(root, '确认删除 1 台')
+    expect(api.deleteCameraDeviceAsset.mock.calls.slice(2)).toEqual([['200', 'k-current']])
+    expect(text(root)).toContain('已确认删除 2 台')
     expect(api.getDeviceChannels).not.toHaveBeenCalled()
     expect(api.deleteCamera).not.toHaveBeenCalled()
   })
@@ -3848,5 +4282,54 @@ describe('camera management interaction boundaries', () => {
     expect(text(root)).toContain('分组视图')
     expect(text(root)).toContain('1 组')
     expect(button(root, '新建分组')).toBeDefined()
+  })
+  it('opens targeted access tabs from the split quick-add menu with progressive dialog width and masked stream input', async () => {
+    const root = await mount(CameraManage)
+    const splitDropdown = nodes(root).find(
+      (item) =>
+        item.type === 'ElDropdown' &&
+        nodes(item).some((child) => child.props['aria-label'] === '选择添加相机方式'),
+    )!
+    ;(splitDropdown.props.onCommand as (entry: string) => void)('stream')
+    await settle()
+    const dialog = nodes(root).find((item) => item.type === 'ElDialog')!
+    expect(accessMethod(dialog, '使用视频流地址').props['aria-pressed']).toBe(true)
+    expect(dialog.props.width).toBe('min(920px, calc(100vw - 32px))')
+    expect(text(dialog)).not.toContain('使用已保存连接')
+    expect(field(dialog, 'RTSP 地址').props.type).toBe('password')
+    await chooseAccessMethod(dialog, '网段搜索')
+    expect(dialog.props.width).toBe('min(920px, calc(100vw - 32px))')
+    const portInput = nodes(dialog).find(
+      (item) => item.type === 'input' && item.props['aria-label'] === '输入管理端口',
+    )!
+    ;(portInput.props.onInput as (event: unknown) => void)({ target: { value: '8000' } })
+    ;(portInput.props.onKeydown as (event: unknown) => void)({
+      key: 'Enter',
+      preventDefault() {},
+    })
+    await nextTick()
+    ;(portInput.props.onInput as (event: unknown) => void)({ target: { value: '8443' } })
+    await nextTick()
+    api.getAccessJob.mockResolvedValueOnce({
+      ...accessJob,
+      kind: 'SCAN',
+      candidates: [],
+      hosts: [
+        {
+          candidateId: 'h1',
+          host: '192.0.2.1',
+          openPorts: [80],
+          identityConfidence: 'PORT_OPEN_ONLY',
+        },
+      ],
+      scannedTargets: 1,
+      totalTargets: 1,
+    })
+    await setScanAddress(dialog, '起始 IP', '192.0.2.1')
+    await setScanAddress(dialog, '结束 IP', '192.0.2.1')
+    await click(dialog, '开始搜索')
+    await settle()
+    expect(api.createScanJob.mock.lastCall![0].ports).toEqual([80, 443, 8000, 8443])
+    expect(dialog.props.width).toBe('min(1040px, calc(100vw - 32px))')
   })
 })

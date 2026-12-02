@@ -1,7 +1,7 @@
 package com.streamfusion.platform.monitor.audit.mapper;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
-import com.streamfusion.platform.monitor.audit.maintenance.AuditExportEntity;
+import com.streamfusion.platform.monitor.audit.maintenance.entity.AuditExportEntity;
 import java.time.LocalDateTime;
 import org.apache.ibatis.annotations.*;
 

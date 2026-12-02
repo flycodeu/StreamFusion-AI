@@ -19,6 +19,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.*;
 
+/** 相机接入源（Source）管理控制器，负责来源配置增删改查与凭据边界维护。 */
 @Tag(name = "相机接入源")
 @RestController
 @RequiredArgsConstructor

@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { App } from 'vue'
 import { renderer, node } from '../support/renderer'
-import { useDeviceRefresh } from '../../src/features/camera/status/useDeviceRefresh'
+import { useDeviceRefresh } from '../../src/features/camera/status/runs/useDeviceRefresh'
 
 let app: App | undefined
 afterEach(() => {

@@ -7,20 +7,20 @@ import com.streamfusion.platform.common.exception.ErrorCode;
 import io.swagger.v3.oas.annotations.media.Schema;
 import java.util.List;
 
+/** 创建定时状态巡检计划请求参数。 */
 public record CameraStatusPlanCommand(
-        @Schema(description = "客户端请求编号，重试时沿用同一编号") String clientRequestId,
-        @Schema(description = "设备ID列表，最多2000项") List<String> deviceIds,
-        @Schema(description = "每台设备的检查间隔，5至1440分钟") Integer intervalMinutes,
-        @Schema(description = "任务执行时长，1至168小时，不能短于检查间隔") Integer durationHours,
-        @Schema(description = "CONTROL连接检查或MEDIA视频收帧") CameraStatusLayer layer,
-        @Schema(description = "POLLING逐个执行或PARALLEL有界并行") String dispatchMode,
-        @Schema(description = "任务最大并发请求，1至4；MEDIA固定为1。海康同源最多100通道合并为一次请求") Integer parallelism,
-        @Schema(description = "按视频分组创建时的分组ID，包含子分组") List<String> groupIds,
-        @Schema(description = "复用本人已有任务的固定通道范围；不能与groupIds同时提供") String planId,
-        @Schema(description = "连接通过后检查直连视频；默认关闭，平台目标仅查询在线状态") Boolean checkVideo,
-        @Schema(description = "每台设备可选的检测通道与码流覆盖，省略时使用自动代表；最多2000项")
-                List<Selection> targetSelections,
-        @Schema(description = "巡检任务名称，可选，1至80个字符") String name) {
+        @Schema(description = "幂等请求编号") String clientRequestId,
+        @Schema(description = "目标设备ID列表（最多2000项）") List<String> deviceIds,
+        @Schema(description = "检查间隔（分钟，5-1440）") Integer intervalMinutes,
+        @Schema(description = "持续时长（小时，1-168）") Integer durationHours,
+        @Schema(description = "检查层级（CONTROL/MEDIA）") CameraStatusLayer layer,
+        @Schema(description = "调度模式（POLLING/PARALLEL）") String dispatchMode,
+        @Schema(description = "最大并发数（1-4，MEDIA 固定为1）") Integer parallelism,
+        @Schema(description = "按分组范围创建时的分组ID列表") List<String> groupIds,
+        @Schema(description = "复用的已有计划ID（与 groupIds 互斥）") String planId,
+        @Schema(description = "是否在连接通过后继续校验直连视频") Boolean checkVideo,
+        @Schema(description = "按设备指定的检查通道与码流覆盖项") List<Selection> targetSelections,
+        @Schema(description = "巡检计划名称（1-80字符，可选）") String name) {
     @JsonAnySetter
     void rejectUnknown(String field, Object value) {
         throw BusinessException.error(ErrorCode.VALIDATION_ERROR);

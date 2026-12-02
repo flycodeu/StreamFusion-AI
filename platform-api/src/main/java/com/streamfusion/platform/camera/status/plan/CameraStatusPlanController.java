@@ -14,6 +14,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.*;
 
+/** 相机定时巡检计划控制器，负责固定目标集计划的创建、列表查询、停止、恢复与删除。 */
 @RestController
 @RequestMapping("/camera-status/plans")
 @ModuleAccess("camera")

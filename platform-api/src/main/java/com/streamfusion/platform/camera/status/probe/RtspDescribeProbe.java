@@ -4,21 +4,14 @@ import com.streamfusion.platform.camera.driver.spi.CameraAdapterException;
 import com.streamfusion.platform.camera.network.CameraNetworkPolicy;
 import com.streamfusion.platform.camera.status.probe.CameraProbeResult.Outcome;
 import com.streamfusion.platform.camera.transport.http.CameraRequestAuthentication;
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
-import java.io.InputStream;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.net.SocketTimeoutException;
 import java.net.URI;
-import java.nio.ByteBuffer;
-import java.nio.charset.CharacterCodingException;
-import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
-import java.util.HashMap;
-import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CompletableFuture;
@@ -265,7 +258,7 @@ public final class RtspDescribeProbe implements AutoCloseable {
             String authorization = null;
             for (int sequence = 1; sequence <= 2; sequence++) {
                 execution.check();
-                Response response =
+                RtspResponseParser.Response response =
                         request(
                                 target,
                                 socket,
@@ -311,7 +304,8 @@ public final class RtspDescribeProbe implements AutoCloseable {
                 if (status >= 300 && status < 400)
                     throw new Failure(Outcome.FAILED, "RTSP_REDIRECT_REJECTED");
                 if (status != 200) throw new Failure(Outcome.FAILED, "RTSP_REJECTED");
-                if (!videoSdp(response)) throw new Failure(Outcome.FAILED, "SDP_INVALID");
+                if (!RtspSdpValidator.isVideoSdp(response, limits.maxLineBytes()))
+                    throw new Failure(Outcome.FAILED, "SDP_INVALID");
                 execution.check();
                 return result(Outcome.ACCESSIBLE, "RTSP_ACCESSIBLE", status, started);
             }
@@ -416,7 +410,7 @@ public final class RtspDescribeProbe implements AutoCloseable {
         return socket;
     }
 
-    private Response request(
+    private RtspResponseParser.Response request(
             Target target,
             Socket socket,
             InetAddress address,
@@ -444,7 +438,7 @@ public final class RtspDescribeProbe implements AutoCloseable {
         socket.getOutputStream().write(bytes);
         socket.getOutputStream().flush();
         execution.check();
-        return response(socket.getInputStream(), sequence);
+        return RtspResponseParser.read(socket.getInputStream(), sequence, limits);
     }
 
     private static void authorize(Target target, Execution execution) {
@@ -478,193 +472,6 @@ public final class RtspDescribeProbe implements AutoCloseable {
         execution.check();
         long millis = TimeUnit.NANOSECONDS.toMillis(execution.deadline - System.nanoTime());
         return (int) Math.max(1, Math.min(Integer.MAX_VALUE, millis));
-    }
-
-    private Response response(InputStream input, int sequence) throws IOException {
-        int[] count = {0};
-        String status = line(input, count);
-        if (status.startsWith("RTSP/") && !status.startsWith("RTSP/1.0 "))
-            throw new Failure(Outcome.UNSUPPORTED, "RTSP_UNSUPPORTED");
-        if (!status.matches("RTSP/1\\.0 [1-5][0-9]{2}(?: [\\x20-\\x7e]*)?"))
-            throw new Failure(Outcome.FAILED, "RTSP_INVALID_RESPONSE");
-        int code = Integer.parseInt(status.substring(9, 12));
-        Map<String, String> headers = new HashMap<>();
-        while (true) {
-            String value = line(input, count);
-            if (value.isEmpty()) break;
-            int colon = value.indexOf(':');
-            if (colon < 1) throw new Failure(Outcome.FAILED, "RTSP_INVALID_RESPONSE");
-            String name = value.substring(0, colon).toLowerCase(java.util.Locale.ROOT);
-            if (!name.matches("[a-z0-9-]+"))
-                throw new Failure(Outcome.FAILED, "RTSP_INVALID_RESPONSE");
-            if (headers.putIfAbsent(name, value.substring(colon + 1).strip()) != null) {
-                if (code == 401 && name.equals("www-authenticate"))
-                    throw new Failure(Outcome.UNSUPPORTED, "AUTH_UNSUPPORTED");
-                throw new Failure(Outcome.FAILED, "RTSP_INVALID_RESPONSE");
-            }
-        }
-        if (!Integer.toString(sequence).equals(headers.get("cseq")))
-            throw new Failure(Outcome.FAILED, "RTSP_INVALID_RESPONSE");
-        int length = 0;
-        if (headers.containsKey("content-length")) {
-            String raw = headers.get("content-length");
-            try {
-                if (!raw.matches("[0-9]+")) throw new NumberFormatException();
-                length = Integer.parseInt(raw);
-            } catch (NumberFormatException ex) {
-                throw new Failure(Outcome.FAILED, "RTSP_INVALID_RESPONSE");
-            }
-            if (length > limits.maxBodyBytes()) throw new Failure(Outcome.FAILED, "RESPONSE_LIMIT");
-        }
-        byte[] body = input.readNBytes(length);
-        if (body.length != length) throw new Failure(Outcome.FAILED, "RTSP_INVALID_RESPONSE");
-        return new Response(code, headers, body);
-    }
-
-    private String line(InputStream input, int[] total) throws IOException {
-        var bytes = new ByteArrayOutputStream();
-        boolean carriage = false;
-        while (true) {
-            int next = input.read();
-            if (next < 0) throw new Failure(Outcome.FAILED, "RTSP_INVALID_RESPONSE");
-            if (++total[0] > limits.maxHeaderBytes()
-                    || bytes.size() + (carriage ? 1 : 0) >= limits.maxLineBytes())
-                throw new Failure(Outcome.FAILED, "RESPONSE_LIMIT");
-            if (carriage) {
-                if (next != '\n') throw new Failure(Outcome.FAILED, "RTSP_INVALID_RESPONSE");
-                return bytes.toString(StandardCharsets.US_ASCII);
-            }
-            if (next == '\r') carriage = true;
-            else {
-                if (next != '\t' && (next < 32 || next > 126))
-                    throw new Failure(Outcome.FAILED, "RTSP_INVALID_RESPONSE");
-                bytes.write(next);
-            }
-        }
-    }
-
-    private boolean videoSdp(Response response) {
-        String type = response.headers().get("content-type");
-        if (type == null || !type.split(";", 2)[0].strip().equalsIgnoreCase("application/sdp"))
-            return false;
-        String body;
-        try {
-            body =
-                    StandardCharsets.UTF_8
-                            .newDecoder()
-                            .onMalformedInput(CodingErrorAction.REPORT)
-                            .onUnmappableCharacter(CodingErrorAction.REPORT)
-                            .decode(ByteBuffer.wrap(response.body()))
-                            .toString();
-        } catch (CharacterCodingException ex) {
-            return false;
-        }
-        String[] lines = body.split("\\r?\\n", -1);
-        if (lines.length < 5 || !lines[0].equals("v=0")) return false;
-        boolean origin = false, session = false, timing = false, media = false, video = false;
-        for (int i = 1; i < lines.length; i++) {
-            String line = lines[i];
-            if (line.isEmpty()) {
-                if (i != lines.length - 1) return false;
-                continue;
-            }
-            if (line.getBytes(StandardCharsets.UTF_8).length > limits.maxLineBytes()
-                    || line.length() < 2
-                    || line.charAt(1) != '='
-                    || line.charAt(0) < 'a'
-                    || line.charAt(0) > 'z'
-                    || line.codePoints().anyMatch(Character::isISOControl)) return false;
-            if (line.startsWith("v=")) return false;
-            if (line.startsWith("o=")) {
-                if (origin || session || timing || media || !validOrigin(line.substring(2)))
-                    return false;
-                origin = true;
-            } else if (line.startsWith("s=")) {
-                if (!origin || session || timing || media || line.length() == 2) return false;
-                session = true;
-            } else if (line.startsWith("t=")) {
-                String[] fields = line.substring(2).split(" ", -1);
-                if (!session
-                        || media
-                        || fields.length != 2
-                        || !unsigned64(fields[0])
-                        || !unsigned64(fields[1])) return false;
-                timing = true;
-            } else if (line.startsWith("m=")) {
-                if (!timing || !validMedia(line.substring(2))) return false;
-                media = true;
-                if (line.startsWith("m=video ")) video = true;
-            }
-        }
-        return origin && session && timing && video;
-    }
-
-    private static boolean validOrigin(String origin) {
-        String[] fields = origin.split(" ", -1);
-        return fields.length == 6
-                && !fields[0].isBlank()
-                && unsigned64(fields[1])
-                && unsigned64(fields[2])
-                && fields[3].equals("IN")
-                && (fields[4].equals("IP4") || fields[4].equals("IP6"))
-                && !fields[5].isBlank()
-                && fields[5].codePoints().noneMatch(Character::isWhitespace)
-                && validOriginAddress(fields[4], fields[5]);
-    }
-
-    private static boolean validOriginAddress(String family, String value) {
-        if (value.indexOf(':') >= 0) return family.equals("IP6") && validIpv6(value);
-        if (value.matches("[0-9.]+")) return family.equals("IP4") && validIpv4(value);
-        // SDP origin may be a FQDN. It is descriptive only, never resolved or used to connect.
-        return value.length() <= 253
-                && value.matches(
-                        "[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
-                                + "(?:\\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*\\.?");
-    }
-
-    private static boolean validIpv4(String value) {
-        String[] octets = value.split("\\.", -1);
-        if (octets.length != 4) return false;
-        for (String octet : octets) if (!boundedNumber(octet, 0, 255)) return false;
-        return true;
-    }
-
-    private static boolean validIpv6(String value) {
-        if (!value.matches("[0-9A-Fa-f:.]+")) return false;
-        try {
-            // URI brackets validate the literal address without InetAddress/DNS resolution.
-            return URI.create("rtsp://[" + value + "]/").getHost() != null;
-        } catch (IllegalArgumentException ex) {
-            return false;
-        }
-    }
-
-    private static boolean validMedia(String media) {
-        String[] fields = media.split(" ", -1);
-        if (fields.length < 4 || !fields[0].matches("[A-Za-z][A-Za-z0-9-]*")) return false;
-        String[] port = fields[1].split("/", -1);
-        if (port.length > 2
-                || !boundedNumber(port[0], 0, 65535)
-                || (port.length == 2 && !boundedNumber(port[1], 1, 65535))) return false;
-        if (!fields[2].matches("RTP/(?:AVP|AVPF|SAVP|SAVPF)")) return false;
-        for (int i = 3; i < fields.length; i++) if (!boundedNumber(fields[i], 0, 127)) return false;
-        return true;
-    }
-
-    private static boolean unsigned64(String value) {
-        if (!value.matches("[0-9]{1,20}")) return false;
-        try {
-            Long.parseUnsignedLong(value);
-            return true;
-        } catch (NumberFormatException ex) {
-            return false;
-        }
-    }
-
-    private static boolean boundedNumber(String value, int minimum, int maximum) {
-        if (!value.matches("[0-9]{1,5}")) return false;
-        int number = Integer.parseInt(value);
-        return number >= minimum && number <= maximum;
     }
 
     private static CameraProbeResult result(
@@ -757,9 +564,7 @@ public final class RtspDescribeProbe implements AutoCloseable {
         }
     }
 
-    private record Response(int status, Map<String, String> headers, byte[] body) {}
-
-    private static final class Failure extends RuntimeException {
+    static final class Failure extends RuntimeException {
         final Outcome outcome;
         final String reason;
 

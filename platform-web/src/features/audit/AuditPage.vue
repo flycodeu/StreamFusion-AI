@@ -29,9 +29,9 @@ import { useAsyncLoader } from '../../composables/useAsyncLoader'
 import { formatDateTime } from '../../utils/dateTime'
 import { labelOf } from '../../utils/display'
 import { sessionState } from '../../session/state'
-import AuditDetailDrawer from './AuditDetailDrawer.vue'
-import RetentionDialog from './RetentionDialog.vue'
-import ExportDialog from './ExportDialog.vue'
+import AuditDetailDrawer from './components/AuditDetailDrawer.vue'
+import RetentionDialog from './components/RetentionDialog.vue'
+import ExportDialog from './components/ExportDialog.vue'
 import { referenceName } from './presentation'
 
 const activeTab = ref('log')

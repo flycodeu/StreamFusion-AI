@@ -49,6 +49,7 @@ class ZlmPreviewGatewayTest {
             new java.util.concurrent.ConcurrentHashMap<>();
     private boolean retainJobs;
     private boolean retainMedia;
+    private boolean rejectOutputClose;
     private boolean failAddTranscode;
     private Object presenceResponseOverride;
     private Object mediaResponseOverride;
@@ -106,6 +107,14 @@ class ZlmPreviewGatewayTest {
                         jobs.remove(params.get("key"));
                     Object response =
                             switch (api) {
+                                case "close_streams" ->
+                                        Map.of(
+                                                "code",
+                                                rejectOutputClose
+                                                                && params.get("stream")
+                                                                        .equals(ID + "h264")
+                                                        ? -400
+                                                        : 0);
                                 case "getServerConfig" ->
                                         Map.of(
                                                 "code",
@@ -436,6 +445,23 @@ class ZlmPreviewGatewayTest {
         assertThat(value.mediaKbps()).isEqualTo(8.0);
         assertThat(value.readers()).isEqualTo(2);
         assertThat(value.width()).isEqualTo(1920);
+    }
+
+    @Test
+    void confirmsAnAlreadyGoneOutputAfterCloseRejectionOnlyWhenResourcesAreAbsent()
+            throws Exception {
+        configureFfmpeg();
+        var output = gateway.transcode(stream(), ID + "h264");
+        rejectOutputClose = true;
+        retainMedia = true;
+        assertThatThrownBy(() -> gateway.close(stream(), output)).hasMessage("CLEANUP_PENDING");
+        assertThat(registry.keys()).containsExactly(output.key());
+
+        // Simulate the producer exiting between the close command and its readback.
+        closed.add(ID);
+        closed.add(output.id());
+        gateway.close(stream(), output);
+        assertThat(registry.keys()).isEmpty();
     }
 
     @Test

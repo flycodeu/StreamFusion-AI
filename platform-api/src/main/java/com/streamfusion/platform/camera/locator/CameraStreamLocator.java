@@ -2,7 +2,7 @@ package com.streamfusion.platform.camera.locator;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fasterxml.jackson.databind.JsonNode;
-import com.streamfusion.platform.camera.device.CameraStreamProfile;
+import com.streamfusion.platform.camera.device.service.CameraStreamProfile;
 import com.streamfusion.platform.camera.driver.registry.StreamLocatorAdapterRegistry;
 import com.streamfusion.platform.camera.driver.spi.CameraAccessContext;
 import com.streamfusion.platform.camera.driver.spi.CameraAdapterException;

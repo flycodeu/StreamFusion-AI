@@ -5,7 +5,7 @@ import static org.assertj.core.api.Assertions.*;
 import com.streamfusion.platform.media.preview.PreviewDeadline;
 import com.streamfusion.platform.media.preview.control.PreviewControl.*;
 import com.streamfusion.platform.media.preview.execution.PreviewExecutor.SourceKey;
-import com.streamfusion.platform.media.preview.node.PreviewNodeClient;
+import com.streamfusion.platform.media.preview.node.gateway.PreviewNodeClient;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;

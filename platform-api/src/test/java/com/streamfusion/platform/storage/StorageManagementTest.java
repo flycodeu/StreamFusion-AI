@@ -7,10 +7,11 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import com.streamfusion.platform.storage.maintenance.StorageHistoryService;
+import com.streamfusion.platform.storage.maintenance.service.StorageHistoryService;
 import com.streamfusion.platform.storage.s3.StorageNetwork;
-import com.streamfusion.platform.storage.tasks.StorageTaskService;
-import com.streamfusion.platform.storage.tasks.StorageWorker;
+import com.streamfusion.platform.storage.support.StorageRules;
+import com.streamfusion.platform.storage.tasks.service.StorageTaskService;
+import com.streamfusion.platform.storage.tasks.service.StorageWorker;
 import com.streamfusion.platform.support.CameraTestSupport;
 import com.sun.net.httpserver.HttpServer;
 import java.net.*;

@@ -134,7 +134,7 @@ class SchemaSqlTest {
                             "SELECT COUNT(*) FROM sys_role_menu rm"
                                     + " JOIN sys_role r ON r.id=rm.role_id WHERE r.code='SUPER_ADMIN'")) {
                 assertThat(rows.next()).isTrue();
-                assertThat(rows.getInt(1)).isEqualTo(16);
+                assertThat(rows.getInt(1)).isEqualTo(17);
             }
             assertThatThrownBy(() -> sql.executeQuery("SELECT * FROM sys_permission"))
                     .isInstanceOf(SQLException.class);
@@ -158,6 +158,27 @@ class SchemaSqlTest {
             assertThat(rows.getString("path")).isEqualTo("/camera/status");
             assertThat(rows.getString("component_key")).isEqualTo("/camera/Status");
             assertThat(rows.getString("module_key")).isEqualTo("camera");
+            assertThat(rows.next()).isFalse();
+        }
+    }
+
+    @Test
+    void monitorOverviewPageIsFirstUnderMonitorDirectoryAndGrantedToSuperAdmin() throws Exception {
+        try (var sql = connection.createStatement();
+                var rows =
+                        sql.executeQuery(
+                                "SELECT m.id,m.parent_id,m.name,m.path,m.component_key,m.module_key,m.sort_order "
+                                        + "FROM sys_menu m JOIN sys_role_menu rm ON rm.menu_id=m.id "
+                                        + "JOIN sys_role r ON r.id=rm.role_id "
+                                        + "WHERE m.route_name='MonitorOverview' AND r.code='SUPER_ADMIN'")) {
+            assertThat(rows.next()).isTrue();
+            assertThat(rows.getLong("id")).isEqualTo(1014);
+            assertThat(rows.getLong("parent_id")).isEqualTo(1008);
+            assertThat(rows.getString("name")).isEqualTo("监控总览");
+            assertThat(rows.getString("path")).isEqualTo("/monitor/Overview");
+            assertThat(rows.getString("component_key")).isEqualTo("/monitor/Overview");
+            assertThat(rows.getString("module_key")).isEqualTo("monitor_overview");
+            assertThat(rows.getInt("sort_order")).isZero();
             assertThat(rows.next()).isFalse();
         }
     }
@@ -222,7 +243,7 @@ class SchemaSqlTest {
             }
             try (var rows = sql.executeQuery("SELECT COUNT(*) FROM sys_role_menu")) {
                 assertThat(rows.next()).isTrue();
-                assertThat(rows.getInt(1)).isEqualTo(16);
+                assertThat(rows.getInt(1)).isEqualTo(17);
             }
         }
     }

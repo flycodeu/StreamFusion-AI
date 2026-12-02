@@ -1,4 +1,5 @@
 <script setup lang="ts">
+/** 相机状态监控主页面，展示全量授权相机的分层连接/收流/平台在线状态与巡检计划入口。 */
 import { computed, ref, shallowRef, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import {
@@ -22,12 +23,12 @@ import RequestError from '../../../components/feedback/RequestError.vue'
 import StandardPagination from '../../../components/table/StandardPagination.vue'
 import TablePanel from '../../../components/table/TablePanel.vue'
 import FilterBar from '../../../components/ui/FilterBar.vue'
-import PlanDialog from './PlanDialog.vue'
-import { observationLabels } from './presentation'
-import StatusCard from './StatusCard.vue'
-import StatusDetailDialog from './StatusDetailDialog.vue'
-import StatusOverviewBar from './StatusOverviewBar.vue'
-import { useStatusPage } from './useStatusPage'
+import PlanDialog from './plans/PlanDialog.vue'
+import { observationLabels } from './model/presentation'
+import StatusCard from './runs/StatusCard.vue'
+import StatusDetailDialog from './runs/StatusDetailDialog.vue'
+import StatusOverviewBar from './runs/StatusOverviewBar.vue'
+import { useStatusPage } from './runs/useStatusPage'
 import { ApiRequestError } from '../../../lib/http/error'
 
 defineOptions({ name: 'CameraStatus' })

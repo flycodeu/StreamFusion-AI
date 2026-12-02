@@ -43,9 +43,12 @@ class ModuleSourceBoundaryTest {
         if (owner.equals("audit")) return !List.of("audit", "common").contains(module);
         if (owner.equals("system") && dependency.startsWith("monitor.security.")) return true;
         if (owner.equals("camera") && module.equals("media")) return true;
+        if (owner.equals("storage") && module.equals("camera")) return true;
         if (dependency.startsWith("system.access.mapper.") && !owner.equals("system")) return true;
         if (!PERSISTENCE.matcher(dependency).find()) return false;
         return (owner.equals("media") && module.equals("camera"))
+                || (owner.equals("monitor")
+                        && List.of("storage", "camera", "media", "inspection").contains(module))
                 || (owner.equals("inspection") && List.of("storage", "camera").contains(module))
                 || (owner.equals("system") && List.of("audit", "monitor").contains(module));
     }

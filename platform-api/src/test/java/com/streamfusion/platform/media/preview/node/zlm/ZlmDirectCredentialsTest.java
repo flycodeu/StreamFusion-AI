@@ -4,7 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.streamfusion.platform.media.preview.PreviewFailure;
-import com.streamfusion.platform.media.preview.node.PreviewNodeProperties;
+import com.streamfusion.platform.media.preview.node.config.PreviewNodeProperties;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import org.junit.jupiter.api.Test;

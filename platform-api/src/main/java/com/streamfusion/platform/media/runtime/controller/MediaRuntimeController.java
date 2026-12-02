@@ -19,6 +19,7 @@ import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+/** HTTP endpoints for inspecting and switching the active local media runtime environment. */
 @RestController
 @RequiredArgsConstructor
 @RequestMapping("/media-runtime")

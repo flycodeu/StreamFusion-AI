@@ -1,7 +1,6 @@
 package com.streamfusion.platform.camera.access.service;
 
 import com.streamfusion.platform.camera.access.model.CameraConnection;
-import com.streamfusion.platform.camera.config.CameraProperties;
 import com.streamfusion.platform.camera.driver.registry.CameraAccessAdapterRegistry;
 import com.streamfusion.platform.camera.driver.spi.CameraAccessCatalog;
 import com.streamfusion.platform.camera.network.CameraNetworkPolicy;
@@ -20,7 +19,6 @@ import org.springframework.stereotype.Component;
 @Component
 @RequiredArgsConstructor
 public class CameraConnectionRules {
-    private final CameraProperties properties;
     private final CameraAccessAdapterRegistry adapters;
     private final CameraNetworkPolicy rules;
 
@@ -43,8 +41,7 @@ public class CameraConnectionRules {
             if (!platform) throw CameraSourceRules.invalid();
             adapters.platform(input.method()).validateRegionCode(input.regionIndexCode());
         }
-        String policy = properties.defaultNetworkPolicyKey(input.networkPolicyKey());
-        rules.policy(policy);
+        String policy = input.networkPolicyKey();
         String username = secret(input.username(), 128), password = secret(input.password(), 512);
         String name = CameraSourceRules.text(input.name(), 100, false);
         int rtspPort = input.rtspPort() == null ? 554 : input.rtspPort();
@@ -65,7 +62,7 @@ public class CameraConnectionRules {
             String scheme = null;
             for (String text : input.urls()) {
                 URI uri = protocol.parse(text);
-                String nextHost = rules.host(unbracket(uri.getHost()), policy);
+                String nextHost = rules.storedHost(unbracket(uri.getHost()));
                 int nextPort = protocol.port(uri);
                 CameraNetworkPolicy.port(nextPort);
                 if (host != null
@@ -96,6 +93,7 @@ public class CameraConnectionRules {
                 if (urls.contains(clean)) throw CameraSourceRules.invalid();
                 urls.add(clean);
             }
+            policy = rules.resolvePolicy(policy, List.of(host));
             credentials(username, password);
             if (CameraStreamProtocol.ingress(input.method()) && username != null)
                 throw CameraSourceRules.invalid();
@@ -126,7 +124,8 @@ public class CameraConnectionRules {
             throw CameraSourceRules.invalid();
         String scheme = input.scheme() == null ? (platform ? "https" : "http") : input.scheme();
         if (!List.of("http", "https").contains(scheme)) throw CameraSourceRules.invalid();
-        String host = rules.host(input.host(), policy);
+        String host = rules.storedHost(input.host());
+        policy = rules.resolvePolicy(policy, List.of(host));
         int port = input.port() == null ? ("https".equals(scheme) ? 443 : 80) : input.port();
         CameraNetworkPolicy.port(port);
         credentials(username, password);
@@ -225,8 +224,7 @@ public class CameraConnectionRules {
         return value == null
                 ? null
                 : CameraSourceRules.secret(
-                        new com.streamfusion.platform.camera.source.dto.SecretWrite(
-                                "REPLACE", value),
+                        new com.streamfusion.platform.common.crypto.SecretWrite("REPLACE", value),
                         null,
                         max,
                         false);

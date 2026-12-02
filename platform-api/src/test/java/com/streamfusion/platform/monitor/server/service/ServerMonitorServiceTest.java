@@ -160,6 +160,62 @@ class ServerMonitorServiceTest {
         }
     }
 
+    @Test
+    void recordsBoundedThirtyMinuteResourceTrendAndEvictsStalePoints() throws Exception {
+        ServerCollector collector = mock(ServerCollector.class);
+        var clock = new MutableClock();
+        when(collector.collect())
+                .thenAnswer(
+                        call ->
+                                new ServerSnapshotVo(
+                                        clock.instant(),
+                                        false,
+                                        "READY",
+                                        new ServerSnapshotVo.Host(
+                                                "Linux",
+                                                "amd64",
+                                                8,
+                                                23.46,
+                                                16_000_000_000L,
+                                                8_000_000_000L),
+                                        new ServerSnapshotVo.Jvm(
+                                                "21",
+                                                "100",
+                                                5.24,
+                                                256_000_000L,
+                                                1_024_000_000L,
+                                                64_000_000L,
+                                                120_000L,
+                                                clock.instant().minusSeconds(120)),
+                                        List.of(),
+                                        "UNAVAILABLE",
+                                        List.of()));
+        var service = new ServerMonitorService(collector, properties(), clock);
+        try {
+            service.snapshot().get(1, TimeUnit.SECONDS);
+            var first = service.recentTrend();
+            assertThat(first).hasSize(1);
+            assertThat(first.getFirst().hostCpuPercent()).isEqualTo(23.5);
+            assertThat(first.getFirst().hostMemoryPercent()).isEqualTo(50.0);
+            assertThat(first.getFirst().jvmCpuPercent()).isEqualTo(5.2);
+            assertThat(first.getFirst().jvmHeapPercent()).isEqualTo(25.0);
+
+            for (int i = 0; i < 65; i++) {
+                clock.now = clock.now.plusSeconds(31);
+                service.snapshot().get(1, TimeUnit.SECONDS);
+            }
+            var trend = service.recentTrend();
+            assertThat(trend.size()).isLessThanOrEqualTo(60);
+            assertThat(trend.getFirst().sampledAt())
+                    .isAfterOrEqualTo(clock.instant().minus(Duration.ofMinutes(30)));
+
+            clock.now = clock.now.plus(Duration.ofMinutes(31));
+            assertThat(service.recentTrend()).isEmpty();
+        } finally {
+            service.close();
+        }
+    }
+
     private static ServerSnapshotVo sample(Instant time) {
         return new ServerSnapshotVo(
                 time, false, "READY", null, null, List.of(), "UNAVAILABLE", List.of());

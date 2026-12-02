@@ -1,6 +1,7 @@
 package com.streamfusion.platform.camera.source.dto;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
+import com.streamfusion.platform.common.crypto.SecretWrite;
 import io.swagger.v3.oas.annotations.media.Schema;
 import java.util.List;
 

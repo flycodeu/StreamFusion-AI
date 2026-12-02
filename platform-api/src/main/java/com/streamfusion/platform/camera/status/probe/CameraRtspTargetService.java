@@ -7,14 +7,13 @@ import com.streamfusion.platform.camera.device.entity.CameraChannelEntity;
 import com.streamfusion.platform.camera.device.entity.CameraDeviceEntity;
 import com.streamfusion.platform.camera.device.entity.CameraProfileEntity;
 import com.streamfusion.platform.camera.device.mapper.CameraDeviceMapper;
-import com.streamfusion.platform.camera.driver.rtsp.RtspStreamLocatorAdapter;
 import com.streamfusion.platform.camera.driver.spi.CameraAccessContext;
 import com.streamfusion.platform.camera.driver.spi.CameraAdapterException;
+import com.streamfusion.platform.camera.driver.spi.StreamLocatorAdapter;
 import com.streamfusion.platform.camera.locator.CameraLocatorConfiguration;
 import com.streamfusion.platform.camera.locator.entity.CameraLocatorEntity;
 import com.streamfusion.platform.camera.locator.mapper.CameraLocatorMapper;
 import com.streamfusion.platform.camera.network.CameraNetworkPolicy;
-import com.streamfusion.platform.camera.protocol.CameraStreamProtocol;
 import com.streamfusion.platform.camera.source.CameraCryptoService;
 import com.streamfusion.platform.camera.source.entity.CameraCredentialEntity;
 import com.streamfusion.platform.camera.source.entity.CameraEndpointEntity;
@@ -54,7 +53,7 @@ public class CameraRtspTargetService {
 
     public CameraStatusLayer effectiveLayer(long profileId, CameraStatusLayer requested) {
         var locator = locators.selectById(profileId);
-        if (locator != null && CameraStreamProtocol.stream(locator.getLocatorKind())) {
+        if (locator != null && streams.isMediaStream(locator.getLocatorKind())) {
             return CameraStatusLayer.MEDIA;
         }
         if (locator != null && streams.reportsUpstream(locator.getLocatorKind())) {
@@ -78,7 +77,7 @@ public class CameraRtspTargetService {
     public Set<Long> streamProfiles(List<Long> profileIds) {
         if (profileIds.isEmpty()) return Set.of();
         return locators.selectByIds(profileIds).stream()
-                .filter(l -> CameraStreamProtocol.stream(l.getLocatorKind()))
+                .filter(l -> streams.isMediaStream(l.getLocatorKind()))
                 .map(CameraLocatorEntity::getProfileId)
                 .collect(Collectors.toSet());
     }
@@ -160,7 +159,7 @@ public class CameraRtspTargetService {
         for (var l : locators.selectBatchIds(profileIds)) {
             locatorByProfile.put(l.getProfileId(), l);
             if (streams.reportsUpstream(l.getLocatorKind())) platformIds.add(l.getProfileId());
-            if (CameraStreamProtocol.stream(l.getLocatorKind())) streamIds.add(l.getProfileId());
+            if (streams.isMediaStream(l.getLocatorKind())) streamIds.add(l.getProfileId());
         }
 
         var endpointBySource = new HashMap<String, CameraEndpointEntity>();
@@ -322,16 +321,23 @@ public class CameraRtspTargetService {
         String structuralBlock = validateStructure(m);
         if (structuralBlock != null) return blocked(structuralBlock);
 
-        boolean direct = "RTSP".equals(m.locator().getLocatorKind());
-        boolean platform = streams.reportsUpstream(m.locator().getLocatorKind());
-        boolean stream = CameraStreamProtocol.stream(m.locator().getLocatorKind());
+        String kind = m.locator().getLocatorKind();
+        var mode = streams.probeMode(kind);
+        boolean direct = mode == StreamLocatorAdapter.ProbeMode.DIRECT_RTSP;
+        boolean platform = mode == StreamLocatorAdapter.ProbeMode.UPSTREAM_PLATFORM;
+        boolean stream = mode == StreamLocatorAdapter.ProbeMode.MEDIA_STREAM;
 
         try {
             JsonNode config = CameraLocatorConfiguration.read(crypto, m.locator());
             ResolvedAuth auth = resolveCredentials(m.source(), m.endpoint(), m.credential());
             if (auth.blockedReason() != null) return blocked(auth.blockedReason());
 
-            HostPort targetHostPort = resolveHostPort(m.source(), config, m.endpoint(), direct);
+            var sourceEndpoint =
+                    new StreamLocatorAdapter.TargetEndpoint(
+                            m.endpoint().getHost(), m.endpoint().getPort());
+            int defaultRtspPort = m.source().getRtspPort() == null ? 554 : m.source().getRtspPort();
+            var targetHostPort =
+                    streams.resolveTargetEndpoint(kind, config, sourceEndpoint, defaultRtspPort);
 
             String host;
             try {
@@ -341,11 +347,12 @@ public class CameraRtspTargetService {
                 return blocked("NETWORK_BLOCKED");
             }
 
+            String endpointHost = streams.controlEndpointHost(kind, sourceEndpoint, host);
             var context =
                     buildAccessContext(
                             m.source(),
                             m.endpoint(),
-                            direct ? m.endpoint().getHost() : host,
+                            endpointHost,
                             targetHostPort.port(),
                             auth,
                             authorizationCheck);
@@ -382,35 +389,26 @@ public class CameraRtspTargetService {
         if (!matchesChannel(m.camera(), m.profile())) return "TARGET_DELETED";
         if (m.source() == null) return "CONFIGURATION_UNAVAILABLE";
         if (m.locator() == null) {
-            return ("RTSP".equals(m.source().getAdapterType())
-                            || streams.supports(m.source().getAdapterType()))
+            return streams.supports(m.source().getAdapterType())
                     ? "LOCATOR_NOT_CONFIGURED"
                     : "SOURCE_PROTOCOL_NOT_SUPPORTED";
         }
         if (!m.profile().getSourceId().equals(m.locator().getSourceId())) return "LOCATOR_INVALID";
         String kind = m.locator().getLocatorKind();
-        boolean direct = "RTSP".equals(kind);
         if (!streams.supports(kind) || !kind.equals(m.source().getAdapterType())) {
             return "SOURCE_PROTOCOL_NOT_SUPPORTED";
         }
         if (!streams.acceptsEndpoint(kind, m.locator().getEndpointPurpose()))
             return "LOCATOR_INVALID";
         if (m.endpoint() == null) {
-            return direct ? "RTSP_ENDPOINT_NOT_CONFIGURED" : "LOCATOR_NOT_CONFIGURED";
+            return streams.missingEndpointReason(kind);
         }
         if (!m.source().getId().equals(m.endpoint().getSourceId())
                 || !Objects.equals(m.locator().getEndpointPurpose(), m.endpoint().getPurpose())
-                || !acceptsScheme(kind, direct, m.endpoint().getScheme())) {
+                || !streams.acceptsEndpointScheme(kind, m.endpoint().getScheme())) {
             return "LOCATOR_INVALID";
         }
         return null;
-    }
-
-    private static boolean acceptsScheme(String kind, boolean direct, String scheme) {
-        if (CameraStreamProtocol.stream(kind)) {
-            return CameraStreamProtocol.valueOf(kind).accepts(scheme);
-        }
-        return direct ? "rtsp".equals(scheme) : "http".equals(scheme) || "https".equals(scheme);
     }
 
     private ResolvedAuth resolveCredentials(
@@ -445,21 +443,6 @@ public class CameraRtspTargetService {
                 secret.path("password").asText(),
                 cred.getPurpose(),
                 null);
-    }
-
-    private static HostPort resolveHostPort(
-            CameraSourceEntity source,
-            JsonNode config,
-            CameraEndpointEntity endpoint,
-            boolean direct) {
-        if (!direct) {
-            int port = source.getRtspPort() == null ? 554 : source.getRtspPort();
-            return new HostPort(endpoint.getHost(), port);
-        }
-        var rtsp = RtspStreamLocatorAdapter.configuration(config);
-        if ("SOURCE".equals(rtsp.hostMode()))
-            return new HostPort(endpoint.getHost(), endpoint.getPort());
-        return new HostPort(rtsp.host(), rtsp.port());
     }
 
     private static CameraAccessContext buildAccessContext(
@@ -570,6 +553,4 @@ public class CameraRtspTargetService {
             return new ResolvedAuth(null, null, null, reason);
         }
     }
-
-    private record HostPort(String host, Integer port) {}
 }

@@ -1,8 +1,8 @@
+<!-- Read-only access query page summarizing role permissions, page coverage, and Excel exports. -->
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
   ElButton,
-  ElDrawer,
   ElFormItem,
   ElInput,
   ElRadioButton,
@@ -22,7 +22,6 @@ import type {
   RolePage,
   UserIdentity,
 } from './api/types'
-import { eligibilityText, reasonText } from './presentation'
 import RequestError from '../../components/feedback/RequestError.vue'
 import TablePanel from '../../components/table/TablePanel.vue'
 import StandardPagination from '../../components/table/StandardPagination.vue'
@@ -30,6 +29,7 @@ import FilterBar from '../../components/ui/FilterBar.vue'
 import { usePageScope } from '../../composables/usePageScope'
 import { ApiRequestError } from '../../lib/http/error'
 import { sessionState } from '../../session/state'
+import AccessDetailDrawer from './AccessDetailDrawer.vue'
 
 defineOptions({ name: 'SystemAccessQuery' })
 const captureScope = usePageScope()
@@ -71,10 +71,6 @@ let exportAbort: globalThis.AbortController | null = null
 let exportSequence = 0
 const asRole = (value: unknown) => value as RoleOverview
 const asPage = (value: unknown) => value as PageOverview
-const asRolePage = (value: unknown) => value as RolePage
-const asPageUser = (value: unknown) => value as PageUser
-const asPageRole = (value: unknown) => value as PageRole
-const asUser = (value: unknown) => value as UserIdentity
 
 async function load(): Promise<void> {
   const sequence = ++listSequence
@@ -399,163 +395,24 @@ onBeforeUnmount(() => {
         />
       </template>
     </TablePanel>
-    <ElDrawer
+    <AccessDetailDrawer
       v-model="drawer"
-      class="management-drawer"
-      :title="
-        detailRole
-          ? `${detailRole.role.name} · 角色明细`
-          : `${detailPage?.menu.menuPath ?? ''} · 页面明细`
-      "
-      size="min(760px, 100vw)"
+      v-model:detail-tab="detailTab"
+      v-model:detail-current="detailCurrent"
+      :detail-role="detailRole"
+      :detail-page="detailPage"
+      :detail-total="detailTotal"
+      :detail-loading="detailLoading"
+      :detail-error="detailError"
+      :role-users="roleUsers"
+      :role-pages="rolePages"
+      :page-users="pageUsers"
+      :page-roles="pageRoles"
       @closed="closeDetail"
-    >
-      <div class="detail-heading">
-        <ElRadioGroup
-          v-model="detailTab"
-          size="small"
-          aria-label="明细类型"
-          @change="changeDetailTab"
-        >
-          <ElRadioButton value="users">账号</ElRadioButton>
-          <ElRadioButton v-if="detailRole" value="pages">页面</ElRadioButton>
-          <ElRadioButton v-if="detailPage" value="roles">角色</ElRadioButton>
-        </ElRadioGroup>
-      </div>
-      <RequestError :error="detailError" />
-      <ElButton v-if="detailError" :loading="detailLoading" @click="loadDetail">重试</ElButton>
-      <ElTable
-        v-if="detailRole && detailTab === 'users'"
-        v-loading="detailLoading"
-        :data="roleUsers"
-        border
-        :max-height="460"
-        empty-text="没有关联账号"
-      >
-        <ElTableColumn label="账号 / 昵称" min-width="200"
-          ><template #default="{ row }"
-            ><div>{{ asUser(row).username }}</div>
-            <small>{{ asUser(row).nickname || '—' }}</small></template
-          ></ElTableColumn
-        >
-        <ElTableColumn label="账号状态" min-width="140"
-          ><template #default="{ row }">{{
-            detailRole?.role.status !== 'ENABLED'
-              ? '角色已停用'
-              : asUser(row).accountUsable
-                ? '当前可用'
-                : asUser(row).status === 2
-                  ? '已停用'
-                  : '需先改密'
-          }}</template></ElTableColumn
-        >
-        <ElTableColumn label="部门" min-width="160"
-          ><template #default="{ row }">{{
-            asUser(row)
-              .departments.map((department) => department.name)
-              .join('、') || '—'
-          }}</template></ElTableColumn
-        >
-      </ElTable>
-      <ElTable
-        v-else-if="detailRole && detailTab === 'pages'"
-        v-loading="detailLoading"
-        :data="rolePages"
-        border
-        :max-height="460"
-        empty-text="没有获授页面"
-      >
-        <ElTableColumn label="页面" min-width="220"
-          ><template #default="{ row }"
-            ><div>{{ asRolePage(row).menu.menuPath }}</div>
-            <small>{{ asRolePage(row).menu.path }}</small></template
-          ></ElTableColumn
-        >
-        <ElTableColumn label="当前授予" min-width="150"
-          ><template #default="{ row }">{{
-            asRolePage(row).grantEffective
-              ? '有效'
-              : asRolePage(row).blockers.map(reasonText).join('；')
-          }}</template></ElTableColumn
-        >
-      </ElTable>
-      <ElTable
-        v-else-if="detailPage && detailTab === 'users'"
-        v-loading="detailLoading"
-        :data="pageUsers"
-        border
-        :max-height="460"
-        empty-text="没有获授账号"
-      >
-        <ElTableColumn label="账号 / 昵称" min-width="170"
-          ><template #default="{ row }"
-            ><div>{{ asPageUser(row).user.username }}</div>
-            <small>{{ asPageUser(row).user.nickname || '—' }}</small></template
-          ></ElTableColumn
-        >
-        <ElTableColumn label="当前资格" min-width="120"
-          ><template #default="{ row }">{{
-            eligibilityText(
-              asPageUser(row).grantEffective,
-              asPageUser(row).accessEligible,
-              asPageUser(row).sourceCount,
-            )
-          }}</template></ElTableColumn
-        >
-        <ElTableColumn label="部门" min-width="160"
-          ><template #default="{ row }">{{
-            asPageUser(row)
-              .user.departments.map((department) => department.name)
-              .join('、') || '—'
-          }}</template></ElTableColumn
-        >
-        <ElTableColumn label="授予角色" min-width="180"
-          ><template #default="{ row }"
-            >{{
-              asPageUser(row)
-                .sourcePreview.map((source) => source.name)
-                .join('、')
-            }}<span v-if="asPageUser(row).sourceCount > asPageUser(row).sourcePreview.length">
-              等 {{ asPageUser(row).sourceCount }} 个</span
-            ></template
-          ></ElTableColumn
-        >
-      </ElTable>
-      <ElTable
-        v-else-if="detailPage"
-        v-loading="detailLoading"
-        :data="pageRoles"
-        border
-        :max-height="460"
-        empty-text="没有获授角色"
-      >
-        <ElTableColumn label="角色" min-width="170"
-          ><template #default="{ row }"
-            ><div>{{ asPageRole(row).role.name }}</div>
-            <small>{{ asPageRole(row).role.code }}</small></template
-          ></ElTableColumn
-        >
-        <ElTableColumn label="关联用户" min-width="110"
-          ><template #default="{ row }">{{ asPageRole(row).userCount }} 人</template></ElTableColumn
-        >
-        <ElTableColumn label="当前授予" min-width="120"
-          ><template #default="{ row }">{{
-            asPageRole(row).grantEffective
-              ? '有效'
-              : asPageRole(row).blockers.map(reasonText).join('；')
-          }}</template></ElTableColumn
-        >
-      </ElTable>
-      <StandardPagination
-        v-model:page="detailCurrent"
-        :size="20"
-        :total="detailTotal"
-        small
-        layout="total, prev, pager, next"
-        class="detail-pagination"
-        @change="loadDetail"
-      />
-    </ElDrawer>
+      @change-tab="changeDetailTab"
+      @retry="loadDetail"
+      @page-change="loadDetail"
+    />
   </div>
 </template>
 
@@ -577,15 +434,5 @@ small {
 }
 .status-tag {
   margin-left: 8px;
-}
-.detail-heading {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 14px;
-}
-.detail-pagination {
-  margin-top: 14px;
 }
 </style>

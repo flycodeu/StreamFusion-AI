@@ -113,11 +113,11 @@ class WebRtcPreviewPlayer implements PreviewPlayer {
         try {
           if (this.canFallback()) return await this.recoverH264()
         } catch (fallbackFailure) {
-          await this.close()
+          void this.close().catch(() => {})
           throw fallbackFailure
         }
       }
-      await this.close()
+      void this.close().catch(() => {})
       throw cause
     }
   }
@@ -210,7 +210,7 @@ class WebRtcPreviewPlayer implements PreviewPlayer {
     try {
       return await this.recoveryPending
     } catch (cause) {
-      await this.close()
+      void this.close().catch(() => {})
       throw cause
     } finally {
       this.recoveryPending = null
@@ -245,7 +245,7 @@ class WebRtcPreviewPlayer implements PreviewPlayer {
   private fail(code: string, cause?: unknown): void {
     if (cause === undefined) this.events.failed(code)
     else this.events.failed(code, cause)
-    void this.close().catch((failure) => this.events.failed('LEASE_RELEASE_FAILED', failure))
+    void this.close().catch(() => {})
   }
   async stats(): Promise<PreviewStats | null> {
     const lease = this.lease

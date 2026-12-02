@@ -1,12 +1,12 @@
 package com.streamfusion.platform.camera.device.controller;
 
 import com.streamfusion.platform.audit.pojo.dto.AuditContextDto;
-import com.streamfusion.platform.camera.device.CameraAssetRemovalService;
-import com.streamfusion.platform.camera.device.CameraAssetService;
 import com.streamfusion.platform.camera.device.dto.CameraDeviceChannelCreateDto;
 import com.streamfusion.platform.camera.device.dto.CameraDeviceCreateDto;
 import com.streamfusion.platform.camera.device.dto.CameraDeviceUpdateDto;
 import com.streamfusion.platform.camera.device.dto.CameraQueryDto;
+import com.streamfusion.platform.camera.device.service.CameraAssetRemovalService;
+import com.streamfusion.platform.camera.device.service.CameraAssetService;
 import com.streamfusion.platform.camera.device.vo.CameraDeviceChannelVo;
 import com.streamfusion.platform.camera.device.vo.CameraDeviceDeleteVo;
 import com.streamfusion.platform.camera.device.vo.CameraDeviceGroupVo;
@@ -26,6 +26,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.*;
 
+/** 相机物理设备档案控制器，管理整机多通道详情、设备分组归属与级联清理。 */
 @Tag(name = "相机设备档案")
 @RestController
 @RequiredArgsConstructor

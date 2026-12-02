@@ -7,6 +7,7 @@ import com.streamfusion.platform.camera.driver.spi.StreamLocatorAdapter;
 import java.net.URI;
 import org.springframework.stereotype.Component;
 
+/** 大华相机流定位适配器，基于通道号与码流类型构造 RTSP 取流地址。 */
 @Component
 public class DahuaStreamLocatorAdapter implements StreamLocatorAdapter {
     @Override

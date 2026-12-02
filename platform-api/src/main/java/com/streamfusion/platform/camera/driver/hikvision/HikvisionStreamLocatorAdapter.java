@@ -6,6 +6,7 @@ import com.streamfusion.platform.camera.driver.spi.StreamLocatorAdapter;
 import java.net.URI;
 import org.springframework.stereotype.Component;
 
+/** 海康 ISAPI 相机流定位适配器，基于已保存的 profileToken 构造 RTSP 取流地址。 */
 @Component
 public class HikvisionStreamLocatorAdapter implements StreamLocatorAdapter {
     @Override

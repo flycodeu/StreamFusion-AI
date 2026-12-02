@@ -27,24 +27,20 @@ import org.springframework.stereotype.Component;
 /** Owns local media resources; user identity and business authorization remain in the platform. */
 @Component
 public final class LocalPreviewExecutor implements PreviewExecutor {
-    private final PreviewAdmissionProtection protection = new PreviewAdmissionProtection();
-    private volatile com.streamfusion.platform.media.preview.control.PreviewBudget capacity =
-            com.streamfusion.platform.media.preview.control.PreviewBudget.defaults(64, 64);
-    private int observationCursor;
-    private long nextObservation;
+    private final LocalLoadObserver loadObserver;
 
     public void budget(com.streamfusion.platform.media.preview.control.PreviewBudget budget) {
-        capacity = budget;
+        loadObserver.budget(budget);
     }
 
     @Override
     public PreviewAdmissionProtection.Observation protection() {
-        return protection.observation();
+        return loadObserver.protection();
     }
 
     @Override
     public void requireAdmission() {
-        var reason = protection.reason();
+        var reason = loadObserver.blockingReason();
         if (reason != null) throw new PreviewFailure(reason);
     }
 
@@ -73,6 +69,7 @@ public final class LocalPreviewExecutor implements PreviewExecutor {
         this.transcodes = transcodes;
         this.recovery = recovery;
         this.sharedTranscodes = new PreviewSharedTranscodes(media, pulls);
+        this.loadObserver = new LocalLoadObserver(media);
     }
 
     @Override
@@ -341,45 +338,7 @@ public final class LocalPreviewExecutor implements PreviewExecutor {
     @Override
     public void reconcile(BooleanSupplier stopping) {
         recovery.reconcile(stopping);
-        observeLoad(stopping);
-    }
-
-    private synchronized void observeLoad(BooleanSupplier stopping) {
-        long now = System.nanoTime();
-        if (stopping.getAsBoolean() || now < nextObservation) return;
-        nextObservation = now + java.util.concurrent.TimeUnit.SECONDS.toNanos(5);
-        protection.sampleHost();
-        var active = List.copyOf(viewers.values());
-        var keys = new HashSet<String>();
-        for (var v : active) {
-            keys.add(v.id);
-            if (v.upstream != null) keys.add(v.upstream.stream.id());
-        }
-        protection.retain(keys);
-        var sampled = new HashSet<String>();
-        var deadline = PreviewDeadline.after(java.time.Duration.ofSeconds(2));
-        for (int i = 0; i < Math.min(4, active.size()) && !stopping.getAsBoolean(); i++) {
-            var v = active.get(Math.floorMod(observationCursor++, active.size()));
-            try {
-                if (v.upstream != null
-                        && v.upstream.established
-                        && sampled.add(v.upstream.stream.id())) {
-                    var stream = v.upstream.stream;
-                    protection.sampleBandwidth(
-                            stream.id(),
-                            media.stats(stream, stream.id(), deadline).mediaKbps(),
-                            capacity.sourceUpperKbps());
-                }
-                if (v.stream != null)
-                    protection.sampleBandwidth(
-                            v.id,
-                            media.stats(v.stream, v.stream.id(), deadline).mediaKbps(),
-                            capacity.outputUpperKbps());
-                deadline.check();
-            } catch (RuntimeException unavailable) {
-                break;
-            }
-        }
+        loadObserver.observeLoad(stopping, List.copyOf(viewers.values()));
     }
 
     private LocalViewer require(String viewerId) {
@@ -390,7 +349,7 @@ public final class LocalPreviewExecutor implements PreviewExecutor {
 
     private record UpstreamKey(SourceKey source, MediaRuntimeService.ActiveZlm runtime) {}
 
-    private static final class SharedUpstream {
+    static final class SharedUpstream {
         final UpstreamKey key;
         final Set<String> members = new HashSet<>();
         final CompletableFuture<Stream> opened = new CompletableFuture<>();
@@ -405,7 +364,7 @@ public final class LocalPreviewExecutor implements PreviewExecutor {
         }
     }
 
-    private static final class LocalViewer {
+    static final class LocalViewer {
         final String id;
         final MediaRuntimeService.ActiveZlm runtime;
         volatile SharedUpstream upstream;

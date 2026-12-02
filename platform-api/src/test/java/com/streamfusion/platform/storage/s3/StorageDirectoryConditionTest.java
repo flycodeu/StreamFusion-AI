@@ -4,8 +4,8 @@ import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.streamfusion.platform.storage.StorageSecrets;
 import com.streamfusion.platform.storage.configuration.entity.StorageInstance;
+import com.streamfusion.platform.storage.support.StorageSecrets;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import org.junit.jupiter.api.Test;

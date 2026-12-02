@@ -1,6 +1,6 @@
 package com.streamfusion.platform.media.observation;
 
-import com.streamfusion.platform.camera.device.CameraStreamProfile;
+import com.streamfusion.platform.camera.device.service.CameraStreamProfile;
 import com.streamfusion.platform.camera.driver.spi.CameraAdapterException;
 import com.streamfusion.platform.camera.status.probe.CameraMediaEvidence;
 import com.streamfusion.platform.camera.status.probe.CameraProbeResult;

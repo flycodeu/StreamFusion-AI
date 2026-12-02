@@ -110,7 +110,7 @@ export function previewReason(code: string | null): string {
     VIDEO_CODEC_NEGOTIATION_FAILED: '视频编码协商失败，请切换码流或检查转码配置',
     VIDEO_DECODE_FAILED: '视频解码失败，请切换码流或检查转码配置',
     VIDEO_PLAYBACK_FAILED: '视频播放中断，请重连或检查网络',
-    LEASE_RELEASE_FAILED: '预览资源释放未确认，请重试关闭后再打开',
+    LEASE_RELEASE_FAILED: '旧预览资源释放未确认，可重新连接',
     PREVIEW_TIMEOUT: '媒体准备超时，请重连或检查媒体服务',
     PREVIEW_BUSY: '预览资源繁忙，请稍后重试',
     PREVIEW_CAPACITY: '该节点观看预算已满，同源观看须等待原节点释放额度',

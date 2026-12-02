@@ -31,6 +31,11 @@ public class HikPlatformStreamLocatorAdapter
     }
 
     @Override
+    public ProbeMode probeMode() {
+        return ProbeMode.UPSTREAM_PLATFORM;
+    }
+
+    @Override
     public URI resolve(String locatorKind, JsonNode config, CameraAccessContext context) {
         String code = statusResource(config);
         int streamType = streamType(config);

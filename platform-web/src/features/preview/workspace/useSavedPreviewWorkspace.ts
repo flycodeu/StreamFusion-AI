@@ -14,9 +14,8 @@ type Playback = Pick<
 
 interface WorkspaceActions {
   takeWorkspace: () => void
-  chooseLayout: (layout: PreviewLayout, isCurrent: () => boolean) => Promise<boolean>
+  chooseLayout: (layout: PreviewLayout, isCurrent: () => boolean) => boolean
   showRestoredChannels: (channels: PreviewChannel[]) => void
-  closeSlot: (index: number) => void
 }
 
 function missingChannel(cameraId: string): PreviewChannel {
@@ -32,7 +31,7 @@ function missingChannel(cameraId: string): PreviewChannel {
 export function useSavedPreviewWorkspace(
   layout: Ref<PreviewLayout>,
   { slots, stop, play, assign, unavailable, muteAll, slotRevision }: Playback,
-  { takeWorkspace, chooseLayout, showRestoredChannels, closeSlot }: WorkspaceActions,
+  { takeWorkspace, chooseLayout, showRestoredChannels }: WorkspaceActions,
 ) {
   const captureScope = usePageScope()
   const openingView = ref(false)
@@ -58,10 +57,6 @@ export function useSavedPreviewWorkspace(
   async function retrySlot(index: number) {
     if (openingView.value || retryingSlots.value.has(index) || retryingSlots.value.size >= 4) return
     const slot = slots[index]!
-    if (slot.error?.code === 'LEASE_RELEASE_FAILED') {
-      closeSlot(index)
-      return
-    }
     if (!slot.channel || !slot.savedProfileId) {
       await play(index)
       return
@@ -82,7 +77,7 @@ export function useSavedPreviewWorkspace(
     retryRequests.set(index, controller)
     retryingSlots.value.add(index)
     try {
-      const generation = await stop(index, false)
+      const generation = stop(index, false)
       if (!isCurrent(generation)) return
       slot.state = 'CONNECTING'
       slot.error = null
@@ -130,14 +125,9 @@ export function useSavedPreviewWorkspace(
     takeWorkspace()
     muteAll()
     try {
-      const closed = await Promise.all(slots.map((_slot, index) => stop(index)))
-      if (!isCurrent()) return
-      if (closed.some((value) => value < 0)) {
-        ElMessage.info('原画面资源释放尚未确认，请重试关闭后再打开收藏')
-        return
-      }
+      slots.forEach((_slot, index) => stop(index))
       const targets = await resolveSavedView(view, controller.signal)
-      if (!isCurrent() || !(await chooseLayout(view.layout, isCurrent)) || !isCurrent()) return
+      if (!isCurrent() || !chooseLayout(view.layout, isCurrent)) return
       const restored: PreviewChannel[] = []
       const starts: Promise<void>[] = []
       for (const target of targets) {

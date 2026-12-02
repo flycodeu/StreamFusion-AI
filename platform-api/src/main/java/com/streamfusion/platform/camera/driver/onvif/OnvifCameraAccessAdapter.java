@@ -82,7 +82,7 @@ public class OnvifCameraAccessAdapter implements CameraAccessAdapter {
         var warnings = new LinkedHashSet<String>();
         var device =
                 CameraCatalogSupport.device(
-                        text(info, "Model"),
+                        null,
                         text(info, "Manufacturer"),
                         text(info, "Model"),
                         text(info, "FirmwareVersion"),

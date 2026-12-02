@@ -198,17 +198,18 @@ VALUES
     (1004, 1001, '菜单管理', 'PAGE', 'SystemMenus', '/system/menus', '/system/Menu', 'menu', 'menu', 2, TRUE, TRUE),
     (1005, 1001, '部门管理', 'PAGE', 'SystemDepartments', '/system/departments', '/system/Department', 'department', 'department', 3, TRUE, TRUE),
     (1012, 1001, '权限查询', 'PAGE', 'SystemAccessQuery', '/system/access-query', '/system/AccessQuery', 'access-query', 'role', 4, TRUE, TRUE),
-    (1006, 1008, '操作记录', 'PAGE', 'audit', '/monitor/Audit', '/monitor/Audit', 'audit', 'audit', 0, TRUE, TRUE),
-    (1007, 1008, '节点管理', 'PAGE', 'server', '/monitor/Server', '/monitor/Server', 'server', 'server', 1, TRUE, TRUE),
-    (1011, 1008, '预览节点', 'PAGE', 'PreviewServiceNodes', '/monitor/PreviewServiceNodes', '/preview/Nodes', 'server', 'connection', 2, TRUE, TRUE);
+    (1014, 1008, '监控总览', 'PAGE', 'MonitorOverview', '/monitor/Overview', '/monitor/Overview', 'monitor_overview', 'analysis', 0, TRUE, TRUE),
+    (1006, 1008, '操作记录', 'PAGE', 'audit', '/monitor/Audit', '/monitor/Audit', 'audit', 'audit', 1, TRUE, TRUE),
+    (1007, 1008, '节点管理', 'PAGE', 'server', '/monitor/Server', '/monitor/Server', 'server', 'server', 2, TRUE, TRUE),
+    (1011, 1008, '预览节点', 'PAGE', 'PreviewServiceNodes', '/monitor/PreviewServiceNodes', '/preview/Nodes', 'server', 'connection', 3, TRUE, TRUE);
 
 -- 监控面板初始菜单
 INSERT INTO sys_menu (id, parent_id, name, type, route_name, path, component_key, module_key, icon, sort_order, visible, enabled)
-VALUES (1009, 1008, '接口文档', 'PAGE', 'MonitorApiDocs', '/monitor/ApiDocs', '/monitor/ApiDocs', 'api-docs', 'menu', 2, TRUE, TRUE);
+VALUES (1009, 1008, '接口文档', 'PAGE', 'MonitorApiDocs', '/monitor/ApiDocs', '/monitor/ApiDocs', 'api-docs', 'menu', 4, TRUE, TRUE);
 
 -- BEGIN DIAGNOSTICS MENU SEED
 INSERT INTO sys_menu (id, parent_id, name, type, route_name, path, component_key, module_key, icon, sort_order, visible, enabled)
-VALUES (1010, 1008, '诊断日志', 'PAGE', 'MonitorDiagnostics', '/monitor/Diagnostics', '/monitor/Diagnostics', 'diagnostics', 'audit', 3, TRUE, TRUE);
+VALUES (1010, 1008, '诊断日志', 'PAGE', 'MonitorDiagnostics', '/monitor/Diagnostics', '/monitor/Diagnostics', 'diagnostics', 'audit', 5, TRUE, TRUE);
 -- END DIAGNOSTICS MENU SEED
 
 -- BEGIN CAMERA MENU SEEDS
@@ -224,7 +225,7 @@ VALUES
 
 -- Storage management uses the existing monitoring directory and module authorization.
 INSERT INTO sys_menu (id,parent_id,name,type,route_name,path,component_key,module_key,icon,sort_order,visible,enabled)
-VALUES (1013,1008,'图床管理','PAGE','StorageManage','/storage/manage','/storage/Manage','storage','connection',5,TRUE,TRUE);
+VALUES (1013,1008,'图床管理','PAGE','StorageManage','/storage/manage','/storage/Manage','storage','connection',6,TRUE,TRUE);
 
 -- 用户角色关联表.sql
 CREATE TABLE sys_user_role (

@@ -1,16 +1,12 @@
+<!-- Main container for preview cluster status, direct ZLM management, and maintenance. -->
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { ElButton } from 'element-plus'
 import { RouterLink } from 'vue-router'
-import { getMediaRuntime } from '../runtime/api/api'
-import type { MediaRuntimeCandidate } from '../runtime/api/types'
 import {
   configurePreviewNode,
   createDirectZlmInstance,
   deleteDirectZlmInstance,
-  getDirectZlmInstances,
-  getOpsPreviewInstances,
-  getOpsZlmInstances,
   importOpsPreviewInstance,
   importOpsZlmInstance,
   previewMaintenance,
@@ -33,14 +29,17 @@ import DirectZlmSection from './DirectZlmSection.vue'
 import { findPreviewPath } from '../../../router/menuPath'
 import { defaultDirectBudget } from './nodePresentation'
 import PreviewNodeCatalogPopovers from './PreviewNodeCatalogPopovers.vue'
+import PreviewNodeCardActions from './components/PreviewNodeCardActions.vue'
 import PreviewNodeDialogs, {
   type DirectCredentialDraft,
   type DirectEditingDraft,
 } from './PreviewNodeDialogs.vue'
 import PreviewNodeStatusCard from './PreviewNodeStatusCard.vue'
 import PreviewOpsSync from './PreviewOpsSync.vue'
+import { usePreviewNodeCatalogs } from './model/usePreviewNodeCatalogs'
 import { usePreviewNodeObservation } from './usePreviewNodeObservation'
-import './preview-node.css'
+import './styles/node-cards.css'
+import './styles/node-dialogs.css'
 
 const props = withDefaults(defineProps<{ management?: boolean }>(), { management: false })
 const captureScope = usePageScope()
@@ -56,7 +55,6 @@ const {
   if (maintaining.value)
     maintaining.value = value.nodes.find((n) => n.nodeId === maintaining.value?.nodeId) ?? null
 })
-const localZlm = ref<MediaRuntimeCandidate | null>(null)
 const directForm = ref<DirectZlmInput | null>(null)
 const directEditing = ref<DirectEditingDraft | null>(null)
 const directCredential = ref<DirectCredentialDraft | null>(null)
@@ -79,51 +77,19 @@ const configuredConnections = computed(() =>
 )
 const nodesById = computed(() => new Map(snapshot.value?.nodes.map((node) => [node.nodeId, node])))
 
-function createCatalogResource<T>(fetcher: (signal: globalThis.AbortSignal) => Promise<T>) {
-  const data = ref<T | null>(null)
-  const loading = ref(false)
-  const failure = ref<unknown>(null)
-  let controller: globalThis.AbortController | undefined
-
-  function reset() {
-    controller?.abort()
-    controller = undefined
-    loading.value = false
-    failure.value = null
-    data.value = null
-  }
-
-  async function load(replacePending = false) {
-    if (!canManage.value || (loading.value && !replacePending)) return
-    const active = captureScope()
-    controller?.abort()
-    const next = new globalThis.AbortController()
-    controller = next
-    loading.value = true
-    failure.value = null
-    data.value = null
-    try {
-      const value = await fetcher(next.signal)
-      if (active() && !next.signal.aborted && canManage.value) data.value = value
-    } catch (cause) {
-      if (active() && !next.signal.aborted && canManage.value) failure.value = cause
-    } finally {
-      if (controller === next) loading.value = false
-    }
-  }
-
-  return { data, loading, failure, load, reset, abort: () => controller?.abort() }
-}
-
-const opsCatalog = createCatalogResource(getOpsPreviewInstances)
-const opsZlmCatalog = createCatalogResource(getOpsZlmInstances)
-const directCatalog = createCatalogResource(getDirectZlmInstances)
-let runtimeController: globalThis.AbortController | undefined
+const {
+  localZlm,
+  opsCatalog,
+  opsZlmCatalog,
+  directCatalog,
+  loadLocalZlm,
+  loadManagementCatalogs,
+  resetCatalogs,
+  abortRuntime,
+} = usePreviewNodeCatalogs(canManage, captureScope)
 
 function clearManagementState() {
-  opsCatalog.reset()
-  opsZlmCatalog.reset()
-  directCatalog.reset()
+  resetCatalogs()
   directForm.value = null
   directEditing.value = null
   directCredential.value = null
@@ -136,29 +102,14 @@ function clearManagementState() {
   syncedNodeId.value = null
 }
 
-onBeforeUnmount(() => {
-  runtimeController?.abort()
-  opsCatalog.abort()
-  opsZlmCatalog.abort()
-  directCatalog.abort()
+watch(canManage, (enabled) => {
+  if (!enabled) clearManagementState()
 })
-
-onMounted(() => void loadLocalZlm())
-
-watch(
-  canManage,
-  (enabled) => {
-    if (enabled) loadManagementCatalogs()
-    else clearManagementState()
-  },
-  { immediate: true },
-)
 
 watch(
   [() => sessionState.me?.user.id, () => sessionState.epoch],
   ([userId], [previousUserId]) => {
-    runtimeController?.abort()
-    runtimeController = undefined
+    abortRuntime()
     resetObservation()
     localZlm.value = null
     diagnostic.value = null
@@ -174,12 +125,6 @@ watch(
   },
   { flush: 'sync' },
 )
-
-function loadManagementCatalogs() {
-  void opsCatalog.load()
-  void opsZlmCatalog.load()
-  void directCatalog.load()
-}
 
 function openDirectForm() {
   directForm.value = {
@@ -270,20 +215,6 @@ function importZlmFromOps(instanceId: string, releaseId: string) {
 
 function importFromOps(instanceId: string, releaseId: string) {
   void run(() => importOpsPreviewInstance(instanceId, releaseId))
-}
-
-async function loadLocalZlm() {
-  const active = captureScope()
-  const nextController = new globalThis.AbortController()
-  runtimeController = nextController
-  try {
-    const runtime = await getMediaRuntime(nextController.signal)
-    if (active() && !nextController.signal.aborted)
-      localZlm.value =
-        runtime.candidates.find((candidate) => candidate.id === runtime.selected.zlmId) ?? null
-  } catch {
-    // Node status remains available when local software inspection fails.
-  }
 }
 
 function edit(node: PreviewNodeStatus) {
@@ -425,72 +356,19 @@ function maintain(action?: 'PREPARE' | 'RELEASE') {
           :local-zlm="localZlm"
           :zlm-load="liveZlmLoad(node)"
         >
-          <p
-            v-if="canManage && syncedNodeId === node.nodeId && node.mode !== 'LOCAL'"
-            class="node-reason"
-            role="status"
-          >
-            <template v-if="node.mode === 'DRAINING'">
-              Ops 配置已同步。<template v-if="node.kind !== 'ZLM_DIRECT'"
-                >在「维护许可」中核对并解除维护，再参与调度。</template
-              ><template v-else>恢复参与调度后，打开一路相机确认首帧。</template>
-            </template>
-            <template v-else-if="node.mode === 'REMOTE'">
-              已设置参与调度。<template v-if="previewPath">
-                <RouterLink :to="previewPath">打开预览</RouterLink>，确认本节点承载的相机已出画。
-              </template>
-              <template v-else>请确认本节点承载的相机已出画。</template>
-            </template>
-          </p>
-          <div class="node-actions node-footer">
-            <ElButton text @click="diagnostic = node">诊断 JSON</ElButton>
-            <template v-if="canManage">
-              <ElButton text :disabled="busy" @click="edit(node)">预算与优先级</ElButton>
-              <ElButton
-                v-if="node.opsSource"
-                :disabled="busy || node.mode !== 'DRAINING'"
-                @click="synchronizing = node"
-                >同步 Ops 配置</ElButton
-              >
-              <ElButton
-                v-if="node.kind !== 'ZLM_DIRECT' && node.nodeId !== 'local'"
-                :disabled="busy"
-                @click="openMaintenance(node)"
-                >维护许可</ElButton
-              >
-              <ElButton
-                v-if="node.mode !== 'REMOTE'"
-                class="node-mode-action"
-                :disabled="busy"
-                @click="mode(node, 'REMOTE')"
-                >参与调度</ElButton
-              >
-              <ElButton
-                v-else
-                text
-                class="node-mode-action drain-action"
-                :disabled="busy"
-                @click="mode(node, 'DRAINING')"
-                >停止接新预览</ElButton
-              >
-            </template>
-          </div>
-          <details v-if="canManage && node.nodeId !== 'local'" class="node-advanced">
-            <summary>高级连接配置</summary>
-            <ElButton
-              v-if="node.kind !== 'ZLM_DIRECT' && !node.opsSource"
-              :disabled="busy || node.mode === 'REMOTE'"
-              @click="openConnection(node)"
-              >手工修改连接</ElButton
-            >
-            <ElButton
-              v-if="!node.opsSource"
-              :disabled="busy || node.mode !== 'DRAINING'"
-              @click="synchronizing = node"
-              >关联现有 Ops 实例</ElButton
-            >
-            <p v-else class="connection-empty">连接由 Ops 来源维护；修改配置请使用同步入口。</p>
-          </details>
+          <PreviewNodeCardActions
+            :node="node"
+            :can-manage="canManage"
+            :busy="busy"
+            :synced-node-id="syncedNodeId"
+            :preview-path="previewPath"
+            @diagnose="diagnostic = $event"
+            @edit="edit"
+            @sync-ops="synchronizing = $event"
+            @open-maintenance="openMaintenance"
+            @change-mode="mode"
+            @open-connection="openConnection"
+          />
         </PreviewNodeStatusCard>
       </div>
 

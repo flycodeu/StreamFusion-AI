@@ -14,6 +14,7 @@ import java.util.List;
 import java.util.Map;
 import org.springframework.stereotype.Component;
 
+/** 相机设备与平台接入适配器注册中心，按协议方法统一分发发现与凭据校验能力。 */
 @Component
 public class CameraAccessAdapterRegistry {
     private final Map<String, CameraAccessAdapter> adapters;

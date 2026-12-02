@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   createCamera,
   deleteCamera,
+  getDeviceDeleteImpact,
+  deleteCameraDeviceAsset,
   getCameraOptions,
   getCameras,
   updateCamera,
@@ -96,6 +98,27 @@ describe('camera requests through the existing HTTP client', () => {
     expect(fetchMock.mock.calls[0]![1].headers.get('If-Match')).toBe('"9"')
     expect(fetchMock.mock.calls[0]![1].body).toBeUndefined()
   })
+  it.each(['r', 'k'])(
+    'submits the %s asset revision returned by the deletion preview',
+    async (kind) => {
+      const deviceId = '9007199254740993'
+      const revision = kind + '-' + 'a'.repeat(64)
+      const removesSource = kind === 'r'
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValueOnce(response({ deviceId, revision, channelCount: 2, removesSource }))
+        .mockResolvedValueOnce(response({ removedSource: removesSource }))
+      vi.stubGlobal('fetch', fetchMock)
+      const impact = await getDeviceDeleteImpact(deviceId)
+      await expect(deleteCameraDeviceAsset(deviceId, impact.revision)).resolves.toBe(removesSource)
+      const [path, init] = fetchMock.mock.calls[1]!
+      expect(path).toBe('/api/camera-devices/' + deviceId + '/asset')
+      expect(init.method).toBe('DELETE')
+      expect(init.headers.get('If-Match')).toBe('"' + revision + '"')
+      expect(init.headers.get('X-CSRF-TOKEN')).toBe('test-csrf')
+      expect(init.body).toBeUndefined()
+    },
+  )
   it('does not replay a failed create or discard its explicit request key', async () => {
     const fetchMock = vi.fn().mockRejectedValue(new TypeError('network'))
     vi.stubGlobal('fetch', fetchMock)
