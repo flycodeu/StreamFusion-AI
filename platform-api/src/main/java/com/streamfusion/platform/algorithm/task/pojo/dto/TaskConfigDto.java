@@ -150,7 +150,7 @@ public record TaskConfigDto(
             @Schema(description = "当前场景自行指定的区域列表") @NotNull @Size(max = 16)
                     List<@NotNull @Valid Region> regions,
             @Schema(description = "原图、标注图和前后录像的取证策略") @Valid Evidence evidence,
-            @Size(max = 32)
+            @Schema(description = "本场景绑定显式覆盖的扩展字段，以场景定义的编码为键") @Size(max = 32)
                     java.util.Map<String, com.fasterxml.jackson.databind.JsonNode>
                             extraOverrides) {}
 }

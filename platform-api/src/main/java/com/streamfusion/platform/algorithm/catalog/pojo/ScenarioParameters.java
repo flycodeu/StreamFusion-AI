@@ -19,7 +19,8 @@ public record ScenarioParameters(
         @Schema(description = "目标与区域的命中方式") HitRule hitRule,
         @Schema(description = "面积重合最小占比，仅 OVERLAP 使用") @DecimalMin("0.0001") @DecimalMax("1")
                 Double overlapFraction,
-        @Size(max = 32) List<@NotNull @Valid Extra> extras) {
+        @Schema(description = "与算法约定的可选扩展参数定义，最多 32 项") @Size(max = 32)
+                List<@NotNull @Valid Extra> extras) {
     public enum ValueType {
         NUMBER,
         BOOLEAN,
@@ -27,12 +28,12 @@ public record ScenarioParameters(
     }
 
     public record Extra(
-            String key,
-            String label,
-            ValueType type,
-            JsonNode defaultValue,
-            Double min,
-            Double max) {
+            @Schema(description = "节点参数编码") String key,
+            @Schema(description = "配置页面显示名称") String label,
+            @Schema(description = "数值、布尔或文本") ValueType type,
+            @Schema(description = "场景默认值，留空时沿用算法默认") JsonNode defaultValue,
+            @Schema(description = "数值参数下界，含边界值") Double min,
+            @Schema(description = "数值参数上界，含边界值") Double max) {
         public boolean accepts(JsonNode value) {
             if (value == null || value.isNull()) return true;
             return switch (type) {
