@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ElButton, ElInput, ElInputNumber, ElSelect, ElOption } from 'element-plus'
+import { computed } from 'vue'
 import type { ExtraParameter, ExtraValue } from './parameters'
 
 const props = defineProps<{
@@ -11,6 +12,15 @@ const emit = defineEmits<{
   definitions: [ExtraParameter[]]
   overrides: [Record<string, ExtraValue>]
 }>()
+const removedKeys = computed(() => {
+  const known = new Set(props.definitions.map((d) => d.key))
+  return Object.keys(props.values ?? {}).filter((key) => !known.has(key))
+})
+function clearRemoved(key: string) {
+  const updated = { ...props.values }
+  delete updated[key]
+  emit('overrides', updated)
+}
 function edit(index: number, values: Partial<ExtraParameter>) {
   emit(
     'definitions',
@@ -33,7 +43,7 @@ function shown(d: ExtraParameter) {
 }
 </script>
 <template>
-  <section v-if="!task || definitions.length" class="extra-fields">
+  <section v-if="!task || definitions.length || removedKeys.length" class="extra-fields">
     <div class="field-heading">
       <strong>扩展参数</strong>
       <ElButton
@@ -136,6 +146,10 @@ function shown(d: ExtraParameter) {
         @click="setValue(index, null)"
         >恢复场景默认</ElButton
       >
+    </div>
+    <div v-for="key in removedKeys" :key="key" class="extra-row">
+      <span>{{ key }} 已从场景移除</span
+      ><ElButton link @click="clearRemoved(key)">清除旧覆盖值</ElButton>
     </div>
   </section>
 </template>

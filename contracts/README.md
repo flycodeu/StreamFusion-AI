@@ -41,7 +41,22 @@ uv run --project algorithm-node/node-agent --locked python -m pytest contracts/t
 
 ### 场景扩展参数和设备归属
 
-任务仍使用 TaskSpec 2.1。节点在注册的场景能力中声明 `standard-2` 即可接收基础参数和扩展的数值、布尔或文本字段，也可处理 `standard-1`。任务显式覆盖优先于场景默认，未配置默认的扩展项在 `scenarios[].params` 中省略。旧版本重新启动时，平台在新分配上用启动时的场景默认值补全缺失的扩展字段。旧值、已发布配置和正在运行的分配保持冻结。仅支持旧修订的节点仍可执行原来按旧修订发布的任务。
+任务仍使用 TaskSpec 2.1。节点在注册的场景能力中声明 `standard-2` 即可接收基础参数和扩展的数值、布尔或文本字段，也可处理 `standard-1`。任务显式覆盖优先于场景默认，没有默认值或任务覆盖值的扩展项在 `scenarios[].params` 中省略。实际只下发基础字段时使用 `standard-1`。旧版本重新启动时，平台在新分配上用启动时的场景默认值补全缺失的扩展字段。旧值、已发布配置和正在运行的分配保持冻结。仅支持旧修订的节点仍可执行原来按旧修订发布的任务。
+
+例如场景定义了最小面积与反光过滤，某任务单独调整置信度后，`scenarios[]` 中该绑定的参数片段如下。
+
+```json
+{
+  "parameterRevision": "standard-2",
+  "params": {
+    "confidence": 0.7,
+    "holdSeconds": 2,
+    "cooldownSeconds": 60,
+    "minArea": 12,
+    "reflect": false
+  }
+}
+```
 
 `camera.cameraId` 标识通道，`camera.deviceId` 标识设备。平台按 `observedAt` 获取设备当时的直属组和祖先链并保存到结果。结果查询返回 `groupId` 和 `rootGroupId`，均为十进制字符串；没有完整历史时为空。节点只上报观察时刻和分配标识。
 

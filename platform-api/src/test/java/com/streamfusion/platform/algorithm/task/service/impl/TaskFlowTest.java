@@ -413,7 +413,11 @@ class TaskFlowTest extends CameraTestSupport {
         var group = write(post("/camera-groups"), auth, Map.of("name", "新组"), 201);
         placeChannelDevice(auth, cameraId, group.path("groupId").asText());
         var sceneInput = Map.of("name", "积水", "scenarioCode", "water_ext", "category", "PPE");
-        var scene = write(post("/algorithm/scenarios"), auth, sceneInput, 201);
+        var initial = new HashMap<String, Object>(sceneInput);
+        initial.put(
+                "defaults",
+                Map.of("extras", List.of(Map.of("key", "tag", "label", "标签", "type", "TEXT"))));
+        var scene = write(post("/algorithm/scenarios"), auth, initial, 201);
         String scenePath = "/algorithm/scenarios/" + scene.path("id").asText();
         var draft =
                 (ObjectNode)
@@ -438,6 +442,11 @@ class TaskFlowTest extends CameraTestSupport {
                         draft,
                         201);
         String path = "/algorithm/tasks/" + created.path("taskId").asText();
+        assertThat(
+                        write(post(path + "/validate"), auth, Map.of(), 200)
+                                .at("/effective/scenarios/0/parameterRevision")
+                                .asText())
+                .isEqualTo("standard-1");
         var published = action(path + "/publish", auth, Map.of("version", created.get("version")));
         var extras =
                 List.of(

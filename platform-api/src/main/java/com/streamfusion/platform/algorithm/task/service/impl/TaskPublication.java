@@ -164,7 +164,6 @@ class TaskPublication {
             entry.put("scenarioName", s.name());
             entry.put("inferFps", sampling.fps());
             entry.put("trackFps", b.trackFps());
-            entry.put("parameterRevision", s.parameterRevision());
             var params = entry.putObject("params");
             params.put(
                     "confidence", b.confidence() != null ? b.confidence() : defaults.confidence());
@@ -188,6 +187,9 @@ class TaskPublication {
                                     path + "." + d.key(), d.label() + "的类型或范围不正确"));
                 else if (value != null && !value.isNull()) params.set(d.key(), value);
             }
+            entry.put(
+                    "parameterRevision",
+                    allowed.stream().anyMatch(params::has) ? "standard-2" : "standard-1");
             if (!allowed.containsAll(extraOverrides.keySet()))
                 issues.add(new TaskValidationIssueVo(path, "请移除场景未定义的扩展参数"));
             var schedule = c.schedule();

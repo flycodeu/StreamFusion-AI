@@ -3,6 +3,7 @@ import { createSSRApp, h } from 'vue'
 import { renderToString } from 'vue/server-renderer'
 import { ID_INJECTION_KEY, ZINDEX_INJECTION_KEY } from 'element-plus'
 import ParameterFields from './ParameterFields.vue'
+import ExtraParameterEditor from './ExtraParameterEditor.vue'
 import Tasks from '../../views/algorithm/Tasks.vue'
 import { emptyParameters, formatHitRule, resolveDefaults } from './parameters'
 
@@ -113,6 +114,14 @@ describe('算法场景与任务页初始渲染', () => {
     )
     expect(html).toContain('最小重合占比')
     expect(html).not.toContain('is-disabled')
+  })
+
+  it('场景移除字段后，旧草稿仍提供清除该覆盖值的入口', async () => {
+    const html = await renderWithElement(
+      h(ExtraParameterEditor, { task: true, definitions: [], values: { oldWidth: 0 } }),
+    )
+    expect(html).toContain('oldWidth 已从场景移除')
+    expect(html).toContain('清除旧覆盖值')
   })
 
   it('任务页默认渲染筛选栏、卡片/列表视图切换与操作入口', async () => {
