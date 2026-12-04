@@ -36,6 +36,7 @@ python scripts/export-task-upgrade.py > p0-task-upgrade.sql
 
 ```sql
 SOURCE p0-task-upgrade.sql
+SOURCE platform-api/sql/upgrade/相机单分组与算法任务兼容升级.sql
 ```
 
 升级前会检查目录、原页面、占用的路由和新表名，再建立任务表，调整目录名称及排序，为超级管理员补上任务页面。普通角色的旧授权继续生效。启用任务管理需要授予任务页面、现有相机模块及设备范围。应用回退时可停用任务页面并保留新表，原有场景、分类和历史结果可继续保留。
@@ -67,6 +68,7 @@ SOURCE platform-api/sql/业务/算法任务/算法任务操作表.sql
 SOURCE platform-api/sql/业务/算法任务/算法节点表.sql
 SOURCE platform-api/sql/业务/算法任务/算法任务结果表.sql
 SOURCE platform-api/sql/upgrade/算法管理菜单增量.sql
+SOURCE platform-api/sql/upgrade/相机单分组与算法任务兼容升级.sql
 ```
 
 Windows 的 `mysql.exe` 若对中文路径提示 `Failed to open file`，可在 PowerShell 中读取文件内容再交给客户端。将 `$file` 依次设为上面各个路径，每份成功后再执行下一份。
@@ -99,7 +101,7 @@ FROM algo_scenario AS s LEFT JOIN algo_scenario_category AS c ON c.code=s.catego
 WHERE c.id IS NULL GROUP BY s.category;
 ```
 
-已有 61 表任务预览库可用 `python scripts/export-task-upgrade.py --from-task-preview` 生成专项增量。先停旧平台、备份并检查脚本，再在目标库执行。脚本同时校验菜单占用并补齐菜单名称、顺序和授权。历史分配标为归档，旧联调结果留在原表。没有历史分配时，节点实例列采用与新装库相同的非空约束。已发布任务保留草稿和版本，管理员选择已登记的节点或自动分配后重新发布。若中途失败，按已完成的 DDL 核对并续做，或恢复备份。全新安装使用汇总 SQL。
+已有 61 表任务预览库可用 `python scripts/export-task-upgrade.py --from-task-preview` 生成专项增量。先停旧平台、备份并检查脚本，再在目标库执行。脚本同时校验菜单占用并补齐菜单名称、顺序和授权。历史分配标为归档，旧联调结果留在原表。没有历史分配时，节点实例列采用与新装库相同的非空约束。已发布任务保留草稿和版本，管理员选择已登记的节点或自动分配后重新发布。若中途失败，按已完成的 DDL 核对并续做，或恢复备份。完成节点任务表升级后继续执行下方的单分组增量。全新安装使用汇总 SQL。
 
 ## 维护
 
