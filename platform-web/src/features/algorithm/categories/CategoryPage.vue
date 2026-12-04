@@ -8,7 +8,7 @@ import StandardPagination from '../../../components/table/StandardPagination.vue
 import RequestError from '../../../components/feedback/RequestError.vue'
 import { useAsyncLoader } from '../../../composables/useAsyncLoader'
 import { confirmDanger } from '../../../utils/confirm'
-import { deleteCategory, listCategories, type ScenarioCategory } from './api'
+import { deleteCategory, listCategories, type ScenarioCategory } from './api/api'
 import CategoryForm from './CategoryForm.vue'
 defineOptions({ name: 'AlgorithmCategories' })
 const keyword = ref(''),
@@ -89,7 +89,7 @@ onMounted(load)
                 link
                 type="danger"
                 :disabled="row.usageCount > 0 || removal.loading.value"
-                :title="row.usageCount ? '先为引用此分类的场景更换分类' : undefined"
+                :title="row.usageCount ? '分类仍有场景引用（含历史保留的场景）' : undefined"
                 @click="remove(row as ScenarioCategory)"
                 >删除</ElButton
               ></TableActions

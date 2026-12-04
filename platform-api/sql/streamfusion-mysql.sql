@@ -11,6 +11,13 @@ PREPARE camera_drop_statement FROM @camera_drop_sql;
 EXECUTE camera_drop_statement;
 DEALLOCATE PREPARE camera_drop_statement;
 -- END MYSQL DEFERRED DROP
+DROP TABLE IF EXISTS `algo_task_result`;
+DROP TABLE IF EXISTS `algo_node`;
+DROP TABLE IF EXISTS `algo_task_operation`;
+DROP TABLE IF EXISTS `algo_task_assignment`;
+DROP TABLE IF EXISTS `algo_task_version`;
+DROP TABLE IF EXISTS `algo_task_scenario_ref`;
+DROP TABLE IF EXISTS `algo_task`;
 DROP TABLE IF EXISTS `algo_scenario`;
 DROP TABLE IF EXISTS `algo_scenario_category`;
 DROP TABLE IF EXISTS `inspection_evidence`;
@@ -20,6 +27,7 @@ DROP TABLE IF EXISTS `inspection_run`;
 DROP TABLE IF EXISTS `inspection_job`;
 DROP TABLE IF EXISTS `inspection_budget`;
 DROP TABLE IF EXISTS `inspection_control`;
+DROP TABLE IF EXISTS `camera_group_history`;
 DROP TABLE IF EXISTS `storage_history_policy`;
 DROP TABLE IF EXISTS `storage_cleanup_rule`;
 DROP TABLE IF EXISTS `storage_cleanup_item`;
@@ -228,6 +236,17 @@ VALUES
 -- Storage management uses the existing monitoring directory and module authorization.
 INSERT INTO sys_menu (id,parent_id,name,type,route_name,path,component_key,module_key,icon,sort_order,visible,enabled)
 VALUES (1013,1008,'图床管理','PAGE','StorageManage','/storage/manage','/storage/Manage','storage','connection',6,TRUE,TRUE);
+
+-- 算法管理初始菜单
+-- BEGIN ALGORITHM CATALOG MENU
+INSERT INTO sys_menu (id, parent_id, name, type, icon, sort_order, visible, enabled)
+VALUES (1200, NULL, '算法管理', 'DIRECTORY', 'analysis', 10, TRUE, TRUE);
+INSERT INTO sys_menu (id, parent_id, name, type, route_name, path, component_key, module_key, icon, sort_order, visible, enabled)
+VALUES
+    (1202, 1200, '任务管理', 'PAGE', 'AlgorithmTasks', '/algorithm/tasks', '/algorithm/Tasks', 'algorithm_task', 'analysis', 0, TRUE, TRUE),
+    (1107, 1200, '场景管理', 'PAGE', 'AlgorithmScenarios', '/algorithm/scenarios', '/algorithm/Scenarios', 'algorithm_catalog', 'analysis', 1, TRUE, TRUE),
+    (1201, 1200, '分类管理', 'PAGE', 'AlgorithmCategories', '/algorithm/categories', '/algorithm/Categories', 'algorithm_category', 'menu', 2, TRUE, TRUE);
+-- END ALGORITHM CATALOG MENU
 
 -- 权限/用户角色关联表.sql
 CREATE TABLE sys_user_role (
@@ -493,6 +512,7 @@ CREATE TABLE camera_device_group (
     device_id BIGINT NOT NULL COMMENT '相机设备',
     group_id BIGINT NOT NULL COMMENT '视频分组',
     PRIMARY KEY (device_id,group_id),
+    CONSTRAINT uq_camera_device_single_group UNIQUE (device_id),
     KEY ix_camera_device_group_group (group_id,device_id),
     CONSTRAINT fk_camera_device_group_device FOREIGN KEY (device_id) REFERENCES camera_device(id) ON DELETE CASCADE,
     CONSTRAINT fk_camera_device_group_group FOREIGN KEY (group_id) REFERENCES camera_group(id)
@@ -1133,6 +1153,17 @@ CREATE TABLE storage_history_policy (
 INSERT INTO storage_history_policy(id,inherit_global,enabled,retention_days,version,updated_at)
 VALUES(0,0,0,NULL,0,CURRENT_TIMESTAMP(3));
 
+-- 相机/分组归属变更表.sql
+CREATE TABLE camera_group_history (
+    id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    subject_kind VARCHAR(8) CHARACTER SET ascii NOT NULL,
+    subject_id BIGINT NOT NULL,
+    target_id BIGINT,
+    effective_at DATETIME(6) NOT NULL,
+    CONSTRAINT ck_camera_history_kind CHECK(subject_kind IN ('DEVICE','GROUP')),
+    INDEX ix_camera_history_time(subject_kind,subject_id,effective_at,id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='设备直属分组及分组父级的生效历史';
+
 -- 巡检执行/巡检执行控制表.sql
 CREATE TABLE inspection_control (
     control_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
@@ -1333,6 +1364,8 @@ CREATE TABLE algo_scenario (
     scenario_code VARCHAR(128) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
     name VARCHAR(64) NOT NULL,
     category VARCHAR(32) NOT NULL,
+    catalog_slot BIGINT NOT NULL DEFAULT 0,
+    defaults_json TEXT NULL COMMENT '场景布控默认值；空值使用算法约定',
     enabled BOOLEAN NOT NULL DEFAULT TRUE,
     version BIGINT NOT NULL DEFAULT 0,
     created_by BIGINT NOT NULL,
@@ -1340,23 +1373,124 @@ CREATE TABLE algo_scenario (
     created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
     updated_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
     PRIMARY KEY (id),
-    CONSTRAINT uq_algo_scenario_code UNIQUE (scenario_code),
+    CONSTRAINT uq_algo_scenario_code UNIQUE (scenario_code,catalog_slot),
     CONSTRAINT fk_algo_scenario_category FOREIGN KEY (category) REFERENCES algo_scenario_category(code),
     CONSTRAINT ck_algo_scenario_version CHECK (version >= 0)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='算法场景目录';
 CREATE INDEX ix_algo_scenario_updated ON algo_scenario(updated_at, id);
 
--- BEGIN ALGORITHM CATALOG MENU
--- Install the business directory and its child pages after both catalog tables exist.
-START TRANSACTION;
-INSERT INTO sys_menu(id,parent_id,name,type,route_name,path,component_key,module_key,icon,sort_order,visible,enabled)
-VALUES (1200,NULL,'算法场景','DIRECTORY',NULL,NULL,NULL,NULL,'analysis',10,TRUE,TRUE),
-       (1107,1200,'场景管理','PAGE','AlgorithmScenarios','/algorithm/scenarios','/algorithm/Scenarios','algorithm_catalog','analysis',0,TRUE,TRUE),
-       (1201,1200,'分类管理','PAGE','AlgorithmCategories','/algorithm/categories','/algorithm/Categories','algorithm_category','menu',1,TRUE,TRUE);
-INSERT INTO sys_role_menu(role_id,menu_id)
-SELECT r.id,m.id FROM sys_role r JOIN sys_menu m ON m.id IN (1107,1201)
-WHERE r.code='SUPER_ADMIN' AND r.status='ENABLED';
-COMMIT;
--- END ALGORITHM CATALOG MENU
+-- 算法任务/算法任务表.sql
+CREATE TABLE algo_task (
+    id BIGINT NOT NULL PRIMARY KEY,
+    camera_id BIGINT NOT NULL,
+    stream_profile_id BIGINT,
+    name VARCHAR(160) NOT NULL,
+    draft_json MEDIUMTEXT,
+    version BIGINT NOT NULL DEFAULT 0,
+    published_version BIGINT NOT NULL DEFAULT 0,
+    desired_state VARCHAR(16) NOT NULL,
+    actual_state VARCHAR(24) NOT NULL,
+    active_assignment_id BIGINT,
+    applied_version BIGINT,
+    reason VARCHAR(128),
+    observed_at DATETIME(6),
+    created_by BIGINT NOT NULL,
+    updated_by BIGINT NOT NULL,
+    updated_at DATETIME(6) NOT NULL,
+    CONSTRAINT fk_algo_task_channel FOREIGN KEY(camera_id) REFERENCES camera_channel(id),
+    CONSTRAINT fk_algo_task_profile FOREIGN KEY(camera_id,stream_profile_id) REFERENCES camera_stream_profile(channel_id,id),
+    INDEX ix_algo_task_camera(camera_id,updated_at,id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='算法任务工作副本和期望状态';
+
+-- 算法任务/算法任务场景引用表.sql
+CREATE TABLE algo_task_scenario_ref (
+    task_id BIGINT NOT NULL,
+    task_version BIGINT NOT NULL,
+    binding_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    scenario_id BIGINT NOT NULL,
+    PRIMARY KEY(task_id,task_version,binding_id),
+    INDEX ix_algo_task_scene(scenario_id,task_id),
+    CONSTRAINT fk_algo_ref_task FOREIGN KEY(task_id) REFERENCES algo_task(id),
+    CONSTRAINT fk_algo_ref_scene FOREIGN KEY(scenario_id) REFERENCES algo_scenario(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='草稿及发布版场景引用';
+
+-- 算法任务/算法任务版本表.sql
+CREATE TABLE algo_task_version (
+    task_id BIGINT NOT NULL,
+    task_version BIGINT NOT NULL,
+    camera_id BIGINT NOT NULL,
+    target_node_id VARCHAR(64) CHARACTER SET ascii,
+    config_json MEDIUMTEXT NOT NULL,
+    published_by BIGINT NOT NULL,
+    published_at DATETIME(6) NOT NULL,
+    PRIMARY KEY(task_id,task_version),
+    CONSTRAINT fk_algo_version_task FOREIGN KEY(task_id) REFERENCES algo_task(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='发布时冻结的任务配置';
+
+-- 算法任务/算法任务分配表.sql
+CREATE TABLE algo_task_assignment (
+    id BIGINT NOT NULL,
+    task_id BIGINT NOT NULL,
+    task_version BIGINT NOT NULL,
+    epoch BIGINT NOT NULL,
+    node_id VARCHAR(64) NOT NULL,
+    instance_id CHAR(36) CHARACTER SET ascii NOT NULL,
+    spec_text MEDIUMTEXT NOT NULL,
+    spec_sha256 CHAR(64) CHARACTER SET ascii NOT NULL,
+    state VARCHAR(24) NOT NULL,
+    reason_code VARCHAR(64) CHARACTER SET ascii,
+    run_id VARCHAR(64),
+    accepted_at DATETIME(6),
+    started_at DATETIME(6),
+    stopped_at DATETIME(6),
+    lease_until DATETIME(6),
+    PRIMARY KEY(id,task_version),
+    UNIQUE KEY uq_algo_assignment_version(task_id,epoch,task_version),
+    KEY idx_algo_node_work(node_id,instance_id,state),
+    CONSTRAINT fk_algo_assignment_version FOREIGN KEY(task_id,task_version) REFERENCES algo_task_version(task_id,task_version)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='逐代次与版本冻结的任务分配和运行回执';
+
+-- 算法任务/算法任务操作表.sql
+CREATE TABLE algo_task_operation (
+    actor_id BIGINT NOT NULL,
+    operation_id CHAR(36) CHARACTER SET ascii NOT NULL,
+    task_id BIGINT NOT NULL,
+    camera_id BIGINT NOT NULL,
+    previous_camera_id BIGINT,
+    request_sha256 CHAR(64) CHARACTER SET ascii NOT NULL,
+    response_json TEXT NOT NULL,
+    created_at DATETIME(6) NOT NULL,
+    PRIMARY KEY(actor_id,operation_id),
+    KEY ix_algo_operation_task(task_id,created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='任务写入幂等回执';
+
+-- 算法任务/算法节点表.sql
+CREATE TABLE algo_node (
+    node_id VARCHAR(64) CHARACTER SET ascii NOT NULL PRIMARY KEY,
+    instance_id CHAR(36) CHARACTER SET ascii NOT NULL,
+    name VARCHAR(96) NOT NULL,
+    scenario_codes TEXT NOT NULL,
+    last_heartbeat_at DATETIME(6) NOT NULL,
+    assignment_revision BIGINT NOT NULL DEFAULT 0
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='已认证算法节点与分配清单修订';
+
+-- 算法任务/算法任务结果表.sql
+CREATE TABLE algo_task_result (
+    event_id CHAR(36) CHARACTER SET ascii NOT NULL PRIMARY KEY,
+    assignment_id BIGINT NOT NULL,
+    task_version BIGINT NOT NULL,
+    binding_id VARCHAR(64) CHARACTER SET ascii NOT NULL,
+    task_name VARCHAR(160) NOT NULL,
+    camera_name VARCHAR(160) NOT NULL,
+    group_id BIGINT,
+    root_group_id BIGINT,
+    group_path_json VARCHAR(512),
+    scenario_name VARCHAR(64) NOT NULL,
+    scenario_code VARCHAR(64) NOT NULL,
+    run_mode VARCHAR(16) NOT NULL,
+    evidence_ref CHAR(36) CHARACTER SET ascii,
+    observed_at DATETIME(6) NOT NULL,
+    CONSTRAINT fk_algo_result_assignment FOREIGN KEY(assignment_id,task_version) REFERENCES algo_task_assignment(id,task_version)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='算法节点上报的检测结果';
 
 ALTER TABLE camera_channel ADD CONSTRAINT fk_camera_default_profile FOREIGN KEY (id,default_preview_profile_id) REFERENCES camera_stream_profile(channel_id,id);

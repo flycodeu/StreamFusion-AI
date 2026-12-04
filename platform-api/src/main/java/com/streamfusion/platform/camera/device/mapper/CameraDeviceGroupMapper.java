@@ -8,9 +8,13 @@ import org.apache.ibatis.annotations.Select;
 
 @Mapper
 public interface CameraDeviceGroupMapper {
-    @Select(
-            "SELECT group_id FROM camera_device_group WHERE device_id=#{deviceId} ORDER BY group_id")
-    List<Long> groupsOf(long deviceId);
+    @Select("SELECT group_id FROM camera_device_group WHERE device_id=#{deviceId}")
+    Long groupOf(long deviceId);
+
+    default List<Long> groupsOf(long deviceId) {
+        Long group = groupOf(deviceId);
+        return group == null ? List.of() : List.of(group);
+    }
 
     @Select(
             "SELECT user_id FROM camera_user_device_grant WHERE device_id=#{deviceId} ORDER BY user_id LIMIT 10001")

@@ -18,7 +18,9 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 ROOT = Path(__file__).resolve().parents[1]
 BASELINE = ROOT / "platform-api/sql/streamfusion-mysql.sql"
 CATALOG_TABLES = {"algo_scenario", "algo_scenario_category"}
-NEW_TABLES = {"camera_device_group", "camera_device_source", "camera_channel_source"} | CATALOG_TABLES
+TASK_TABLES = {"algo_task", "algo_task_version", "algo_task_assignment", "algo_task_operation",
+               "algo_task_scenario_ref", "algo_task_result", "algo_node"}
+NEW_TABLES = {"camera_group_history", "camera_device_group", "camera_device_source", "camera_channel_source"} | CATALOG_TABLES | TASK_TABLES
 TREE_TABLES = {"sys_dept", "sys_menu", "camera_group"}
 OMIT = {
     "camera_device": {"source_id", "external_device_key", "external_device_ref"},
@@ -305,11 +307,11 @@ def catalog_menu_ready(old):
     menu, role = old("sys_menu"), old("sys_role")
     return (
         f"EXISTS(SELECT 1 FROM {role} WHERE code='SUPER_ADMIN' AND status='ENABLED') "
-        f"AND NOT EXISTS(SELECT 1 FROM {menu} WHERE id IN (1107,1200,1201) "
-        "OR (parent_id IS NULL AND name='算法场景') OR route_name IN ('AlgorithmScenarios','AlgorithmCategories') "
-        "OR path IN ('/algorithm/scenarios','/algorithm/categories') "
-        "OR component_key IN ('/algorithm/Scenarios','/algorithm/Categories') "
-        "OR module_key IN ('algorithm_catalog','algorithm_category'))"
+        f"AND NOT EXISTS(SELECT 1 FROM {menu} WHERE id IN (1107,1200,1201,1202) "
+        "OR (parent_id IS NULL AND name IN ('算法场景','算法管理')) OR route_name IN ('AlgorithmScenarios','AlgorithmCategories','AlgorithmTasks') "
+        "OR path IN ('/algorithm/scenarios','/algorithm/categories','/algorithm/tasks') "
+        "OR component_key IN ('/algorithm/Scenarios','/algorithm/Categories','/algorithm/Tasks') "
+        "OR module_key IN ('algorithm_catalog','algorithm_category','algorithm_task'))"
     )
 
 
@@ -330,6 +332,8 @@ def validate_source_sql(old, fingerprint):
         f"JOIN {old('camera_source')} s ON s.id=c.source_id "
         f"LEFT JOIN {dev} d ON d.id=c.id WHERE c.device_id IS NULL AND (d.id IS NOT NULL "
         "OR c.mapping_origin<>'MANUAL' OR s.connection_category NOT IN('RTSP','STREAM')))",
+        "single_group_per_device": f"NOT EXISTS(SELECT 1 FROM {ch} WHERE group_id IS NOT NULL "
+        "AND lifecycle<>'PENDING_ASSIGNMENT' GROUP BY COALESCE(device_id,id) HAVING COUNT(DISTINCT group_id)>1)",
         "unassigned_device_source_key_available": f"NOT EXISTS(SELECT 1 FROM {ch} c "
         f"JOIN {dev} d ON d.source_id=c.source_id "
         "AND d.external_device_key=CONCAT('manual:', c.id) WHERE c.device_id IS NULL)",
@@ -372,7 +376,7 @@ def assemble(source_name, destination, columns, fingerprint, locators):
     create_table = re.compile(r"CREATE TABLE (?:IF NOT EXISTS )?(\w+)")
     tables = [match[1] for line in ddl if (match := create_table.match(line))]
     optional = {"flyway_schema_history"} & columns.keys()
-    if len(tables) != 55 or set(columns) - optional != (set(tables) - NEW_TABLES) | {
+    if not TASK_TABLES.issubset(tables) or set(columns) - optional != (set(tables) - NEW_TABLES) | {
         "camera_user_channel_grant"
     }:
         raise UpgradeError("Source table set does not match the preceding Platform schema")
@@ -426,6 +430,11 @@ def assemble(source_name, destination, columns, fingerprint, locators):
                     "WHERE group_id IS NOT NULL AND lifecycle<>'PENDING_ASSIGNMENT'",
                 )
             )
+        elif table == "camera_group_history":
+            script += ["SET @baseline_at=CURRENT_TIMESTAMP(6);",
+                       "INSERT INTO camera_group_history(subject_kind,subject_id,target_id,effective_at) "
+                       "SELECT 'GROUP',id,parent_id,@baseline_at FROM camera_group UNION ALL "
+                       "SELECT 'DEVICE',device_id,group_id,@baseline_at FROM camera_device_group;"]
         elif table == "camera_device_source":
             script.append(
                 insert(
@@ -481,6 +490,9 @@ def assemble(source_name, destination, columns, fingerprint, locators):
         "-- END ALGORITHM CATALOG MENU", 1
     )[0]
     script.extend(re.findall(r"(?m)^INSERT INTO [^;]+;", menu_block))
+    script.append("INSERT INTO sys_role_menu(role_id,menu_id) SELECT r.id,m.id FROM sys_role r "
+                  "JOIN sys_menu m ON m.id IN (1202,1107,1201) "
+                  "WHERE r.code='SUPER_ADMIN' AND r.status='ENABLED';")
     script += [
         "COMMIT;",
         "SELECT DATABASE() AS upgraded_database, "

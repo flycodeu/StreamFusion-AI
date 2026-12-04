@@ -66,6 +66,10 @@ public abstract class CameraTestSupport extends SecureLoginSupport {
 
     protected void addFixtureGroup(long deviceId, Object groupId) {
         jdbc.update(
+                "DELETE FROM camera_device_group WHERE device_id=? AND group_id<>?",
+                deviceId,
+                groupId);
+        jdbc.update(
                 """
                 INSERT INTO camera_device_group(device_id,group_id)
                 SELECT ?,? WHERE NOT EXISTS (

@@ -11,7 +11,7 @@ import {
   getCategory,
   updateCategory,
   type ScenarioCategory,
-} from './api'
+} from './api/api'
 import ConflictReview from '../scenarios/ConflictReview.vue'
 import { difference } from '../scenarios/compare'
 const props = defineProps<{ category: ScenarioCategory | null }>()

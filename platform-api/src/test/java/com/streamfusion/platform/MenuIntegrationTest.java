@@ -155,7 +155,7 @@ class MenuIntegrationTest extends SecureLoginSupport {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data").isEmpty());
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM sys_role_menu", Integer.class))
-                .isEqualTo(19);
+                .isEqualTo(20);
         mvc.perform(get("/auth/me").session(auth.session()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.routes.length()").value(4));
@@ -247,7 +247,7 @@ class MenuIntegrationTest extends SecureLoginSupport {
         mvc.perform(get("/auth/me").session(auth.session()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.routes.length()").value(4))
-                .andExpect(jsonPath("$.data.modules.length()").value(15));
+                .andExpect(jsonPath("$.data.modules.length()").value(16));
     }
 
     @Test
@@ -271,7 +271,7 @@ class MenuIntegrationTest extends SecureLoginSupport {
         mvc.perform(get("/auth/me").session(auth.session()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.isSuperAdmin").value(true))
-                .andExpect(jsonPath("$.data.modules.length()").value(15))
+                .andExpect(jsonPath("$.data.modules.length()").value(16))
                 .andExpect(jsonPath("$.data.routes.length()").value(4));
         // Configuration remains manageable even when this service version cannot serve its module.
         mvc.perform(get("/menus").session(auth.session()))

@@ -64,15 +64,14 @@ class CameraDeviceScopeIntegrationTest extends CameraTestSupport {
     }
 
     @Test
-    void sixteenChannelsCountAsOneDeviceAcrossSiblingGroupsAndCandidatePages() throws Exception {
+    void sixteenChannelsCountAsOneDeviceInItsDirectGroupAndAncestors() throws Exception {
         var auth = admin();
         String source = source(auth).path("sourceId").asText();
         String root = group(auth, "根组", null),
                 left = group(auth, "左组", root),
                 right = group(auth, "右组", root);
         device(source, 7000);
-        for (int index = 0; index < 16; index++)
-            channel(auth, source, 7000L, index < 8 ? left : right, "画面 " + index);
+        for (int index = 0; index < 16; index++) channel(auth, source, 7000L, left, "画面 " + index);
         var summary = read("/camera-groups/" + root, auth);
         assertThat(summary.path("visibleDeviceCount").asInt()).isOne();
         assertThat(read("/camera-groups/" + left, auth).path("visibleDeviceCount").asInt()).isOne();
@@ -82,12 +81,12 @@ class CameraDeviceScopeIntegrationTest extends CameraTestSupport {
         var candidate = candidates.path("items").get(0);
         assertThat(candidate.path("deviceId").asText()).isEqualTo("7000");
         assertThat(candidate.path("name").asText()).isEqualTo("录像机 7000");
-        assertThat(candidate.path("groupIds").toString()).contains(left, right);
+        assertThat(candidate.path("groupIds").toString()).isEqualTo("[\"" + left + "\"]");
         assertThat(
                         read("/camera-scopes/camera-options/page?groupId=" + right, auth)
                                 .path("total")
                                 .asInt())
-                .isOne();
+                .isZero();
         assertThat(read("/camera-scopes/camera-options/page?page=2&size=1", auth).path("items"))
                 .isEmpty();
     }
@@ -101,7 +100,7 @@ class CameraDeviceScopeIntegrationTest extends CameraTestSupport {
         assertThat(saved.path("deviceIds").get(0).asText()).isEqualTo("7000");
         assertThat(saved.has("cameraIds")).isFalse();
         assertThat(saved.path("deviceGrants").get(0).path("groupIds").toString())
-                .contains(fixture.left(), fixture.right());
+                .isEqualTo("[\"" + fixture.left() + "\"]");
         assertThat(saved.path("effectiveSummary").has("effectiveCameraCount")).isFalse();
         assertThat(saved.path("effectiveSummary").path("effectiveDeviceCount").asInt()).isOne();
         var viewer = viewer(user, "DeviceViewer");
@@ -156,8 +155,7 @@ class CameraDeviceScopeIntegrationTest extends CameraTestSupport {
         jdbc.update(
                 "UPDATE camera_channel SET lifecycle='DISABLED' WHERE id=?",
                 Long.valueOf(fixture.second()));
-        var candidates =
-                read("/camera-scopes/camera-options/page?groupId=" + fixture.right(), auth);
+        var candidates = read("/camera-scopes/camera-options/page?groupId=" + fixture.left(), auth);
         assertThat(candidates.path("total").asInt()).isOne();
         assertThat(candidates.path("items").get(0).path("deviceId").asText()).isEqualTo("7000");
         assertThat(candidates.path("items").get(0).path("lifecycle").asText()).isEqualTo("ENABLED");
@@ -251,8 +249,7 @@ class CameraDeviceScopeIntegrationTest extends CameraTestSupport {
     }
 
     @Test
-    void devicePlacementUsesUnionOfGroupsAndRevokesAfterLastVisiblePathIsRemoved()
-            throws Exception {
+    void singlePlacementRejectsTwoGroupsAndRecomputesAccessOnMove() throws Exception {
         var auth = admin();
         String left = group(auth, "第一组", null);
         String right = group(auth, "第二组", null);
@@ -269,7 +266,7 @@ class CameraDeviceScopeIntegrationTest extends CameraTestSupport {
                                 "clientRequestId",
                                 requestId(),
                                 "localName",
-                                "双组设备",
+                                "迁移设备",
                                 "deviceType",
                                 "NVR"),
                         201);
@@ -283,8 +280,20 @@ class CameraDeviceScopeIntegrationTest extends CameraTestSupport {
                         .asText();
         hidden(viewer, channel);
 
-        var first = changeGroups(auth, deviceId, "1", List.of(left, right), 0);
-        assertThat(first.path("groupIds")).hasSize(2);
+        write(
+                post("/camera-devices/" + deviceId + "/groups/preview"),
+                auth,
+                Map.of("version", "1", "groupIds", List.of(left, right)),
+                400);
+        var first = changeGroups(auth, deviceId, "1", List.of(left), 0);
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                        () ->
+                                jdbc.update(
+                                        "INSERT INTO camera_device_group(device_id,group_id) VALUES(?,?)",
+                                        deviceId,
+                                        right))
+                .isInstanceOf(org.springframework.dao.DuplicateKeyException.class);
+        assertThat(first.path("groupIds")).hasSize(1);
         assertThat(first.path("lifecycle").asText()).isEqualTo("ENABLED");
         assertThat(read("/camera-devices/page", viewer).path("total").asInt()).isOne();
         assertThat(read("/cameras/" + channel, viewer).path("name").asText()).isEqualTo("首路");
@@ -323,8 +332,7 @@ class CameraDeviceScopeIntegrationTest extends CameraTestSupport {
     }
 
     @Test
-    void movingOneGroupDoesNotReportPermissionLossWhenASiblingStillGrantsTheDevice()
-            throws Exception {
+    void movingAGroupDoesNotAffectASiblingGrant() throws Exception {
         var auth = admin();
         var fixture = fixture(auth);
         String destination = group(auth, "另一区域", null), user = user(auth, "DeviceMoveViewer");
@@ -340,13 +348,11 @@ class CameraDeviceScopeIntegrationTest extends CameraTestSupport {
     }
 
     @Test
-    void addingDeviceMembershipInvalidatesPreparedChannelLifecycleWithoutChangingGroups()
+    void movingTheDeviceInvalidatesPreparedChannelLifecycleWithoutChangingGroups()
             throws Exception {
         var auth = admin();
         var fixture = fixture(auth);
-        jdbc.update(
-                "DELETE FROM camera_device_group WHERE device_id=7000 AND group_id=?",
-                fixture.left());
+        addFixtureGroup(7000L, fixture.right());
         String channel = "/cameras/" + fixture.first();
         var input = Map.of("cameraVersion", "0", "targetLifecycle", "DISABLED");
         var old = write(post(channel + "/lifecycle-preview"), auth, input, 200);
@@ -402,7 +408,7 @@ class CameraDeviceScopeIntegrationTest extends CameraTestSupport {
                         200);
         assertThat(disabled.path("lifecycle").asText()).isEqualTo("DISABLED");
         assertThat(read("/camera-devices/7000/groups", auth).path("groupIds").toString())
-                .contains(fixture.left(), fixture.right());
+                .isEqualTo("[\"" + fixture.left() + "\"]");
     }
 
     private record Fixture(
@@ -421,9 +427,9 @@ class CameraDeviceScopeIntegrationTest extends CameraTestSupport {
         device(source, 7000);
         device(source, 7001);
         String first = channel(auth, source, 7000L, left, "画面一"),
-                second = channel(auth, source, 7000L, right, "画面二");
+                second = channel(auth, source, 7000L, left, "画面二");
         String pending = channel(auth, source, 7000L, null, "待归档"),
-                other = channel(auth, source, 7001L, left, "另一设备");
+                other = channel(auth, source, 7001L, right, "另一设备");
         return new Fixture(source, left, right, first, second, pending, other);
     }
 

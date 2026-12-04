@@ -49,13 +49,7 @@ const emit = defineEmits<{
         <div>
           <dt>分组</dt>
           <dd>
-            {{
-              row.groupCount == null
-                ? '未获取'
-                : row.groupCount > 1
-                  ? `多个分组（${row.groupCount}）`
-                  : row.groupPath || '待归档'
-            }}
+            {{ row.groupCount == null ? '未获取' : row.groupPath || '待归档' }}
           </dd>
         </div>
       </dl>

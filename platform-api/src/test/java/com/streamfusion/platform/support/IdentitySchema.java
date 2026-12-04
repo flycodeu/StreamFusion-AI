@@ -51,6 +51,10 @@ public final class IdentitySchema {
                                 "(?s)-- BEGIN MYSQL DEFERRED DROP.*?-- END MYSQL DEFERRED DROP",
                                 "ALTER TABLE IF EXISTS camera_channel DROP CONSTRAINT IF EXISTS fk_camera_default_profile;")
                         .replace(MYSQL_USERNAME_COLUMN, "username VARCHAR_IGNORECASE(32)");
+        try (var statement = connection.createStatement()) {
+            statement.execute(
+                    "CREATE ALIAS IF NOT EXISTS JSON_SEARCH FOR 'com.streamfusion.platform.support.SnapshotSearch.jsonSearch'");
+        }
         ScriptUtils.executeSqlScript(
                 connection,
                 new EncodedResource(

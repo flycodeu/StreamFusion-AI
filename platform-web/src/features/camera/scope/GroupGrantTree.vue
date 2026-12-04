@@ -73,7 +73,7 @@ function isGroupCovered(groupId: string | null | undefined): boolean {
 }
 
 function isCameraCovered(node: ScopeTreeNode): boolean {
-  return node.groupIds?.some(isGroupCovered) ?? false
+  return isGroupCovered(node.groupId)
 }
 
 function isCameraChecked(node: ScopeTreeNode): boolean {

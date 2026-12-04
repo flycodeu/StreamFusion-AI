@@ -255,22 +255,18 @@ public class CameraScopeService {
                         .toList();
         var placements = scopes.deviceGroups(deviceIds);
         CameraInputRules.bounded(placements.size());
-        Map<Long, List<String>> groupIds = new HashMap<>();
+        Map<Long, String> groupIds = new HashMap<>();
         for (var placement : placements)
-            groupIds.computeIfAbsent(placement.getDeviceId(), key -> new ArrayList<>())
-                    .add(placement.getGroupId().toString());
-        return rows.stream()
-                .map(c -> cameraView(c, tree, groupIds.getOrDefault(c.getDeviceId(), List.of())))
-                .toList();
+            groupIds.put(placement.getDeviceId(), placement.getGroupId().toString());
+        return rows.stream().map(c -> cameraView(c, tree, groupIds.get(c.getDeviceId()))).toList();
     }
 
     private Map<String, Object> cameraView(
-            CameraChannelScopeRow c, CameraGroupTree tree, List<String> groupIds) {
+            CameraChannelScopeRow c, CameraGroupTree tree, String groupId) {
         Map<String, Object> value = new LinkedHashMap<>();
         value.put("deviceId", c.getDeviceId().toString());
-        value.put("groupIds", groupIds);
+        value.put("groupIds", groupId == null ? List.of() : List.of(groupId));
         value.put("name", c.getName());
-        String groupId = groupIds.size() == 1 ? groupIds.getFirst() : null;
         String groupPath = groupId == null ? null : tree.path(Long.valueOf(groupId));
         value.put("groupId", groupId);
         value.put("path", groupPath);

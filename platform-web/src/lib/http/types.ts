@@ -12,6 +12,7 @@ export interface ApiResult<T> {
 }
 
 export interface RequestOptions<T> {
+  idempotencyKey?: string
   path: string
   method: 'GET' | 'POST' | 'PUT' | 'DELETE'
   params?: Record<string, string | number | boolean | null | undefined>
@@ -46,6 +47,7 @@ export interface CsrfToken {
 }
 
 export interface TransportOptions {
+  idempotencyKey?: string
   responseType?: 'file'
   path: string
   method: RequestOptions<unknown>['method']

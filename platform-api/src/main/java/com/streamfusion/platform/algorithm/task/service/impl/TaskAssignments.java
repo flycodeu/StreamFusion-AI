@@ -1,0 +1,120 @@
+package com.streamfusion.platform.algorithm.task.service.impl;
+
+import com.baomidou.mybatisplus.core.toolkit.IdWorker;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.streamfusion.platform.algorithm.task.mapper.AlgorithmTaskMapper;
+import com.streamfusion.platform.algorithm.task.mapper.TaskAssignmentMapper;
+import com.streamfusion.platform.algorithm.task.mapper.TaskVersionMapper;
+import com.streamfusion.platform.algorithm.task.pojo.entity.AlgorithmTaskEntity;
+import com.streamfusion.platform.algorithm.task.pojo.vo.TaskNodeOptionVo;
+import com.streamfusion.platform.common.util.PlatformTime;
+import java.time.Clock;
+import java.util.HashMap;
+import java.util.List;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
+
+@Component
+@RequiredArgsConstructor
+public class TaskAssignments {
+    private final TaskDocuments docs;
+    private final Clock clock;
+    private final TaskVersionMapper versionMapper;
+    private final AlgorithmTaskMapper taskMapper;
+    private final TaskAssignmentMapper assignmentMapper;
+
+    private final TaskLookupService lookup;
+    private final TaskPublication publication;
+    private final NodeDirectory directory;
+
+    List<TaskNodeOptionVo> options() {
+        return directory.options();
+    }
+
+    void dispatch(AlgorithmTaskEntity task, long version, ObjectNode config, boolean restart) {
+        if (taskMapper.disabledScenes(task.getId(), version) > 0) {
+            revoke(task.getId());
+            taskMapper.waitForNode(task.getId(), "SCENARIO_DISABLED");
+            return;
+        }
+        String target = config.path("targetNodeId").asText(null);
+        var expanded =
+                restart ? publication.compatibleSnapshot(config, task.getId(), version) : config;
+        var selected = directory.select(target, requirements(expanded));
+        if (selected.isEmpty() && !expanded.equals(config)) {
+            expanded = config;
+            selected = directory.select(target, requirements(config));
+        }
+        if (selected.isEmpty()) {
+            revoke(task.getId());
+            taskMapper.waitForNode(task.getId(), "NO_COMPATIBLE_NODE");
+            return;
+        }
+        var node = selected.get();
+        var previous = assignmentMapper.latest(task.getId());
+        boolean reuse =
+                !restart
+                        && task.getActiveAssignmentId() != null
+                        && previous != null
+                        && task.getActiveAssignmentId() == previous.id()
+                        && node.id().equals(previous.nodeId())
+                        && node.instance().equals(previous.instanceId())
+                        && "RUNNING".equals(task.getDesiredState());
+        long epoch = previous == null ? 1 : previous.epoch() + (reuse ? 0 : 1);
+        long id = reuse ? task.getActiveAssignmentId() : IdWorker.getId();
+        if (!reuse) revoke(task.getId());
+        else assignmentMapper.revokePendingVersions(id);
+        String spec = docs.encode(publication.spec(expanded, task.getId(), version, id, epoch));
+        assignmentMapper.createAllocation(
+                id,
+                task.getId(),
+                version,
+                epoch,
+                node.id(),
+                node.instance(),
+                spec,
+                TaskDocuments.digest(spec));
+        taskMapper.assign(id, task.getId());
+        directory.changed(node.id());
+    }
+
+    private static java.util.Map<String, String> requirements(ObjectNode config) {
+        var required = new HashMap<String, String>();
+        for (var scene : config.withArray("scenarios"))
+            required.put(
+                    scene.path("scenarioCode").asText(), scene.path("parameterRevision").asText());
+        return required;
+    }
+
+    void revoke(long task) {
+        var nodes = assignmentMapper.affectedNodes(task);
+        assignmentMapper.revoke(task);
+        nodes.forEach(directory::changed);
+    }
+
+    // Process a bounded page per heartbeat. The cursor also advances past ineligible tasks.
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public long reconcile(long cursor) {
+        var tasks =
+                assignmentMapper.tasksToReconcile(
+                        cursor,
+                        PlatformTime.nowMicros(clock).minusMinutes(5),
+                        PlatformTime.nowMicros(clock));
+        for (long id : tasks) {
+            var task = lookup.task(id, true);
+            if (!"RUNNING".equals(task.getDesiredState())) continue;
+            if (task.getActiveAssignmentId() != null
+                    && assignmentMapper.activeAllocation(
+                                    task.getActiveAssignmentId(),
+                                    task.getPublishedVersion(),
+                                    PlatformTime.nowMicros(clock).minusMinutes(5),
+                                    PlatformTime.nowMicros(clock))
+                            > 0) continue;
+            var snapshot = versionMapper.configuration(id, task.getPublishedVersion());
+            dispatch(task, task.getPublishedVersion(), docs.readSnapshotObject(snapshot), true);
+        }
+        return tasks.size() < 32 ? 0 : tasks.getLast();
+    }
+}

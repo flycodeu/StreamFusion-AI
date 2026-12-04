@@ -28,6 +28,7 @@ public class AuditChanges {
                     "version",
                     "beforeVersion",
                     "afterVersion",
+                    "operationId",
                     "category",
                     "releaseVersion",
                     "addedGroupCount",

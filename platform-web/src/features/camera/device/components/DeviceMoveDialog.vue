@@ -23,7 +23,7 @@ const props = defineProps<{
 const emit = defineEmits<{ close: []; saved: [groupIds: string[]] }>()
 const groups = ref<CameraGroup[]>([])
 const placement = ref<Awaited<ReturnType<typeof getDevicePlacements>> | null>(null)
-const selected = ref<string[]>([])
+const selected = ref('')
 const loading = ref(false)
 const saving = ref(false)
 const error = ref<unknown>(null)
@@ -41,12 +41,7 @@ const paths = computed(() => {
   visit(choices.value)
   return result
 })
-const unchanged = computed(() => {
-  const before = placement.value?.groupIds ?? []
-  return (
-    before.length === selected.value.length && before.every((id) => selected.value.includes(id))
-  )
-})
+const unchanged = computed(() => placement.value?.groupId === selected.value)
 
 useCameraDialogDismiss(() => saving.value)
 async function load() {
@@ -60,9 +55,7 @@ async function load() {
     if (!active()) return
     groups.value = tree
     placement.value = current
-    selected.value = [
-      ...new Set([...current.groupIds, ...(props.initialGroupId ? [props.initialGroupId] : [])]),
-    ]
+    selected.value = props.initialGroupId || current.groupId || ''
   } catch (cause) {
     if (active()) error.value = cause
   } finally {
@@ -81,14 +74,14 @@ async function save() {
     if (proposed) {
       await moveDevice(id, {
         version: proposed.current.version,
-        groupIds: proposed.groupIds,
+        groupId: proposed.groupId,
         confirmation: proposed.confirmation,
       })
-      if (active()) emit('saved', proposed.groupIds)
+      if (active()) emit('saved', [proposed.groupId])
     } else {
       const result = await previewDeviceMove(id, {
         version: placement.value.version,
-        groupIds: [...selected.value],
+        groupId: selected.value,
       })
       if (active()) preview.value = result
     }
@@ -122,16 +115,12 @@ onMounted(load)
     <div v-if="placement" class="placement-fields">
       <div>
         <h3>当前分组</h3>
-        <ul v-if="placement.groupIds.length">
-          <li v-for="id in placement.groupIds" :key="id">{{ paths.get(id) ?? id }}</li>
-        </ul>
+        <p v-if="placement.groupId">{{ paths.get(placement.groupId) ?? placement.groupId }}</p>
         <p v-else>待归档</p>
       </div>
       <div v-if="preview">
         <h3>保存后的分组</h3>
-        <ul>
-          <li v-for="id in preview.groupIds" :key="id">{{ paths.get(id) ?? id }}</li>
-        </ul>
+        <p>{{ paths.get(preview.groupId) ?? preview.groupId }}</p>
         <p>
           影响 {{ preview.affectedDeviceCount }} 台设备，新增访问
           {{ preview.gainedUserCount }} 人，失去访问 {{ preview.lostUserCount }} 人
@@ -144,8 +133,6 @@ onMounted(load)
         :props="{ label: 'path', children: 'children' }"
         node-key="groupId"
         aria-label="设备分组"
-        multiple
-        show-checkbox
         check-strictly
         filterable
         placeholder="选择设备所属分组"
@@ -177,11 +164,8 @@ onMounted(load)
   font-size: 14px;
   margin: 0 0 8px;
 }
-.placement-fields ul {
+.placement-fields p {
   margin: 0;
-  padding-left: 20px;
-}
-.placement-fields li {
   overflow-wrap: anywhere;
 }
 </style>

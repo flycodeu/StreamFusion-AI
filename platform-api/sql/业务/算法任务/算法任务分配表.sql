@@ -1,0 +1,21 @@
+CREATE TABLE algo_task_assignment (
+    id BIGINT NOT NULL,
+    task_id BIGINT NOT NULL,
+    task_version BIGINT NOT NULL,
+    epoch BIGINT NOT NULL,
+    node_id VARCHAR(64) NOT NULL,
+    instance_id CHAR(36) CHARACTER SET ascii NOT NULL,
+    spec_text MEDIUMTEXT NOT NULL,
+    spec_sha256 CHAR(64) CHARACTER SET ascii NOT NULL,
+    state VARCHAR(24) NOT NULL,
+    reason_code VARCHAR(64) CHARACTER SET ascii,
+    run_id VARCHAR(64),
+    accepted_at DATETIME(6),
+    started_at DATETIME(6),
+    stopped_at DATETIME(6),
+    lease_until DATETIME(6),
+    PRIMARY KEY(id,task_version),
+    UNIQUE KEY uq_algo_assignment_version(task_id,epoch,task_version),
+    KEY idx_algo_node_work(node_id,instance_id,state),
+    CONSTRAINT fk_algo_assignment_version FOREIGN KEY(task_id,task_version) REFERENCES algo_task_version(task_id,task_version)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='逐代次与版本冻结的任务分配和运行回执';

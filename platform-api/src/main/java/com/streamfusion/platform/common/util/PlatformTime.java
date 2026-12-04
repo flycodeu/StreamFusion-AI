@@ -24,6 +24,10 @@ public final class PlatformTime {
         return LocalDateTime.ofInstant(clock.instant(), ZONE);
     }
 
+    public static LocalDateTime nowMicros(Clock clock) {
+        return now(clock).truncatedTo(ChronoUnit.MICROS);
+    }
+
     public static LocalDateTime nowMillis(Clock clock) {
         return now(clock).truncatedTo(ChronoUnit.MILLIS);
     }

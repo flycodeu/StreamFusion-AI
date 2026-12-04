@@ -36,6 +36,10 @@ public final class ModuleAuthorizationInterceptor implements HandlerInterceptor 
                 return true;
             }
             if (request.getAttribute(InspectionNodeAuthentication.NODE_ID) != null) return true;
+            if (method.getBeanType()
+                            == com.streamfusion.platform.algorithm.task.controller
+                                    .AlgorithmNodeController.class
+                    && request.isUserInRole("ALGORITHM_NODE")) return true;
             String module = ModuleRegistry.moduleOf(method);
             if (module == null) {
                 // 认证/个人中心由认证控制器负责；其他业务控制器必须显式声明模块。

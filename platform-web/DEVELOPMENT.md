@@ -1,13 +1,13 @@
 # 管理前端开发约定
 
-本文说明当前代码的页面接入、权限和目录约定，供新增功能与交接使用。功能实现和测试结果不代表负责人已验收；生产部署链路仍需在目标环境验证。
+本文说明当前代码的页面接入、权限和目录约定，后端对应规则见[后端开发约定](../platform-api/DEVELOPMENT.md)。功能实现和测试结果不代表负责人已验收；生产部署链路仍需在目标环境验证。
 
 ## 新增一个业务页面
 
 相机管理、视频分组和相机授权已包含在初始化菜单中，无需重复创建。以下以相机页面说明新增同类业务页面的接入方式：
 
-1. 页面放在 `src/views/`。现有相机管理文件为 `src/views/camera/Manage.vue`。
-2. 在 `src/api/camera/` 内编写该领域的接口函数与响应类型，统一使用 `src/api/client.ts` 导出的 `request`。
+1. 在 `src/views/` 放路由入口，页面、编辑表单及交互逻辑放在对应的 `src/features/<业务>/`。相机入口 `src/views/camera/Manage.vue` 加载 `src/features/camera/management/CameraManagePage.vue`。
+2. 在 `src/features/<业务>/api/` 内编写该领域的接口函数与响应解析。相机设备接口见 `src/features/camera/device/api/api.ts`，算法任务接口见 `src/features/algorithm/tasks/api/api.ts`。各领域统一使用 `src/api/client.ts` 导出的 `request`。
 3. 后端实际控制器或接口声明 `@ModuleAccess("camera")`。控制器需要由 Spring 注册为 MVC 接口。
 4. 在菜单管理中新增 PAGE，页面路径填写 `/camera/manage`，唯一键填写 `camera`，选择所属目录。
 5. 超级管理员在创建 PAGE 的同一事务中自动关联；普通角色在角色管理中分配，使用相应用户重新进入页面验证。
@@ -71,7 +71,7 @@
 
 验证码在密码下方，左侧图片按钮支持点击和键盘换图，右侧填写 5 位字母数字。元数据与图片都准备好后才能登录；请求生成和图片加载期间禁止并行换图。图片加载失败或超过 8 秒时显示重试入口，2 分钟过期后清除图片与输入。登录失败会清空输入并生成新码；卸载页面会取消未完成的验证码请求，旧图片事件不会改变新验证码状态。前端没有关闭验证码的开关。
 
-提交时先获取加密挑战，再用 Web Crypto 的 ECDH / HKDF / AES-GCM 将账号、密码、`captchaId` 和 `captchaAnswer` 一起加密，外层请求不携带明文验证码。服务端执行验证码会话绑定、到期检查和一次性消费，前端格式提示不能代替服务端校验。主要入口是 `src/api/auth/captcha.ts`、`src/features/auth/useLoginCaptcha.ts`、`src/api/auth/cipher.ts` 和 `src/pages/auth/LoginView.vue`。生产环境仍须 HTTPS，以保护页面、公钥交换和会话 Cookie。
+提交时先获取加密挑战，再用 Web Crypto 的 ECDH / HKDF / AES-GCM 将账号、密码、`captchaId` 和 `captchaAnswer` 一起加密，外层请求不携带明文验证码。服务端执行验证码会话绑定、到期检查和一次性消费，前端格式提示不能代替服务端校验。主要入口是 `src/features/auth/api/captcha.ts`、`src/features/auth/useLoginCaptcha.ts`、`src/features/auth/api/cipher.ts` 和 `src/pages/auth/LoginView.vue`。生产环境仍须 HTTPS，以保护页面、公钥交换和会话 Cookie。
 
 服务器已完成登录，但后续身份读取或跳转失败时，界面提供“刷新页面”恢复入口，不再向已登录会话申请匿名验证码。会话已被替换等认证拒绝仍按原有会话失效流程处理。
 
@@ -99,9 +99,9 @@
 
 管理表格使用 Element Plus 的带边框表格，拖动表头边缘可调整列宽，列显隐由公共 ColumnPicker 管理；列宽在当前页面生效。业务界面的正文不再重复显示侧栏和顶部已有的标题。
 
-操作记录和服务信息位于监控面板，页面分别为 `src/views/monitor/Audit.vue`、`src/views/monitor/Server.vue`，浏览器地址与组件路径统一为 `/monitor/Audit`、`/monitor/Server`。接口集中在 `src/api/audit/`、`src/api/server/`，使用 `/audit/page`、`/audit/{id}` 和 `/server/status`，分别需要 `audit`、`server` 模块授权。新安装只执行 `platform-api/sql/streamfusion-mysql.sql` 完整文件，包含监控目录及 PAGE；`platform-api/sql/业务/` 逐表文件只供开发维护，完整 SQL 由脚本生成。现有数据库须先备份，再按实际结构和菜单差异执行定向更新；执行 SQL 与结果仅在本地 `.run` 归档，不能重跑初始化建表脚本。
+操作记录和服务信息位于监控面板，页面分别为 `src/views/monitor/Audit.vue`、`src/views/monitor/Server.vue`，浏览器地址与组件路径统一为 `/monitor/Audit`、`/monitor/Server`。接口集中在 `src/features/audit/api/`、`src/features/server/api/`，使用 `/audit/page`、`/audit/{id}` 和 `/server/status`，分别需要 `audit`、`server` 模块授权。新安装只执行 `platform-api/sql/streamfusion-mysql.sql` 完整文件，包含监控目录及 PAGE；`platform-api/sql/业务/` 逐表文件只供开发维护，完整 SQL 由脚本生成。现有数据库须先备份，再按实际结构和菜单差异执行定向更新；执行 SQL 与结果仅在本地 `.run` 归档，不能重跑初始化建表脚本。
 
-接口文档页面为 `src/views/monitor/ApiDocs.vue`，嵌入同源固定的 `public/api-docs.html`，可刷新和导出 OpenAPI JSON。文档入口检查 `api-docs` 模块授权；嵌入页从当前站点的 `/api/v3/api-docs` 读取 JSON，从 `/api/swagger-ui/` 加载资源。导出接口位于 `src/api/api-docs/`。页面错误统一使用 `PageState` 与 `RequestError`，先展示原因和恢复操作，再按需展开错误码、时间及请求标识。
+接口文档页面为 `src/views/monitor/ApiDocs.vue`，嵌入同源固定的 `public/api-docs.html`，可刷新和导出 OpenAPI JSON。文档入口检查 `api-docs` 模块授权；嵌入页从当前站点的 `/api/v3/api-docs` 读取 JSON，从 `/api/swagger-ui/` 加载资源。导出接口位于 `src/features/api-docs/api/`。页面错误统一使用 `PageState` 与 `RequestError`，先展示原因和恢复操作，再按需展开错误码、时间及请求标识。
 
 服务信息只读取当前后端运行环境、JVM、NVIDIA GPU 和项目配置的服务端口，不扫描全机所有服务。使用有界单采集线程、请求合并、默认 30 秒缓存和采集超时；页面只在进入和手动刷新时请求，不轮询。端口可达只表示 TCP 连接成功，页面不会将其显示为服务业务健康；未能读取的指标显示不可用。
 

@@ -1954,9 +1954,8 @@ class CameraStatusPlanIntegrationTest extends CameraTestSupport {
         assertThat(preview.path("channelId")).isEqualTo(second.path("cameraId"));
         assertThat(preview.path("streamProfileId").asText()).isEqualTo(main);
         assertThat(preview.path("videoSupported").asBoolean()).isTrue();
-        assertThat(preview.path("groupIds")).hasSize(2);
-        assertThat(preview.path("groupIds").toString())
-                .contains(first.path("groupId").asText(), otherGroup.path("groupId").asText());
+        assertThat(preview.path("groupIds")).hasSize(1);
+        assertThat(preview.at("/groupIds/0")).isEqualTo(otherGroup.path("groupId"));
         var command = new HashMap<>(input(List.of("7000"), 60, 24));
         command.put("targetSelections", List.of(selection));
         command.put("checkVideo", true);

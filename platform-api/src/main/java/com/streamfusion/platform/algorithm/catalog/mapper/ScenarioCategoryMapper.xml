@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.streamfusion.platform.algorithm.catalog.mapper.ScenarioCategoryMapper">
+  <sql id="category">
+    SELECT c.id, c.code, c.name, c.version, (SELECT COUNT(*)
+    FROM algo_scenario s
+    WHERE s.category = c.code) AS usage_count
+    FROM algo_scenario_category c
+  </sql>
+  <sql id="filter">
+    <if test="pattern!=null">WHERE (c.code LIKE #{pattern} ESCAPE '!' OR c.name LIKE #{pattern} ESCAPE '!')</if>
+  </sql>
+  <select id="find" resultType="com.streamfusion.platform.algorithm.catalog.pojo.vo.ScenarioCategoryVo">
+    <include refid="category"/> WHERE c.id=#{id}
+  </select>
+  <select id="lockId" resultType="long">SELECT id FROM algo_scenario_category WHERE id=#{id} FOR UPDATE</select>
+  <select id="lockCode" resultType="string">SELECT code FROM algo_scenario_category WHERE code=#{code} FOR UPDATE</select>
+  <select id="list" resultType="com.streamfusion.platform.algorithm.catalog.pojo.vo.ScenarioCategoryVo">
+    <include refid="category"/> <include refid="filter"/> ORDER BY c.id
+  </select>
+  <select id="options" resultType="com.streamfusion.platform.algorithm.catalog.pojo.vo.CategoryOptionVo">
+    SELECT c.code, c.name
+    FROM algo_scenario_category c <include refid="filter"/>
+    ORDER BY c.id
+  </select>
+</mapper>

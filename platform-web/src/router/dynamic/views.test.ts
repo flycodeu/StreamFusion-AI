@@ -10,6 +10,7 @@ describe('file-based business page resolution', () => {
     expect(availablePagePaths).toEqual([
       '/algorithm/Categories',
       '/algorithm/Scenarios',
+      '/algorithm/Tasks',
       '/camera-group/Manage',
       '/camera-scope/Manage',
       '/camera/Manage',

@@ -55,10 +55,67 @@ public class DatabaseSchemaValidator implements ApplicationRunner {
         // The catalog uses JDBC projections rather than mapped entities.
         required.put("algo_scenario_category", Set.of("id", "code", "name", "version"));
         required.put(
+                "algo_task",
+                Set.of(
+                        "id",
+                        "camera_id",
+                        "draft_json",
+                        "version",
+                        "published_version",
+                        "active_assignment_id",
+                        "desired_state",
+                        "actual_state"));
+        required.put(
+                "algo_task_version",
+                Set.of("task_id", "task_version", "camera_id", "config_json", "target_node_id"));
+        required.put(
+                "algo_task_assignment",
+                Set.of(
+                        "id",
+                        "epoch",
+                        "task_version",
+                        "spec_text",
+                        "instance_id",
+                        "reason_code",
+                        "spec_sha256",
+                        "state",
+                        "run_id",
+                        "lease_until",
+                        "accepted_at"));
+        required.put(
+                "algo_task_scenario_ref",
+                Set.of("task_id", "task_version", "binding_id", "scenario_id"));
+        required.put(
+                "algo_task_operation",
+                Set.of("actor_id", "operation_id", "request_sha256", "response_json"));
+        required.put(
+                "algo_node",
+                Set.of(
+                        "node_id",
+                        "instance_id",
+                        "name",
+                        "scenario_codes",
+                        "assignment_revision",
+                        "last_heartbeat_at"));
+        required.put(
+                "algo_task_result",
+                Set.of(
+                        "event_id",
+                        "assignment_id",
+                        "task_version",
+                        "binding_id",
+                        "observed_at",
+                        "evidence_ref",
+                        "group_id",
+                        "root_group_id",
+                        "group_path_json"));
+        required.put(
                 "algo_scenario",
                 Set.of(
                         "id",
                         "scenario_code",
+                        "defaults_json",
+                        "catalog_slot",
                         "name",
                         "category",
                         "enabled",
@@ -81,6 +138,9 @@ public class DatabaseSchemaValidator implements ApplicationRunner {
                 "camera_device_source", Set.of("source_id", "external_device_key", "device_id"));
         required.put(
                 "camera_channel_source", Set.of("source_id", "external_channel_key", "channel_id"));
+        required.put(
+                "camera_group_history",
+                Set.of("id", "subject_kind", "subject_id", "target_id", "effective_at"));
         required.put("camera_device_group", Set.of("device_id", "group_id"));
         // Layer snapshots have a composite key and use explicit mapper statements.
         required.put(
@@ -158,6 +218,17 @@ public class DatabaseSchemaValidator implements ApplicationRunner {
                         && !hasScenarioCategoryKey(connection, tables.get(table))) {
                     missing.add("algo_scenario.category -> algo_scenario_category.code");
                 }
+                if ("camera_device_group".equals(table)
+                        && !hasUniqueKey(connection, tables.get(table), List.of("device_id"))) {
+                    missing.add("camera_device_group.UNIQUE(device_id)");
+                }
+                if ("algo_scenario".equals(table)
+                        && !hasUniqueKey(
+                                connection,
+                                tables.get(table),
+                                List.of("scenario_code", "catalog_slot"))) {
+                    missing.add("algo_scenario.UNIQUE(scenario_code,catalog_slot)");
+                }
                 if ("camera_status_snapshot".equals(table)) {
                     var keyColumns = new TreeMap<Short, String>();
                     try (var keys =
@@ -190,6 +261,32 @@ public class DatabaseSchemaValidator implements ApplicationRunner {
                             + "。请按 platform-api/sql/README.md 初始化空库或备份后增量升级已有库；"
                             + "禁止在已有数据的库重放初始化脚本。");
         }
+    }
+
+    private static boolean hasUniqueKey(Connection connection, String table, List<String> columns)
+            throws SQLException {
+        var indexes = new TreeMap<String, TreeMap<Short, String>>();
+        try (var rows =
+                connection
+                        .getMetaData()
+                        .getIndexInfo(
+                                connection.getCatalog(),
+                                connection.getSchema(),
+                                table,
+                                true,
+                                false)) {
+            while (rows.next()) {
+                String name = rows.getString("INDEX_NAME");
+                String column = rows.getString("COLUMN_NAME");
+                if (name != null && column != null)
+                    indexes.computeIfAbsent(name, ignored -> new TreeMap<>())
+                            .put(
+                                    rows.getShort("ORDINAL_POSITION"),
+                                    column.toLowerCase(Locale.ROOT));
+            }
+        }
+        return indexes.values().stream()
+                .anyMatch(index -> columns.equals(new ArrayList<>(index.values())));
     }
 
     private static boolean hasScenarioCategoryKey(Connection connection, String table)

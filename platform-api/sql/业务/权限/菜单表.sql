@@ -78,3 +78,14 @@ VALUES
 -- Storage management uses the existing monitoring directory and module authorization.
 INSERT INTO sys_menu (id,parent_id,name,type,route_name,path,component_key,module_key,icon,sort_order,visible,enabled)
 VALUES (1013,1008,'图床管理','PAGE','StorageManage','/storage/manage','/storage/Manage','storage','connection',6,TRUE,TRUE);
+
+-- 算法管理初始菜单
+-- BEGIN ALGORITHM CATALOG MENU
+INSERT INTO sys_menu (id, parent_id, name, type, icon, sort_order, visible, enabled)
+VALUES (1200, NULL, '算法管理', 'DIRECTORY', 'analysis', 10, TRUE, TRUE);
+INSERT INTO sys_menu (id, parent_id, name, type, route_name, path, component_key, module_key, icon, sort_order, visible, enabled)
+VALUES
+    (1202, 1200, '任务管理', 'PAGE', 'AlgorithmTasks', '/algorithm/tasks', '/algorithm/Tasks', 'algorithm_task', 'analysis', 0, TRUE, TRUE),
+    (1107, 1200, '场景管理', 'PAGE', 'AlgorithmScenarios', '/algorithm/scenarios', '/algorithm/Scenarios', 'algorithm_catalog', 'analysis', 1, TRUE, TRUE),
+    (1201, 1200, '分类管理', 'PAGE', 'AlgorithmCategories', '/algorithm/categories', '/algorithm/Categories', 'algorithm_category', 'menu', 2, TRUE, TRUE);
+-- END ALGORITHM CATALOG MENU

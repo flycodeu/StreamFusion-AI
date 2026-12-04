@@ -5,7 +5,6 @@ export interface ScopeTreeNode {
   key: string
   groupId: string
   deviceId?: string
-  groupIds?: string[]
   kind: 'group' | 'camera' | 'action'
   name: string
   path: string
@@ -54,13 +53,12 @@ export function groupDevicesByGroup(
   const byGroup = new Map<string, ScopeCamera[]>()
   const ungrouped: ScopeCamera[] = []
   for (const cam of cameras) {
-    const knownGroups = [...new Set(cam.groupIds)].filter((id) => groupById.has(id))
-    for (const gid of knownGroups) {
-      const list = byGroup.get(gid) ?? []
+    const group = cam.groupId ?? (cam.groupIds?.length === 1 ? cam.groupIds[0] : undefined)
+    if (group && groupById.has(group)) {
+      const list = byGroup.get(group) ?? []
       list.push(cam)
-      byGroup.set(gid, list)
-    }
-    if (!knownGroups.length) {
+      byGroup.set(group, list)
+    } else {
       ungrouped.push(cam)
     }
   }
@@ -105,7 +103,6 @@ export function buildScopeTreeNodes(
         key: `device:${node.groupId}:${cam.deviceId}`,
         groupId: node.groupId,
         deviceId: cam.deviceId,
-        groupIds: cam.groupIds,
         kind: 'camera',
         name: cam.name,
         path: `${node.path} / ${cam.name}`,
@@ -134,7 +131,6 @@ export function buildScopeTreeNodes(
       key: `device:${cam.deviceId}`,
       groupId: cam.groupId ?? '',
       deviceId: cam.deviceId,
-      groupIds: cam.groupIds,
       kind: 'camera',
       name: cam.name,
       path: cam.path ? `${cam.path} / ${cam.name}` : cam.name,

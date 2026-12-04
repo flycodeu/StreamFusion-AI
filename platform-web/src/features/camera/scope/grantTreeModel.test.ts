@@ -52,16 +52,16 @@ describe('grantTreeModel', () => {
   ])
   const { groupById } = indexGroupMaps(roots)
 
-  it('indexes multi-group devices and and builds paginated tree nodes', () => {
+  it('indexes each device under its direct group and builds paginated tree nodes', () => {
     const merged = mergeDeviceEntries(new Map(), [
-      makeCamera({ deviceId: '100', name: 'NVR通道', groupIds: ['11', '12'] }),
+      makeCamera({ deviceId: '100', name: 'NVR通道', groupId: '11', groupIds: ['11'] }),
       makeCamera({ deviceId: '2', groupIds: ['11'], name: '独立相机', path: '园区 / 北门' }),
       makeCamera({ deviceId: '3', name: '未归档相机' }),
     ])
     const grouped = groupDevicesByGroup(merged.values(), groupById)
 
     expect(grouped.byGroup.get('11')?.map((c) => c.deviceId)).toEqual(['100', '2'])
-    expect(grouped.byGroup.get('12')?.map((c) => c.deviceId)).toEqual(['100'])
+    expect(grouped.byGroup.has('12')).toBe(false)
     expect(grouped.ungrouped.map((c) => c.deviceId)).toEqual(['3'])
 
     const nodes = buildScopeTreeNodes(roots, grouped, {

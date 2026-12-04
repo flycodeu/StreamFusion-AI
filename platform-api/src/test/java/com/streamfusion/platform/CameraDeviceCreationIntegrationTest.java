@@ -69,7 +69,7 @@ class CameraDeviceCreationIntegrationTest extends CameraTestSupport {
     }
 
     @Test
-    void countsTwoDevicesAndSeventeenChannelsAcrossOverlappingGroups() throws Exception {
+    void countsTwoDevicesAndSeventeenChannelsAcrossParentAndChild() throws Exception {
         var auth = admin();
         String sourceId = source(auth).path("sourceId").asText();
         String root =
@@ -103,7 +103,7 @@ class CameraDeviceCreationIntegrationTest extends CameraTestSupport {
                             .path("deviceVersion")
                             .asText();
         }
-        assignGroups(auth, recorder, version, List.of(root, child));
+        assignGroups(auth, recorder, version, List.of(root));
         var standalone = camera(auth, sourceId, "独立相机");
         String ipc = standalone.path("deviceId").asText();
         assignGroups(auth, ipc, "0", List.of(child));

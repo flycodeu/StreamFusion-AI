@@ -146,7 +146,8 @@ class CameraDeviceBrowseIntegrationTest extends CameraTestSupport {
                                 .path("groupId")
                                 .asText());
         setChannelPlacement(a, allowedGroup, "ENABLED");
-        setChannelPlacement(b, otherGroup, "ENABLED");
+        setChannelPlacement(b, allowedGroup, "ENABLED");
+        setChannelPlacement(c, otherGroup, "ENABLED");
         var filter = new CameraChannelMapper.Filter(null, null, null, null, null);
         var visibility = new Visibility(false, 999, List.of(allowedGroup));
         var visible = devices.pageVisibleDevices(new Page<>(1, 20), filter, visibility);

@@ -14,7 +14,7 @@ function parsePlacement(value: unknown) {
     deviceId: id(row.deviceId),
     version: id(row.version),
     lifecycle: string(row.lifecycle),
-    groupIds: list(row.groupIds, id),
+    groupId: row.groupId == null ? null : id(row.groupId),
   }
 }
 export async function getDevicePlacements(deviceId: string) {
@@ -38,7 +38,7 @@ export async function getGroupTree(signal?: AbortSignal) {
     })
   ).data
 }
-type DeviceGroupChange = { version: string; groupIds: string[] }
+type DeviceGroupChange = { version: string; groupId: string }
 export async function previewDeviceMove(deviceId: string, input: DeviceGroupChange) {
   return (
     await request({
@@ -50,7 +50,7 @@ export async function previewDeviceMove(deviceId: string, input: DeviceGroupChan
         const row = object(v)
         return {
           current: parsePlacement(row.current),
-          groupIds: list(row.groupIds, id),
+          groupId: id(row.groupId),
           affectedDeviceCount: integer(row.affectedDeviceCount),
           gainedUserCount: integer(row.gainedUserCount),
           lostUserCount: integer(row.lostUserCount),

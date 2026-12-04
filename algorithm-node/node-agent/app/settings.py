@@ -2,10 +2,12 @@
 
 import ipaddress
 import os
+import re
 from pathlib import Path
-from typing import Literal
+from typing import Literal, Self
+from urllib.parse import urlsplit
 
-from pydantic import Field, field_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 PROJECT_DIR = Path(__file__).resolve().parents[1]
@@ -29,6 +31,38 @@ class Settings(BaseSettings):
     log_max_bytes: int = Field(default=10 * 1024 * 1024, ge=1024, le=100 * 1024 * 1024)
     log_backups: int = Field(default=5, ge=1, le=10)
     docs_enabled: bool = True
+
+    platform_url: str = ""
+    platform_token: SecretStr | None = None
+    node_id: str = ""
+    node_name: str = Field(default="", max_length=96)
+    scenarios: dict[str, Literal["standard-1", "standard-2", "none-1"]] = Field(
+        default_factory=dict, max_length=256
+    )
+
+    @model_validator(mode="after")
+    def validate_node(self) -> Self:
+        if not (self.platform_url or self.node_id or self.platform_token or self.scenarios):
+            return self
+        url = urlsplit(self.platform_url)
+        if (
+            url.scheme != "https"
+            or not url.hostname
+            or url.username is not None
+            or url.password is not None
+            or url.query
+            or url.fragment
+        ):
+            raise ValueError("platform_url must be an HTTPS base URL")
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", self.node_id):
+            raise ValueError("invalid node_id")
+        if self.platform_token is None or not re.fullmatch(
+            r"[!-~]{32,256}", self.platform_token.get_secret_value()
+        ):
+            raise ValueError("invalid platform_token")
+        if any(not re.fullmatch(r"[a-z][a-z0-9_]{0,63}", key) for key in self.scenarios):
+            raise ValueError("invalid scenario code")
+        return self
 
     @field_validator("host")
     @classmethod

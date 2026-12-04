@@ -17,6 +17,7 @@ import com.streamfusion.platform.camera.device.mapper.CameraProfileMapper;
 import com.streamfusion.platform.camera.driver.registry.CameraAccessAdapterRegistry;
 import com.streamfusion.platform.camera.driver.spi.CameraAccessCatalog;
 import com.streamfusion.platform.camera.driver.spi.CameraProfileEvidence;
+import com.streamfusion.platform.camera.group.CameraGroupHistory;
 import com.streamfusion.platform.camera.group.CameraGroupService;
 import com.streamfusion.platform.camera.locator.CameraLocatorService;
 import com.streamfusion.platform.camera.protocol.CameraStreamProtocol;
@@ -58,6 +59,7 @@ public class CameraAccessImportService {
     private final CameraProfileMapper profiles;
     private final CameraSourceBindingMapper bindings;
     private final CameraDeviceGroupMapper memberships;
+    private final CameraGroupHistory history;
     private final CameraDeviceMapper devices;
     private final CameraGroupService groups;
     private final AuditService audit;
@@ -430,7 +432,10 @@ public class CameraAccessImportService {
         row.setUpdatedBy(actor.userId());
         devices.insert(row);
         bindings.bindDevice(sourceId, item.externalKey(), row.getId());
-        if (initialGroup != null) memberships.add(row.getId(), initialGroup);
+        if (initialGroup != null) {
+            memberships.add(row.getId(), initialGroup);
+            history.placeDevice(row.getId(), initialGroup);
+        }
         createdDevices.add(row.getId());
         return row.getId();
     }

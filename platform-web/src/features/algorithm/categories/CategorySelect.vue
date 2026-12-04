@@ -3,7 +3,7 @@ import { computed, ref } from 'vue'
 import { ElButton, ElOption, ElSelect } from 'element-plus'
 import { useAsyncLoader } from '../../../composables/useAsyncLoader'
 import RequestError from '../../../components/feedback/RequestError.vue'
-import { categoryOptions } from './api'
+import { categoryOptions } from './api/api'
 
 interface Choice {
   value: string

@@ -1,0 +1,172 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.streamfusion.platform.algorithm.task.mapper.TaskAssignmentMapper">
+  <select id="eventOwner" resultType="long">
+    SELECT task_id
+    FROM algo_task_assignment
+    WHERE id = #{id} AND task_version = #{version} AND node_id = #{node} AND instance_id = #{instance}
+  </select>
+
+  <select id="eventAuthority" resultType="com.streamfusion.platform.algorithm.task.mapper.TaskAssignmentMapper$EventAuthority">
+    SELECT started_at AS started, stopped_at AS stopped, lease_until, spec_text AS spec
+    FROM algo_task_assignment
+    WHERE task_id = #{taskId} AND id = #{id} AND task_version = #{version} AND run_id = #{run}
+  </select>
+
+  <select id="history" resultType="com.streamfusion.platform.algorithm.task.pojo.vo.TaskRunVo">
+    SELECT id AS assignment_id, epoch, task_version, node_id, state, run_id, spec_sha256 AS sha256,
+        started_at, stopped_at, lease_until, reason_code
+    FROM algo_task_assignment
+    WHERE task_id = #{taskId}
+    ORDER BY epoch DESC, task_version DESC
+    LIMIT 100
+  </select>
+
+  <select id="liveGrants" resultType="long">
+    SELECT COUNT(*)
+    FROM algo_task_assignment
+    WHERE node_id = #{node}
+      AND instance_id = #{instance}
+      AND state IN ('ACCEPTED', 'RUNNING', 'REVOKING')
+      AND lease_until>#{now}
+  </select>
+
+  <select id="inventory" resultType="com.streamfusion.platform.algorithm.task.pojo.vo.NodeAssignmentVo">
+    SELECT a.id AS assignment_id, a.task_version, a.epoch AS assignment_epoch, a.task_id,
+        CASE WHEN t.desired_state='RUNNING'
+      AND a.id=t.active_assignment_id
+      AND a.task_version=t.published_version THEN 'RUNNING' ELSE 'STOPPED' END AS desired_state,
+        a.state, a.spec_sha256 AS sha256, a.run_id
+    FROM algo_task_assignment a
+    JOIN algo_task t ON t.id = a.task_id
+    WHERE a.node_id = #{node}
+      AND a.instance_id = #{instance}
+      AND (a.state = 'REVOKING' OR (a.id = t.active_assignment_id
+      AND a.task_version = t.published_version
+      AND t.desired_state = 'RUNNING'))
+    AND (a.id>#{afterId} OR (a.id = #{afterId} AND a.task_version>#{afterVersion}))
+    ORDER BY a.id, a.task_version
+    LIMIT 101
+  </select>
+
+  <select id="owned" resultType="com.streamfusion.platform.algorithm.task.pojo.entity.TaskAssignmentEntity">
+    SELECT a.id, a.task_version AS version, a.epoch, a.task_id AS task, a.state, a.spec_sha256 AS sha,
+        a.run_id AS run, a.reason_code AS reason, a.accepted_at AS accepted, a.started_at AS started, a.lease_until AS lease
+    FROM algo_task_assignment a
+    JOIN algo_node n ON n.node_id = a.node_id AND n.instance_id = a.instance_id
+    WHERE a.node_id = #{node}
+      AND a.instance_id = #{instance}
+      AND a.id = #{id}
+      AND a.task_version = #{version}
+  </select>
+
+  <select id="content" resultType="string">
+    SELECT spec_text
+    FROM algo_task_assignment
+    WHERE id = #{id} AND task_version = #{version}
+  </select>
+
+  <update id="confirmStopped">
+    UPDATE algo_task_assignment
+    SET state = 'STOPPED', stopped_at = COALESCE(stopped_at, #{now})
+    WHERE id = #{id} AND task_version = #{version}
+  </update>
+
+  <select id="pendingRevocations" resultType="long">
+    SELECT COUNT(*)
+    FROM algo_task_assignment
+    WHERE task_id = #{taskId} AND state = 'REVOKING'
+  </select>
+
+  <update id="retireOlderVersions">
+    UPDATE algo_task_assignment
+    SET state = 'STOPPED', stopped_at = #{now}
+    WHERE task_id = #{taskId} AND id = #{id} AND task_version&lt;#{version} AND state = 'RUNNING'
+  </update>
+
+  <update id="markRunning">
+    UPDATE algo_task_assignment
+    SET state = 'RUNNING', run_id = #{run}, started_at = COALESCE(started_at, #{now}),
+        lease_until = #{until}
+    WHERE id = #{id} AND task_version = #{version}
+  </update>
+
+  <select id="otherLiveGrants" resultType="long">
+    SELECT COUNT(*)
+    FROM algo_task_assignment
+    WHERE task_id = #{taskId} AND id&lt;>#{id} AND state = 'REVOKING' AND lease_until>#{now}
+  </select>
+
+  <update id="markAccepted">
+    UPDATE algo_task_assignment
+    SET accepted_at = CASE WHEN lease_until IS NULL OR lease_until &lt;= #{now} THEN #{now}
+      ELSE COALESCE(accepted_at, #{now}) END, state = 'ACCEPTED', lease_until = #{until}
+    WHERE id = #{id} AND task_version = #{version}
+  </update>
+
+  <update id="recordDecision">
+    UPDATE algo_task_assignment
+    SET state = #{state}, reason_code = #{reason}, stopped_at = #{stopped}
+    WHERE id = #{id} AND task_version = #{version}
+  </update>
+
+  <select id="latest" resultType="com.streamfusion.platform.algorithm.task.mapper.TaskAssignmentMapper$LatestAssignment">
+    SELECT id, epoch, node_id, instance_id
+    FROM algo_task_assignment
+    WHERE task_id = #{taskId}
+    ORDER BY epoch DESC, task_version DESC
+    LIMIT 1
+  </select>
+
+  <update id="revokePendingVersions">
+    UPDATE algo_task_assignment
+    SET state = 'REVOKING'
+    WHERE id = #{id} AND state IN ('PENDING_SYNC', 'ACCEPTED', 'REJECTED')
+  </update>
+
+  <insert id="createAllocation">
+    INSERT INTO algo_task_assignment (id, task_id, task_version, epoch, node_id, instance_id, spec_text,
+        spec_sha256, state)
+    VALUES (#{id}, #{taskId}, #{version}, #{epoch}, #{node}, #{instance}, #{spec}, #{digest},
+        'PENDING_SYNC')
+  </insert>
+
+  <select id="affectedNodes" resultType="string">
+    SELECT DISTINCT node_id
+    FROM algo_task_assignment
+    WHERE task_id = #{taskId} AND state IN ('PENDING_SYNC', 'ACCEPTED', 'RUNNING', 'REJECTED')
+    ORDER BY node_id
+  </select>
+
+  <update id="revoke">
+    UPDATE algo_task_assignment
+    SET state = 'REVOKING'
+    WHERE task_id = #{taskId} AND state IN ('PENDING_SYNC', 'ACCEPTED', 'RUNNING', 'REJECTED')
+  </update>
+
+  <select id="tasksToReconcile" resultType="long">
+    SELECT t.id
+    FROM algo_task t
+    LEFT JOIN algo_task_assignment a ON a.id = t.active_assignment_id
+      AND a.task_version = t.published_version
+    LEFT JOIN algo_node n ON n.node_id = a.node_id
+    WHERE t.id>#{cursor}
+      AND t.desired_state = 'RUNNING'
+      AND (t.reason IS NULL OR t.reason&lt;>'REPUBLISH_REQUIRED') AND
+    (t.active_assignment_id IS NULL OR n.instance_id&lt;>a.instance_id OR n.last_heartbeat_at&lt;#{stale} OR
+    (a.state = 'RUNNING' AND a.lease_until&lt;=#{now}))
+    ORDER BY t.id
+    LIMIT 32
+  </select>
+
+  <select id="activeAllocation" resultType="long">
+    SELECT COUNT(*)
+    FROM algo_task_assignment a
+    JOIN algo_node n ON n.node_id = a.node_id
+    WHERE a.id = #{id}
+      AND a.task_version = #{version}
+      AND a.instance_id = n.instance_id
+      AND n.last_heartbeat_at>=#{stale}
+    AND (a.state&lt;>'RUNNING' OR a.lease_until>#{now})
+  </select>
+</mapper>

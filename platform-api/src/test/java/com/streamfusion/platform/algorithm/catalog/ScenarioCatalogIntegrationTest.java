@@ -5,6 +5,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.streamfusion.platform.algorithm.catalog.controller.ScenarioCatalogController;
 import com.streamfusion.platform.support.CameraTestSupport;
 import java.util.Map;
 import java.util.stream.Collectors;
@@ -19,12 +20,149 @@ import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandl
 @SpringBootTest(
         properties = {
             "spring.datasource.url=jdbc:h2:mem:algorithm_catalog;MODE=MySQL;DB_CLOSE_DELAY=-1",
-            "platform.auth.initial-password=Initial1!"
+            "platform.auth.initial-password=Initial1!",
+            "platform.algorithm.scenario-contracts[helmet_missing]=standard-1",
+            "platform.algorithm.scenario-contracts[phone_playing]=standard-1",
+            "platform.algorithm.scenario-contracts[gate_state]=none-1"
         })
 @AutoConfigureMockMvc
 @ActiveProfiles("it")
 class ScenarioCatalogIntegrationTest extends CameraTestSupport {
     private static final String S = "/algorithm/scenarios";
+
+    @Test
+    void unsetFieldsAlwaysResolveToFullEffectiveDefaults() throws Exception {
+        var auth = admin();
+        var values = Map.of("hitRule", "CENTER");
+        var scene =
+                write(
+                        post(S),
+                        auth,
+                        Map.of(
+                                "name",
+                                "门状态",
+                                "scenarioCode",
+                                "gate_state",
+                                "category",
+                                "PPE",
+                                "defaults",
+                                values),
+                        201);
+        assertThat(scene.at("/contract/parameterRevision").asText()).isEqualTo("standard-1");
+        assertThat(scene.at("/contract/defaults/hitRule").asText()).isEqualTo("CENTER");
+        assertThat(scene.at("/contract/defaults/confidence").asDouble()).isEqualTo(0.60);
+        assertThat(scene.at("/contract/defaults/holdSeconds").asInt()).isEqualTo(2);
+        assertThat(scene.at("/contract/defaults/cooldownSeconds").asInt()).isEqualTo(60);
+        String path = S + "/" + scene.path("id").asText();
+        var changed =
+                write(
+                        put(path),
+                        auth,
+                        Map.of(
+                                "version",
+                                "0",
+                                "name",
+                                "门状态",
+                                "category",
+                                "PPE",
+                                "defaults",
+                                Map.of("confidence", 0.81)),
+                        200);
+        assertThat(changed.at("/contract/parameterRevision").asText()).isEqualTo("standard-1");
+        assertThat(changed.at("/contract/defaults/confidence").asDouble()).isEqualTo(0.81);
+        assertThat(changed.at("/contract/defaults/holdSeconds").asInt()).isEqualTo(2);
+        assertThat(changed.at("/contract/defaults/cooldownSeconds").asInt()).isEqualTo(60);
+        assertThat(changed.at("/contract/defaults/hitRule").asText()).isEqualTo("BOTTOM_CENTER");
+        var cleared =
+                write(
+                        put(path),
+                        auth,
+                        Map.of(
+                                "version",
+                                "1",
+                                "name",
+                                "门状态",
+                                "category",
+                                "PPE",
+                                "defaults",
+                                Map.of()),
+                        200);
+        assertThat(cleared.at("/contract/parameterRevision").asText()).isEqualTo("standard-1");
+        assertThat(read(path, auth).at("/contract/defaults/confidence").asDouble()).isEqualTo(0.60);
+    }
+
+    @Test
+    void contractControlsDefaultEditsAndLegacyUpdatesPreserveThem() throws Exception {
+        var auth = admin();
+        assertThat(
+                        read(S + "/parameter-contracts", auth)
+                                .at("/phone_playing/defaults/holdSeconds")
+                                .asInt())
+                .isEqualTo(180);
+        var defaults =
+                Map.of(
+                        "confidence",
+                        0.8,
+                        "holdSeconds",
+                        3,
+                        "cooldownSeconds",
+                        90,
+                        "hitRule",
+                        "OVERLAP",
+                        "overlapFraction",
+                        0.25);
+        var scene =
+                write(
+                        post(S),
+                        auth,
+                        Map.of(
+                                "name",
+                                "安全帽",
+                                "category",
+                                "PPE",
+                                "scenarioCode",
+                                "helmet_missing",
+                                "defaults",
+                                defaults),
+                        201);
+        var path = S + "/" + scene.path("id").asText();
+        assertThat(scene.at("/contract/defaults/confidence").asDouble()).isEqualTo(0.8);
+        var renamed =
+                write(
+                        put(path),
+                        auth,
+                        Map.of("version", "0", "name", "已改名", "category", "PPE"),
+                        200);
+        assertThat(renamed.path("contract")).isEqualTo(scene.path("contract"));
+        var invalid = new java.util.HashMap<String, Object>(defaults);
+        invalid.put("confidence", 1.2);
+        write(
+                put(path),
+                auth,
+                Map.of("version", "1", "name", "已改名", "category", "PPE", "defaults", invalid),
+                400);
+        invalid.put("confidence", 0.8);
+        invalid.remove("overlapFraction");
+        write(
+                put(path),
+                auth,
+                Map.of("version", "1", "name", "已改名", "category", "PPE", "defaults", invalid),
+                400);
+        write(
+                post(S),
+                auth,
+                Map.of(
+                        "name",
+                        "积水识别",
+                        "category",
+                        "PPE",
+                        "scenarioCode",
+                        "custom_scene",
+                        "defaults",
+                        defaults),
+                201);
+        assertThat(read(path, auth)).isEqualTo(renamed);
+    }
 
     @Test
     void authorizedCrudChecksVersionAndDoesNotLetOldPagesWriteARecreatedCode() throws Exception {
@@ -135,6 +273,8 @@ class ScenarioCatalogIntegrationTest extends CameraTestSupport {
                         S + "/{id}/enable",
                         S + "/{id}/disable",
                         S + "/category-options",
+                        S + "/parameter-contracts",
+                        S + "/{id}/usage",
                         "/algorithm/scenario-categories",
                         "/algorithm/scenario-categories/{id}");
     }

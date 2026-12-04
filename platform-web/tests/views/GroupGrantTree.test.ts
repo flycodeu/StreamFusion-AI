@@ -403,10 +403,11 @@ describe('device-level grants', () => {
     ...initialCamera,
     name: '厂区 NVR',
     deviceId: '90',
-    groupIds: ['1', '3'],
+    groupId: '3',
+    groupIds: ['3'],
   }
 
-  it('removes the direct grant while leaving both inherited paths in place', async () => {
+  it('removes the direct grant while preserving independently selected group grants', async () => {
     const base = await api.getScopeGroupTree()
     api.getScopeGroupTree.mockResolvedValue([
       ...base,
@@ -414,7 +415,7 @@ describe('device-level grants', () => {
     ])
     const groupsChanged = vi.fn(),
       devicesChanged = vi.fn()
-    const both = { ...recorder, groupIds: ['3', '9'] }
+    const both = recorder
     const root = await mount({
       modelValue: ['1', '9'],
       deviceIds: ['90', '99'],
@@ -438,18 +439,18 @@ describe('device-level grants', () => {
       initialCameras: [recorder, { ...recorder }],
       'onUpdate:deviceIds': devicesChanged,
     })
-    expect(treeNode(root, 'device:1:90')).toBeDefined()
+    expect(nodes(root).some((entry) => entry.props.groupKey === 'device:1:90')).toBe(false)
     expect(treeNode(root, 'device:3:90')).toBeDefined()
     const checkboxes = nodes(root).filter(
       (entry) => entry.type === 'ElCheckbox' && entry.props['aria-label'] === '选择 厂区 NVR',
     )
-    expect(checkboxes).toHaveLength(2)
+    expect(checkboxes).toHaveLength(1)
     fire(checkboxes[0]!, 'onUpdate:modelValue', true)
     await settle()
     expect(devicesChanged).toHaveBeenCalledExactlyOnceWith(['90'])
   })
 
-  it('shows inherited coverage consistently across all device appearances', async () => {
+  it('shows inherited coverage on the device in its direct group', async () => {
     const devicesChanged = vi.fn()
     const root = await mount({
       modelValue: ['2'],
@@ -459,7 +460,7 @@ describe('device-level grants', () => {
     const checkboxes = nodes(root).filter(
       (entry) => entry.type === 'ElCheckbox' && entry.props['aria-label'] === '选择 厂区 NVR',
     )
-    expect(checkboxes).toHaveLength(2)
+    expect(checkboxes).toHaveLength(1)
     for (const checkbox of checkboxes) {
       expect(checkbox.props['model-value']).toBe(true)
       expect(checkbox.props.disabled).toBe(true)

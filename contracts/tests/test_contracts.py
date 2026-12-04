@@ -8,7 +8,7 @@ import pytest
 from jsonschema import Draft202012Validator, FormatChecker
 
 ROOT = Path(__file__).resolve().parents[1]
-NAMES = ["task-spec", "task-spec-v2", "task-admission", "runtime-event", "agent-sync-request", "agent-sync-response"]
+NAMES = ["task-spec", "task-spec-v2", "task-spec-v2.1", "task-admission", "runtime-event", "agent-sync-request", "agent-sync-response", "agent-sync-response-v1.1"]
 
 
 @pytest.mark.parametrize("name", NAMES)
@@ -76,3 +76,22 @@ def test_assignment_receipts_and_event_match_the_dispatched_binding() -> None:
     assert (issue["taskScenarioId"], issue["scenarioCode"]) == (binding["taskScenarioId"], binding["scenarioCode"])
     assert not validator.is_valid(dict(accepted, issues=[issue]))
     assert not validator.is_valid(dict(rejected, issues=[]))
+
+
+def test_task_spec_v2_1_inference_resolution() -> None:
+    validator = Draft202012Validator(load_contract("schemas", "task-spec-v2.1.schema"))
+    task = load_contract("examples", "task-spec-v2.1.example")
+    validator.validate(task)
+
+    original = copy.deepcopy(task)
+    original["inferenceResolution"] = None
+    validator.validate(original)
+
+    invalid_legacy = copy.deepcopy(task)
+    del invalid_legacy["inferenceResolution"]
+    invalid_legacy["inferenceMaxSide"] = 1280
+    assert not validator.is_valid(invalid_legacy)
+
+    invalid_bounds = copy.deepcopy(task)
+    invalid_bounds["inferenceResolution"] = {"width": 100, "height": 720}
+    assert not validator.is_valid(invalid_bounds)

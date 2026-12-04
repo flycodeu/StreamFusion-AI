@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.streamfusion.platform.algorithm.task.mapper.AlgorithmTaskMapper">
+
+  <update id="incrementVersion">
+    UPDATE algo_task
+    SET version = version+1, updated_by = #{actor}, updated_at = #{now}
+    WHERE id = #{taskId}
+  </update>
+
+  <select id="disabledScenes" resultType="long">
+    SELECT COUNT(*)
+    FROM algo_task_scenario_ref r
+    JOIN algo_scenario s ON s.id = r.scenario_id
+    WHERE r.task_id = #{taskId} AND r.task_version = #{version} AND s.enabled = FALSE
+  </select>
+
+  <update id="recordCurrentObservation">
+    UPDATE algo_task
+    SET observed_at = #{observed}
+    WHERE id = #{taskId}
+      AND active_assignment_id = #{assignmentId}
+      AND applied_version = #{version}
+      AND desired_state = 'RUNNING'
+      AND (observed_at IS NULL OR observed_at&lt;#{observed})
+  </update>
+
+  <delete id="deleteReferences">
+    DELETE FROM algo_task_scenario_ref
+    WHERE task_id = #{taskId} AND task_version = #{version}
+  </delete>
+
+  <insert id="insertReferences">
+    INSERT INTO algo_task_scenario_ref (task_id, task_version, binding_id, scenario_id)
+    VALUES
+    <foreach collection="bindings" item="b" separator=",">(#{taskId},#{version},#{b.taskScenarioId},#{b.scenarioId})</foreach>
+  </insert>
+
+  <update id="recordObservation">
+    UPDATE algo_task
+    SET observed_at = #{at}
+    WHERE id = #{taskId} AND (observed_at IS NULL OR observed_at&lt;#{at})
+  </update>
+
+</mapper>

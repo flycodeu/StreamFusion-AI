@@ -94,7 +94,7 @@ export async function createPreviewLease(input: {
   clientRequestId: string
   channelId: string
   streamProfileId?: string
-  usage: PreviewUsage
+  usage?: PreviewUsage
   videoCodecs: string[]
 }) {
   const epoch = sessionState.epoch

@@ -29,9 +29,10 @@
                (SELECT COUNT(*) <include refid="deviceChannels"/> AND c.lifecycle='ENABLED') AS enabled_count,
                (SELECT COUNT(*) <include refid="deviceChannels"/> AND c.lifecycle='DISABLED') AS disabled_count,
                (SELECT COUNT(*) <include refid="deviceChannels"/> AND c.lifecycle='PENDING_ASSIGNMENT') AS pending_count,
-               (SELECT COUNT(*) FROM camera_device_group membership WHERE membership.device_id=d.id) AS group_count,
-               (SELECT MIN(membership.group_id) FROM camera_device_group membership WHERE membership.device_id=d.id) AS group_id
+               CASE WHEN membership.group_id IS NULL THEN 0 ELSE 1 END AS group_count,
+               membership.group_id
         FROM camera_device d
+        LEFT JOIN camera_device_group membership ON membership.device_id=d.id
         <include refid="displaySource"/>
         <where>
             <if test="!visibility.superAdmin">
@@ -54,9 +55,8 @@
             <if test="filter.groups != null">
                 <choose>
                     <when test="!filter.groups.isEmpty()">
-                        AND EXISTS (SELECT 1 FROM camera_device_group placement WHERE placement.device_id=d.id
-                            AND placement.group_id IN
-                            <foreach collection="filter.groups" item="group" open="(" separator="," close=")">#{group}</foreach>)
+                        AND membership.group_id IN
+                            <foreach collection="filter.groups" item="group" open="(" separator="," close=")">#{group}</foreach>
                     </when>
                     <otherwise>AND 1=0</otherwise>
                 </choose>

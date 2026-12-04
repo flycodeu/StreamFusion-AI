@@ -53,6 +53,7 @@ $initializationSources = @(
     '图床/图床记录保留策略表.sql'
 )
 $createOnlySources = @(
+    '相机/分组归属变更表.sql',
     '巡检执行/巡检执行控制表.sql',
     '巡检执行/巡检执行预算表.sql',
     '巡检执行/巡检作业表.sql',
@@ -61,7 +62,14 @@ $createOnlySources = @(
     '巡检执行/巡检领取回执表.sql',
     '巡检执行/巡检证据表.sql',
     '算法场景/算法场景分类表.sql',
-    '算法场景/算法场景表.sql'
+    '算法场景/算法场景表.sql',
+    '算法任务/算法任务表.sql',
+    '算法任务/算法任务场景引用表.sql',
+    '算法任务/算法任务版本表.sql',
+    '算法任务/算法任务分配表.sql',
+    '算法任务/算法任务操作表.sql',
+    '算法任务/算法节点表.sql'
+    '算法任务/算法任务结果表.sql'
 )
 $names = $initializationSources + $createOnlySources
 $actual = @(Get-ChildItem -LiteralPath $businessDirectory -Filter '*.sql' -Recurse |

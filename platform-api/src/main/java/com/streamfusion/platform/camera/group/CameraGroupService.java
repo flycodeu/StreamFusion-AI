@@ -28,6 +28,7 @@ import org.springframework.transaction.annotation.*;
 public class CameraGroupService {
     private final CameraGroupMapper groups;
     private final CameraDeviceGroupMapper memberships;
+    private final CameraGroupHistory history;
     private final CameraAccessService access;
     private final CameraGroupQuery queries;
     private final CameraGroupChangePlanner changes;
@@ -140,6 +141,7 @@ public class CameraGroupService {
         row.setCreatedBy(actor.userId());
         row.setUpdatedBy(actor.userId());
         groups.insert(row);
+        history.placeGroup(row.getId(), parent);
         audit.record(
                 actor.userId(),
                 "CAMERA_GROUP",
@@ -193,6 +195,7 @@ public class CameraGroupService {
                                 .set(CameraGroupEntity::getUpdatedAt, now())
                                 .set(CameraGroupEntity::getUpdatedBy, actor.userId()));
         if (changed != 1) throw BusinessException.error(ErrorCode.VERSION_CONFLICT);
+        if (!Objects.equals(parent, current.getParentId())) history.placeGroup(gid, parent);
         audit.record(
                 actor.userId(),
                 "CAMERA_GROUP",

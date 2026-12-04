@@ -1,0 +1,96 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Algorithm node assignment inventory 1.1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "serverTime",
+    "assignmentRevision",
+    "assignments",
+    "hasMore"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": "1.1"
+    },
+    "serverTime": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "assignmentRevision": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "assignments": {
+      "type": "array",
+      "maxItems": 100,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "assignmentId",
+          "taskVersion",
+          "assignmentEpoch",
+          "taskId",
+          "desiredState",
+          "state",
+          "sha256",
+          "runId"
+        ],
+        "properties": {
+          "assignmentId": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "taskVersion": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "assignmentEpoch": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "taskId": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "desiredState": {
+            "enum": [
+              "RUNNING",
+              "STOPPED"
+            ]
+          },
+          "state": {
+            "enum": [
+              "PENDING_SYNC",
+              "ACCEPTED",
+              "REJECTED",
+              "RUNNING",
+              "REVOKING",
+              "FAILED"
+            ]
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "runId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      }
+    },
+    "hasMore": {
+      "type": "boolean"
+    }
+  }
+}

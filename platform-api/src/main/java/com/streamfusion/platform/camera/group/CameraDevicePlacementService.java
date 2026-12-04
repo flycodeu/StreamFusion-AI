@@ -6,6 +6,7 @@ import static com.streamfusion.platform.camera.request.CameraInputRules.bounded;
 import static com.streamfusion.platform.camera.request.CameraInputRules.invalid;
 
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import com.streamfusion.platform.audit.pojo.dto.AuditContextDto;
 import com.streamfusion.platform.audit.service.AuditService;
 import com.streamfusion.platform.camera.device.entity.CameraChannelEntity;
@@ -24,6 +25,7 @@ import java.time.Clock;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -40,30 +42,46 @@ public class CameraDevicePlacementService {
     private final CameraDeviceMapper devices;
     private final CameraChannelMapper channels;
     private final CameraDeviceGroupMapper memberships;
+    private final CameraGroupHistory history;
     private final CameraScopeMapper scopes;
     private final CameraGroupQuery groups;
     private final CameraGroupChangePlanner confirmations;
     private final AuditService audit;
     private final Clock clock;
 
-    public record Command(String version, List<String> groupIds, String confirmation) {}
+    public record Command(
+            String version, String groupId, List<String> groupIds, String confirmation) {
+        long target() {
+            if (groupIds != null && (groupId != null || groupIds.size() != 1)) throw invalid();
+            return DecimalInput.id(groupIds == null ? groupId : groupIds.getFirst(), "groupId");
+        }
+    }
 
-    public record Placement(
-            String deviceId, String version, String lifecycle, List<String> groupIds) {}
+    public record Placement(String deviceId, String version, String lifecycle, String groupId) {
+        @JsonProperty("groupIds")
+        public List<String> groupIds() {
+            return groupId == null ? List.of() : List.of(groupId);
+        }
+    }
 
     public record Preview(
             Placement current,
-            List<String> groupIds,
+            String groupId,
             int affectedDeviceCount,
             int gainedUserCount,
             int lostUserCount,
-            String confirmation) {}
+            String confirmation) {
+        @JsonProperty("groupIds")
+        public List<String> groupIds() {
+            return List.of(groupId);
+        }
+    }
 
     @Transactional(readOnly = true)
     public Placement get(String deviceId) {
         access.requireSuper(access.readActor());
         long id = DecimalInput.id(deviceId, "deviceId");
-        return placement(assets.device(id, false), memberships.groupsOf(id));
+        return placement(assets.device(id, false), memberships.groupOf(id));
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -82,8 +100,8 @@ public class CameraDevicePlacementService {
         lost.removeAll(access.superAdminIds(lost));
         return new Preview(
                 placement(change.device(), change.before()),
-                ids(change.after()),
-                change.before().equals(change.after()) ? 0 : 1,
+                change.after().toString(),
+                Objects.equals(change.before(), change.after()) ? 0 : 1,
                 gained.size(),
                 lost.size(),
                 confirmations.confirmation(
@@ -119,17 +137,16 @@ public class CameraDevicePlacementService {
     private Placement apply(
             CameraAccessService.Actor actor,
             CameraDeviceEntity device,
-            List<Long> before,
-            List<Long> after,
+            Long before,
+            Long after,
             AuditContextDto context) {
-        if (before.equals(after)) return placement(device, before);
+        if (after.equals(before)) return placement(device, before);
         long id = device.getId();
         long version = device.getVersion();
         long next = VersionCounter.next(version);
-        for (long group : before)
-            if (!after.contains(group)) requireWrite(memberships.remove(id, group));
-        for (long group : after)
-            if (!before.contains(group)) requireWrite(memberships.add(id, group));
+        if (before != null) requireWrite(memberships.remove(id, before));
+        requireWrite(memberships.add(id, after));
+        history.placeDevice(id, after);
         String state =
                 "PENDING_ASSIGNMENT".equals(device.getLifecycle())
                         ? "ENABLED"
@@ -164,9 +181,9 @@ public class CameraDevicePlacementService {
                 context,
                 Map.of(
                         "beforeGroupIds",
-                        ids(before),
+                        before == null ? List.of() : List.of(before.toString()),
                         "afterGroupIds",
-                        ids(after),
+                        List.of(after.toString()),
                         "beforeVersion",
                         Long.toString(version),
                         "afterVersion",
@@ -177,28 +194,19 @@ public class CameraDevicePlacementService {
     }
 
     private Change change(String deviceId, Command input) {
-        if (input == null
-                || input.groupIds() == null
-                || input.groupIds().isEmpty()
-                || input.groupIds().size() > 200) throw invalid();
+        if (input == null) throw invalid();
         long id = DecimalInput.id(deviceId, "deviceId");
         var device = assets.device(id, true);
         CameraAssetRules.requireVersion(
                 device.getVersion(), DecimalInput.version(input.version(), "version"), false);
         var tree = groups.snapshot();
-        var target =
-                input.groupIds().stream()
-                        .map(value -> DecimalInput.id(value, "groupIds"))
-                        .distinct()
-                        .sorted()
-                        .toList();
-        target.forEach(tree::require);
-        return new Change(device, memberships.groupsOf(id), target, tree);
+        long group = input.target();
+        tree.require(group);
+        return new Change(device, memberships.groupOf(id), group, tree);
     }
 
-    private Set<Long> users(List<Long> groupIds, List<Long> direct, CameraGroupTree tree) {
-        List<Long> ancestors =
-                groupIds.stream().flatMap(id -> tree.ancestors(id).stream()).distinct().toList();
+    private Set<Long> users(Long group, List<Long> direct, CameraGroupTree tree) {
+        List<Long> ancestors = tree.ancestors(group);
         var inherited = scopes.usersForGroups(ancestors);
         bounded(inherited.size());
         var users = new HashSet<>(direct);
@@ -212,20 +220,16 @@ public class CameraDevicePlacementService {
         return result;
     }
 
-    private static Placement placement(CameraDeviceEntity row, List<Long> groups) {
+    private static Placement placement(CameraDeviceEntity row, Long group) {
         return new Placement(
                 row.getId().toString(),
                 row.getVersion().toString(),
                 row.getLifecycle(),
-                ids(groups));
-    }
-
-    private static List<String> ids(List<Long> ids) {
-        return ids.stream().map(Object::toString).toList();
+                group == null ? null : group.toString());
     }
 
     private record Change(
-            CameraDeviceEntity device, List<Long> before, List<Long> after, CameraGroupTree tree) {
+            CameraDeviceEntity device, Long before, Long after, CameraGroupTree tree) {
         String proof() {
             return device.getLifecycle() + "|" + before + "|" + after;
         }

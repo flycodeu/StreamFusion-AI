@@ -1,0 +1,18 @@
+{
+  "schemaVersion": "1.1",
+  "serverTime": "2026-12-03T12:00:00Z",
+  "assignmentRevision": 3,
+  "assignments": [
+    {
+      "assignmentId": "840001",
+      "taskVersion": 2,
+      "assignmentEpoch": 1,
+      "taskId": "820001",
+      "desiredState": "RUNNING",
+      "state": "PENDING_SYNC",
+      "sha256": "cb92a0515dca30309d4ab9b8c3abd2df7bb0a3c7cd68f125d15fd3fa7a4f8c86",
+      "runId": null
+    }
+  ],
+  "hasMore": false
+}

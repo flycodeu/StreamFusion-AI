@@ -20,8 +20,8 @@ public record CameraDeviceGroupVo(
         @Schema(description = "当前筛选及授权范围内已启用的通道数") long enabledCount,
         @Schema(description = "当前筛选及授权范围内已停用的通道数") long disabledCount,
         @Schema(description = "当前筛选及授权范围内待归档的通道数") long pendingCount,
-        @Schema(description = "设备已加入的视频组数量") long groupCount,
-        @Schema(description = "仅有一个已归档分组时的完整路径，其余为空", nullable = true) String groupPath,
+        @Schema(description = "直属分组数量（0 或 1）") long groupCount,
+        @Schema(description = "直属分组的完整路径，待分配时为空", nullable = true) String groupPath,
         @Schema(description = "本地物理设备编号") String deviceId,
         @Schema(description = "设备归档和启停状态") String lifecycle,
         @Schema(description = "设备资料当前编辑版本") String version) {}

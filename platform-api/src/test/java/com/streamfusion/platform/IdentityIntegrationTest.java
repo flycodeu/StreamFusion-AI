@@ -3,6 +3,7 @@ package com.streamfusion.platform;
 import static com.streamfusion.platform.support.SecureLoginSupport.loginRequest;
 import static org.assertj.core.api.Assertions.*;
 import static org.hamcrest.Matchers.hasItem;
+import static org.hamcrest.Matchers.not;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
@@ -137,7 +138,8 @@ class IdentityIntegrationTest extends SecureLoginSupport {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.isSuperAdmin").value(true))
                 .andExpect(jsonPath("$.data.permissions").doesNotExist())
-                .andExpect(jsonPath("$.data.modules.length()").value(15))
+                .andExpect(jsonPath("$.data.modules.length()").value(16))
+                .andExpect(jsonPath("$.data.modules").value(hasItem("algorithm_task")))
                 .andExpect(jsonPath("$.data.modules").value(hasItem("algorithm_catalog")))
                 .andExpect(jsonPath("$.data.modules").value(hasItem("algorithm_category")))
                 .andExpect(jsonPath("$.data.user.status").value(1))
@@ -818,7 +820,8 @@ class IdentityIntegrationTest extends SecureLoginSupport {
         mvc.perform(get("/user/page").session(admin)).andExpect(status().isForbidden());
         mvc.perform(get("/auth/me").session(admin))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.modules.length()").value(14));
+                .andExpect(jsonPath("$.data.modules.length()").value(15))
+                .andExpect(jsonPath("$.data.modules").value(not(hasItem("user"))));
 
         jdbc.update("INSERT INTO sys_role_menu(role_id,menu_id) VALUES (1,1002)");
         mvc.perform(get("/user/page").session(admin)).andExpect(status().isOk());

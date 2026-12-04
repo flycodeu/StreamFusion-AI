@@ -4,7 +4,7 @@ import type { StreamUsage } from '../model'
 import { previewReason } from '../../../lib/media/previewReason'
 import { ApiRequestError } from '../../../lib/http/error'
 
-type PreviewInput = { channelId: string; profileId: string; usage: StreamUsage }
+type PreviewInput = { channelId: string; profileId: string; usage?: StreamUsage }
 function unavailableLease(lease: PreviewLease, fallback: string): ApiRequestError {
   const code = /^[A-Z][A-Z0-9_]{0,79}$/.test(lease.reasonCode ?? '') ? lease.reasonCode! : fallback
   return new ApiRequestError(code, previewReason(code), lease.receipt)

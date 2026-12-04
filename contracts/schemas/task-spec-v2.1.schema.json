@@ -1,0 +1,650 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.invalid/video-ai/schemas/task-spec-2.1.json",
+  "title": "Platform P0 task configuration for simulated dispatch",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "taskId",
+    "taskVersion",
+    "assignmentId",
+    "assignmentEpoch",
+    "desiredState",
+    "taskName",
+    "runMode",
+    "timezone",
+    "camera",
+    "schedule",
+    "defaultRegions",
+    "inferenceResolution",
+    "runtime",
+    "scenarios",
+    "scheduleAnchor"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": "2.1"
+    },
+    "taskId": {
+      "$ref": "#/$defs/id"
+    },
+    "taskVersion": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991
+    },
+    "assignmentId": {
+      "$ref": "#/$defs/id"
+    },
+    "assignmentEpoch": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991
+    },
+    "desiredState": {
+      "const": "RUNNING"
+    },
+    "taskName": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 160
+    },
+    "runMode": {
+      "enum": [
+        "PRODUCTION",
+        "SHADOW"
+      ]
+    },
+    "timezone": {
+      "const": "Asia/Shanghai"
+    },
+    "camera": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "deviceId",
+        "deviceName",
+        "cameraId",
+        "cameraName",
+        "streamProfileId",
+        "streamUsage",
+        "streamRef",
+        "referenceFrame",
+        "sourceResolution"
+      ],
+      "properties": {
+        "deviceId": {
+          "$ref": "#/$defs/id"
+        },
+        "deviceName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "cameraId": {
+          "$ref": "#/$defs/id"
+        },
+        "cameraName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "streamProfileId": {
+          "$ref": "#/$defs/id"
+        },
+        "streamUsage": {
+          "enum": [
+            "MAIN",
+            "SUB",
+            "THIRD",
+            "CUSTOM",
+            "UNKNOWN"
+          ]
+        },
+        "streamRef": {
+          "$ref": "#/$defs/id"
+        },
+        "referenceFrame": {
+          "anyOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "cameraId",
+                "streamProfileId",
+                "width",
+                "height"
+              ],
+              "properties": {
+                "cameraId": {
+                  "$ref": "#/$defs/id"
+                },
+                "streamProfileId": {
+                  "$ref": "#/$defs/id"
+                },
+                "width": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 32768
+                },
+                "height": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 32768
+                }
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sourceResolution": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "width",
+                "height"
+              ],
+              "properties": {
+                "width": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "height": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "schedule": {
+      "$ref": "#/$defs/schedule"
+    },
+    "defaultRegions": {
+      "$ref": "#/$defs/regions"
+    },
+    "inferenceResolution": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "width",
+            "height"
+          ],
+          "properties": {
+            "width": {
+              "type": "integer",
+              "minimum": 160,
+              "maximum": 7680
+            },
+            "height": {
+              "type": "integer",
+              "minimum": 90,
+              "maximum": 4320
+            }
+          }
+        }
+      ]
+    },
+    "runtime": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "preview",
+        "evidence"
+      ],
+      "properties": {
+        "preview": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "rawEnabled",
+            "annotatedMode",
+            "width",
+            "height",
+            "outputFps"
+          ],
+          "properties": {
+            "rawEnabled": {
+              "type": "boolean"
+            },
+            "annotatedMode": {
+              "enum": [
+                "OFF",
+                "ON_DEMAND",
+                "ALWAYS"
+              ]
+            },
+            "width": {
+              "type": "integer",
+              "minimum": 160,
+              "maximum": 7680
+            },
+            "height": {
+              "type": "integer",
+              "minimum": 90,
+              "maximum": 4320
+            },
+            "outputFps": {
+              "type": "number",
+              "minimum": 0.01,
+              "maximum": 60
+            }
+          }
+        },
+        "evidence": {
+          "$ref": "#/$defs/evidence"
+        }
+      }
+    },
+    "scenarios": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 32,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "taskScenarioId",
+          "scenarioCode",
+          "scenarioName",
+          "parameterRevision",
+          "inferFps",
+          "trackFps",
+          "params",
+          "hitRule",
+          "overlapFraction",
+          "regions",
+          "evidence"
+        ],
+        "properties": {
+          "taskScenarioId": {
+            "$ref": "#/$defs/id"
+          },
+          "scenarioCode": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[a-z][a-z0-9_]*$"
+          },
+          "scenarioName": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "parameterRevision": {
+            "enum": [
+              "standard-1",
+              "none-1",
+              "mock-1",
+              "standard-2"
+            ]
+          },
+          "inferFps": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "maximum": 60
+          },
+          "trackFps": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 120
+          },
+          "params": {
+            "type": "object",
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "string",
+                  "maxLength": 256
+                }
+              ]
+            },
+            "properties": {
+              "confidence": {
+                "type": "number",
+                "minimum": 0.05,
+                "maximum": 0.99
+              },
+              "holdSeconds": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 86400
+              },
+              "cooldownSeconds": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 86400
+              }
+            },
+            "maxProperties": 35,
+            "propertyNames": {
+              "pattern": "^[a-z][a-zA-Z0-9_]{0,63}$",
+              "not": {
+                "enum": [
+                  "constructor",
+                  "prototype",
+                  "hitRule",
+                  "overlapFraction"
+                ]
+              }
+            }
+          },
+          "hitRule": {
+            "enum": [
+              "CENTER",
+              "BOTTOM_CENTER",
+              "OVERLAP"
+            ]
+          },
+          "overlapFraction": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0001,
+                "maximum": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "regions": {
+            "$ref": "#/$defs/regions"
+          },
+          "evidence": {
+            "$ref": "#/$defs/evidence"
+          }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "parameterRevision": {
+                  "const": "none-1"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "params": {
+                  "maxProperties": 0
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "params": {
+                  "required": [
+                    "confidence",
+                    "holdSeconds",
+                    "cooldownSeconds"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "parameterRevision": {
+                  "enum": [
+                    "standard-1",
+                    "mock-1"
+                  ]
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "params": {
+                  "maxProperties": 3
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    "scheduleAnchor": {
+      "type": "string",
+      "format": "date-time"
+    }
+  },
+  "$defs": {
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$"
+    },
+    "evidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "saveRawImage",
+        "saveAnnotatedImage",
+        "preRecordSeconds",
+        "postRecordSeconds"
+      ],
+      "properties": {
+        "saveRawImage": {
+          "type": "boolean"
+        },
+        "saveAnnotatedImage": {
+          "type": "boolean"
+        },
+        "preRecordSeconds": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 300
+        },
+        "postRecordSeconds": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 300
+        }
+      }
+    },
+    "regions": {
+      "type": "array",
+      "minItems": 0,
+      "maxItems": 16,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "type",
+          "points"
+        ],
+        "properties": {
+          "type": {
+            "enum": [
+              "INCLUDE",
+              "EXCLUDE"
+            ]
+          },
+          "points": {
+            "type": "array",
+            "minItems": 3,
+            "maxItems": 16,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "x",
+                "y"
+              ],
+              "properties": {
+                "x": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1
+                },
+                "y": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "schedule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "times",
+        "shifts",
+        "shutdowns"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "CONTINUOUS",
+            "PATROL",
+            "INTERVAL"
+          ]
+        },
+        "intervalSeconds": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 604800
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "observeSeconds": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 86400
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "observeFrames": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "timeoutSeconds": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 86400
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "times": {
+          "type": "array",
+          "minItems": 0,
+          "maxItems": 48,
+          "items": {
+            "type": "string",
+            "pattern": "^(?:[01][0-9]|2[0-3]):[0-5][0-9](?::[0-5][0-9](?:\\.[0-9]{1,9})?)?$"
+          }
+        },
+        "shifts": {
+          "type": "array",
+          "minItems": 0,
+          "maxItems": 32,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "days",
+              "start",
+              "end"
+            ],
+            "properties": {
+              "days": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 7,
+                "items": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 7
+                },
+                "uniqueItems": true
+              },
+              "start": {
+                "type": "string",
+                "pattern": "^(?:[01][0-9]|2[0-3]):[0-5][0-9](?::[0-5][0-9](?:\\.[0-9]{1,9})?)?$"
+              },
+              "end": {
+                "type": "string",
+                "pattern": "^(?:[01][0-9]|2[0-3]):[0-5][0-9](?::[0-5][0-9](?:\\.[0-9]{1,9})?)?$"
+              }
+            }
+          }
+        },
+        "shutdowns": {
+          "type": "array",
+          "minItems": 0,
+          "maxItems": 32,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "start",
+              "end"
+            ],
+            "properties": {
+              "start": {
+                "type": "string",
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}"
+              },
+              "end": {
+                "type": "string",
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}"
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

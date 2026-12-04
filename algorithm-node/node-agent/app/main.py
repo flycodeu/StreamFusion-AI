@@ -1,8 +1,9 @@
-"""node-agent process foundation; no platform sync or inference."""
+"""Node-agent service lifecycle and outbound platform synchronization."""
 
+import asyncio
 import logging
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from typing import Literal
 
 from fastapi import FastAPI, Request
@@ -18,12 +19,13 @@ from app.observability import (
     restore_logging,
 )
 from app.settings import Settings
+from app.task_sync import synchronize
 
 
 class HealthResponse(BaseModel):
     status: Literal["UP"] = "UP"
     service: Literal["node-agent"] = "node-agent"
-    mode: Literal["skeleton"] = "skeleton"
+    mode: Literal["skeleton", "platform-sync"] = "skeleton"
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -39,10 +41,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             config.log_backups,
         )
         logger = logging.getLogger("streamfusion.lifecycle")
-        logger.info("Service started; mode=skeleton")
+        sync = asyncio.create_task(synchronize(config)) if config.platform_url else None
+        logger.info("Service started mode=%s", "platform-sync" if sync else "skeleton")
         try:
             yield
         finally:
+            if sync is not None:
+                sync.cancel()
+                with suppress(asyncio.CancelledError):
+                    await sync
             logger.info("Service stopping")
             restore_logging(previous)
 
@@ -78,6 +85,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @application.get("/health", response_model=HealthResponse, tags=["Health"])
     def health() -> HealthResponse:
-        return HealthResponse()
+        return HealthResponse(mode="platform-sync" if config.platform_url else "skeleton")
 
     return application

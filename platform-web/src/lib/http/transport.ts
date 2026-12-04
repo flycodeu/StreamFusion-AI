@@ -31,6 +31,14 @@ function prepare(options: TransportOptions): {
     Accept: options.responseType === 'file' ? '*/*' : 'application/json',
   })
   if (ifMatch !== undefined) headers.set('If-Match', ifMatch)
+  if (options.idempotencyKey !== undefined) {
+    if (
+      method === 'GET' ||
+      !/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(options.idempotencyKey)
+    )
+      invalid()
+    headers.set('Idempotency-Key', options.idempotencyKey)
+  }
   if (csrf !== undefined) {
     // Only dedicated CSRF headers may come from the session coordinator.
     if (

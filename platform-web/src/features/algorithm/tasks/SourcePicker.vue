@@ -1,0 +1,684 @@
+<script setup lang="ts">
+/* global HTMLElement, MouseEvent, KeyboardEvent, Node, document */
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import {
+  ElButton,
+  ElEmpty,
+  ElIcon,
+  ElInput,
+  ElOption,
+  ElPopover,
+  ElSelect,
+  ElTree,
+  vLoading,
+} from 'element-plus'
+import {
+  ArrowDown,
+  Check,
+  Folder,
+  Lock,
+  Refresh,
+  Search,
+  VideoCamera,
+  VideoPlay,
+} from '@element-plus/icons-vue'
+import type { CameraGroup } from '../../camera/groups/api/types'
+import {
+  getPreviewChannel,
+  getPreviewDeviceChannels,
+  getPreviewDevices,
+} from '../../preview/api/api'
+import type { PreviewChannel, PreviewDevice } from '../../preview/api/types'
+import { buildPreviewTree, type PreviewCatalogNode } from '../../preview/catalog/catalog-tree'
+import type { PreviewChildPage } from '../../preview/catalog/usePreviewCatalog'
+import { formatProfileSummary } from './model'
+
+const props = defineProps<{
+  cameraId: string
+  profileId: string | null
+  fixed: boolean
+}>()
+
+const emit = defineEmits<{
+  source: [channel: PreviewChannel, profile: string | null]
+  loaded: [channel: PreviewChannel]
+}>()
+
+const popoverVisible = ref(false)
+const triggerRef = ref<HTMLElement>()
+const popoverBodyRef = ref<HTMLElement>()
+const popoverRef = ref<InstanceType<typeof ElPopover>>()
+const treeRef = ref<InstanceType<typeof ElTree>>()
+
+const devices = ref<PreviewDevice[]>([])
+const groups = ref<CameraGroup[]>([])
+const childPages = ref(new Map<string, PreviewChildPage>())
+const channel = ref<PreviewChannel | null>(null)
+const query = ref('')
+const loadedQuery = ref('')
+const devicePage = ref(0)
+const deviceTotal = ref(0)
+const loadingDevices = ref(false)
+const error = ref('')
+
+const expandedKeys = new Set<string>()
+let synchronizingTree = false
+let deviceSeq = 0
+let sourceSeq = 0
+let searchTimer: ReturnType<typeof globalThis.setTimeout> | undefined
+
+const searching = computed(() => Boolean(query.value.trim()))
+const hasMoreDevices = computed(
+  () => loadedQuery.value === query.value.trim() && devices.value.length < deviceTotal.value,
+)
+const treeNodes = computed(() => buildPreviewTree(devices.value, groups.value, childPages.value))
+
+const displayBreadcrumb = computed(() => {
+  if (!channel.value) return ''
+  return channel.value.deviceName
+    ? `${channel.value.deviceName} / ${channel.value.name}`
+    : channel.value.name
+})
+
+const selectedProfileOptions = computed(() => channel.value?.profiles ?? [])
+
+async function loadDevices(append = false) {
+  const seq = ++deviceSeq
+  const name = query.value.trim()
+  const nextPage = append ? devicePage.value + 1 : 1
+  if (!append) {
+    childPages.value = new Map()
+  }
+  loadingDevices.value = true
+  error.value = ''
+  try {
+    const r = await getPreviewDevices({ page: nextPage, size: 50, name: name || undefined })
+    if (seq !== deviceSeq) return
+    const merged = append ? [...devices.value, ...r.items] : r.items
+    devices.value = [...new Map(merged.map((d) => [d.deviceId, d])).values()]
+    groups.value = r.groups
+    devicePage.value = r.page
+    deviceTotal.value = r.total
+    loadedQuery.value = name
+  } catch (e) {
+    if (seq === deviceSeq) error.value = e instanceof Error ? e.message : '加载相机目录失败'
+  } finally {
+    if (seq === deviceSeq) loadingDevices.value = false
+  }
+}
+
+async function loadDeviceChannels(deviceId: string, append = false) {
+  const map = new Map(childPages.value)
+  const existing = map.get(deviceId) ?? {
+    channels: [],
+    page: 0,
+    total: 0,
+    loading: false,
+    failed: false,
+  }
+  if (existing.loading) return
+  if (!append && existing.page > 0 && !existing.failed) return
+  if (append && existing.channels.length >= existing.total && existing.page > 0) return
+
+  const nextState: PreviewChildPage = { ...existing, loading: true, failed: false }
+  map.set(deviceId, nextState)
+  childPages.value = map
+
+  try {
+    const r = await getPreviewDeviceChannels(deviceId, {
+      page: existing.page + 1,
+      size: 50,
+    })
+    const latest = new Map(childPages.value)
+    const cur = latest.get(deviceId)
+    if (!cur) return
+    const merged = [...cur.channels, ...r.items]
+    latest.set(deviceId, {
+      channels: [...new Map(merged.map((c) => [c.channelId, c])).values()],
+      page: r.page,
+      total: r.total,
+      loading: false,
+      failed: false,
+    })
+    childPages.value = latest
+  } catch {
+    const latest = new Map(childPages.value)
+    const cur = latest.get(deviceId)
+    if (cur) {
+      latest.set(deviceId, { ...cur, loading: false, failed: true })
+      childPages.value = latest
+    }
+  }
+}
+
+async function loadCurrentChannel() {
+  const seq = ++sourceSeq
+  if (!props.cameraId) {
+    channel.value = null
+    return
+  }
+  try {
+    const c = await getPreviewChannel(props.cameraId)
+    if (seq !== sourceSeq) return
+    channel.value = c
+    emit('loaded', c)
+  } catch (e) {
+    if (seq === sourceSeq) error.value = e instanceof Error ? e.message : '读取已选通道失败'
+  }
+}
+
+function defaultProfileId(c: PreviewChannel): string | null {
+  const usable = c.profiles.filter((p) => p.enabled && p.configured)
+  return (
+    usable.find((p) => p.streamProfileId === c.defaultPreviewProfileId)?.streamProfileId ??
+    usable[0]?.streamProfileId ??
+    null
+  )
+}
+
+function pickChannel(c: PreviewChannel) {
+  popoverVisible.value = false
+  emit('source', c, defaultProfileId(c))
+}
+
+interface ExpandableNode {
+  expanded: boolean
+  expand(): void
+  collapse(): void
+}
+
+function onNodeClick(data: PreviewCatalogNode, node: ExpandableNode) {
+  if (data.kind === 'group' || data.kind === 'device') {
+    const open = !node.expanded
+    if (open) {
+      node.expand()
+      if (data.kind === 'device') void loadDeviceChannels(data.device.deviceId)
+    } else {
+      node.collapse()
+    }
+    rememberExpand(data, open)
+  } else if (data.kind === 'channel') {
+    pickChannel(data.channel)
+  } else if (data.kind === 'action' && !data.loading) {
+    void loadDeviceChannels(data.deviceId, true)
+  }
+}
+
+function onNodeExpand(data: PreviewCatalogNode) {
+  rememberExpand(data, true)
+  if (data.kind === 'device' && !synchronizingTree) {
+    void loadDeviceChannels(data.device.deviceId)
+  }
+}
+
+function onNodeCollapse(data: PreviewCatalogNode) {
+  rememberExpand(data, false)
+}
+
+function rememberExpand(data: PreviewCatalogNode, open: boolean) {
+  if (synchronizingTree || searching.value) return
+  if (open) expandedKeys.add(data.key)
+  else expandedKeys.delete(data.key)
+}
+
+function syncTreeExpansion() {
+  void nextTick(() => {
+    synchronizingTree = true
+    const walk = (items: PreviewCatalogNode[]) => {
+      for (const item of items) {
+        if (!item.children.length) continue
+        const node = treeRef.value?.getNode(item.key)
+        if ((searching.value && item.kind === 'group') || expandedKeys.has(item.key)) {
+          node?.expand()
+        } else {
+          node?.collapse()
+        }
+        walk(item.children)
+      }
+    }
+    walk(treeNodes.value)
+    synchronizingTree = false
+  })
+}
+
+function togglePicker() {
+  if (props.fixed) return
+  popoverVisible.value = !popoverVisible.value
+}
+
+function openPicker() {
+  if (props.fixed) return
+  popoverVisible.value = true
+}
+
+function handleOutsideMouseDown(e: MouseEvent) {
+  if (!popoverVisible.value) return
+  const target = e.target as Node | null
+  if (!target) return
+  if (triggerRef.value?.contains(target) || popoverBodyRef.value?.contains(target)) return
+  popoverVisible.value = false
+}
+
+function handleEscapeKey(e: KeyboardEvent) {
+  if (popoverVisible.value && e.key === 'Escape') {
+    popoverVisible.value = false
+  }
+}
+
+watch([treeNodes, searching], syncTreeExpansion, { immediate: true })
+
+watch(query, () => {
+  globalThis.clearTimeout(searchTimer)
+  searchTimer = globalThis.setTimeout(() => void loadDevices(false), 250)
+})
+
+watch(popoverVisible, (open) => {
+  if (open && !devices.value.length && !loadingDevices.value) {
+    void loadDevices(false)
+  }
+  if (open) {
+    if (!expandedKeys.size && treeNodes.value.length && treeNodes.value[0].kind === 'group') {
+      expandedKeys.add(treeNodes.value[0].key)
+    }
+    syncTreeExpansion()
+    void nextTick(() => {
+      const popper = (
+        popoverRef.value as
+          { popperRef?: { popperInstanceRef?: { update?: () => void } } } | undefined
+      )?.popperRef?.popperInstanceRef
+      popper?.update?.()
+    })
+  }
+})
+
+watch(() => props.cameraId, loadCurrentChannel)
+
+onMounted(() => {
+  document.addEventListener('mousedown', handleOutsideMouseDown)
+  document.addEventListener('keydown', handleEscapeKey)
+  void loadDevices(false)
+  void loadCurrentChannel()
+})
+
+onBeforeUnmount(() => {
+  globalThis.clearTimeout(searchTimer)
+  document.removeEventListener('mousedown', handleOutsideMouseDown)
+  document.removeEventListener('keydown', handleEscapeKey)
+})
+
+defineExpose({ openPicker })
+</script>
+
+<template>
+  <div class="source-picker">
+    <div class="source-field source-field--channel">
+      <span class="source-field__label">监控通道</span>
+      <button
+        ref="triggerRef"
+        type="button"
+        class="channel-trigger"
+        :class="{
+          'is-open': popoverVisible,
+          'is-disabled': fixed,
+          'is-placeholder': !displayBreadcrumb,
+        }"
+        :disabled="fixed"
+        :title="fixed ? '发布后不可换通道，跨通道请复制新建' : displayBreadcrumb || '选择监控通道'"
+        aria-label="选择监控通道"
+        @mousedown.stop
+        @click="togglePicker"
+      >
+        <ElIcon class="channel-trigger__icon"><VideoCamera /></ElIcon>
+        <span class="channel-trigger__text">
+          {{ displayBreadcrumb || '选择监控通道' }}
+        </span>
+        <ElIcon v-if="fixed" class="channel-trigger__suffix"><Lock /></ElIcon>
+        <ElIcon
+          v-else
+          class="channel-trigger__suffix channel-trigger__arrow"
+          :class="{ 'is-rotated': popoverVisible }"
+        >
+          <ArrowDown />
+        </ElIcon>
+      </button>
+
+      <ElPopover
+        ref="popoverRef"
+        :visible="popoverVisible"
+        :virtual-ref="triggerRef"
+        virtual-triggering
+        placement="bottom-start"
+        :width="440"
+        :offset="6"
+        :teleported="true"
+        popper-class="task-channel-tree-popover"
+      >
+        <div ref="popoverBodyRef" class="tree-popover" @mousedown.stop>
+          <div class="tree-popover__search">
+            <ElInput v-model="query" :prefix-icon="Search" clearable placeholder="搜索设备名称" />
+            <ElButton
+              :icon="Refresh"
+              :loading="loadingDevices"
+              circle
+              text
+              aria-label="刷新设备目录"
+              @click="loadDevices(false)"
+            />
+          </div>
+
+          <div v-loading="loadingDevices && !devices.length" class="tree-popover__body">
+            <ElTree
+              v-if="treeNodes.length"
+              ref="treeRef"
+              class="channel-tree"
+              :data="treeNodes"
+              node-key="key"
+              :props="{ label: 'label', children: 'children' }"
+              :expand-on-click-node="false"
+              empty-text="暂无可选相机"
+              @node-click="onNodeClick"
+              @node-expand="onNodeExpand"
+              @node-collapse="onNodeCollapse"
+            >
+              <template #default="{ data }">
+                <ElButton
+                  v-if="data.kind === 'action'"
+                  link
+                  type="primary"
+                  size="small"
+                  :disabled="data.loading"
+                  @click.stop="loadDeviceChannels(data.deviceId, true)"
+                >
+                  {{ data.label }}
+                </ElButton>
+                <div
+                  v-else
+                  class="tree-node"
+                  :class="[
+                    `tree-node--${data.kind}`,
+                    {
+                      'is-selected': data.kind === 'channel' && data.channel.channelId === cameraId,
+                    },
+                  ]"
+                  :title="data.label"
+                >
+                  <ElIcon class="tree-node__icon">
+                    <Folder v-if="data.kind === 'group'" />
+                    <VideoCamera v-else-if="data.kind === 'device'" />
+                    <VideoPlay v-else />
+                  </ElIcon>
+                  <span class="tree-node__label">{{ data.label }}</span>
+                  <span v-if="data.kind === 'device'" class="tree-node__badge">
+                    {{ data.device.channelCount }} 路
+                  </span>
+                  <ElIcon
+                    v-if="data.kind === 'channel' && data.channel.channelId === cameraId"
+                    class="tree-node__check"
+                  >
+                    <Check />
+                  </ElIcon>
+                </div>
+              </template>
+            </ElTree>
+
+            <ElEmpty
+              v-else-if="!loadingDevices"
+              :image-size="52"
+              :description="searching ? '未找到匹配设备' : '暂无可用通道'"
+            />
+          </div>
+
+          <div class="tree-popover__footer">
+            <div class="tree-popover__counts">
+              <span class="sf-count-pill">已加载 {{ devices.length }} 台</span>
+              <span class="sf-count-pill">共 {{ deviceTotal }} 台</span>
+            </div>
+            <ElButton
+              v-if="hasMoreDevices"
+              link
+              type="primary"
+              size="small"
+              :loading="loadingDevices"
+              @click="loadDevices(true)"
+            >
+              加载更多
+            </ElButton>
+          </div>
+        </div>
+      </ElPopover>
+    </div>
+
+    <div class="source-field source-field--profile">
+      <span class="source-field__label">视频码流</span>
+      <ElSelect
+        :model-value="profileId ?? undefined"
+        :disabled="!channel"
+        placeholder="请先选择通道"
+        class="profile-select"
+        @change="(p: string) => channel && emit('source', channel, p)"
+      >
+        <ElOption
+          v-for="p in selectedProfileOptions"
+          :key="p.streamProfileId"
+          :disabled="!p.enabled || !p.configured"
+          :value="p.streamProfileId"
+          :label="formatProfileSummary(p)"
+        />
+      </ElSelect>
+    </div>
+
+    <p v-if="error" class="source-error" role="alert">{{ error }}</p>
+  </div>
+</template>
+
+<style scoped>
+.source-picker {
+  display: grid;
+  grid-template-columns: minmax(220px, 1.25fr) minmax(200px, 1fr);
+  gap: 12px;
+  align-items: center;
+}
+
+.source-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.source-field__label {
+  flex-shrink: 0;
+  font-size: var(--sf-fs-sub);
+  font-weight: 500;
+  color: var(--sf-text-regular);
+  white-space: nowrap;
+}
+
+.channel-trigger {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+  height: 34px;
+  padding: 0 11px;
+  border: 1px solid var(--sf-border);
+  border-radius: var(--sf-radius-sm);
+  background: var(--sf-surface);
+  color: var(--sf-text-primary);
+  font-size: var(--sf-fs-sub);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    border-color 0.15s ease,
+    box-shadow 0.15s ease;
+}
+
+.channel-trigger:hover:not(:disabled) {
+  border-color: var(--sf-border-strong);
+}
+
+.channel-trigger.is-open {
+  border-color: var(--sf-primary);
+  box-shadow: 0 0 0 2px var(--sf-primary-soft);
+}
+
+.channel-trigger.is-disabled {
+  background: var(--sf-surface-subtle);
+  color: var(--sf-text-secondary);
+  cursor: not-allowed;
+}
+
+.channel-trigger.is-placeholder .channel-trigger__text {
+  color: var(--sf-text-muted);
+}
+
+.channel-trigger__icon {
+  color: var(--sf-primary);
+  flex-shrink: 0;
+}
+
+.channel-trigger__text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.channel-trigger__suffix {
+  color: var(--sf-text-muted);
+  flex-shrink: 0;
+  transition: transform 0.18s ease;
+}
+
+.channel-trigger__arrow.is-rotated {
+  transform: rotate(180deg);
+}
+
+.profile-select {
+  flex: 1;
+  min-width: 0;
+}
+
+.profile-select :deep(.el-select__wrapper) {
+  min-height: 34px;
+}
+
+.source-error {
+  grid-column: 1 / -1;
+  margin: 0;
+  font-size: var(--sf-fs-sub);
+  color: var(--sf-danger);
+}
+
+.tree-popover {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.tree-popover__search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.tree-popover__body {
+  max-height: 340px;
+  min-height: 150px;
+  overflow: auto;
+  padding-right: 4px;
+}
+
+.channel-tree {
+  background: transparent;
+  --el-tree-node-content-height: 34px;
+  --el-tree-node-hover-bg-color: var(--sf-surface-subtle);
+}
+
+.channel-tree :deep(.el-tree-node__content) {
+  border-radius: var(--sf-radius-sm);
+  padding-right: 8px;
+  margin-bottom: 2px;
+}
+
+.tree-node {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+  padding: 2px 4px;
+  border-radius: var(--sf-radius-sm);
+}
+
+.tree-node.is-selected {
+  color: var(--sf-primary-active);
+  font-weight: 600;
+}
+
+.tree-node--group .tree-node__label {
+  font-weight: 600;
+  color: var(--sf-text-primary);
+}
+
+.tree-node__icon {
+  flex-shrink: 0;
+  color: var(--sf-text-secondary);
+}
+
+.tree-node--device .tree-node__icon {
+  color: var(--sf-primary);
+}
+
+.tree-node--channel .tree-node__icon {
+  color: #0ea5e9;
+}
+
+.tree-node__label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--sf-fs-sub);
+}
+
+.tree-node__badge {
+  flex-shrink: 0;
+  padding: 1px 7px;
+  border-radius: var(--sf-radius-pill);
+  background: var(--sf-surface-muted);
+  color: var(--sf-text-secondary);
+  font-size: 11px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.tree-node__check {
+  flex-shrink: 0;
+  color: var(--sf-primary);
+}
+
+.tree-popover__footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--sf-border);
+}
+
+.tree-popover__counts {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+@media (max-width: 720px) {
+  .source-picker {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+</style>

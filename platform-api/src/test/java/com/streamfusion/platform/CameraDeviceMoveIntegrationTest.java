@@ -177,7 +177,7 @@ class CameraDeviceMoveIntegrationTest extends CameraTestSupport {
     }
 
     @Test
-    void ordinaryAccountSeesAllDeviceMemberGroupsButCannotMoveDevice() throws Exception {
+    void ordinaryAccountSeesDirectGroupAndItsAncestorsButCannotMoveDevice() throws Exception {
         var auth = admin();
         device(auth, 2);
         String root = group(auth, "厂区"), hidden = group(auth, "隐藏区域");
@@ -186,7 +186,7 @@ class CameraDeviceMoveIntegrationTest extends CameraTestSupport {
                         .path("groupId")
                         .asText();
         setChannelPlacement(801L, child, "ENABLED");
-        setChannelPlacement(802L, hidden, "ENABLED");
+        setChannelPlacement(802L, child, "ENABLED");
         String user =
                 write(post("/user"), auth, Map.of("username", "TreeViewer"), 201)
                         .path("id")
@@ -213,9 +213,9 @@ class CameraDeviceMoveIntegrationTest extends CameraTestSupport {
                                 .isForbidden());
         write(put("/camera-devices/701"), worker, Map.of("version", "0", "localName", "越权改名"), 403);
         var tree = read("/camera-groups/tree", worker);
-        assertThat(tree).hasSize(3);
+        assertThat(tree).hasSize(2);
         for (var node : tree) {
-            assertThat(node.path("groupId").asText()).isIn(root, child, hidden);
+            assertThat(node.path("groupId").asText()).isIn(root, child);
             assertThat(node.path("visibleDeviceCount").asInt()).isOne();
         }
         write(

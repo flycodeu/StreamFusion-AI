@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.streamfusion.platform.algorithm.task.mapper.TaskVersionMapper">
+  <select id="versions" resultType="com.streamfusion.platform.algorithm.task.pojo.entity.TaskVersionEntity">
+    SELECT task_id, task_version, camera_id, target_node_id, config_json, published_by, published_at
+    FROM algo_task_version
+    WHERE task_id = #{taskId}
+    ORDER BY task_version DESC
+    LIMIT 100
+  </select>
+
+  <select id="configuration" resultType="string">
+    SELECT config_json
+    FROM algo_task_version
+    WHERE task_id = #{taskId} AND task_version = #{version}
+  </select>
+
+  <insert id="publishVersion">
+    INSERT INTO algo_task_version (task_id, task_version, camera_id, target_node_id, config_json,
+        published_by, published_at)
+    VALUES (#{taskId}, #{taskVersion}, #{cameraId}, #{targetNodeId}, #{configJson}, #{publishedBy},
+        #{publishedAt})
+  </insert>
+</mapper>

@@ -1,0 +1,21 @@
+CREATE TABLE algo_task (
+    id BIGINT NOT NULL PRIMARY KEY,
+    camera_id BIGINT NOT NULL,
+    stream_profile_id BIGINT,
+    name VARCHAR(160) NOT NULL,
+    draft_json MEDIUMTEXT,
+    version BIGINT NOT NULL DEFAULT 0,
+    published_version BIGINT NOT NULL DEFAULT 0,
+    desired_state VARCHAR(16) NOT NULL,
+    actual_state VARCHAR(24) NOT NULL,
+    active_assignment_id BIGINT,
+    applied_version BIGINT,
+    reason VARCHAR(128),
+    observed_at DATETIME(6),
+    created_by BIGINT NOT NULL,
+    updated_by BIGINT NOT NULL,
+    updated_at DATETIME(6) NOT NULL,
+    CONSTRAINT fk_algo_task_channel FOREIGN KEY(camera_id) REFERENCES camera_channel(id),
+    CONSTRAINT fk_algo_task_profile FOREIGN KEY(camera_id,stream_profile_id) REFERENCES camera_stream_profile(channel_id,id),
+    INDEX ix_algo_task_camera(camera_id,updated_at,id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='算法任务工作副本和期望状态';

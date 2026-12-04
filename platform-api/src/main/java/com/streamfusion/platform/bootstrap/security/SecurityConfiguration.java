@@ -1,5 +1,7 @@
 package com.streamfusion.platform.bootstrap.security;
 
+import com.streamfusion.platform.algorithm.task.config.AlgorithmNodeProperties;
+import com.streamfusion.platform.algorithm.task.security.AlgorithmNodeAuthentication;
 import com.streamfusion.platform.common.exception.BusinessException;
 import com.streamfusion.platform.common.exception.ErrorCode;
 import com.streamfusion.platform.common.web.ApiErrorWriter;
@@ -29,6 +31,34 @@ import org.springframework.security.web.csrf.HttpSessionCsrfTokenRepository;
 @Configuration
 @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
 public class SecurityConfiguration {
+    @Bean
+    @Order(0)
+    SecurityFilterChain algorithmNodes(
+            HttpSecurity http, ApiErrorWriter writer, AlgorithmNodeProperties properties)
+            throws Exception {
+        http.securityMatcher("/internal/algo/v1/**")
+                .authorizeHttpRequests(r -> r.anyRequest().hasRole("ALGORITHM_NODE"))
+                .csrf(AbstractHttpConfigurer::disable)
+                .securityContext(
+                        c ->
+                                c.securityContextRepository(
+                                        new org.springframework.security.web.context
+                                                .NullSecurityContextRepository()))
+                .sessionManagement(
+                        s ->
+                                s.sessionCreationPolicy(
+                                        org.springframework.security.config.http
+                                                .SessionCreationPolicy.STATELESS))
+                .requestCache(AbstractHttpConfigurer::disable)
+                .httpBasic(AbstractHttpConfigurer::disable)
+                .formLogin(AbstractHttpConfigurer::disable)
+                .logout(AbstractHttpConfigurer::disable)
+                .addFilterAfter(
+                        new AlgorithmNodeAuthentication(properties, writer),
+                        SecurityContextHolderFilter.class);
+        return http.build();
+    }
+
     @Bean
     @Order(1)
     SecurityFilterChain inspectionEvidenceChain(

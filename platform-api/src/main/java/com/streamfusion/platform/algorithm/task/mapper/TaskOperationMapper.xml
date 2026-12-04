@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.streamfusion.platform.algorithm.task.mapper.TaskOperationMapper">
+  <select id="operation" resultType="com.streamfusion.platform.algorithm.task.pojo.entity.TaskOperationEntity">
+    SELECT actor_id, operation_id, task_id, camera_id, previous_camera_id, request_sha256, response_json,
+        created_at
+    FROM algo_task_operation
+    WHERE actor_id = #{actor} AND operation_id = #{operation}
+  </select>
+
+  <insert id="saveOperation">
+    INSERT INTO algo_task_operation (actor_id, operation_id, task_id, camera_id, previous_camera_id,
+        request_sha256, response_json, created_at)
+    VALUES (#{actorId}, #{operationId}, #{taskId}, #{cameraId}, #{previousCameraId}, #{requestSha256},
+        #{responseJson}, #{createdAt})
+  </insert>
+</mapper>

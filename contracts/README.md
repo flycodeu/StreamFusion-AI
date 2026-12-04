@@ -1,9 +1,10 @@
 # 公共协议与 API 约定
 
-场景目录已经实现。任务下发、算法接单和真实推理按 P0-02、P0-03、P1/P2 实施。公共报文使用独立的 Draft 2020-12 Schema 和可离线验证的合成样例。
+平台已实现任务编排、配置快照、节点登记和回执。视频推理在 P2 接入。公共报文使用独立的 Draft 2020-12 Schema 和可离线验证的合成样例。
 
 | 消息 | 使用方式 |
 |---|---|
+| [任务 TaskSpec 2.1](schemas/task-spec-v2.1.schema.json) · [样例](examples/task-spec-v2.1.example.json) | 任务管理与节点同步使用的扩展版本。记录源通道与码流、发布名称、按编码展开的参数、原帧归一化区域、观察计划及分绑定取证。 |
 | [TaskSpec 2.0](schemas/task-spec-v2.schema.json) · [下发样例](examples/task-spec-v2.example.json) | 新任务以 `taskScenarioId` 区分绑定，`scenarioCode` 标识双方约定的业务能力。相机、授权码流引用及任务配置在任务内；算法服务解析执行实现。 |
 | [任务接单 1.0](schemas/task-admission.schema.json) · [接受](examples/task-admission.example.json) · [拒绝](examples/task-admission-rejected.example.json) | 整份任务检查通过后答复 ACCEPTED。拒绝时返回具体绑定、原编码和原因。回执按任务版本和分配身份匹配，首次有效观察另报实际运行。 |
 | [Runtime Event 1.0](schemas/runtime-event.schema.json) | 事件保留原编码、taskScenarioId、taskId、runId、代次和修订，支持同一场景在不同点位独立布控。 |
@@ -12,11 +13,37 @@
 
 同一分配的任务版本与原回执可重放。若同一键对应的任务内容发生冲突，拒绝覆盖。已停用场景禁止新布控；运行中的任务使用发布时的配置快照，迟到事件按原任务绑定入账。若目标节点尚未接入或能力过期，平台显示待确认。若算法服务明确拒绝，则展示其返回的 `UNSUPPORTED_SCENARIO_CODE`（没有此编码）、`SCENARIO_NOT_READY`（已知但当前无法执行）或 `UNSUPPORTED_SCENARIO_PARAMS`。预检和运行的时间点不同，接单回执不代替首帧。协议例中的 `params` 只传双方约定的任务参数。
 
+[节点控制请求 Schema](schemas/node-task-requests.schema.json) · [分配清单 1.1](schemas/agent-sync-response-v1.1.schema.json) · [清单样例](examples/agent-sync-response-v1.1.example.json)
+
+### 任务管理与节点接入
+
+任务页通过会话操作草稿、发布、启停和删除。平台冻结 TaskSpec 2.1 的 UTF-8 字节及 SHA-256。没有兼容节点时，发布成功后进入等待分配。同通道可改码流并复核区域，跨通道复制为新任务。结果和运行引用保留原任务版本，停用和删除均按原分配撤销。
+
+算法节点主动连接 HTTPS 下的 `/internal/algo/v1`，所有请求携带 `X-Node-Id` 和独立的 Bearer 凭据。平台以 `platform.algorithm.node-tokens[节点ID]` 配置逐节点凭据。每次开机生成实例 UUID，后续取快照、回执、观察窗口、取址和事件请求在 `X-Agent-Instance` 提交它。注册和同步使用正文中的 `instanceId`。同一节点的旧实例仍有心跳或执行租期时，新实例注册返回 409。
+
+| 调用 | 内容 |
+|---|---|
+| POST /nodes/register | 上报 name、instanceId、taskSpecVersions 和 scenarios（场景编码到参数修订的映射）。节点可以同时登记目录之外的场景编码。原部署配置 `platform.algorithm.scenario-contracts` 继续提供旧场景预设。分配时按已发布的场景编码和修订匹配节点上报的能力。新发布的 standard-1 在平台合并任务覆盖、场景默认和系统推荐值后下发完整的 confidence、holdSeconds 和 cooldownSeconds。历史 none-1 使用空参数。 |
+| POST /nodes/sync | 上报 instanceId，以 afterId、afterVersion 游标分页。返回 1.1 清单、服务端时间、assignmentRevision、分配和 hasMore。每页最多 100 项。 |
+| GET /nodes/watch | sinceRevision 与可选 seconds（0～25）。提交分配后唤醒同实例内等待的请求，周期同步从数据库补齐变更。 |
+| GET /assignments/{id}/versions/{version}/spec 或 /windows | spec 返回原始 JSON 字节和摘要 ETag。推理分辨率只使用 inferenceResolution，指定时包含 width 和 height，原画质为 null。windows 返回从当前时刻起的有限 UTC 半开观察窗口，周期锚定在冻结的 scheduleAnchor。 |
+| POST /assignments/{id}/versions/{version}/receipts | 每条回执带 assignmentEpoch 和 sha256。ACCEPTED 表示接单，RUNNING 携带节点自己的 runId 和可选 observedAt。两者签发 45 秒租期。REJECTED、FAILED 携带 reasonCode，STOPPED 确认原分配撤销。 |
+| POST /assignments/{id}/versions/{version}/stream | 当前分配在有效租期内按冻结档案兑换地址。含相机用户名密码的地址仅向部署配置 `platform.algorithm.credentialed-stream-nodes` 明确指定的节点发放。静态相机口令遵循相机本身的轮换策略。 |
+| POST /events | 携带 eventId、assignmentId、taskVersion、runId、bindingId、observedAt 及可选 evidenceRef。服务端复核原运行的观察时段和取证开关。同事件 ID 同内容重报只保存一条。 |
+
+TaskSpec 和 1.1 同步清单直接返回协议正文，其他成功调用使用平台的 R 外壳。Agent 自带同步进程可登记、守候、核对摘要、持久保存接单和处理撤销。运行及检测结果由实际执行方报告。[节点配置](../algorithm-node/README.md)
+
 在仓库根目录执行离线验证：
 
 ```powershell
 uv run --project algorithm-node/node-agent --locked python -m pytest contracts/tests -q
 ```
+
+### 场景扩展参数和设备归属
+
+任务仍使用 TaskSpec 2.1。节点在注册的场景能力中声明 `standard-2` 即可接收基础参数和扩展的数值、布尔或文本字段，也可处理 `standard-1`。任务显式覆盖优先于场景默认，未配置默认的扩展项在 `scenarios[].params` 中省略。旧版本重新启动时，平台在新分配上用启动时的场景默认值补全缺失的扩展字段。旧值、已发布配置和正在运行的分配保持冻结。仅支持旧修订的节点仍可执行原来按旧修订发布的任务。
+
+`camera.cameraId` 标识通道，`camera.deviceId` 标识设备。平台按 `observedAt` 获取设备当时的直属组和祖先链并保存到结果。结果查询返回 `groupId` 和 `rootGroupId`，均为十进制字符串；没有完整历史时为空。节点只上报观察时刻和分配标识。
 
 ## HTTP 基础约定
 
@@ -73,4 +100,4 @@ Python 非 404/405 的显式 HTTPException 当前返回 HTTP_ERROR，
 
 - Java：`/v3/api-docs`提供OpenAPI JSON，prod默认关闭；管理端监控面板提供固定同源Swagger UI嵌入和JSON导出。
 - Agent / Runtime：/openapi.json 与 /docs，DOCS_ENABLED=false 可关闭。
-- 上述管理接口已实现；TaskSpec、Runtime Event、Agent Sync的Schema仍不是已经上线的任务/视频业务路由。
+- 上述管理接口已实现；机器接口见上表。Runtime Event 1.0 用于节点内交接。

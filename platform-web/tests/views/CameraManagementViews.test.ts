@@ -1078,12 +1078,12 @@ describe('camera management interaction boundaries', () => {
     expect(nodes(root).some((n) => n.type === 'ElButton' && text(n) === '预览')).toBe(false)
   })
 
-  it('saves multiple group memberships on the device after previewing their impact', async () => {
-    const current = { deviceId: '100', version: '4', lifecycle: 'ENABLED', groupIds: ['31'] }
+  it('moves a device to one group after previewing its impact', async () => {
+    const current = { deviceId: '100', version: '4', lifecycle: 'ENABLED', groupId: '31' }
     api.getDevicePlacements.mockResolvedValue(current)
     api.previewDeviceMove.mockResolvedValue({
       current,
-      groupIds: ['30', '31'],
+      groupId: '30',
       affectedDeviceCount: 1,
       gainedUserCount: 1,
       lostUserCount: 0,
@@ -1098,21 +1098,21 @@ describe('camera management interaction boundaries', () => {
     })
     const tree = nodes(root).find((n) => n.type === 'ElTreeSelect')!
     expect(api.getDevicePlacements).toHaveBeenCalledExactlyOnceWith('100')
-    expect(tree.props.multiple).toBeDefined()
-    expect(tree.props.modelValue).toEqual(['31'])
+    expect(tree.props.multiple).toBeUndefined()
+    expect(tree.props.modelValue).toBe('31')
     expect(button(root, '下一步：确认影响').props.disabled).toBe(true)
-    ;(tree.props['onUpdate:modelValue'] as (v: string[]) => void)(['30', '31'])
+    ;(tree.props['onUpdate:modelValue'] as (v: string) => void)('30')
     await settle()
     await click(root, '下一步：确认影响')
     expect(api.previewDeviceMove).toHaveBeenCalledWith('100', {
       version: '4',
-      groupIds: ['30', '31'],
+      groupId: '30',
     })
     expect(text(root)).toContain('影响 1 台设备')
     await click(root, '保存设备分组')
     expect(api.moveDevice).toHaveBeenCalledExactlyOnceWith('100', {
       version: '4',
-      groupIds: ['30', '31'],
+      groupId: '30',
       confirmation: 'proof',
     })
     expect(api.updateCamera).not.toHaveBeenCalled()
@@ -1599,8 +1599,8 @@ describe('camera management interaction boundaries', () => {
   it('continues with the confirmed group only after placement succeeds', async () => {
     const changed = vi.fn()
     api.previewDeviceMove.mockResolvedValue({
-      current: { version: '4', groupIds: [] },
-      groupIds: ['30'],
+      current: { version: '4', groupId: null },
+      groupId: '30',
       affectedDeviceCount: 1,
       gainedUserCount: 0,
       lostUserCount: 0,
