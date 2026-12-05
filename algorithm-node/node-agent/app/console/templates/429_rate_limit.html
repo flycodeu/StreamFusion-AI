@@ -1,0 +1,18 @@
+{% load static %}
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>请求过于频繁 · StreamFusion</title>
+    <link rel="stylesheet" href="{% static 'console/node.css' %}">
+  </head>
+  <body class="node-recovery">
+    <main>
+      <div class="sf-recovery-badge">HTTP 429</div>
+      <h1>登录请求过多，请稍后重试。</h1>
+      <p>已触发短时登录频率限制，请约 1 分钟后刷新重试。</p>
+      <a class="node-button" href="{% url 'admin:login' %}">返回登录页</a>
+    </main>
+  </body>
+</html>

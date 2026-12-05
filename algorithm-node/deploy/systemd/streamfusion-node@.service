@@ -1,0 +1,25 @@
+[Unit]
+Description=StreamFusion algorithm node (%i)
+After=network.target
+StartLimitIntervalSec=60
+StartLimitBurst=3
+
+[Service]
+Type=exec
+User=streamfusion
+Group=streamfusion
+WorkingDirectory=/opt/streamfusion/algorithm-node/%i
+StateDirectory=streamfusion/%i
+StateDirectoryMode=0750
+Environment=SF_NODE_ENV=prod
+Environment=SF_AGENT_WORK_DIR=/var/lib/streamfusion/%i
+Environment=SF_RUNTIME_WORK_DIR=/var/lib/streamfusion/%i
+ExecStart=/opt/streamfusion/algorithm-node/%i/.venv/bin/python -m app
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=90s
+KillMode=control-group
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

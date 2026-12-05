@@ -2,14 +2,16 @@
 
 import uvicorn
 
+from app.config.profile import command_environment
 from app.main import create_app
 from app.settings import Settings
 
 
 def main() -> None:
-    settings = Settings()
+    settings = Settings.for_command(command_environment())
     uvicorn.run(
         create_app(settings),
+        workers=1,
         host=settings.host,
         port=settings.port,
         timeout_keep_alive=settings.http_keepalive_seconds,

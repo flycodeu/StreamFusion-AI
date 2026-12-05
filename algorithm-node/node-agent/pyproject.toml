@@ -1,28 +1,36 @@
 [project]
 name = "streamfusion-node-agent"
 version = "0.1.0"
-description = "P0-W01 node-agent skeleton"
+description = "StreamFusion Django node console and platform coordinator"
 requires-python = ">=3.12,<3.13"
 dependencies = [
-    "fastapi==0.141.1",
+    "Django>=5.2,<5.3",
+    "django-unfold>=0.70,<1",
+    "whitenoise>=6.8,<7",
+    "mysqlclient>=2.2.7,<3",
     "uvicorn==0.53.0",
     "pydantic-settings==2.15.0",
+    "psutil>=6.1,<8",
 ]
 
 [dependency-groups]
 dev = [
     "httpx==0.28.1",
+    "django-stubs>=5.2,<6",
+    "pytest-django>=4.11,<5",
     "pytest==9.1.1",
     "ruff==0.16.7",
     "mypy==2.3.1",
     "jsonschema==4.26.0",
     "rfc3339-validator==0.1.4",
+    "types-psutil>=7.2.2.20261122",
 ]
 
 [tool.uv]
 package = false
 
 [tool.pytest.ini_options]
+DJANGO_SETTINGS_MODULE = "tests.django_settings"
 testpaths = ["tests", "../tests"]
 pythonpath = ["."]
 
@@ -33,7 +41,18 @@ line-length = 100
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP"]
 
+[tool.ruff.lint.per-file-ignores]
+"*/migrations/0*.py" = ["E501"]
+
 [tool.mypy]
 python_version = "3.12"
+plugins = ["mypy_django_plugin.main"]
 strict = true
 files = ["app"]
+
+[tool.django-stubs]
+django_settings_module = "tests.django_settings"
+
+[[tool.mypy.overrides]]
+module = "unfold.*"
+follow_untyped_imports = true

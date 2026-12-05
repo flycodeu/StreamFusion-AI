@@ -8,15 +8,15 @@ $ErrorActionPreference = 'Stop'
 $checks = @(
     @{ Key = 'api'; Name = 'Platform API'; Url = 'http://127.0.0.1:8070/actuator/health' },
     @{ Key = 'web'; Name = 'Web -> API'; Url = 'http://127.0.0.1:8090/api/actuator/health' },
-    @{ Key = 'agent'; Name = 'Node Agent'; Url = 'http://127.0.0.1:8100/health'; Service = 'node-agent' },
-    @{ Key = 'runtime'; Name = 'Runtime'; Url = 'http://127.0.0.1:8101/health'; Service = 'algorithm-runtime' }
+    @{ Key = 'agent'; Name = 'Node Agent'; Url = 'http://127.0.0.1:8100/health'; Service = 'node-agent'; Modes = @('skeleton', 'platform-sync') },
+    @{ Key = 'runtime'; Name = 'Runtime'; Url = 'http://127.0.0.1:8101/health'; Service = 'algorithm-runtime'; Modes = @('skeleton') }
 )
 foreach ($check in $checks) {
     if ($check.Key -notin $Services) { continue }
     $result = Invoke-RestMethod -Uri $check.Url -TimeoutSec 10
     if ($result.status -ne 'UP') { throw "$($check.Name): expected UP" }
-    if ($check.Service -and ($result.service -ne $check.Service -or $result.mode -ne 'skeleton')) {
-        throw "$($check.Name): unexpected skeleton response"
+    if ($check.Service -and ($result.service -ne $check.Service -or $result.mode -notin $check.Modes)) {
+        throw "$($check.Name): unexpected service name or mode"
     }
     Write-Output "PASS $($check.Name) $($check.Url)"
 }

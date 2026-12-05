@@ -1,0 +1,1 @@
+CREATE DATABASE IF NOT EXISTS streamfusion_node CHARACTER SET utf8mb4;

@@ -3,7 +3,7 @@ param(
     [ValidateSet('api', 'web', 'agent', 'runtime')]
     [string]$Project,
     [string]$JavaHome,
-    [ValidateSet('dev', 'local', 'test', 'prod', 'local-dev', 'local-test')]
+    [ValidateSet('dev', 'local', 'test', 'staging', 'prod', 'local-dev', 'local-test')]
     [string]$Profile
 )
 
@@ -15,6 +15,7 @@ Push-Location $projectRoot
 try {
     switch ($Project) {
         'api' {
+            if ($Profile -eq 'staging') { throw 'staging is a node environment. Choose a configured API profile.' }
             if ($JavaHome) { $env:JAVA_HOME = $JavaHome }
             if ($env:JAVA_HOME) { $env:Path = "$env:JAVA_HOME\bin;$env:Path" }
             # A successful java -version writes to stderr; PowerShell 5.1 must not treat it as a startup failure.
@@ -47,13 +48,12 @@ try {
                 & pnpm dev
             }
         }
-        'agent' {
-            Set-Location algorithm-node/node-agent
-            & uv run --locked python -m app
-        }
-        'runtime' {
-            Set-Location algorithm-node/runtime
-            & uv run --locked python -m app
+        { $_ -in 'agent', 'runtime' } {
+            $directory = if ($Project -eq 'agent') { 'algorithm-node/node-agent' } else { 'algorithm-node/runtime' }
+            Set-Location $directory
+            $profileArgs = @()
+            if ($Profile) { $profileArgs = @('--env', $Profile.ToLowerInvariant()) }
+            & uv run --locked python -m app @profileArgs
         }
     }
     if ($LASTEXITCODE -ne 0) { throw "$Project exited with code $LASTEXITCODE" }

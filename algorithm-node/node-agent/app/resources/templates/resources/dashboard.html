@@ -1,0 +1,334 @@
+{% extends "admin/base_site.html" %}
+{% load node_display static l10n %}
+{% block content %}
+<div class="sf-page" data-dashboard data-snapshot-url="{% url 'admin:resources_snapshot' %}">
+  <section class="sf-card sf-summary-bar">
+    <div class="sf-summary-facts">
+      <span class="sf-fact"><strong data-field="host">{{ sample.host|default:node_host|reading }}</strong></span>
+      <span class="sf-fact-sep">·</span>
+      <span class="sf-fact" data-field="hostSystem">{{ sample.system|reading }} · {{ sample.architecture|reading }}</span>
+      <span class="sf-fact-sep">·</span>
+      <span class="sf-fact">{{ node_platform_mode }}</span>
+      <span class="sf-fact-sep">·</span>
+      <span class="sf-fact">已运行 <span data-field="hostUptime">{{ sample.hostUptimeSeconds|uptime }}</span></span>
+      <span class="sf-fact-sep" data-field="loadSep"{% if not sample.loadAvg %} hidden{% endif %}>·</span>
+      <span class="sf-fact" data-field="hostLoad"{% if not sample.loadAvg %} hidden{% endif %}>{% if sample.loadAvg %}负载 {{ sample.loadAvg|join:" / " }}{% endif %}</span>
+    </div>
+    <div class="sf-summary-actions">
+      <span class="sf-meta-text">更新于 <time datetime="{{ sample.sampledAt|default:'' }}" data-field="sampledAt">{{ sample.sampledAt|default:"—" }}</time></span>
+      <select class="sf-select-box" data-refresh-interval aria-label="自动刷新间隔">
+        <option value="5000" selected>5 秒</option>
+        <option value="10000">10 秒</option>
+        <option value="30000">30 秒</option>
+        <option value="0">暂停</option>
+      </select>
+      <button type="button" class="sf-btn sf-btn-default" data-refresh-now>
+        <span class="material-symbols-outlined">refresh</span>
+        <span>刷新</span>
+      </button>
+    </div>
+  </section>
+
+  <div class="sf-alert is-error" role="alert" data-field="samplingError" {% if not sample.samplingError %}hidden{% endif %}>
+    <span data-field="samplingErrorText">{{ sample.samplingError|default:"" }}</span>
+  </div>
+
+  <!-- Row 1: 4 Clean KPI Cards (matching MonitorOverviewPage) -->
+  <section class="sf-kpi-grid" aria-label="主机关键指标">
+    <article class="sf-card sf-kpi-card">
+      <div class="sf-kpi-head">
+        <span class="sf-kpi-label">CPU 使用率</span>
+        <span class="sf-kpi-status" data-field="cpuStatus">
+          <span class="sf-dot {% if sample.cpuPercent == None %}is-muted{% elif sample.cpuPercent >= 90 %}is-danger{% elif sample.cpuPercent != None and sample.cpuPercent >= 75 %}is-warn{% else %}is-ok{% endif %}"></span>
+          <span>{% if sample.cpuPercent == None %}等待采样{% elif sample.cpuPercent >= 90 %}高负载{% elif sample.cpuPercent != None and sample.cpuPercent >= 75 %}偏高{% else %}正常{% endif %}</span>
+        </span>
+      </div>
+      <div class="sf-kpi-value-row">
+        <strong class="sf-kpi-value" data-field="cpuPercent">{% if sample.cpuPercent != None %}{{ sample.cpuPercent }}%{% else %}—{% endif %}</strong>
+        <span class="sf-kpi-denom" data-field="cpuActive">{% if sample.cpuActiveCores != None and sample.logical %}活跃 {{ sample.cpuActiveCores }} / {{ sample.logical }} 核{% endif %}</span>
+      </div>
+      <div class="sf-kpi-bar"><div class="sf-kpi-bar-fill {{ sample.cpuPercent|meter_tone }}" data-field="cpuBar" style="width: {{ sample.cpuPercent|default:0|unlocalize }}%"></div></div>
+      <p class="sf-kpi-meta sf-truncate" data-field="cpuMeta" title="{{ sample.cpu|reading }}">{{ sample.physical|reading }} 核 {{ sample.logical|reading }} 线程{% if sample.cpuFreqMhz %} · {{ sample.cpuFreqMhz|floatformat:0 }} MHz{% endif %} · {{ sample.cpu|reading }}</p>
+    </article>
+
+    <article class="sf-card sf-kpi-card">
+      <div class="sf-kpi-head">
+        <span class="sf-kpi-label">内存使用</span>
+        <span class="sf-kpi-status" data-field="memStatus">
+          <span class="sf-dot {% if sample.memoryPercent != None and sample.memoryPercent >= 90 %}is-danger{% elif sample.memoryPercent != None and sample.memoryPercent >= 75 %}is-warn{% else %}is-ok{% endif %}"></span>
+          <span>{% if sample.memoryPercent != None %}{{ sample.memoryPercent }}%{% else %}—{% endif %}</span>
+        </span>
+      </div>
+      <div class="sf-kpi-value-row">
+        <strong class="sf-kpi-value" data-field="memUsed">{{ sample.memoryUsedMiB|gib }}</strong>
+        <span class="sf-kpi-denom" data-field="memTotal">/ {{ sample.memoryTotalMiB|gib }} GiB</span>
+      </div>
+      <div class="sf-kpi-bar"><div class="sf-kpi-bar-fill {{ sample.memoryPercent|meter_tone }}" data-field="memBar" style="width: {{ sample.memoryPercent|default:0|unlocalize }}%"></div></div>
+      <p class="sf-kpi-meta" data-field="memMeta">可用 {{ sample.memoryAvailableMiB|gib }} GiB</p>
+    </article>
+
+    {% with gs=sample.gpuSummary %}
+    <article class="sf-card sf-kpi-card">
+      <div class="sf-kpi-head">
+        <span class="sf-kpi-label">GPU 算力与显存</span>
+        <span class="sf-kpi-status" data-field="gpuStatus">
+          <span class="sf-dot {% if gs and gs.count > 0 %}is-ok{% else %}is-muted{% endif %}"></span>
+          <span>{% if gs and gs.vramPercent != None %}显存 {{ gs.vramPercent }}%{% elif gs.count %}在位{% else %}CPU 模式{% endif %}</span>
+        </span>
+      </div>
+      <div class="sf-kpi-value-row">
+        <strong class="sf-kpi-value" data-field="gpuPercent">{% if gs and gs.gpuPercent != None %}{{ gs.gpuPercent }}%{% else %}—{% endif %}</strong>
+      </div>
+      <div class="sf-kpi-bar">
+        {% if gs and gs.gpuPercent != None %}
+          <div class="sf-kpi-bar-fill {{ gs.gpuPercent|meter_tone }}" data-field="gpuBar" style="width: {{ gs.gpuPercent|unlocalize }}%"></div>
+        {% else %}
+          <div class="sf-kpi-bar-fill is-ok" data-field="gpuBar" style="width: 0%"></div>
+        {% endif %}
+      </div>
+      <p class="sf-kpi-meta sf-truncate" data-field="gpuMeta">
+        {% if gs and gs.totalMiB %}显存 {{ gs.usedMiB|gib }} / {{ gs.totalMiB|gib }} GiB{% if gs.maxTempC != None %} · {{ gs.maxTempC }}°C{% endif %}{% elif gs.primaryName %}{{ gs.primaryName }}{% else %}未检测到独立 GPU{% endif %}
+      </p>
+    </article>
+    {% endwith %}
+
+    <article class="sf-card sf-kpi-card">
+      <div class="sf-kpi-head">
+        <span class="sf-kpi-label">网络与工作卷</span>
+        <span class="sf-kpi-status" data-field="diskStatus">
+          <span class="sf-dot {% if sample.diskPercent != None and sample.diskPercent >= 90 %}is-danger{% elif sample.diskPercent != None and sample.diskPercent >= 80 %}is-warn{% else %}is-ok{% endif %}"></span>
+          <span>工作卷 {% if sample.diskPercent != None %}{{ sample.diskPercent }}%{% else %}—{% endif %}</span>
+        </span>
+      </div>
+      <div class="sf-kpi-value-row">
+        <strong class="sf-kpi-value sf-kpi-net" data-field="netTotal">{% if sample.networkSummary and sample.networkSummary.rxMbps != None %}↓ {{ sample.networkSummary.rxMbps }} Mbps · ↑ {{ sample.networkSummary.txMbps }} Mbps{% else %}↓ {{ sample.netRxKbps|kbps }} · ↑ {{ sample.netTxKbps|kbps }}{% endif %}</strong>
+      </div>
+      <div class="sf-kpi-bar"><div class="sf-kpi-bar-fill {{ sample.diskPercent|meter_tone }}" data-field="diskBar" style="width: {{ sample.diskPercent|default:0|unlocalize }}%"></div></div>
+      <p class="sf-kpi-meta sf-truncate" data-field="diskMeta">工作卷 {{ sample.diskUsedMiB|gib }} / {{ sample.diskTotalMiB|gib }} GiB{% if sample.diskReadKbps != None %} · 磁盘 读 {{ sample.diskReadKbps|kbps }} / 写 {{ sample.diskWriteKbps|kbps }}{% else %}（余 {{ sample.diskFreeMiB|gib }} GiB）{% endif %}</p>
+    </article>
+  </section>
+
+  <!-- Row 2: 7:5 Live Trend Chart & Core Services -->
+  <div class="sf-split-7-5">
+    <section class="sf-card sf-panel-card">
+      <div class="sf-panel-head">
+        <div class="sf-panel-title-wrap">
+          <h2>实时资源趋势</h2>
+          <span class="sf-meta-text" data-field="trendCount">内存中最近 {{ sample.history|length|default:0 }} 个采样点</span>
+        </div>
+        <div class="sf-seg-tabs" role="tablist" aria-label="趋势视图切换">
+          <button type="button" class="sf-seg-tab is-active" data-chart-mode="compute" role="tab" aria-selected="true">算力与内存</button>
+          <button type="button" class="sf-seg-tab" data-chart-mode="network" role="tab" aria-selected="false">网络带宽</button>
+        </div>
+      </div>
+      <div class="sf-chart-wrap">
+        <canvas data-resource-chart aria-label="实时资源趋势图"></canvas>
+      </div>
+    </section>
+
+    <section class="sf-card sf-panel-card">
+      <div class="sf-panel-head">
+        <div class="sf-panel-title-wrap">
+          <h2>核心服务与进程</h2>
+          <span class="sf-meta-text">Agent :{{ sample.agentPort|default:"—" }} · Runtime :{{ sample.runtimePort|default:"—" }}</span>
+        </div>
+        <span class="sf-status-inline" data-field="runtimePill">
+          <span class="sf-dot {% if sample.runtimeHealthy == None %}is-muted{% elif sample.runtimeHealthy %}is-ok{% else %}is-warn{% endif %}"></span>
+          <span data-field="runtimeText">Runtime {{ sample.runtimeHealthy|yesno:"在线,未连接,待检" }}</span>
+        </span>
+      </div>
+
+      <div class="sf-service-offline-hint" data-field="runtimeOfflineHint" {% if sample.runtimeHealthy != False %}hidden{% endif %}>
+        <span>Algorithm Runtime (:{{ sample.runtimePort|default:8101 }}) 未连接，可进入 <code>runtime</code> 目录执行：</span>
+        <div class="sf-cmd-row">
+          <code>uv run --locked python -m app</code>
+          <button type="button" class="sf-copy-btn" data-copy="uv run --locked python -m app" title="复制启动命令" aria-label="复制启动命令">
+            <span class="material-symbols-outlined">content_copy</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="sf-proc-list" data-field="processList">
+        {% for proc in sample.processes %}
+          <div class="sf-proc-row">
+            <div class="sf-proc-main">
+              <span class="sf-dot {% if proc.service == 'Node Agent' or proc.service == 'Algorithm Runtime' %}is-ok{% else %}is-neutral{% endif %}"></span>
+              <strong>{{ proc.service }}</strong>
+              {% for p in proc.ports %}<span class="sf-port-chip">:{{ p }}</span>{% endfor %}
+            </div>
+            <div class="sf-proc-metrics">
+              <span class="sf-pid-wrap">
+                <code>PID {{ proc.pid }}</code>
+                <button type="button" class="sf-copy-btn" data-copy="{{ proc.pid }}" title="复制 PID" aria-label="复制 PID">
+                  <span class="material-symbols-outlined">content_copy</span>
+                </button>
+              </span>
+              <span>{{ proc.rssMiB|reading }} MiB</span>
+              <span>CPU {{ proc.cpuPercent|reading }}%</span>
+              <span>{{ proc.uptimeSeconds|uptime }}</span>
+            </div>
+          </div>
+        {% empty %}
+          <p class="sf-empty-inline">暂无已采集进程</p>
+        {% endfor %}
+      </div>
+    </section>
+  </div>
+
+  <!-- Row 2.5: Compact CPU Per-Core Load Heatmap -->
+  <section class="sf-card sf-panel-card">
+    <div class="sf-panel-head">
+      <div class="sf-panel-title-wrap">
+        <h2>CPU 核心负载</h2>
+        <span class="sf-meta-text" data-field="coreSummary">
+          {% if sample.cpuPerCore %}
+            共 {{ sample.cpuPerCore|length }} 逻辑核心 · 活跃 {{ sample.cpuActiveCores|default:0 }} 核{% if sample.cpuFreqMhz %} · 主频 {{ sample.cpuFreqMhz|floatformat:0 }} MHz{% endif %}
+          {% else %}
+            暂无核心负载数据
+          {% endif %}
+        </span>
+      </div>
+      <button type="button" class="sf-link-btn" data-cores-toggle aria-expanded="true">收起</button>
+    </div>
+
+    <div data-cores-body>
+      <div class="sf-core-grid" data-field="coreGrid">
+        {% for pct in sample.cpuPerCore %}
+          <div class="sf-core-cell {% if pct >= 90 %}is-danger{% elif pct >= 70 %}is-warn{% elif pct >= 20 %}is-work{% else %}is-idle{% endif %}" title="逻辑核心 #{{ forloop.counter0 }}：{{ pct }}%">
+            <div class="sf-core-top">
+              <span>C{{ forloop.counter0 }}</span>
+              <strong>{{ pct|floatformat:0 }}%</strong>
+            </div>
+            <div class="sf-core-bar">
+              <div class="sf-core-fill {% if pct >= 90 %}is-danger{% elif pct >= 70 %}is-warn{% elif pct >= 20 %}is-work{% else %}is-idle{% endif %}" style="width: {{ pct|unlocalize }}%"></div>
+            </div>
+          </div>
+        {% empty %}
+          <p class="sf-empty-inline">暂无逻辑核心采样本数据</p>
+        {% endfor %}
+      </div>
+    </div>
+  </section>
+
+  <!-- Row 3: 7:5 GPU Slots & Network Interfaces -->
+  <div class="sf-split-7-5">
+    <section class="sf-card sf-panel-card">
+      <div class="sf-panel-head">
+        <div class="sf-panel-title-wrap">
+          <h2>GPU 设备卡槽</h2>
+          <span class="sf-meta-text" data-field="gpuCount">{{ sample.gpus|length|default:0 }} 张设备</span>
+        </div>
+      </div>
+
+      <div class="sf-gpu-grid" data-field="gpuList">
+        {% for card in sample.gpus %}
+          <article class="sf-gpu-slot">
+            <div class="sf-gpu-slot-head">
+              <div>
+                <h3>#{{ forloop.counter0 }} {{ card.name }}</h3>
+                <span class="sf-meta-text">驱动 {{ card.driver|reading }}{% if card.temperatureC != None %} · {{ card.temperatureC }} °C{% endif %}</span>
+              </div>
+              {% if card.uuid %}
+                <button type="button" class="sf-btn sf-btn-default sf-btn-xs" data-copy="{{ card.uuid }}" title="{{ card.uuid }}">
+                  <span class="material-symbols-outlined">content_copy</span>
+                  <span>复制 UUID</span>
+                </button>
+              {% endif %}
+            </div>
+            <div class="sf-gpu-meters">
+              <div>
+                <div class="sf-meter-label"><span>核心利用率</span><strong>{% if card.gpuPercent != None %}{{ card.gpuPercent }}%{% else %}—{% endif %}</strong></div>
+                <div class="sf-kpi-bar"><div class="sf-kpi-bar-fill {{ card.gpuPercent|meter_tone }}" style="width: {{ card.gpuPercent|default:0|unlocalize }}%"></div></div>
+              </div>
+              <div>
+                <div class="sf-meter-label"><span>显存占用</span><strong>{{ card.usedMiB|gib }} / {{ card.totalMiB|gib }} GiB</strong></div>
+                <div class="sf-kpi-bar"><div class="sf-kpi-bar-fill {{ card.memoryPercent|meter_tone }}" style="width: {{ card.memoryPercent|default:0|unlocalize }}%"></div></div>
+              </div>
+            </div>
+          </article>
+        {% empty %}
+          <p class="sf-empty-inline">当前主机未检测到 GPU 设备</p>
+        {% endfor %}
+      </div>
+    </section>
+
+    <section class="sf-card sf-panel-card">
+      <div class="sf-panel-head">
+        <div class="sf-panel-title-wrap">
+          <h2>网络与带宽</h2>
+        </div>
+        <label class="sf-checkbox-label">
+          <input type="checkbox" data-nic-toggle>
+          <span>显示虚拟与未连接</span>
+        </label>
+      </div>
+
+      <div class="sf-net-summary" data-field="netSummary"{% if not sample.networkSummary %} hidden{% endif %}>
+        {% with ns=sample.networkSummary %}
+          {% if ns %}
+            <span class="sf-net-stat">入站 <strong>{% if ns.rxMbps != None %}{{ ns.rxMbps }} Mbps{% else %}—{% endif %}</strong></span>
+            <span class="sf-net-stat">出站 <strong>{% if ns.txMbps != None %}{{ ns.txMbps }} Mbps{% else %}—{% endif %}</strong></span>
+            <span class="sf-net-stat {% if ns.dropDelta or ns.errDelta %}is-warn{% endif %}">丢包/错包 <strong>{{ ns.dropDelta|reading }} / {{ ns.errDelta|reading }}</strong></span>
+            {% if ns.sockets %}
+              <span class="sf-net-stat" title="连接采样 {{ ns.socketsSampledAt }}">TCP 活跃 <strong>{{ ns.sockets.established }}</strong> · TW <strong>{{ ns.sockets.timeWait }}</strong> · UDP <strong>{{ ns.sockets.udp }}</strong></span>
+            {% endif %}
+            {% if ns.linuxSnmp %}
+              {% if ns.linuxSnmp.udpRcvbufErrDelta or ns.linuxSnmp.tcpRetransDelta %}
+                <span class="sf-net-alert is-warn">内核 UDP 溢出 +{{ ns.linuxSnmp.udpRcvbufErrDelta|default:0 }} · TCP 重传 +{{ ns.linuxSnmp.tcpRetransDelta|default:0 }}</span>
+              {% endif %}
+            {% endif %}
+          {% endif %}
+        {% endwith %}
+      </div>
+
+      <div class="sf-nic-list" data-field="nicList">
+        {% for nic in sample.network %}
+          <div class="sf-nic-item {% if nic.isVirtual or not nic.isUp %}is-extra{% endif %}">
+            <div class="sf-nic-top">
+              <span class="sf-nic-name">
+                <span class="sf-dot {% if nic.isUp %}is-ok{% else %}is-muted{% endif %}"></span>
+                <strong>{{ nic.name }}</strong>
+                {% if nic.isVirtual %}<span class="sf-mini-tag">虚拟</span>{% endif %}
+                {% if nic.speed %}<span class="sf-mini-tag">{{ nic.speed }}</span>{% endif %}
+                {% if nic.duplex %}<span class="sf-mini-tag">{{ nic.duplex }}</span>{% endif %}
+                {% if nic.mtu %}<span class="sf-mini-tag">MTU {{ nic.mtu }}</span>{% endif %}
+              </span>
+              <span class="sf-nic-rates">{% if nic.rxMbps != None %}↓ {{ nic.rxMbps }} Mbps · ↑ {{ nic.txMbps }} Mbps{% else %}↓ {{ nic.rxKbps|kbps }} · ↑ {{ nic.txKbps|kbps }}{% endif %}</span>
+            </div>
+            {% if nic.linkUtilPercent != None %}
+              <div class="sf-nic-util">
+                <div class="sf-kpi-bar"><div class="sf-kpi-bar-fill {{ nic.linkUtilPercent|meter_tone }}" style="width: {{ nic.linkUtilPercent|unlocalize }}%"></div></div>
+                <span class="sf-meta-text">链路 {{ nic.linkUtilPercent }}%</span>
+              </div>
+            {% endif %}
+            <div class="sf-nic-foot">
+              <div class="sf-nic-addr-row">
+                <code class="sf-truncate" title="{{ nic.addresses|reading }}">{{ nic.addresses|reading }}</code>
+                {% if nic.addresses and nic.addresses != "无已分配地址" %}
+                  <button type="button" class="sf-copy-btn" data-copy="{{ nic.addresses }}" title="复制 IP 地址" aria-label="复制 IP 地址">
+                    <span class="material-symbols-outlined">content_copy</span>
+                  </button>
+                {% endif %}
+              </div>
+              <div class="sf-nic-meta">
+                {% if nic.rxPps != None %}<span>↓ {{ nic.rxPps }} / ↑ {{ nic.txPps }} pps</span>{% endif %}
+                {% if nic.bytesRecvGiB != None %}<span>累计 {{ nic.bytesRecvGiB }} / {{ nic.bytesSentGiB }} GiB</span>{% endif %}
+                {% if nic.dropDelta or nic.errDelta %}
+                  <span class="sf-net-alert is-error">窗口 丢{{ nic.dropDelta|default:0 }}/错{{ nic.errDelta|default:0 }}</span>
+                {% elif nic.dropTotal or nic.errTotal %}
+                  <span class="sf-net-alert is-warn">累计 丢{{ nic.dropTotal|default:0 }}/错{{ nic.errTotal|default:0 }}</span>
+                {% endif %}
+              </div>
+            </div>
+          </div>
+        {% empty %}
+          <p class="sf-empty-inline">暂无网络接口信息</p>
+        {% endfor %}
+      </div>
+    </section>
+  </div>
+</div>
+
+{% if sample.history %}{{ sample.history|json_script:"sf-initial-history" }}{% endif %}
+<script defer src="{% static 'resources/refresh.js' %}"></script>
+{% endblock %}

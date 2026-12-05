@@ -1,0 +1,103 @@
+{% extends "unfold/layouts/skeleton.html" %}
+{% load static %}
+{% block title %}节点登录 · StreamFusion{% endblock %}
+{% block base %}
+<main class="node-login">
+  <section class="login-visual" aria-label="节点标识">
+    <div class="login-brand-row">
+      <div class="login-brand">
+        <span class="login-logo-mark"><span class="material-symbols-outlined">dns</span></span>
+        <span>StreamFusion</span>
+      </div>
+      <span class="login-env-pill">{{ node_environment|upper }}</span>
+    </div>
+
+    <div class="login-visual-body">
+      <div class="login-diagram" aria-hidden="true">
+        <svg viewBox="0 0 420 220" fill="none">
+          <path d="M92 66H172Q192 66 192 86V110M328 66H248Q228 66 228 86V110M92 168H172Q192 168 192 148V110M328 168H248Q228 168 228 148V110" stroke="#93C5FD" stroke-width="2" stroke-dasharray="5 4"/>
+          <rect x="24" y="34" width="96" height="62" rx="10" fill="#FFFFFF" stroke="#BFDBFE" stroke-width="1.5"/>
+          <rect x="36" y="48" width="44" height="8" rx="4" fill="#DBEAFE"/>
+          <rect x="36" y="64" width="70" height="8" rx="4" fill="#EFF6FF"/>
+          <rect x="36" y="78" width="52" height="6" rx="3" fill="#E2E8F0"/>
+
+          <rect x="300" y="34" width="96" height="62" rx="10" fill="#FFFFFF" stroke="#BFDBFE" stroke-width="1.5"/>
+          <rect x="312" y="48" width="20" height="20" rx="5" fill="#DBEAFE"/>
+          <rect x="338" y="48" width="20" height="20" rx="5" fill="#EFF6FF"/>
+          <rect x="364" y="48" width="20" height="20" rx="5" fill="#DBEAFE"/>
+          <rect x="312" y="76" width="72" height="6" rx="3" fill="#E2E8F0"/>
+
+          <rect x="24" y="134" width="96" height="62" rx="10" fill="#FFFFFF" stroke="#BFDBFE" stroke-width="1.5"/>
+          <path d="M40 178v-14m16 14v-24m16 24v-10m16 14v-20m16 20v-16" stroke="#3B82F6" stroke-width="6" stroke-linecap="round"/>
+
+          <rect x="300" y="134" width="96" height="62" rx="10" fill="#FFFFFF" stroke="#BFDBFE" stroke-width="1.5"/>
+          <rect x="312" y="148" width="72" height="8" rx="4" fill="#DBEAFE"/>
+          <rect x="312" y="164" width="56" height="6" rx="3" fill="#E2E8F0"/>
+          <rect x="312" y="176" width="64" height="6" rx="3" fill="#E2E8F0"/>
+
+          <rect x="166" y="76" width="88" height="68" rx="14" fill="#FFFFFF" stroke="#93C5FD" stroke-width="2"/>
+          <circle cx="210" cy="110" r="18" fill="#EFF6FF" stroke="#BFDBFE" stroke-width="1.5"/>
+          <circle cx="210" cy="110" r="7" fill="#2563EB"/>
+        </svg>
+      </div>
+      <h1>StreamFusion 算法节点</h1>
+      <p class="login-visual-meta">
+        <span>{{ node_host }}</span>
+        <span>·</span>
+        <span>{{ node_environment|upper }}</span>
+        <span>·</span>
+        <span>{% if node_tls_enabled %}HTTPS{% else %}HTTP{% endif %}</span>
+      </p>
+    </div>
+  </section>
+
+  <section class="login-stage">
+    <div class="login-card">
+      <div class="login-card-head">
+        <h2>登录</h2>
+        <p>{{ node_host }}</p>
+      </div>
+
+      <form method="post" action="{{ app_path }}" id="node-login-form" novalidate>
+        {% csrf_token %}
+        {% if form.errors %}
+          <div class="login-alert" role="alert">
+            <span class="material-symbols-outlined">error</span>
+            <span>登录失败，请检查账号、密码和账号状态。</span>
+          </div>
+        {% endif %}
+
+        <div class="login-field">
+          <label for="{{ form.username.id_for_label }}">账号</label>
+          <div class="login-input-wrap">
+            <span class="material-symbols-outlined login-input-icon" aria-hidden="true">person</span>
+            {{ form.username }}
+          </div>
+        </div>
+
+        <div class="login-field">
+          <div class="login-label-row">
+            <label for="{{ form.password.id_for_label }}">密码</label>
+            <span class="login-caps-hint" data-caps-hint hidden>大写锁定已开启</span>
+          </div>
+          <div class="login-input-wrap">
+            <span class="material-symbols-outlined login-input-icon" aria-hidden="true">lock</span>
+            {{ form.password }}
+            <button type="button" class="login-eye-btn" data-toggle-password aria-label="显示密码" aria-pressed="false">
+              <span class="material-symbols-outlined" aria-hidden="true">visibility</span>
+            </button>
+          </div>
+        </div>
+
+        <input type="hidden" name="next" value="{{ next }}">
+
+        <button type="submit" class="login-submit">
+          <span data-submit-label>登录</span>
+          <span class="material-symbols-outlined login-submit-arrow" aria-hidden="true">arrow_forward</span>
+        </button>
+      </form>
+    </div>
+  </section>
+</main>
+<script defer src="{% static 'console/login.js' %}"></script>
+{% endblock %}

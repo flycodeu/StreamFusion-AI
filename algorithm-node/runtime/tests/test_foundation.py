@@ -104,7 +104,7 @@ def test_redaction_covers_structured_values_and_tracebacks() -> None:
     for secret in ("hello world", "abc", "xyz", "u:p"):
         assert secret not in redacted
     record = logging.LogRecord("test", logging.ERROR, "", 1, value, (), None)
-    assert json.loads(JsonFormatter("test").format(record))["timestamp"].endswith("Z")
+    assert json.loads(JsonFormatter("test").format(record))["timestamp"].endswith("+08:00")
 
 
 @pytest.mark.parametrize(

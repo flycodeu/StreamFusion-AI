@@ -1,0 +1,35 @@
+# 算法节点 SQL
+
+当前共 **11 张表**。节点 MySQL 有 10 张，用于管理控制台的账号、权限、会话、审计和迁移记录。Agent 工作目录的 `task-inbox.sqlite3` 有 1 张，由平台任务同步使用。Runtime 当前没有独立数据库表。
+
+| 存储 | 表 | 用途 |
+|---|---|---|
+| MySQL | [accounts_nodeuser](mysql/账号权限/05-节点账号.sql) | 节点本机账号、密码哈希、启用状态、管理员标识、登录失败次数、锁定期限和当前会话标识。 |
+| MySQL | [django_session](mysql/会话审计/09-登录会话.sql) | Django 登录会话及过期时间。账户表的 `session_key` 标识该账号当前有效的会话。 |
+| MySQL | [django_admin_log](mysql/会话审计/10-管理审计.sql) | 控制台的登录、退出和账号管理操作，记录操作者、时间、对象及操作摘要。 |
+| MySQL | [auth_group](mysql/账号权限/04-权限组.sql) | Django 原生权限组。当前节点控制台通过账号的管理员标识区分管理员与只读用户。 |
+| MySQL | [auth_permission](mysql/账号权限/03-权限项.sql) | 每种模型对应的新增、修改、删除和查看权限。 |
+| MySQL | [auth_group_permissions](mysql/账号权限/06-组与权限关联.sql) | 权限组与权限项的多对多关系。 |
+| MySQL | [accounts_nodeuser_groups](mysql/账号权限/07-账号与组关联.sql) | 本机账号与权限组的多对多关系。 |
+| MySQL | [accounts_nodeuser_user_permissions](mysql/账号权限/08-账号与权限关联.sql) | 直接授予本机账号的单项权限。 |
+| MySQL | [django_content_type](mysql/框架/02-模型类型.sql) | 应用名和模型名的登记表，供权限项和管理审计引用。 |
+| MySQL | [django_migrations](mysql/框架/01-迁移记录.sql) | 记录已经执行的 Django 迁移，升级时据此识别待执行项。 |
+| SQLite | [task_config](sqlite/任务收件箱.sql) | 保存已接收的平台任务快照、SHA-256 摘要和 Agent 实例标识。分配 ID 与任务版本共同组成主键，用于接单去重和回执重发。 |
+
+## 初始化
+
+日常安装和升级，从 `node-agent` 目录执行 `uv run --locked python manage.py migrate --env prod`。首次安装随后执行 `uv run --locked python manage.py createsuperuser --username admin --env prod`。
+
+需要通过 SQL 交付**全新空库**时，从 `algorithm-node` 目录打开 MySQL 客户端执行以下命令。汇总脚本包含 10 张表、外键、索引及 Django 初始元数据，完成后直接创建管理员。已有库继续用 Django 迁移。[完整 MySQL SQL](streamfusion-node-mysql.sql)
+
+```sql
+SOURCE node-agent/sql/00-create-database.sql;
+USE streamfusion_node;
+SOURCE sql/streamfusion-node-mysql.sql;
+```
+
+SQLite 收件箱在 Agent 成功向平台注册后自动初始化，逐表 SQL 可用于查看结构。
+
+## 更新副本
+
+MySQL 结构以锁定的 Django 版本和项目迁移为准。变更迁移后，从新迁移的空库更新受影响的逐表 SQL 与框架初始记录，在本目录运行 `python build_mysql.py` 生成汇总，`python build_mysql.py --check` 可检查汇总是否同步。SQLite 结构来自 [TaskInbox.initialize](../node-agent/app/tasks/inbox/repository.py)。

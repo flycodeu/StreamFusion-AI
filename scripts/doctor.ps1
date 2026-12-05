@@ -84,7 +84,8 @@ foreach ($project in @('node-agent', 'runtime')) {
             Report $project $false 'Dependency import or settings validation failed; inspect using python -m app.diagnostics.'
         } else {
             $report = $result.Output | ConvertFrom-Json
-            Report $project ($report.python -like '3.12.*') "python=$($report.python); executable=$($report.executable); fastapi=$($report.fastapi); settings=$($report.settings); port=$($report.port)"
+            $framework = if ($project -eq 'node-agent') { "django=$($report.django)" } else { "fastapi=$($report.fastapi)" }
+            Report $project ($report.python -like '3.12.*') "python=$($report.python); executable=$($report.executable); $framework; settings=$($report.settings); port=$($report.port)"
         }
     } finally { Pop-Location }
 }

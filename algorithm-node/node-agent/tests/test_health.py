@@ -1,17 +1,84 @@
-from pathlib import Path
+import asyncio
+import re
+from unittest.mock import AsyncMock, Mock
 
-from fastapi.testclient import TestClient
+from django.test import Client
 
-from app.main import create_app
-from app.settings import Settings
+from app.console import asgi
+from app.diagnostics.logging import trace_id
+from app.supervision.instance import AgentAlreadyRunning
 
 
-def test_health_without_external_services(tmp_path: Path) -> None:
-    with TestClient(create_app(Settings(_env_file=None, work_dir=tmp_path))) as client:
-        response = client.get("/health")
-    assert response.status_code == 200
-    assert response.json() == {
-        "status": "UP",
-        "service": "node-agent",
-        "mode": "skeleton",
-    }
+def test_health_without_database(client: Client) -> None:
+    known = "a" * 32
+    reply = client.get("/health", HTTP_X_TRACE_ID=known)
+    assert reply.status_code == 200 and reply.headers["X-Trace-Id"] == known
+    assert reply.json() == {"status": "UP", "service": "node-agent", "mode": "skeleton"}
+    assert client.post("/health").status_code == 405
+    assert re.fullmatch(
+        "[a-f0-9]{32}", client.get("/unknown", HTTP_X_TRACE_ID="bad").headers["X-Trace-Id"]
+    )
+    assert trace_id.get() == "-"
+
+
+def test_sync_runs_once_per_agent_and_stops(monkeypatch, tmp_path) -> None:
+    from django.conf import settings
+
+    config = settings.NODE.model_copy(
+        update={"work_dir": tmp_path, "platform_url": "https://fixture.test"}
+    )
+    monkeypatch.setattr(asgi.settings, "NODE", config)
+    entered, stopped = asyncio.Event(), asyncio.Event()
+
+    async def sync(node):
+        assert node is config
+        entered.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            stopped.set()
+
+    start_sync = Mock(side_effect=sync)
+    monkeypatch.setattr(asgi, "synchronize", start_sync)
+
+    async def run():
+        async def events():
+            yield {"type": "lifespan.startup"}
+            await asyncio.wait_for(entered.wait(), 2)
+            yield {"type": "lifespan.shutdown"}
+
+        messages = events()
+        sent = AsyncMock()
+        await asgi.application({"type": "lifespan"}, messages.__anext__, sent)
+        assert [call.args[0]["type"] for call in sent.await_args_list] == [
+            "lifespan.startup.complete",
+            "lifespan.shutdown.complete",
+        ]
+
+    asyncio.run(run())
+    start_sync.assert_called_once()
+    assert stopped.is_set()
+
+
+def test_competing_agent_never_starts_sampler_or_sync(monkeypatch) -> None:
+    monkeypatch.setattr(
+        asgi, "claim_work_directory", Mock(side_effect=AgentAlreadyRunning("already running"))
+    )
+    sampler_start, sync = Mock(), Mock()
+    monkeypatch.setattr(asgi.sampler, "start", sampler_start)
+    monkeypatch.setattr(asgi, "synchronize", sync)
+    sent = AsyncMock()
+    asyncio.run(
+        asgi.application(
+            {"type": "lifespan"}, AsyncMock(return_value={"type": "lifespan.startup"}), sent
+        )
+    )
+    sent.assert_awaited_once_with({"type": "lifespan.startup.failed", "message": "already running"})
+    sampler_start.assert_not_called()
+    sync.assert_not_called()
+
+
+def test_http_requires_successful_lifespan() -> None:
+    sent = AsyncMock()
+    asyncio.run(asgi.application({"type": "http"}, AsyncMock(), sent))
+    assert sent.await_args_list[0].args[0]["status"] == 503

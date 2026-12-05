@@ -37,9 +37,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             config.log_level,
             config.log_max_bytes,
             config.log_backups,
+            config.log_timezone,
         )
         logger = logging.getLogger("streamfusion.lifecycle")
-        logger.info("Service started; mode=skeleton")
+        logger.info(
+            "Service started mode=skeleton environment=%s listen=%s:%s",
+            config.environment,
+            config.host,
+            config.port,
+        )
         try:
             yield
         finally:
@@ -77,7 +83,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
 
     @application.get("/health", response_model=HealthResponse, tags=["Health"])
-    def health() -> HealthResponse:
+    async def health() -> HealthResponse:
         return HealthResponse()
 
     return application

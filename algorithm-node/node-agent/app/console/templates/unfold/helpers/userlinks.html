@@ -1,0 +1,54 @@
+{% load i18n static unfold %}
+
+{% if not is_popup %}
+    <div class="flex flex-row gap-2.5 items-center ml-auto">
+        <span class="sf-header-chip" data-header-runtime title="Algorithm Runtime">
+            <span class="sf-dot {% if node_runtime_healthy == True %}is-ok{% elif node_runtime_healthy == False %}is-muted{% else %}is-unknown{% endif %}"></span>
+            <span data-header-runtime-text>{% if node_runtime_healthy == True %}Runtime 在线{% elif node_runtime_healthy == False %}Runtime 未连接{% else %}Runtime 待检{% endif %}</span>
+        </span>
+
+        {% if environment %}
+            {% include "unfold/helpers/label.html" with text=environment.0 type=environment.1 %}
+        {% endif %}
+
+        {% action_list %}
+
+        {% if nav_global_side %}
+            {{ nav_global_side }}
+        {% endif %}
+
+        {% if request.user.is_authenticated %}
+            <div class="sf-account" x-data="{ openAccount: false }">
+                <button type="button" class="sf-account-trigger" x-on:click="openAccount = !openAccount" x-bind:aria-expanded="openAccount.toString()" aria-label="账号菜单">
+                    <span class="sf-account-avatar">{{ request.user.username|slice:":1"|upper }}</span>
+                    <span class="sf-account-name">{{ request.user.get_username }}</span>
+                    <span class="material-symbols-outlined sf-account-chevron">expand_more</span>
+                </button>
+
+                <div class="sf-account-menu" x-cloak x-show="openAccount" x-transition x-on:click.outside="openAccount = false">
+                    <div class="sf-account-meta">
+                        <strong>{{ request.user.get_username }}</strong>
+                        <span>{% if request.user.is_superuser %}管理员{% else %}只读{% endif %}</span>
+                    </div>
+
+                    {% if request.user.has_usable_password %}
+                        <a href="{% url 'admin:password_change' %}" class="sf-account-item">
+                            <span class="material-symbols-outlined">key</span>
+                            <span>修改密码</span>
+                        </a>
+                    {% endif %}
+
+                    <div class="sf-account-divider"></div>
+
+                    <form id="logout-form" method="post" action="{% url 'admin:logout' %}">
+                        {% csrf_token %}
+                        <button type="submit" class="sf-account-item is-danger">
+                            <span class="material-symbols-outlined">logout</span>
+                            <span>退出登录</span>
+                        </button>
+                    </form>
+                </div>
+            </div>
+        {% endif %}
+    </div>
+{% endif %}

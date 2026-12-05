@@ -1,0 +1,68 @@
+import asyncio
+import logging
+import os
+from contextlib import suppress
+from typing import cast
+
+from asgiref.typing import ASGI3Application, ASGIReceiveCallable, ASGISendCallable, Scope
+from django.conf import settings
+from django.core.asgi import get_asgi_application
+
+from app.diagnostics.logging import configure_logging, restore_logging
+from app.platform.task_sync.service import synchronize
+from app.resources.instance import sampler
+from app.supervision.instance import AgentAlreadyRunning, claim_work_directory
+
+os.environ.setdefault("DJANGO_SETTINGS_MODULE", "app.console.settings")
+web = cast(ASGI3Application, get_asgi_application())
+
+
+async def application(scope: Scope, receive: ASGIReceiveCallable, send: ASGISendCallable) -> None:
+    if scope["type"] != "lifespan":
+        if scope["type"] == "http" and not scope.get("state", {}).get("node_agent_ready"):
+            await send(
+                {"type": "http.response.start", "status": 503, "headers": [], "trailers": False}
+            )
+            await send(
+                {
+                    "type": "http.response.body",
+                    "body": b"Node Agent requires ASGI lifespan.",
+                    "more_body": False,
+                }
+            )
+            return
+        await web(scope, receive, send)
+        return
+    if (await receive())["type"] != "lifespan.startup":
+        return
+    node = settings.NODE
+    try:
+        claim_work_directory(node.work_dir)
+    except (AgentAlreadyRunning, OSError) as exc:
+        await send({"type": "lifespan.startup.failed", "message": str(exc)})
+        return
+    previous = configure_logging(
+        "node-agent",
+        node.work_dir,
+        node.log_level,
+        node.log_max_bytes,
+        node.log_backups,
+        node.log_timezone,
+    )
+    sampler.start()
+    sync = asyncio.create_task(synchronize(node)) if node.platform_url else None
+    try:
+        logging.getLogger("streamfusion.lifecycle").info(
+            "Django node started environment=%s port=%s", node.environment, node.port
+        )
+        scope.setdefault("state", {})["node_agent_ready"] = True
+        await send({"type": "lifespan.startup.complete"})
+        await receive()
+    finally:
+        sampler.stop()
+        if sync is not None:
+            sync.cancel()
+            with suppress(asyncio.CancelledError):
+                await sync
+        restore_logging(previous)
+    await send({"type": "lifespan.shutdown.complete"})
