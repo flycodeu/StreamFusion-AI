@@ -5,6 +5,7 @@ import com.streamfusion.platform.common.exception.ErrorCode;
 import com.streamfusion.platform.common.security.ModuleRegistry;
 import com.streamfusion.platform.common.web.ApiErrorWriter;
 import com.streamfusion.platform.inspection.evidence.config.InspectionNodeAuthentication;
+import com.streamfusion.platform.monitor.home.controller.HomeSummaryController;
 import com.streamfusion.platform.system.auth.controller.AuthController;
 import com.streamfusion.platform.system.auth.security.ModuleAuthorizationService;
 import com.streamfusion.platform.system.auth.service.CurrentUserService;
@@ -44,8 +45,9 @@ public final class ModuleAuthorizationInterceptor implements HandlerInterceptor 
             if (module == null) {
                 // 认证/个人中心由认证控制器负责；其他业务控制器必须显式声明模块。
                 // 仅豁免已实现的认证接口；新路径或新方法仍默认拒绝。
-                if (isAuthenticationEndpoint(request, method) || isInfrastructure(request))
-                    return true;
+                if (isAuthenticationEndpoint(request, method)
+                        || isHomeSummaryEndpoint(request, method)
+                        || isInfrastructure(request)) return true;
                 errors.write(request, response, ErrorCode.FORBIDDEN);
                 return false;
             }
@@ -85,6 +87,14 @@ public final class ModuleAuthorizationInterceptor implements HandlerInterceptor 
             case "logout" -> method.equals("POST") && path.equals("/auth/logout");
             default -> false;
         };
+    }
+
+    private static boolean isHomeSummaryEndpoint(
+            HttpServletRequest request, HandlerMethod handler) {
+        if (handler.getBeanType() != HomeSummaryController.class) return false;
+        String path = request.getRequestURI().substring(request.getContextPath().length());
+        String method = request.getMethod();
+        return ("GET".equals(method) || "HEAD".equals(method)) && "/home/summary".equals(path);
     }
 
     private static boolean isInfrastructure(HttpServletRequest request) {

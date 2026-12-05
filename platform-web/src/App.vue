@@ -6,7 +6,8 @@ import zhCn from 'element-plus/es/locale/lang/zh-cn'
 import AdminLayout from './layouts/AdminLayout.vue'
 import { sessionState } from './session/state'
 import SessionEndedDialog from './components/feedback/SessionEndedDialog.vue'
-import { useSessionMonitor } from './session/monitor'
+import WatermarkOverlay from './features/watermark/WatermarkOverlay.vue'
+import { useSessionMonitor, watermarkText } from './session/monitor'
 import { useCrossTabSession } from './session/crossTab'
 import { reloadSharedSession } from './session/session'
 
@@ -20,6 +21,7 @@ const standalone = computed(() => route.path === '/login' || route.path === '/un
 <template>
   <ElConfigProvider :locale="zhCn">
     <SessionEndedDialog />
+    <WatermarkOverlay v-if="!standalone && sessionState.me" :text="watermarkText" />
     <RouterView v-if="standalone" />
     <AdminLayout
       v-else

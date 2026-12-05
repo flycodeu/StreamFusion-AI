@@ -73,8 +73,7 @@ public final class PreviewRoutingExecutor implements PreviewExecutor {
         if (node.local()) {
             local.prepare(id);
             local.allowTranscoding(id, repository.transcodeAllowed(id));
-        } else if (node.zlm() != null) direct.prepared(id);
-        else remote.prepared(id);
+        } else if (node.zlm() == null) remote.prepared(id);
     }
 
     private PreviewExecutor route(String id) {
@@ -121,9 +120,7 @@ public final class PreviewRoutingExecutor implements PreviewExecutor {
             if (next.local()) {
                 local.prepare(id);
                 local.allowTranscoding(id, repository.transcodeAllowed(id));
-            } else if (next.zlm() != null) {
-                direct.prepared(id);
-            } else remote.prepared(id);
+            } else if (next.zlm() == null) remote.prepared(id);
             route(id).attachSource(id, key, resolver, checkpoint, deadline);
         }
     }
@@ -193,11 +190,8 @@ public final class PreviewRoutingExecutor implements PreviewExecutor {
     @Override
     public int occupiedTranscodes() {
         int total = local.occupiedTranscodes();
-        for (var node : repository.nodes())
-            if (!node.local()
-                    && node.zlm() == null
-                    && (!repository.viewers(node.nodeId()).isEmpty()
-                            || node.mode().equals("REMOTE")))
+        for (var node : repository.capacityNodes())
+            if (!node.local() && node.zlm() == null)
                 total +=
                         manager.observation(
                                         node,
@@ -210,11 +204,7 @@ public final class PreviewRoutingExecutor implements PreviewExecutor {
     public int sessionLimit(int localLimit) {
         return Math.max(
                 0,
-                repository.nodes().stream()
-                        .filter(
-                                n ->
-                                        n.mode().equals("REMOTE")
-                                                || !repository.viewers(n.nodeId()).isEmpty())
+                repository.capacityNodes().stream()
                         .mapToInt(
                                 n ->
                                         n.local()
@@ -233,8 +223,7 @@ public final class PreviewRoutingExecutor implements PreviewExecutor {
 
     @Override
     public int transcodeLimit(int localLimit) {
-        return repository.nodes().stream()
-                .filter(n -> n.mode().equals("REMOTE") || !repository.viewers(n.nodeId()).isEmpty())
+        return repository.capacityNodes().stream()
                 .mapToInt(
                         n ->
                                 n.local()

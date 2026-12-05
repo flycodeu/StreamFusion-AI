@@ -69,7 +69,7 @@ class MonitorOverviewIntegrationTest extends SecureLoginSupport {
                         .andExpect(jsonPath("$.data.governance.data.departmentCount").value(3))
                         .andExpect(
                                 jsonPath("$.data.governance.data.permissions.enabledPageCount")
-                                        .value(20))
+                                        .value(22))
                         .andReturn();
 
         JsonNode data = json.readTree(result.getResponse().getContentAsByteArray()).path("data");

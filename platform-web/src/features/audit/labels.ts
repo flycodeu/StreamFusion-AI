@@ -1,4 +1,8 @@
 export const moduleNames: Record<string, string> = {
+  WATERMARK_POLICY: '水印设置',
+  ALGO_SCENARIO: '算法场景',
+  ALGO_SCENARIO_CATEGORY: '场景分类',
+  ALGO_TASK: '算法任务',
   AUDIT_RETENTION: '日志保留策略',
   AUDIT_EXPORT: '日志导出',
   DIAGNOSTIC_CAPTURE: '详细诊断',
@@ -24,6 +28,22 @@ export const moduleNames: Record<string, string> = {
 }
 
 export const actionNames: Record<string, string> = {
+  WATERMARK_UPDATE: '修改水印设置',
+  SCENARIO_CREATE: '新建算法场景',
+  SCENARIO_UPDATE: '修改算法场景',
+  SCENARIO_ENABLE: '启用算法场景',
+  SCENARIO_DISABLE: '停用算法场景',
+  SCENARIO_DELETE: '删除算法场景',
+  SCENARIO_CATEGORY_CREATE: '新建场景分类',
+  SCENARIO_CATEGORY_UPDATE: '修改场景分类',
+  SCENARIO_CATEGORY_DELETE: '删除场景分类',
+  TASK_CREATE: '新建算法任务',
+  TASK_DRAFT: '保存任务草稿',
+  TASK_PUBLISH: '发布算法任务',
+  TASK_START: '启动算法任务',
+  TASK_STOP: '停止算法任务',
+  TASK_DELETE: '删除算法任务',
+  SCREENSHOT_ISSUE: '签发截图追溯编号',
   AUDIT_RETENTION_UPDATE: '修改保留策略',
   AUDIT_RETENTION_RUN: '执行日志清理',
   AUDIT_RETENTION_COMPLETE: '日志清理完成',

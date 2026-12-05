@@ -18,6 +18,7 @@ describe('file-based business page resolution', () => {
       '/monitor/ApiDocs',
       '/monitor/Audit',
       '/monitor/Diagnostics',
+      '/monitor/OnlineUsers',
       '/monitor/Overview',
       '/monitor/Server',
       '/preview/Center',
@@ -27,6 +28,7 @@ describe('file-based business page resolution', () => {
       '/system/Department',
       '/system/Menu',
       '/system/Role',
+      '/system/Security',
       '/system/User',
     ])
     for (const path of [

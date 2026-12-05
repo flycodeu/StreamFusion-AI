@@ -2,9 +2,7 @@ package com.streamfusion.platform.storage.maintenance.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
-import com.baomidou.mybatisplus.core.toolkit.IdWorker;
 import com.streamfusion.platform.common.exception.*;
-import com.streamfusion.platform.common.util.PlatformTime;
 import com.streamfusion.platform.storage.configuration.service.StorageConfigurationService;
 import com.streamfusion.platform.storage.maintenance.dto.StorageMaintenanceCommands;
 import com.streamfusion.platform.storage.maintenance.entity.StorageCleanupItem;
@@ -26,11 +24,9 @@ import java.time.*;
 import java.util.*;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
-/**
- * Candidate preparation is implemented independently of destructive capability. No unsafe fallback.
- */
 @Service
 @RequiredArgsConstructor
 public class StorageCleanupService {
@@ -45,7 +41,7 @@ public class StorageCleanupService {
     private final StorageTokens tokens;
     private final StorageJson json;
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public Map<String, Object> preview(long scopeId, StorageMaintenanceCommands.Cleanup input) {
         var instance = configuration.lock(configuration.scope(scopeId).getInstanceId());
         var scope = configuration.scope(scopeId);
@@ -107,9 +103,7 @@ public class StorageCleanupService {
         var scope = configuration.scope(plan.getScopeId());
         var instance = configuration.require(plan.getInstanceId());
         var input = json.convert(plan.getInputJson(), StorageMaintenanceCommands.Cleanup.class);
-        items.delete(
-                new LambdaQueryWrapper<StorageCleanupItem>()
-                        .eq(StorageCleanupItem::getPlanId, plan.getId()));
+        var candidates = new ArrayList<StorageS3Client.ObjectInfo>();
         int maximum = input.maxDeleteObjects() == null ? 1000 : input.maxDeleteObjects();
         long budget = input.maxDeleteBytes() == null ? 10L << 30 : input.maxDeleteBytes();
         if (maximum < 1 || maximum > 5000 || budget < 1 || budget > 100L << 30)
@@ -149,7 +143,7 @@ public class StorageCleanupService {
                     limited = true;
                     continue;
                 }
-                add(plan, object);
+                candidates.add(object);
                 count++;
                 bytes += object.size();
             }
@@ -174,7 +168,7 @@ public class StorageCleanupService {
                         limited = true;
                         continue;
                     }
-                    add(plan, object);
+                    candidates.add(object);
                     count++;
                     bytes += object.size();
                 }
@@ -196,17 +190,13 @@ public class StorageCleanupService {
                 cursor = page.nextCursor();
             } while (cursor != null);
         }
-        tasks.validate(task);
         plan.setCandidateCount(count);
         plan.setCandidateBytes(bytes);
         plan.setLimitReached(limited);
         plan.setStatus("READY");
         plan.setVersion(1L);
         plan.setExpiresAt(StorageRules.now().plusMinutes(10));
-        plans.updateById(plan);
-        tasks.finish(
-                task,
-                "SUCCEEDED",
+        var result =
                 Map.of(
                         "planId",
                         plan.getId().toString(),
@@ -221,20 +211,15 @@ public class StorageCleanupService {
                         "deleteReady",
                         false,
                         "reasonCode",
-                        "STORAGE_DELETE_IDENTITY_UNVERIFIED"));
-    }
-
-    private void add(StorageCleanupPlan plan, StorageS3Client.ObjectInfo object) {
-        var row = new StorageCleanupItem();
-        row.setId(IdWorker.getId());
-        row.setPlanId(plan.getId());
-        row.setObjectKey(object.key());
-        row.setEtag(object.etag());
-        row.setSizeBytes(object.size());
-        row.setLastModified(LocalDateTime.ofInstant(object.lastModified(), PlatformTime.ZONE));
-        row.setStatus("NOT_SENT");
-        row.setReasonCode("STORAGE_DELETE_IDENTITY_UNVERIFIED");
-        items.insert(row);
+                        "STORAGE_DELETE_IDENTITY_UNVERIFIED");
+        tasks.writeWhileOwned(
+                task,
+                () -> {
+                    items.replaceCandidates(
+                            plan.getId(), candidates, "STORAGE_DELETE_IDENTITY_UNVERIFIED");
+                    plans.updateById(plan);
+                    tasks.finish(task, "SUCCEEDED", result);
+                });
     }
 
     public StorageCleanupPlan require(long id) {

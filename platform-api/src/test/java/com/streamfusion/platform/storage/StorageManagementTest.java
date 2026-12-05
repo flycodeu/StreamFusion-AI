@@ -1,6 +1,7 @@
 package com.streamfusion.platform.storage;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
@@ -9,6 +10,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.fasterxml.jackson.databind.JsonNode;
 import com.streamfusion.platform.storage.maintenance.service.StorageHistoryService;
 import com.streamfusion.platform.storage.s3.StorageNetwork;
+import com.streamfusion.platform.storage.s3.StorageRemoteException;
 import com.streamfusion.platform.storage.support.StorageRules;
 import com.streamfusion.platform.storage.tasks.service.StorageTaskService;
 import com.streamfusion.platform.storage.tasks.service.StorageWorker;
@@ -16,10 +18,18 @@ import com.streamfusion.platform.support.CameraTestSupport;
 import com.sun.net.httpserver.HttpServer;
 import java.net.*;
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.util.*;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.*;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.mock.env.MockEnvironment;
+import org.springframework.scheduling.TaskScheduler;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 /** Real HTTP signing/parsing/streaming and maintained SQL in isolated H2; no real S3 objects. */
@@ -28,6 +38,7 @@ class StorageManagementTest extends CameraTestSupport {
     @Autowired StorageTaskService tasks;
     @Autowired StorageWorker worker;
     @Autowired StorageHistoryService history;
+    @Autowired TaskScheduler scheduler;
     private HttpServer server;
     private final List<String> requests = new CopyOnWriteArrayList<>();
     private volatile String objectKey = "evidence/中文+%25.jpg";
@@ -159,6 +170,111 @@ class StorageManagementTest extends CameraTestSupport {
 
     JsonNode register(Csrf auth) throws Exception {
         return write(post("/storage/instances"), auth, input(), 201);
+    }
+
+    @Test
+    void scheduledClaimsContinueWhileMaintenanceAndObservationAreBusy() throws Exception {
+        var busy = new CountDownLatch(2);
+        var resume = new CountDownLatch(1);
+        Runnable slow =
+                () -> {
+                    busy.countDown();
+                    try {
+                        if (!resume.await(8, TimeUnit.SECONDS))
+                            throw new AssertionError("background timeout");
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        throw new AssertionError(e);
+                    }
+                };
+        var queue = org.mockito.Mockito.mock(StorageTaskService.class);
+        var pruning = org.mockito.Mockito.mock(StorageHistoryService.class);
+        org.mockito.Mockito.doAnswer(
+                        call -> {
+                            slow.run();
+                            return null;
+                        })
+                .when(pruning)
+                .prune();
+        when(queue.dueInstances(any()))
+                .thenAnswer(
+                        call -> {
+                            slow.run();
+                            return List.of();
+                        });
+        var background =
+                new StorageWorker(
+                        queue, null, null, null, null, null, pruning, new MockEnvironment(), null);
+        var maintenance = scheduler.schedule(background::maintenance, Instant.now());
+        var observations = scheduler.schedule(background::observations, Instant.now());
+        try {
+            assertThat(busy.await(3, TimeUnit.SECONDS)).isTrue();
+            scheduler.schedule(background::tick, Instant.now()).get(3, TimeUnit.SECONDS);
+            org.mockito.Mockito.verify(queue).claim(anyString());
+        } finally {
+            resume.countDown();
+            background.stop();
+            maintenance.get(3, TimeUnit.SECONDS);
+            observations.get(3, TimeUnit.SECONDS);
+        }
+    }
+
+    @Test
+    void concurrentIdenticalRequestsShareOneTaskAndExpiredWorkersCannotFinishIt() throws Exception {
+        var auth = admin();
+        String instance = register(auth).path("instanceId").asText();
+        String path = "/storage/instances/" + instance + "/checks";
+        var body =
+                Map.of(
+                        "version",
+                        "0",
+                        "mode",
+                        "READ_ONLY",
+                        "idempotencyKey",
+                        UUID.randomUUID().toString());
+        var start = new CyclicBarrier(2);
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            Callable<String> submit =
+                    () -> {
+                        start.await(5, TimeUnit.SECONDS);
+                        return write(post(path), auth, body, 202).path("taskId").asText();
+                    };
+            var first = pool.submit(submit);
+            var second = pool.submit(submit);
+            assertThat(first.get(10, TimeUnit.SECONDS)).isEqualTo(second.get(10, TimeUnit.SECONDS));
+        }
+        assertThat(
+                        jdbc.queryForObject(
+                                "SELECT COUNT(*) FROM storage_task WHERE type='CHECK'",
+                                Integer.class))
+                .isOne();
+        var other = new HashMap<>(body);
+        other.put("mode", "WRITE_PROBE");
+        write(post(path), auth, other, 409);
+        var original = tasks.claim("first-claim");
+        jdbc.update(
+                "UPDATE storage_task SET lease_until=? WHERE id=?",
+                StorageRules.now().minusMinutes(1),
+                original.getId());
+        tasks.recover();
+        var replacement = tasks.claim("replacement-claim");
+        assertThat(replacement.getId()).isEqualTo(original.getId());
+        assertThatThrownBy(
+                        () ->
+                                tasks.writeWhileOwned(
+                                        original,
+                                        () -> {
+                                            throw new AssertionError(
+                                                    "expired claim entered the write transaction");
+                                        }))
+                .isInstanceOf(StorageRemoteException.class)
+                .hasMessage("STORAGE_TASK_OWNERSHIP_LOST");
+        assertThatThrownBy(() -> tasks.finish(original, "SUCCEEDED", Map.of()))
+                .isInstanceOf(StorageRemoteException.class)
+                .hasMessage("STORAGE_TASK_OWNERSHIP_LOST");
+        worker.execute(original);
+        assertThat(tasks.require(original.getId()).getStatus()).isEqualTo("RUNNING");
+        assertThat(tasks.require(original.getId()).getOwner()).isEqualTo("replacement-claim");
     }
 
     @Test

@@ -131,14 +131,18 @@ public class StorageInspectionService {
         for (var scope : selectedScopes) {
             tasks.checkpoint(task, "CHECKING", Map.of("completed", results.size()), null);
             var observation = checkScope(instance, scope, mode);
-            tasks.validate(task);
             results.add(observation);
-            scopes.update(
-                    null,
-                    new LambdaUpdateWrapper<StorageScope>()
-                            .eq(StorageScope::getId, scope.getId())
-                            .eq(StorageScope::getVersion, scope.getVersion())
-                            .set(StorageScope::getObservation, json.write(observation)));
+            tasks.writeWhileOwned(
+                    task,
+                    () ->
+                            scopes.update(
+                                    null,
+                                    new LambdaUpdateWrapper<StorageScope>()
+                                            .eq(StorageScope::getId, scope.getId())
+                                            .eq(StorageScope::getVersion, scope.getVersion())
+                                            .set(
+                                                    StorageScope::getObservation,
+                                                    json.write(observation))));
         }
         var currentScopes = configuration.scopes(instance.getId());
         boolean accessible =
@@ -170,18 +174,23 @@ public class StorageInspectionService {
                         Instant.now().toString(),
                         "scopes",
                         results);
-        tasks.validate(task);
-        instances.update(
-                null,
-                new LambdaUpdateWrapper<StorageInstance>()
-                        .eq(StorageInstance::getId, instance.getId())
-                        .eq(StorageInstance::getVersion, instance.getVersion())
-                        .set(StorageInstance::getObservation, json.write(summary)));
-        if (instance.getMetricsEndpoint() != null) metrics(task, instance);
-        tasks.finish(task, accessible ? "SUCCEEDED" : "PARTIAL", summary);
+        var metrics = instance.getMetricsEndpoint() == null ? null : metrics(instance);
+        tasks.writeWhileOwned(
+                task,
+                () -> {
+                    var update =
+                            new LambdaUpdateWrapper<StorageInstance>()
+                                    .eq(StorageInstance::getId, instance.getId())
+                                    .eq(StorageInstance::getVersion, instance.getVersion())
+                                    .set(StorageInstance::getObservation, json.write(summary));
+                    if (metrics != null)
+                        update.set(StorageInstance::getMetricsSnapshot, json.write(metrics));
+                    instances.update(null, update);
+                    tasks.finish(task, accessible ? "SUCCEEDED" : "PARTIAL", summary);
+                });
     }
 
-    private void metrics(StorageTask task, StorageInstance instance) {
+    private Map<String, Object> metrics(StorageInstance instance) {
         var result = new LinkedHashMap<String, Object>();
         result.put("observedAt", Instant.now().toString());
         result.put("source", instance.getMetricsEndpoint());
@@ -226,13 +235,7 @@ public class StorageInspectionService {
             result.put("status", "UNAVAILABLE");
             result.put("reasonCode", ex.reason());
         }
-        tasks.validate(task);
-        instances.update(
-                null,
-                new LambdaUpdateWrapper<StorageInstance>()
-                        .eq(StorageInstance::getId, instance.getId())
-                        .eq(StorageInstance::getVersion, instance.getVersion())
-                        .set(StorageInstance::getMetricsSnapshot, json.write(result)));
+        return result;
     }
 
     public void scan(StorageTask task) {
@@ -337,13 +340,16 @@ public class StorageInspectionService {
                         "SCAN_WINDOW",
                         "complete",
                         true);
-        tasks.validate(task);
-        instances.update(
-                null,
-                new LambdaUpdateWrapper<StorageInstance>()
-                        .eq(StorageInstance::getId, instance.getId())
-                        .eq(StorageInstance::getVersion, instance.getVersion())
-                        .set(StorageInstance::getUsageSnapshot, json.write(snapshot)));
-        tasks.finish(task, "SUCCEEDED", snapshot);
+        tasks.writeWhileOwned(
+                task,
+                () -> {
+                    instances.update(
+                            null,
+                            new LambdaUpdateWrapper<StorageInstance>()
+                                    .eq(StorageInstance::getId, instance.getId())
+                                    .eq(StorageInstance::getVersion, instance.getVersion())
+                                    .set(StorageInstance::getUsageSnapshot, json.write(snapshot)));
+                    tasks.finish(task, "SUCCEEDED", snapshot);
+                });
     }
 }

@@ -1,4 +1,6 @@
 import type { OverviewChartOption } from '../../components/charts/echarts'
+import { hexToRgba, readChartPalette, type ChartPalette } from '../../components/charts/chartTheme'
+import type { ThemeId } from '../../styles/theme'
 import type {
   CameraOverview,
   DailyTrendPoint,
@@ -7,16 +9,19 @@ import type {
 } from './api/types'
 import { formatMonthDay, formatTimeShort } from './labels'
 
-const CHART_TOOLTIP_STYLE = {
-  backgroundColor: '#ffffff',
-  borderColor: '#e2e8f0',
-  textStyle: { color: '#0f172a', fontSize: 12 },
-} as const
-
-const AXIS_LABEL = { color: '#64748b', fontSize: 11 } as const
-const CATEGORY_AXIS_LABEL = { color: '#334155', fontSize: 12 } as const
-const SPLIT_LINE = { lineStyle: { color: '#f1f5f9' } } as const
-const AXIS_LINE = { lineStyle: { color: '#e2e8f0' } } as const
+function chartChrome(palette: ChartPalette) {
+  return {
+    tooltip: {
+      backgroundColor: palette.surface,
+      borderColor: palette.border,
+      textStyle: { color: palette.textPrimary, fontSize: 12 },
+    },
+    axisLabel: { color: palette.textSecondary, fontSize: 11 },
+    categoryAxisLabel: { color: palette.textRegular, fontSize: 12 },
+    splitLine: { lineStyle: { color: palette.borderLight } },
+    axisLine: { lineStyle: { color: palette.border } },
+  }
+}
 
 export function calcPercent(
   used: number | null | undefined,
@@ -26,16 +31,21 @@ export function calcPercent(
   return Math.round((used / total) * 1000) / 10
 }
 
-function gaugeColor(value: number | null): string {
-  if (value == null) return '#94a3b8'
-  if (value >= 85) return '#dc2626'
-  if (value >= 70) return '#d97706'
-  return '#2563eb'
+function gaugeColor(value: number | null, palette: ChartPalette): string {
+  if (value == null) return palette.textMuted
+  if (value >= 85) return palette.danger
+  if (value >= 70) return palette.warning
+  return palette.primary
 }
 
-export function buildGaugeOption(title: string, value: number | null): OverviewChartOption {
+export function buildGaugeOption(
+  title: string,
+  value: number | null,
+  theme?: ThemeId,
+): OverviewChartOption {
+  const palette = readChartPalette(theme)
   const safeVal = value == null ? 0 : Math.max(0, Math.min(100, Number(value.toFixed(1))))
-  const color = gaugeColor(value)
+  const color = gaugeColor(value, palette)
   return {
     series: [
       {
@@ -48,17 +58,17 @@ export function buildGaugeOption(title: string, value: number | null): OverviewC
         center: ['50%', '58%'],
         progress: { show: true, width: 9, roundCap: true, itemStyle: { color } },
         pointer: { show: false },
-        axisLine: { roundCap: true, lineStyle: { width: 9, color: [[1, '#e2e8f0']] } },
+        axisLine: { roundCap: true, lineStyle: { width: 9, color: [[1, palette.border]] } },
         axisTick: { show: false },
         splitLine: { show: false },
         axisLabel: { show: false },
-        title: { show: true, offsetCenter: [0, '40%'], fontSize: 12, color: '#64748b' },
+        title: { show: true, offsetCenter: [0, '40%'], fontSize: 12, color: palette.textSecondary },
         detail: {
           valueAnimation: false,
           offsetCenter: [0, '4%'],
           fontSize: 18,
           fontWeight: 700,
-          color: value == null ? '#94a3b8' : '#0f172a',
+          color: value == null ? palette.textMuted : palette.textPrimary,
           formatter: () => (value == null ? '—' : `${safeVal.toFixed(1)}%`),
         },
         data: [{ value: safeVal, name: title }],
@@ -67,12 +77,17 @@ export function buildGaugeOption(title: string, value: number | null): OverviewC
   }
 }
 
-export function buildResourceTrendOption(points: ResourceTrendPoint[]): OverviewChartOption | null {
+export function buildResourceTrendOption(
+  points: ResourceTrendPoint[],
+  theme?: ThemeId,
+): OverviewChartOption | null {
   if (!points.length) return null
+  const palette = readChartPalette(theme)
+  const chrome = chartChrome(palette)
   return {
     tooltip: {
       trigger: 'axis',
-      ...CHART_TOOLTIP_STYLE,
+      ...chrome.tooltip,
       valueFormatter: (val) => (val == null ? '—' : `${Number(val).toFixed(1)}%`),
     },
     legend: {
@@ -80,22 +95,22 @@ export function buildResourceTrendOption(points: ResourceTrendPoint[]): Overview
       right: 4,
       itemWidth: 10,
       itemHeight: 6,
-      textStyle: { color: '#64748b', fontSize: 12 },
+      textStyle: { color: palette.textSecondary, fontSize: 12 },
     },
-    grid: { top: 30, left: 40, right: 14, bottom: 24 },
+    grid: { top: 34, left: 40, right: 14, bottom: 24 },
     xAxis: {
       type: 'category',
       boundaryGap: false,
       data: points.map((p) => formatTimeShort(p.sampledAt)),
-      axisLine: AXIS_LINE,
-      axisLabel: AXIS_LABEL,
+      axisLine: chrome.axisLine,
+      axisLabel: chrome.axisLabel,
     },
     yAxis: {
       type: 'value',
       min: 0,
       max: 100,
-      axisLabel: { ...AXIS_LABEL, formatter: '{value}%' },
-      splitLine: SPLIT_LINE,
+      axisLabel: { ...chrome.axisLabel, formatter: '{value}%' },
+      splitLine: chrome.splitLine,
     },
     series: [
       {
@@ -104,9 +119,9 @@ export function buildResourceTrendOption(points: ResourceTrendPoint[]): Overview
         smooth: true,
         showSymbol: points.length <= 3,
         symbolSize: 5,
-        lineStyle: { width: 2, color: '#2563eb' },
-        itemStyle: { color: '#2563eb' },
-        areaStyle: { color: 'rgba(37, 99, 235, 0.08)' },
+        lineStyle: { width: 2, color: palette.primary },
+        itemStyle: { color: palette.primary },
+        areaStyle: { color: hexToRgba(palette.primary, 0.08) },
         data: points.map((p) => p.hostCpuPercent),
       },
       {
@@ -115,9 +130,9 @@ export function buildResourceTrendOption(points: ResourceTrendPoint[]): Overview
         smooth: true,
         showSymbol: points.length <= 3,
         symbolSize: 5,
-        lineStyle: { width: 2, color: '#059669' },
-        itemStyle: { color: '#059669' },
-        areaStyle: { color: 'rgba(5, 150, 105, 0.06)' },
+        lineStyle: { width: 2, color: palette.success },
+        itemStyle: { color: palette.success },
+        areaStyle: { color: hexToRgba(palette.success, 0.06) },
         data: points.map((p) => p.hostMemoryPercent),
       },
       {
@@ -126,8 +141,8 @@ export function buildResourceTrendOption(points: ResourceTrendPoint[]): Overview
         smooth: true,
         showSymbol: points.length <= 3,
         symbolSize: 5,
-        lineStyle: { width: 1.8, type: 'dashed', color: '#d97706' },
-        itemStyle: { color: '#d97706' },
+        lineStyle: { width: 1.8, type: 'dashed', color: palette.warning },
+        itemStyle: { color: palette.warning },
         data: points.map((p) => p.jvmHeapPercent),
       },
     ],
@@ -136,19 +151,22 @@ export function buildResourceTrendOption(points: ResourceTrendPoint[]): Overview
 
 export function buildObservationDonutOption(
   data: CameraOverview | null | undefined,
+  theme?: ThemeId,
 ): OverviewChartOption | null {
   if (!data || data.channelCount === 0) return null
+  const palette = readChartPalette(theme)
+  const chrome = chartChrome(palette)
   const obs = data.observation
   const items = [
-    { name: '在线', value: obs.accessible, itemStyle: { color: '#059669' } },
-    { name: '离线', value: obs.failed, itemStyle: { color: '#dc2626' } },
-    { name: '未巡检', value: obs.neverChecked, itemStyle: { color: '#94a3b8' } },
-    { name: '不支持', value: obs.unsupported, itemStyle: { color: '#d97706' } },
+    { name: '在线', value: obs.accessible, itemStyle: { color: palette.success } },
+    { name: '离线', value: obs.failed, itemStyle: { color: palette.danger } },
+    { name: '未巡检', value: obs.neverChecked, itemStyle: { color: palette.textMuted } },
+    { name: '不支持', value: obs.unsupported, itemStyle: { color: palette.warning } },
   ].filter((item) => item.value > 0)
   return {
     tooltip: {
       trigger: 'item',
-      ...CHART_TOOLTIP_STYLE,
+      ...chrome.tooltip,
       formatter: '{b}: {c} 路 ({d}%)',
     },
     legend: {
@@ -156,7 +174,7 @@ export function buildObservationDonutOption(
       left: 'center',
       itemWidth: 10,
       itemHeight: 10,
-      textStyle: { color: '#475569', fontSize: 12 },
+      textStyle: { color: palette.textRegular, fontSize: 12 },
     },
     title: {
       text: String(data.channelCount),
@@ -164,8 +182,8 @@ export function buildObservationDonutOption(
       left: 'center',
       top: '34%',
       itemGap: 2,
-      textStyle: { fontSize: 22, fontWeight: 700, color: '#0f172a' },
-      subtextStyle: { fontSize: 11, color: '#64748b' },
+      textStyle: { fontSize: 22, fontWeight: 700, color: palette.textPrimary },
+      subtextStyle: { fontSize: 11, color: palette.textSecondary },
     },
     series: [
       {
@@ -182,37 +200,39 @@ export function buildObservationDonutOption(
 
 export function buildHorizontalBarOption(
   items: { label: string; count: number }[],
-  options: { unit: string; color?: string; left?: number },
+  options: { unit: string; color?: string; left?: number; theme?: ThemeId },
 ): OverviewChartOption | null {
   if (!items.length) return null
+  const palette = readChartPalette(options.theme)
+  const chrome = chartChrome(palette)
   const ordered = [...items].reverse()
   return {
     tooltip: {
       trigger: 'axis',
       axisPointer: { type: 'shadow' },
-      ...CHART_TOOLTIP_STYLE,
+      ...chrome.tooltip,
       valueFormatter: (val) => `${val} ${options.unit}`,
     },
     grid: { top: 8, left: options.left ?? 82, right: 32, bottom: 16 },
     xAxis: {
       type: 'value',
       minInterval: 1,
-      axisLabel: AXIS_LABEL,
-      splitLine: SPLIT_LINE,
+      axisLabel: chrome.axisLabel,
+      splitLine: chrome.splitLine,
     },
     yAxis: {
       type: 'category',
       data: ordered.map((item) => item.label),
       axisLine: { show: false },
       axisTick: { show: false },
-      axisLabel: CATEGORY_AXIS_LABEL,
+      axisLabel: chrome.categoryAxisLabel,
     },
     series: [
       {
         type: 'bar',
         barMaxWidth: 15,
-        itemStyle: { color: options.color ?? '#2563eb', borderRadius: [0, 4, 4, 0] },
-        label: { show: true, position: 'right', color: '#475569', fontSize: 11 },
+        itemStyle: { color: options.color ?? palette.primary, borderRadius: [0, 4, 4, 0] },
+        label: { show: true, position: 'right', color: palette.textRegular, fontSize: 11 },
         data: ordered.map((item) => item.count),
       },
     ],
@@ -221,35 +241,38 @@ export function buildHorizontalBarOption(
 
 export function buildNodeCapacityOption(
   nodes: PreviewNodeOverviewItem[],
+  theme?: ThemeId,
 ): OverviewChartOption | null {
   if (!nodes.length) return null
+  const palette = readChartPalette(theme)
+  const chrome = chartChrome(palette)
   const items = [...nodes].slice(0, 8).reverse()
   return {
     tooltip: {
       trigger: 'axis',
       axisPointer: { type: 'shadow' },
-      ...CHART_TOOLTIP_STYLE,
+      ...chrome.tooltip,
     },
     legend: {
       top: 0,
       right: 4,
       itemWidth: 10,
       itemHeight: 8,
-      textStyle: { color: '#64748b', fontSize: 11 },
+      textStyle: { color: palette.textSecondary, fontSize: 11 },
     },
     grid: { top: 28, left: 96, right: 24, bottom: 20 },
     xAxis: {
       type: 'value',
       minInterval: 1,
-      axisLabel: AXIS_LABEL,
-      splitLine: SPLIT_LINE,
+      axisLabel: chrome.axisLabel,
+      splitLine: chrome.splitLine,
     },
     yAxis: {
       type: 'category',
       data: items.map((n) => n.name),
       axisLine: { show: false },
       axisTick: { show: false },
-      axisLabel: CATEGORY_AXIS_LABEL,
+      axisLabel: chrome.categoryAxisLabel,
     },
     series: [
       {
@@ -257,7 +280,7 @@ export function buildNodeCapacityOption(
         type: 'bar',
         stack: 'cap',
         barMaxWidth: 15,
-        itemStyle: { color: '#2563eb', borderRadius: [3, 0, 0, 3] },
+        itemStyle: { color: palette.primary, borderRadius: [3, 0, 0, 3] },
         data: items.map((n) => n.viewers),
       },
       {
@@ -265,49 +288,58 @@ export function buildNodeCapacityOption(
         type: 'bar',
         stack: 'cap',
         barMaxWidth: 15,
-        itemStyle: { color: '#e2e8f0', borderRadius: [0, 3, 3, 0] },
+        itemStyle: { color: palette.border, borderRadius: [0, 3, 3, 0] },
         data: items.map((n) => Math.max(0, n.maxViewers - n.viewers)),
       },
     ],
   }
 }
 
-export function buildOperationsTrendOption(points: DailyTrendPoint[]): OverviewChartOption | null {
+export function buildOperationsTrendOption(
+  points: DailyTrendPoint[],
+  theme?: ThemeId,
+): OverviewChartOption | null {
   if (!points.length) return null
+  const palette = readChartPalette(theme)
+  const chrome = chartChrome(palette)
   return {
     tooltip: {
       trigger: 'axis',
-      ...CHART_TOOLTIP_STYLE,
+      axisPointer: { type: 'shadow' },
+      ...chrome.tooltip,
     },
     legend: {
       top: 0,
-      right: 4,
+      left: 'center',
       itemWidth: 10,
       itemHeight: 8,
-      textStyle: { color: '#64748b', fontSize: 12 },
+      itemGap: 18,
+      textStyle: { color: palette.textSecondary, fontSize: 12 },
     },
-    grid: { top: 32, left: 42, right: 38, bottom: 24 },
+    grid: { top: 52, left: 44, right: 44, bottom: 24 },
     xAxis: {
       type: 'category',
       data: points.map((p) => formatMonthDay(p.date)),
-      axisLine: AXIS_LINE,
-      axisLabel: AXIS_LABEL,
+      axisLine: chrome.axisLine,
+      axisLabel: chrome.axisLabel,
     },
     yAxis: [
       {
         type: 'value',
         name: '操作',
+        nameGap: 12,
         minInterval: 1,
-        nameTextStyle: AXIS_LABEL,
-        axisLabel: AXIS_LABEL,
-        splitLine: SPLIT_LINE,
+        nameTextStyle: chrome.axisLabel,
+        axisLabel: chrome.axisLabel,
+        splitLine: chrome.splitLine,
       },
       {
         type: 'value',
         name: '登录',
+        nameGap: 12,
         minInterval: 1,
-        nameTextStyle: AXIS_LABEL,
-        axisLabel: AXIS_LABEL,
+        nameTextStyle: chrome.axisLabel,
+        axisLabel: chrome.axisLabel,
         splitLine: { show: false },
       },
     ],
@@ -317,7 +349,7 @@ export function buildOperationsTrendOption(points: DailyTrendPoint[]): OverviewC
         type: 'bar',
         stack: 'ops',
         barMaxWidth: 20,
-        itemStyle: { color: '#2563eb' },
+        itemStyle: { color: palette.primary },
         data: points.map((p) => p.successCount),
       },
       {
@@ -325,7 +357,7 @@ export function buildOperationsTrendOption(points: DailyTrendPoint[]): OverviewC
         type: 'bar',
         stack: 'ops',
         barMaxWidth: 20,
-        itemStyle: { color: '#dc2626', borderRadius: [3, 3, 0, 0] },
+        itemStyle: { color: palette.danger, borderRadius: [3, 3, 0, 0] },
         data: points.map((p) => p.failureCount + p.deniedCount),
       },
       {
@@ -334,8 +366,8 @@ export function buildOperationsTrendOption(points: DailyTrendPoint[]): OverviewC
         yAxisIndex: 1,
         smooth: true,
         symbolSize: 6,
-        lineStyle: { width: 2, color: '#059669' },
-        itemStyle: { color: '#059669' },
+        lineStyle: { width: 2, color: palette.success },
+        itemStyle: { color: palette.success },
         data: points.map((p) => p.loginCount),
       },
     ],

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { EventEmitter } from 'node:events'
 import type { ProxyOptions } from 'vite'
 import config from './vite.config'
@@ -8,6 +8,21 @@ const businessProxyRules = Object.keys(proxy).filter((key) => key.startsWith('^'
 const isProxied = (path: string) => businessProxyRules.some((rule) => new RegExp(rule).test(path))
 
 describe('browser response security', () => {
+  it('keeps source maps out of both build modes', () => {
+    try {
+      for (const [mode, expected] of [
+        ['on', 'oxc'],
+        ['off', false],
+      ] as const) {
+        vi.stubEnv('SF_WEB_CODE_PROTECTION', mode)
+        const build = config({ command: 'build', mode: 'production' }).build
+        expect(build?.minify).toBe(expected)
+        expect(build?.sourcemap).toBe(false)
+      }
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
   it('restricts framing in development and built preview without blocking same-origin documents', () => {
     const resolved = config({ command: 'serve', mode: 'test' })
     for (const headers of [resolved.server?.headers, resolved.preview?.headers]) {

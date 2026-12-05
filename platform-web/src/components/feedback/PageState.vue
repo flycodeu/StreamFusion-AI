@@ -41,16 +41,16 @@ const icon = computed(
 }
 .page-state--fullscreen {
   min-height: 100dvh;
-  background: var(--surface-muted);
+  background: var(--sf-bg-canvas);
 }
 .state-card {
   width: min(100%, 560px);
   padding: 40px 36px 32px;
-  background: #fff;
-  border: 1px solid var(--border-subtle);
-  border-radius: 14px;
+  background: var(--sf-surface);
+  border: 1px solid var(--sf-border);
+  border-radius: var(--sf-radius-lg);
   text-align: center;
-  box-shadow: 0 8px 32px #182b4210;
+  box-shadow: var(--sf-shadow-md);
 }
 .state-icon {
   display: grid;
@@ -58,9 +58,9 @@ const icon = computed(
   width: 76px;
   height: 76px;
   margin: 0 auto 24px;
-  color: #477c97;
-  background: #edf4f7;
-  border: 1px solid #dce9ef;
+  color: var(--sf-primary);
+  background: var(--sf-primary-soft);
+  border: 1px solid var(--sf-primary-border);
   border-radius: 24px;
 }
 .state-icon svg {
@@ -69,13 +69,13 @@ const icon = computed(
 }
 .state-icon--forbidden,
 .state-icon--missing {
-  color: #9b753a;
-  background: #faf5eb;
-  border-color: #efe4ce;
+  color: var(--sf-warning);
+  background: var(--sf-warning-soft);
+  border-color: var(--sf-warning-border);
 }
 .state-copy h1 {
   margin: 0;
-  color: var(--text-primary);
+  color: var(--sf-text-primary);
   font-size: 23px;
   font-weight: 600;
   letter-spacing: 0.02em;
@@ -83,8 +83,8 @@ const icon = computed(
 .state-copy p {
   max-width: 390px;
   margin: 14px auto 0;
-  color: var(--text-secondary);
-  font-size: 14px;
+  color: var(--sf-text-secondary);
+  font-size: var(--sf-fs-body);
   line-height: 1.8;
   overflow-wrap: anywhere;
 }
@@ -106,7 +106,7 @@ const icon = computed(
 .state-details {
   margin-top: 28px;
   padding-top: 18px;
-  border-top: 1px solid var(--border-subtle);
+  border-top: 1px solid var(--sf-border);
   text-align: left;
 }
 .state-details :deep(.request-error) {

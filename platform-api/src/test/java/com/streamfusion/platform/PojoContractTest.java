@@ -76,7 +76,12 @@ class PojoContractTest {
     @Test
     void auditSummaryStoresExplicitFieldsAndRejectsSecretsOrOversizedRelations() throws Exception {
         OperationLogMapper mapper = mock(OperationLogMapper.class);
-        when(mapper.insert(any(OperationLogEntity.class))).thenReturn(1);
+        when(mapper.insert(any(OperationLogEntity.class)))
+                .thenAnswer(
+                        call -> {
+                            call.<OperationLogEntity>getArgument(0).setId(42L);
+                            return 1;
+                        });
         var audit =
                 new AuditServiceImpl(
                         mapper,

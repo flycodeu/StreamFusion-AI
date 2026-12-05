@@ -23,7 +23,7 @@ import {
   VideoPause,
   VideoPlay,
 } from '@element-plus/icons-vue'
-import { formatHitRule, numericParameters, resolveDefaults } from '../parameters'
+import { formatExtraValue, formatHitRule, numericParameters, resolveDefaults } from '../parameters'
 import JsonInspector from '../../../components/feedback/JsonInspector.vue'
 import RequestError from '../../../components/feedback/RequestError.vue'
 import { formatDateTime } from '../../../utils/dateTime'
@@ -129,6 +129,22 @@ function regionSummary(mode: string, count: number): string {
   if (mode === 'INHERIT') return '共用区域'
   if (mode === 'FULL') return '全画面'
   return `单独画区（${count} 个）`
+}
+
+function extraAndAdvancedSummary(row: Binding): string[] {
+  const tags: string[] = []
+  const defs = sceneMap.value[row.scenarioId]?.defaults?.extras ?? []
+  const defMap = new Map(defs.map((d) => [d.key, d]))
+  for (const [key, val] of Object.entries(row.extraOverrides ?? {})) {
+    const def = defMap.get(key)
+    const label = def?.label || key
+    const text = def ? formatExtraValue(def.type, val) : String(val)
+    tags.push(`${label}：${text}`)
+  }
+  if (row.trackFps !== 1) tags.push(`跟踪 ${row.trackFps} FPS`)
+  if (row.sampling) tags.push(`独立抽帧 (${samplingSummary(row.sampling)})`)
+  if (row.evidence) tags.push('独立取证')
+  return tags
 }
 
 async function copyText(text: string) {
@@ -397,9 +413,25 @@ async function copyText(text: string) {
                 </div>
               </template>
             </ElTableColumn>
-            <ElTableColumn label="检测范围" min-width="140">
+            <ElTableColumn label="检测范围" min-width="130">
               <template #default="{ row }">
                 {{ regionSummary(row.regionMode, row.regions.length) }}
+              </template>
+            </ElTableColumn>
+            <ElTableColumn label="扩展与高级" min-width="180">
+              <template #default="{ row }">
+                <div v-if="extraAndAdvancedSummary(row as Binding).length" class="extra-adv-tags">
+                  <ElTag
+                    v-for="item in extraAndAdvancedSummary(row as Binding)"
+                    :key="item"
+                    size="small"
+                    type="primary"
+                    effect="plain"
+                  >
+                    {{ item }}
+                  </ElTag>
+                </div>
+                <span v-else class="meta-muted">—</span>
               </template>
             </ElTableColumn>
           </ElTable>
@@ -569,6 +601,12 @@ async function copyText(text: string) {
 
 .overview-desc {
   margin-bottom: 18px;
+}
+
+.extra-adv-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
 }
 
 .sub-heading {

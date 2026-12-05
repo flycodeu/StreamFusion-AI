@@ -20,7 +20,7 @@
     "test:dev-start": "node --test ../scripts/tests/web-start.test.mjs",
     "dev": "node scripts/dev.mjs",
     "typecheck": "vue-tsc --noEmit",
-    "build": "vue-tsc --noEmit && vite build",
+    "build": "vue-tsc --noEmit && vite build && node scripts/verify-release.mjs",
     "preview": "vite preview --host 127.0.0.1 --port 4173 --strictPort"
   },
   "dependencies": {

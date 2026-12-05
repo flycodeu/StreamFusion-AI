@@ -36,6 +36,7 @@ public final class ApiErrorWriter {
                 || matchesModule(uri, context + "/menus")
                 || matchesModule(uri, context + "/roles")
                 || matchesModule(uri, context + "/departments")
+                || matchesModule(uri, context + "/home")
                 || matchesModule(uri, context + "/inspection-nodes")
                 || matchesModule(uri, context + "/internal/algo/v1");
     }

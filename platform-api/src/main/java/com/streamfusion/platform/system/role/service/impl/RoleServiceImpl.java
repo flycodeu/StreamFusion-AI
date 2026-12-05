@@ -13,6 +13,7 @@ import com.streamfusion.platform.system.access.service.AccessService;
 import com.streamfusion.platform.system.auth.security.ModuleAuthorizationService;
 import com.streamfusion.platform.system.auth.service.CurrentUserService;
 import com.streamfusion.platform.system.menu.pojo.vo.MenuNodeVo;
+import com.streamfusion.platform.system.menu.service.MenuRules;
 import com.streamfusion.platform.system.menu.service.MenuService;
 import com.streamfusion.platform.system.role.mapper.RoleMapper;
 import com.streamfusion.platform.system.role.pojo.dto.RoleCreateDto;
@@ -243,7 +244,9 @@ public class RoleServiceImpl implements RoleService {
         Set<Long> pages = new HashSet<>();
         for (Long selected : requested) {
             MenuNodeVo node = byId.get(selected);
-            if (node == null) throw BusinessException.error(ErrorCode.VALIDATION_ERROR);
+            if (node == null || MenuRules.isSuperAdminOnly(node)) {
+                throw BusinessException.error(ErrorCode.VALIDATION_ERROR);
+            }
             if ("PAGE".equals(node.type()) && previousIds.contains(selected)) {
                 pages.add(selected);
                 continue;
@@ -329,6 +332,7 @@ public class RoleServiceImpl implements RoleService {
                 node.name(),
                 node.type(),
                 node.enabled(),
+                MenuRules.isSuperAdminOnly(node),
                 node.children() == null
                         ? null
                         : node.children().stream().map(RoleServiceImpl::menuNode).toList());
@@ -352,7 +356,7 @@ public class RoleServiceImpl implements RoleService {
     }
 
     private static void collectPages(MenuNodeVo node, Set<Long> pages) {
-        if (!node.enabled()) return;
+        if (!node.enabled() || MenuRules.isSuperAdminOnly(node)) return;
         if ("PAGE".equals(node.type())) {
             pages.add(Long.parseLong(node.id()));
         } else if (node.children() != null) {

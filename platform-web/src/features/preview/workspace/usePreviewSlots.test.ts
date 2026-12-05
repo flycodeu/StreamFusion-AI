@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { PreviewChannel, PreviewLease } from '../api/types'
 import { ApiRequestError } from '../../../lib/http/error'
+import { watermarkText } from '../../../session/monitor'
 import { createPreviewPlayer } from '../player/player'
 import type { PlayerEvents, PreviewPlayer } from '../player/player'
 import { usePreviewSlots } from './usePreviewSlots'
@@ -262,6 +263,83 @@ describe('preview slot lifetime and first frame', () => {
     })
     expect(players[1]!.connect).toHaveBeenCalledOnce()
   })
+  it('draws visible watermark with timestamp on exported snapshot when enabled and skips when empty', async () => {
+    const frame = Uint8Array.from(
+      atob(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aFVUAAAAASUVORK5CYII=',
+      ),
+      (c) => c.charCodeAt(0),
+    )
+    const fillText = vi.fn()
+    const fillRect = vi.fn()
+    const tilePen = {
+      font: '',
+      measureText: (t: string) => ({ width: t.length * 8 }),
+      translate: vi.fn(),
+      rotate: vi.fn(),
+      textAlign: '',
+      textBaseline: '',
+      lineWidth: 0,
+      lineJoin: '',
+      strokeStyle: '',
+      fillStyle: '',
+      strokeText: vi.fn(),
+      fillText,
+    }
+    const canvas = {
+      width: 320,
+      height: 200,
+      getContext: () => ({
+        canvas: { width: 320, height: 200 },
+        drawImage: vi.fn(),
+        createPattern: () => ({}),
+        save: vi.fn(),
+        scale: vi.fn(),
+        restore: vi.fn(),
+        fillRect,
+      }),
+      toBlob: (cb: (blob: Blob) => void) => cb(new Blob([frame])),
+    }
+    const link = { click: vi.fn(), download: '', href: '' }
+    vi.stubGlobal('document', {
+      createElement: (tag: string) =>
+        tag === 'canvas'
+          ? fillText.mock.calls.length === -1
+            ? null
+            : canvas.getContext().canvas === undefined
+              ? canvas
+              : Object.assign({ getContext: () => tilePen }, canvas)
+          : link,
+    })
+    let createCount = 0
+    vi.stubGlobal('document', {
+      createElement: (tag: string) => {
+        if (tag === 'canvas') {
+          createCount += 1
+          return createCount === 1 ? canvas : { width: 0, height: 0, getContext: () => tilePen }
+        }
+        return link
+      },
+    })
+    const createObjectURL = vi.fn<(blob: Blob) => string>().mockReturnValue('blob:watermark')
+    vi.stubGlobal('URL', { createObjectURL, revokeObjectURL: vi.fn() })
+    const preview = usePreviewSlots()
+    preview.setVideoRef(0, new HTMLVideoElement())
+    await preview.assign(0, channel('1'), 'MAIN')
+    callbacks[0]!.stream(media())
+
+    watermarkText.value = 'operator01 · 192.0.2.xxx'
+    expect(await preview.snapshot(0)).toBe(true)
+    expect(fillText).toHaveBeenCalledWith('operator01 · 192.0.2.xxx', 0, -9)
+    expect(fillRect).toHaveBeenCalledOnce()
+    expect(link.click).toHaveBeenCalledOnce()
+
+    createCount = 0
+    watermarkText.value = ''
+    expect(await preview.snapshot(0)).toBe(true)
+    expect(fillRect).toHaveBeenCalledOnce()
+    expect(link.click).toHaveBeenCalledTimes(2)
+  })
   it('does not download a snapshot completed after the slot was cleared', async () => {
     let finishBlob!: (blob: Blob) => void
     const click = vi.fn()
@@ -289,6 +367,7 @@ describe('preview slot lifetime and first frame', () => {
     const stream = media()
     callbacks[0]?.stream(stream)
     const pending = preview.snapshot(0)
+    await vi.waitFor(() => expect(canvas.toBlob).toHaveBeenCalledOnce())
     await preview.clearIdentity()
     finishBlob(new Blob(['stale']))
     expect(await pending).toBe(false)

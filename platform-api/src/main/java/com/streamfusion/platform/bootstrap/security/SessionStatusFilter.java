@@ -9,9 +9,11 @@ import com.streamfusion.platform.common.web.ApiErrorWriter;
 import com.streamfusion.platform.monitor.loginrecord.service.LoginRecordService;
 import com.streamfusion.platform.monitor.security.SecurityMonitor;
 import com.streamfusion.platform.system.access.service.AccessService;
+import com.streamfusion.platform.system.auth.guard.ClientIpResolver;
 import com.streamfusion.platform.system.auth.pojo.dto.SessionPrincipalDto;
 import com.streamfusion.platform.system.auth.service.CurrentUserService;
 import com.streamfusion.platform.system.user.service.UserService;
+import com.streamfusion.platform.system.watermark.WatermarkPolicyService;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -22,6 +24,7 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
+import org.springframework.dao.DataAccessException;
 import org.springframework.http.MediaType;
 import org.springframework.security.core.context.SecurityContext;
 import org.springframework.security.web.context.HttpSessionSecurityContextRepository;
@@ -50,6 +53,8 @@ public class SessionStatusFilter extends OncePerRequestFilter {
     private final ObjectMapper json;
     private final AccessService access;
     private final SecurityMonitor security;
+    private final WatermarkPolicyService watermarks;
+    private final ClientIpResolver addresses;
 
     @Override
     protected void doFilterInternal(
@@ -77,9 +82,15 @@ public class SessionStatusFilter extends OncePerRequestFilter {
                     || !(authentication.getPrincipal() instanceof SessionPrincipalDto principal)) {
                 throw BusinessException.error(ErrorCode.UNAUTHORIZED);
             }
+            WatermarkPolicyService.Display display = null;
             try (var ignored = SqlLogContext.enterGuardScope()) {
                 var user = users.getById(principal.getUserId());
                 current.validate(principal, user);
+                if (!securityFeed
+                        && "true".equals(request.getParameter("watermark"))
+                        && !"HEAD".equals(request.getMethod())) {
+                    display = watermarks.display(user.getUsername(), addresses.resolve(request));
+                }
                 if (securityFeed) {
                     if (CurrentUserService.requiresPasswordChange(user))
                         throw BusinessException.error(ErrorCode.PASSWORD_CHANGE_REQUIRED);
@@ -99,8 +110,10 @@ public class SessionStatusFilter extends OncePerRequestFilter {
             if (!"HEAD".equals(request.getMethod())) {
                 json.writeValue(
                         response.getOutputStream(),
-                        securityFeed ? R.success(security.feed()) : R.success());
+                        securityFeed ? R.success(security.feed()) : R.success(display));
             }
+        } catch (DataAccessException unavailable) {
+            errors.write(request, response, ErrorCode.DEPENDENCY_UNAVAILABLE);
         } catch (BusinessException error) {
             errors.write(request, response, error.code(), error.safeDetails());
         }

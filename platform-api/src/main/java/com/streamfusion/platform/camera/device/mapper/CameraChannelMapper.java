@@ -35,6 +35,10 @@ public interface CameraChannelMapper extends BaseMapper<CameraChannelEntity> {
             @Param("filter") Filter filter,
             @Param("visibility") Visibility visibility);
 
+    long countFailedDevices(
+            @Param("visibility") Visibility visibility,
+            @Param("upstreamKinds") List<String> upstreamKinds);
+
     IPage<CameraStatusPageRow> pageDeviceStatus(
             Page<CameraStatusPageRow> page,
             @Param("name") String name,

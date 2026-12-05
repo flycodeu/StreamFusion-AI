@@ -45,12 +45,16 @@ public final class RemotePreviewExecutor implements PreviewExecutor {
 
     @Override
     public void prepare(String id) {
+        var node = requireNode();
+        if (!node.mode().equals("REMOTE")) throw new PreviewFailure("NODE_DRAINING");
+        long generation = manager.maintenanceGeneration(node.nodeId());
+        var snapshot = manager.inspect(node, PreviewDeadline.after(Duration.ofSeconds(4)));
         synchronized (manager) {
-            var node = requireNode();
-            if (!node.mode().equals("REMOTE")) throw new PreviewFailure("NODE_DRAINING");
+            manager.requireGeneration(node.nodeId(), generation);
+            var latest = requireNode();
+            if (!latest.equals(node)) throw new PreviewFailure("NODE_CONFIGURATION_CHANGED");
             requireRecovered();
             if (repository.viewers().size() >= 64) throw new PreviewFailure("PREVIEW_CAPACITY");
-            var snapshot = manager.inspect(node, PreviewDeadline.after(Duration.ofSeconds(4)));
             if (!snapshot.state().equals("READY")
                     || !snapshot.configVersion().equals(node.configVersion()))
                 throw new PreviewFailure("NODE_RECONCILING");

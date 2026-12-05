@@ -224,6 +224,27 @@ class CameraDeviceStatusPageIntegrationTest extends CameraTestSupport {
         verifyNoInteractions(worker);
     }
 
+    @Test
+    void homeCountsFailedDevicesLikeTheFilteredStatusPage() throws Exception {
+        var auth = admin();
+        for (var camera : device(auth, 2)) {
+            long channel = camera.path("cameraId").asLong();
+            for (long profile :
+                    jdbc.queryForList(
+                            "SELECT id FROM camera_stream_profile WHERE enabled=1 AND channel_id=?",
+                            Long.class,
+                            channel)) {
+                addFact(channel, profile, "FAILED");
+            }
+        }
+        var filtered = read("/camera-status/devices?layer=CONTROL&observation=FAILED", auth);
+        var summary = read("/home/summary", auth).path("camera");
+        assertThat(filtered.path("total").asLong()).isOne();
+        assertThat(summary.path("status").asText()).isEqualTo("READY");
+        assertThat(summary.path("data").path("controlFailedChannels").asLong())
+                .isEqualTo(filtered.path("total").asLong());
+    }
+
     private List<JsonNode> device(Csrf auth, int count) throws Exception {
         String sourceId = source(auth).path("sourceId").asText();
         long group =

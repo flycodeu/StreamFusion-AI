@@ -20,6 +20,7 @@ export interface RoleMenuNode {
   name: string
   type: 'PAGE' | 'DIRECTORY'
   enabled: boolean
+  superAdminOnly?: boolean
   children: RoleMenuNode[]
 }
 
@@ -57,6 +58,7 @@ function parseNode(value: unknown, depth = 0): RoleMenuNode {
     name: string(row.name),
     type,
     enabled: boolean(row.enabled),
+    superAdminOnly: row.superAdminOnly == null ? false : boolean(row.superAdminOnly),
     children:
       row.children == null ? [] : list(row.children, (child) => parseNode(child, depth + 1)),
   }

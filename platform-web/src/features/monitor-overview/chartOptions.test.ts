@@ -67,4 +67,29 @@ describe('monitor overview chart options', () => {
     expect(capSeries[0]).toMatchObject({ data: [40] })
     expect(capSeries[1]).toMatchObject({ data: [0] })
   })
+
+  it('places operations trend legend centered above the grid so it never overlaps the right yAxis title', () => {
+    const trend = buildOperationsTrendOption([
+      { date: '2026-12-04', successCount: 10, failureCount: 1, deniedCount: 0, loginCount: 3 },
+    ])
+    expect(trend?.legend).toMatchObject({ left: 'center', top: 0 })
+    expect(trend?.grid).toMatchObject({ top: 52 })
+  })
+
+  it('switches gauge, bar, and chrome palette when industrial-blue theme is requested', () => {
+    const gauge = buildGaugeOption('主机 CPU', 42, 'industrial-blue')
+    const gaugeSeries = Array.isArray(gauge.series) ? gauge.series[0] : gauge.series
+    expect(gaugeSeries).toMatchObject({
+      progress: { itemStyle: { color: '#1d4ed8' } },
+      axisLine: { lineStyle: { color: [[1, '#dbe3ee']] } },
+    })
+
+    const bar = buildHorizontalBarOption([{ label: '大华', count: 5 }], {
+      unit: '台',
+      theme: 'industrial-blue',
+    })
+    const barSeries = Array.isArray(bar?.series) ? bar.series[0] : bar?.series
+    expect(barSeries).toMatchObject({ itemStyle: { color: '#1d4ed8' } })
+    expect(bar?.tooltip).toMatchObject({ borderColor: '#dbe3ee' })
+  })
 })

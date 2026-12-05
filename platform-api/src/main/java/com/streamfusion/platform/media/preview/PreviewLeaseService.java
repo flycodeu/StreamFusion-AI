@@ -74,38 +74,26 @@ public class PreviewLeaseService {
         var key = PreviewCreateRequests.key(owner.getUserId(), input);
         Lease lease;
         PreviewCreateRequests.Entry entry;
-        boolean existing;
         synchronized (guard) {
-            if (cleanupCoordinator.isShuttingDown())
-                throw new PreviewFailure("PREVIEW_UNAVAILABLE");
-            requests.removeExpired(clock);
-            entry = requests.find(key, input);
-            existing = entry != null;
-            if (existing) {
-                lease = null;
-            } else {
-                if (leases.size() >= executor.sessionLimit(limits.maxSessions()))
+            requests.removeExpired(clock, leases.keySet());
+            entry = existingRequest(key, input);
+        }
+        if (entry != null) return replay(entry);
+        int limit = executor.sessionLimit(limits.maxSessions());
+        synchronized (guard) {
+            entry = existingRequest(key, input);
+            if (entry == null) {
+                if (leases.size() >= limit)
                     throw BusinessException.error(ErrorCode.RATE_LIMITED)
                             .diagnosed("PREVIEW_CAPACITY_EXCEEDED");
                 requests.requireCapacity();
                 String id = UUID.randomUUID().toString();
                 lease = new Lease(id, owner, cameraId, input, now().plus(TTL), MDC.get("traceId"));
                 leases.put(id, lease);
-                entry = requests.add(key, input, lease.expiresAt, lease.createDeadline);
-            }
+                entry = requests.add(key, input, lease);
+            } else lease = null;
         }
-        if (existing) {
-            var result = entry.await();
-            if (result.leaseId() != null) {
-                var active = owned(result.leaseId());
-                requireEnabled(active);
-                synchronized (active) {
-                    checkReady(active);
-                    return view(active);
-                }
-            }
-            return result;
-        }
+        if (lease == null) return replay(entry);
         try {
             var result = initialize(lease);
             entry.complete(result);
@@ -130,8 +118,27 @@ public class PreviewLeaseService {
         }
     }
 
-    public PreviewModels.Capacity capacity() {
-        authorization.capacity();
+    private PreviewCreateRequests.Entry existingRequest(
+            PreviewCreateRequests.Key key, PreviewModels.CreateLease input) {
+        if (cleanupCoordinator.isShuttingDown()) throw new PreviewFailure("PREVIEW_UNAVAILABLE");
+        return requests.find(key, input);
+    }
+
+    private PreviewModels.LeaseView replay(PreviewCreateRequests.Entry entry) {
+        var result = entry.await();
+        if (result.leaseId() == null) return result;
+        var active = owned(result.leaseId());
+        requireEnabled(active);
+        synchronized (active) {
+            checkReady(active);
+            return view(active);
+        }
+    }
+
+    public record SessionUsage(int maxSessions, int occupiedSessions, int closingSessions) {}
+
+    /** Aggregate for callers that have already authorized the relevant management section. */
+    public SessionUsage sessionUsage() {
         int occupied;
         int closing;
         java.util.Set<String> activeLeaseIds;
@@ -142,8 +149,15 @@ public class PreviewLeaseService {
             closing = (int) leases.values().stream().filter(lease -> lease.closing).count();
         }
         int retained = executor.retainedViewers(activeLeaseIds);
-        occupied += retained;
-        closing += retained;
+        return new SessionUsage(
+                executor.sessionLimit(limits.maxSessions()),
+                occupied + retained,
+                closing + retained);
+    }
+
+    public PreviewModels.Capacity capacity() {
+        authorization.capacity();
+        var sessions = sessionUsage();
         Integer occupiedTranscodes;
         try {
             occupiedTranscodes = executor.occupiedTranscodes();
@@ -151,9 +165,9 @@ public class PreviewLeaseService {
             occupiedTranscodes = null;
         }
         return new PreviewModels.Capacity(
-                executor.sessionLimit(limits.maxSessions()),
-                occupied,
-                closing,
+                sessions.maxSessions(),
+                sessions.occupiedSessions(),
+                sessions.closingSessions(),
                 executor.transcodeLimit(limits.maxTranscodes()),
                 occupiedTranscodes,
                 occupiedTranscodes != null,

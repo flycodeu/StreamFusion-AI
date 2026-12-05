@@ -15,6 +15,7 @@ import {
 } from 'element-plus'
 import { Delete, Plus } from '@element-plus/icons-vue'
 import HelpTip from '../../../components/ui/HelpTip.vue'
+import { formatDurationHint } from '../parameters'
 import { schedule, type Draft, type Schedule } from './model'
 
 const draft = defineModel<Draft>({ required: true })
@@ -76,6 +77,15 @@ function addShift() {
   })
 }
 
+function addShiftPreset(days: number[], start: string, end: string) {
+  if (draft.value.schedule.shifts.length >= 32) return
+  draft.value.schedule.shifts.push({ days: [...days], start, end })
+}
+
+function isShutdownRangeInvalid(b: { start: string; end: string }): boolean {
+  return Boolean(b.start && b.end && b.end <= b.start)
+}
+
 function addShutdown() {
   if (draft.value.schedule.shutdowns.length >= 32) return
   draft.value.schedule.shutdowns.push({ start: '', end: '' })
@@ -114,6 +124,9 @@ function addShutdown() {
             :max="604800"
             controls-position="right"
           />
+          <span v-if="formatDurationHint(draft.schedule.intervalSeconds)" class="duration-hint">
+            ≈ {{ formatDurationHint(draft.schedule.intervalSeconds) }}
+          </span>
         </div>
 
         <div v-else class="param-row param-row--full">
@@ -169,6 +182,9 @@ function addShutdown() {
             :max="86400"
             controls-position="right"
           />
+          <span v-if="formatDurationHint(draft.schedule.observeSeconds)" class="duration-hint">
+            ≈ {{ formatDurationHint(draft.schedule.observeSeconds) }}
+          </span>
         </div>
 
         <div v-if="draft.schedule.observeFrames !== null" class="param-row">
@@ -273,11 +289,43 @@ function addShutdown() {
               次日
             </ElTag>
           </div>
+          <p v-if="!s.days.length" class="inline-warn-hint">请至少选择 1 天，否则该班次不会生效</p>
         </div>
       </div>
 
-      <div>
-        <ElButton size="small" :icon="Plus" @click="addShift">添加班次</ElButton>
+      <div class="shift-actions">
+        <ElButton
+          size="small"
+          :icon="Plus"
+          :disabled="draft.schedule.shifts.length >= 32"
+          @click="addShift"
+        >
+          添加班次
+        </ElButton>
+        <ElButton
+          size="small"
+          plain
+          :disabled="draft.schedule.shifts.length >= 32"
+          @click="addShiftPreset([1, 2, 3, 4, 5], '08:00', '18:00')"
+        >
+          + 工作日白班
+        </ElButton>
+        <ElButton
+          size="small"
+          plain
+          :disabled="draft.schedule.shifts.length >= 32"
+          @click="addShiftPreset([1, 2, 3, 4, 5, 6, 7], '22:00', '06:00')"
+        >
+          + 每日晚班
+        </ElButton>
+        <ElButton
+          size="small"
+          plain
+          :disabled="draft.schedule.shifts.length >= 32"
+          @click="addShiftPreset([1, 2, 3, 4, 5, 6, 7], '00:00', '23:59')"
+        >
+          + 全天班次
+        </ElButton>
       </div>
     </section>
 
@@ -315,6 +363,7 @@ function addShutdown() {
               @click="draft.schedule.shutdowns.splice(i, 1)"
             />
           </div>
+          <p v-if="isShutdownRangeInvalid(b)" class="inline-warn-hint">结束时间须晚于开始时间</p>
         </div>
       </div>
 
@@ -485,6 +534,31 @@ function addShutdown() {
 .range-sep {
   font-size: var(--sf-fs-caption);
   color: var(--sf-text-secondary);
+}
+
+.duration-hint {
+  font-size: 11px;
+  color: var(--sf-text-secondary);
+  line-height: 1.3;
+  font-variant-numeric: tabular-nums;
+}
+
+.shift-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.shift-actions :deep(.el-button + .el-button) {
+  margin-left: 0;
+}
+
+.inline-warn-hint {
+  margin: 0;
+  font-size: var(--sf-fs-caption);
+  color: var(--sf-warning);
+  line-height: 1.4;
 }
 
 @media (max-width: 640px) {

@@ -4,8 +4,10 @@ import com.streamfusion.platform.audit.pojo.dto.AuditContextDto;
 import com.streamfusion.platform.audit.service.AuditService;
 import com.streamfusion.platform.media.preview.PreviewDeadline;
 import com.streamfusion.platform.media.preview.PreviewFailure;
+import com.streamfusion.platform.media.preview.control.PreviewBudget;
 import com.streamfusion.platform.media.preview.control.PreviewMaintenance;
 import com.streamfusion.platform.media.preview.node.repository.PreviewNodeRepository;
+import com.streamfusion.platform.media.preview.node.repository.PreviewReservationLedger;
 import java.time.Duration;
 import java.util.Map;
 import java.util.Set;
@@ -41,19 +43,18 @@ public class PreviewNodeMaintenanceService {
                 || input.action() == null
                 || !Set.of("PREPARE", "RELEASE").contains(input.action()))
             throw new PreviewFailure("MAINTENANCE_COMMAND_INVALID");
-        // Serializes policy changes in this single-Platform topology. No SQL lock spans HTTP.
+        PreviewNodeRepository.Node node;
         synchronized (manager) {
-            var node = remote(id);
+            node = remote(id);
             if (!node.mode().equals("DRAINING") || node.version() != input.version())
                 throw new PreviewFailure("NODE_DRAIN_REQUIRED");
-            var usage = ledger.usage(id);
+            manager.beginMaintenance(id);
+        }
+        try {
             if (ledger.hasUnresolvedOperations(id)
-                    || usage.sources() != 0
-                    || usage.viewers() != 0
-                    || usage.transcodes() != 0
-                    || usage.starting() != 0
-                    || usage.ingressKbps() != 0
-                    || usage.egressKbps() != 0) throw new PreviewFailure("NODE_DRAIN_REQUIRED");
+                    || !ledger.usage(id).equals(PreviewBudget.Usage.empty())) {
+                throw new PreviewFailure("NODE_DRAIN_REQUIRED");
+            }
             var snapshot = manager.inspect(node, PreviewDeadline.after(Duration.ofSeconds(4)));
             if (!node.configVersion().equals(snapshot.configVersion()))
                 throw new PreviewFailure("NODE_CONFIGURATION_CHANGED");
@@ -71,7 +72,6 @@ public class PreviewNodeMaintenanceService {
                                         null,
                                         System.currentTimeMillis() + 10000),
                                 PreviewDeadline.after(Duration.ofSeconds(10)));
-                manager.invalidate(id);
                 audit.record(
                         actor,
                         "PREVIEW_NODE",
@@ -89,12 +89,16 @@ public class PreviewNodeMaintenanceService {
                                 Long.toString(node.version())));
                 return result;
             }
+        } finally {
+            manager.invalidate(id);
+            manager.endMaintenance(id);
         }
     }
 
     private PreviewNodeRepository.Node remote(String id) {
         var node = repository.node(id);
-        if (node == null || node.local()) throw new PreviewFailure("REMOTE_NODE_REQUIRED");
+        if (node == null || node.connection() == null)
+            throw new PreviewFailure("REMOTE_NODE_REQUIRED");
         return node;
     }
 }

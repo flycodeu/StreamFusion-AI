@@ -102,57 +102,73 @@ public class PreviewNodeRepository {
     }
 
     public Node node() {
-        return nodes().stream().filter(n -> n.connection() != null).findFirst().orElse(null);
+        return sql
+                .query(
+                        "SELECT * FROM preview_node WHERE node_kind='MANAGED' ORDER BY id LIMIT 1",
+                        this::mapNode)
+                .stream()
+                .findFirst()
+                .orElse(null);
     }
 
     public Node node(String id) {
-        return nodes().stream().filter(n -> n.nodeId().equals(id)).findFirst().orElse(null);
+        return sql.query("SELECT * FROM preview_node WHERE node_id=?", this::mapNode, id).stream()
+                .findFirst()
+                .orElse(null);
     }
 
     public List<Node> nodes() {
+        return sql.query("SELECT * FROM preview_node ORDER BY id LIMIT 17", this::mapNode);
+    }
+
+    public List<Node> capacityNodes() {
         return sql.query(
-                "SELECT * FROM preview_node ORDER BY id LIMIT 17",
-                (row, i) ->
-                        new Node(
-                                !"MANAGED".equals(row.getString("node_kind"))
-                                        ? null
-                                        : new PreviewNodeConnection(
-                                                row.getString("node_id"),
-                                                row.getString("name"),
-                                                URI.create(row.getString("control_uri")),
-                                                row.getString("certificate_sha256"),
-                                                Path.of(row.getString("token_path")),
-                                                row.getString("media_address")),
-                                row.getString("mode"),
-                                row.getString("config_version"),
-                                row.getLong("version"),
-                                new PreviewBudget(
-                                        row.getInt("max_sources"),
-                                        row.getString("node_id").equals("local")
-                                                ? Math.min(
-                                                        localLimits.maxSessions(),
-                                                        row.getInt("max_viewers"))
-                                                : row.getInt("max_viewers"),
-                                        row.getString("node_id").equals("local")
-                                                ? Math.min(
-                                                        localLimits.maxTranscodes(),
-                                                        row.getInt("max_transcodes"))
-                                                : row.getInt("max_transcodes"),
-                                        row.getInt("max_starting"),
-                                        row.getLong("ingress_kbps"),
-                                        row.getLong("egress_kbps"),
-                                        row.getLong("source_upper_kbps"),
-                                        row.getLong("output_upper_kbps")),
-                                row.getInt("priority"),
-                                "ZLM_DIRECT".equals(row.getString("node_kind"))
-                                        ? new ZlmDirectConnection(
-                                                row.getString("node_id"),
-                                                row.getString("name"),
-                                                URI.create(row.getString("control_uri")),
-                                                Path.of(row.getString("token_path")),
-                                                row.getString("media_address"))
-                                        : null,
-                                source(row)));
+                """
+                SELECT n.* FROM preview_node n
+                WHERE n.mode='REMOTE' OR EXISTS (SELECT 1 FROM preview_viewer v WHERE v.node_id=n.node_id)
+                ORDER BY n.id LIMIT 17
+                """,
+                this::mapNode);
+    }
+
+    private Node mapNode(ResultSet row, int index) throws SQLException {
+        return new Node(
+                !"MANAGED".equals(row.getString("node_kind"))
+                        ? null
+                        : new PreviewNodeConnection(
+                                row.getString("node_id"),
+                                row.getString("name"),
+                                URI.create(row.getString("control_uri")),
+                                row.getString("certificate_sha256"),
+                                Path.of(row.getString("token_path")),
+                                row.getString("media_address")),
+                row.getString("mode"),
+                row.getString("config_version"),
+                row.getLong("version"),
+                new PreviewBudget(
+                        row.getInt("max_sources"),
+                        row.getString("node_id").equals("local")
+                                ? Math.min(localLimits.maxSessions(), row.getInt("max_viewers"))
+                                : row.getInt("max_viewers"),
+                        row.getString("node_id").equals("local")
+                                ? Math.min(
+                                        localLimits.maxTranscodes(), row.getInt("max_transcodes"))
+                                : row.getInt("max_transcodes"),
+                        row.getInt("max_starting"),
+                        row.getLong("ingress_kbps"),
+                        row.getLong("egress_kbps"),
+                        row.getLong("source_upper_kbps"),
+                        row.getLong("output_upper_kbps")),
+                row.getInt("priority"),
+                "ZLM_DIRECT".equals(row.getString("node_kind"))
+                        ? new ZlmDirectConnection(
+                                row.getString("node_id"),
+                                row.getString("name"),
+                                URI.create(row.getString("control_uri")),
+                                Path.of(row.getString("token_path")),
+                                row.getString("media_address"))
+                        : null,
+                source(row));
     }
 
     private OpsNodeSource source(ResultSet row) throws SQLException {
@@ -429,6 +445,19 @@ public class PreviewNodeRepository {
 
     public void operation(Command command, String digest) {
         operationDao.operation(command, digest);
+    }
+
+    public String beginDirectOpen(
+            String nodeId, String viewerId, String streamDigest, long cleanupAfter) {
+        return operationDao.beginDirectOpen(nodeId, viewerId, streamDigest, cleanupAfter);
+    }
+
+    public void directOpenSucceeded(String operationId) {
+        operationDao.directOpenSucceeded(operationId);
+    }
+
+    public void confirmDirectClose(String nodeId, String streamDigest, long closeStartedAt) {
+        operationDao.confirmDirectClose(nodeId, streamDigest, closeStartedAt);
     }
 
     public void receipt(Receipt receipt) {

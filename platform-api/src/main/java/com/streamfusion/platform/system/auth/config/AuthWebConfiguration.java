@@ -2,6 +2,8 @@ package com.streamfusion.platform.system.auth.config;
 
 import io.swagger.v3.oas.models.Operation;
 import io.swagger.v3.oas.models.PathItem;
+import io.swagger.v3.oas.models.media.BooleanSchema;
+import io.swagger.v3.oas.models.parameters.QueryParameter;
 import io.swagger.v3.oas.models.responses.ApiResponse;
 import io.swagger.v3.oas.models.responses.ApiResponses;
 import java.util.List;
@@ -32,6 +34,11 @@ public class AuthWebConfiguration {
                                 .get(
                                         new Operation()
                                                 .operationId("sessionStatus")
+                                                .addParametersItem(
+                                                        new QueryParameter()
+                                                                .name("watermark")
+                                                                .schema(new BooleanSchema())
+                                                                .description("附带当前显示水印"))
                                                 .tags(List.of("认证与个人资料"))
                                                 .summary("只读检查当前会话")
                                                 .description(
@@ -42,7 +49,7 @@ public class AuthWebConfiguration {
                                                                         "200",
                                                                         new ApiResponse()
                                                                                 .description(
-                                                                                        "统一响应 SUCCESS，data 为 null"))
+                                                                                        "默认 data 为 null。watermark=true 时返回 text 和 version，关闭时 text 为空。"))
                                                                 .addApiResponse(
                                                                         "401",
                                                                         new ApiResponse()

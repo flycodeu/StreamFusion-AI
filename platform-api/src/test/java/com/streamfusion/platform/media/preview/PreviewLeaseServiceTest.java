@@ -1029,6 +1029,18 @@ class PreviewLeaseServiceTest {
     }
 
     @Test
+    void renewedLeaseKeepsItsOriginalCreateReceipt() {
+        var input = input("MAIN");
+        var created = service.create(input);
+        var ttl = java.time.Duration.between(clock.instant(), created.expiresAt());
+        clock.instant = clock.instant.plus(ttl.dividedBy(2));
+        service.renew(created.leaseId());
+        clock.instant = created.expiresAt().plusSeconds(1);
+        assertThat(service.create(input).leaseId()).isEqualTo(created.leaseId());
+        verify(media, times(1)).open(any(), any(), any(), any(), any());
+    }
+
+    @Test
     void requestIdCaseDoesNotChangeIdempotentPayload() {
         var original = input("MAIN");
         var result = service.create(original);

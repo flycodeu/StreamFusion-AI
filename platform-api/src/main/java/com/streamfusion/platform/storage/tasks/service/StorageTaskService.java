@@ -19,6 +19,7 @@ import com.streamfusion.platform.storage.tasks.vo.StorageTaskViews;
 import java.util.*;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 /** Durable bounded queue and ownership. Workers never keep database locks during S3 operations. */
@@ -32,7 +33,7 @@ public class StorageTaskService {
     private final StorageJson json;
     private final StorageTaskViews views;
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public Map<String, Object> submit(long id, String type, StorageTaskCommand input) {
         return views.task(
                 enqueue(
@@ -49,7 +50,7 @@ public class StorageTaskService {
                         true));
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public StorageTask enqueue(
             long id,
             String type,
@@ -71,14 +72,12 @@ public class StorageTaskService {
                                 version,
                                 "payload",
                                 payload));
-        var previous = receipt(actor, type, key);
-        if (previous != null) {
-            if (!previous.getRequestFingerprint().equals(fingerprint))
-                throw BusinessException.error(ErrorCode.CONFLICT);
-            return previous;
-        }
         var instance = configuration.lock(id);
-        previous = receipt(actor, type, key);
+        configuration.lockRegistry();
+        if (request) access.recheck(actor);
+        else access.background(actor);
+
+        var previous = receipt(actor, type, key);
         if (previous != null) {
             if (!previous.getRequestFingerprint().equals(fingerprint))
                 throw BusinessException.error(ErrorCode.CONFLICT);
@@ -86,9 +85,6 @@ public class StorageTaskService {
         }
         StorageRules.version(version, instance.getVersion());
         configuration.busy(id);
-        configuration.lockRegistry();
-        if (request) access.recheck(actor);
-        else access.background(actor);
         if (tasks.selectCount(
                         new LambdaQueryWrapper<StorageTask>()
                                 .in(
@@ -190,7 +186,7 @@ public class StorageTaskService {
                 result.getTotal());
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public Map<String, Object> cancel(long id, Long version) {
         configuration.lock(require(id).getInstanceId());
         var row = require(id);
@@ -222,7 +218,7 @@ public class StorageTaskService {
         return detail(id);
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public Map<String, Object> resume(long id, Long version) {
         var instance = configuration.lock(require(id).getInstanceId());
         var row = require(id);
@@ -276,12 +272,34 @@ public class StorageTaskService {
         return null;
     }
 
+    public boolean lockRunning(StorageTask task) {
+        return tasks.selectOne(
+                        new LambdaQueryWrapper<StorageTask>()
+                                .select(StorageTask::getId)
+                                .eq(StorageTask::getId, task.getId())
+                                .eq(StorageTask::getOwner, task.getOwner())
+                                .eq(StorageTask::getStatus, "RUNNING")
+                                .gt(StorageTask::getLeaseUntil, StorageRules.now())
+                                .last("FOR UPDATE"))
+                != null;
+    }
+
+    /** Commit local result rows only while this claim still owns the task. */
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public void writeWhileOwned(StorageTask task, Runnable write) {
+        configuration.lock(task.getInstanceId());
+        if (!lockRunning(task)) throw new StorageRemoteException("STORAGE_TASK_OWNERSHIP_LOST", 0);
+        validate(task);
+        write.run();
+    }
+
     public void checkpoint(StorageTask task, String phase, Object result, Object cursor) {
         validate(task);
         var update =
                 new LambdaUpdateWrapper<StorageTask>()
                         .eq(StorageTask::getId, task.getId())
                         .eq(StorageTask::getOwner, task.getOwner())
+                        .gt(StorageTask::getLeaseUntil, StorageRules.now())
                         .eq(StorageTask::getStatus, "RUNNING")
                         .set(StorageTask::getPhase, phase)
                         .set(StorageTask::getLeaseUntil, StorageRules.now().plusMinutes(16))
@@ -315,24 +333,28 @@ public class StorageTaskService {
     }
 
     public void finish(StorageTask task, String state, Object result) {
-        tasks.update(
-                null,
-                new LambdaUpdateWrapper<StorageTask>()
-                        .eq(StorageTask::getId, task.getId())
-                        .eq(StorageTask::getOwner, task.getOwner())
-                        .eq(StorageTask::getStatus, "RUNNING")
-                        .set(StorageTask::getStatus, state)
-                        .set(StorageTask::getPhase, "FINISHED")
-                        .set(StorageTask::getResultJson, json.write(result))
-                        .set(StorageTask::getFinishedAt, StorageRules.now())
-                        .set(StorageTask::getLeaseUntil, null)
-                        .setSql("version=version+1"));
+        int updated =
+                tasks.update(
+                        null,
+                        new LambdaUpdateWrapper<StorageTask>()
+                                .eq(StorageTask::getId, task.getId())
+                                .eq(StorageTask::getOwner, task.getOwner())
+                                .gt(StorageTask::getLeaseUntil, StorageRules.now())
+                                .eq(StorageTask::getStatus, "RUNNING")
+                                .set(StorageTask::getStatus, state)
+                                .set(StorageTask::getPhase, "FINISHED")
+                                .set(StorageTask::getResultJson, json.write(result))
+                                .set(StorageTask::getFinishedAt, StorageRules.now())
+                                .set(StorageTask::getLeaseUntil, null)
+                                .setSql("version=version+1"));
+        if (updated != 1) throw new StorageRemoteException("STORAGE_TASK_OWNERSHIP_LOST", 0);
     }
 
     public void recover() {
         tasks.update(
                 null,
                 new LambdaUpdateWrapper<StorageTask>()
+                        .setSql("version=version+1")
                         .eq(StorageTask::getStatus, "IN_PROGRESS")
                         .lt(StorageTask::getLeaseUntil, StorageRules.now())
                         .set(StorageTask::getStatus, "UNKNOWN")
@@ -349,6 +371,7 @@ public class StorageTaskService {
         tasks.update(
                 null,
                 new LambdaUpdateWrapper<StorageTask>()
+                        .setSql("version=version+1")
                         .eq(StorageTask::getStatus, "PAUSED_LIMIT")
                         .lt(StorageTask::getCreatedAt, StorageRules.now().minusHours(24))
                         .set(StorageTask::getStatus, "FAILED")
@@ -366,6 +389,7 @@ public class StorageTaskService {
         tasks.update(
                 null,
                 new LambdaUpdateWrapper<StorageTask>()
+                        .setSql("version=version+1")
                         .eq(StorageTask::getType, "FOLDER_DELETE")
                         .eq(StorageTask::getStatus, "RUNNING")
                         .lt(StorageTask::getLeaseUntil, StorageRules.now())
@@ -378,11 +402,18 @@ public class StorageTaskService {
                                         Map.of(
                                                 "reasonCode", "STORAGE_FOLDER_OUTCOME_UNKNOWN",
                                                 "suggestion", "刷新目录并查看删除记录；不会自动重试"))));
-        // Only read-only work is safe to restart.
+        // A destructive claim that expires between sweeps must also stay out of the queue.
         tasks.update(
                 null,
                 new LambdaUpdateWrapper<StorageTask>()
+                        .setSql("version=version+1")
                         .eq(StorageTask::getStatus, "RUNNING")
+                        .in(
+                                StorageTask::getType,
+                                "CHECK",
+                                "USAGE_SCAN",
+                                "CLEANUP_PREVIEW",
+                                "FOLDER_PREVIEW")
                         .lt(StorageTask::getLeaseUntil, StorageRules.now())
                         .set(StorageTask::getStatus, "QUEUED")
                         .set(StorageTask::getOwner, null)

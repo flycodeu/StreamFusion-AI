@@ -11,4 +11,5 @@ public record RoleMenuNodeVo(
         @Schema(description = "菜单名称") String name,
         @Schema(description = "菜单类型") String type,
         @Schema(description = "启用状态") boolean enabled,
+        @Schema(description = "是否仅超级管理员可用") boolean superAdminOnly,
         @Schema(description = "下级菜单") List<RoleMenuNodeVo> children) {}

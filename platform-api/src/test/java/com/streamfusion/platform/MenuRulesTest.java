@@ -9,6 +9,8 @@ import com.streamfusion.platform.common.exception.BusinessException;
 import com.streamfusion.platform.common.exception.ErrorCode;
 import com.streamfusion.platform.common.security.ModuleRegistry;
 import com.streamfusion.platform.system.menu.pojo.dto.MenuWriteDto;
+import com.streamfusion.platform.system.menu.pojo.vo.MenuNodeVo;
+import com.streamfusion.platform.system.menu.pojo.vo.MenuPageVo;
 import com.streamfusion.platform.system.menu.service.MenuRules;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -105,6 +107,83 @@ class MenuRulesTest {
         input.setComponentKey(null);
         input.setRouteName("1camera");
         invalid(input);
+    }
+
+    @Test
+    void detectsSuperAdminOnlyPagesAcrossModuleAndComponentPaths() {
+        var watermark =
+                new MenuNodeVo(
+                        "1015",
+                        "1001",
+                        "安全设置",
+                        "PAGE",
+                        "settings",
+                        5,
+                        true,
+                        true,
+                        "0",
+                        new MenuPageVo(
+                                "SystemWatermark",
+                                "/system/security",
+                                "/system/Security",
+                                "watermark"),
+                        null,
+                        false);
+        var alerts =
+                new MenuNodeVo(
+                        "1099",
+                        "1008",
+                        "安全告警",
+                        "PAGE",
+                        "audit",
+                        6,
+                        true,
+                        true,
+                        "0",
+                        new MenuPageVo(
+                                "MonitorAlerts",
+                                "/monitor/security-alerts",
+                                "/monitor/SecurityAlerts",
+                                "audit"),
+                        null,
+                        false);
+        var onlineUsers =
+                new MenuNodeVo(
+                        "1016",
+                        "1008",
+                        "在线用户",
+                        "PAGE",
+                        "user",
+                        7,
+                        true,
+                        true,
+                        "0",
+                        new MenuPageVo(
+                                "MonitorOnlineUsers",
+                                "/monitor/OnlineUsers",
+                                "/monitor/OnlineUsers",
+                                "online_user"),
+                        null,
+                        false);
+        var directory =
+                new MenuNodeVo(
+                        "1001",
+                        "NULL",
+                        "系统管理",
+                        "DIRECTORY",
+                        "settings",
+                        0,
+                        true,
+                        true,
+                        "0",
+                        null,
+                        null,
+                        true);
+
+        assertThat(MenuRules.isSuperAdminOnly(watermark)).isTrue();
+        assertThat(MenuRules.isSuperAdminOnly(alerts)).isTrue();
+        assertThat(MenuRules.isSuperAdminOnly(onlineUsers)).isFalse();
+        assertThat(MenuRules.isSuperAdminOnly(directory)).isFalse();
     }
 
     private void invalid(MenuWriteDto input) {

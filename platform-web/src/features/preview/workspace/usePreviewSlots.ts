@@ -1,6 +1,8 @@
 /**
  * Reactive playback slot pool managing leases, WebRTC players, stats sampling, and snapshots.
  */
+import { formatWatermarkTimestamp, markFrame } from '../../watermark/tile'
+import { watermarkText } from '../../../session/monitor'
 import { ApiRequestError } from '../../../lib/http/error'
 import { markRaw, onBeforeUnmount, reactive } from 'vue'
 import type { PreviewChannel, PreviewLease, PreviewProfile, PreviewStats } from '../api/types'
@@ -422,7 +424,13 @@ export function usePreviewSlots() {
     const canvas = document.createElement('canvas')
     canvas.width = video.videoWidth
     canvas.height = video.videoHeight
-    canvas.getContext('2d')?.drawImage(video, 0, 0)
+    const context = canvas.getContext('2d')
+    const channel = slots[index]?.channel
+    if (!context || !channel) return false
+    context.drawImage(video, 0, 0)
+    if (watermarkText.value) {
+      markFrame(context, watermarkText.value, formatWatermarkTimestamp(new Date(), true))
+    }
     const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'))
     if (
       !blob ||

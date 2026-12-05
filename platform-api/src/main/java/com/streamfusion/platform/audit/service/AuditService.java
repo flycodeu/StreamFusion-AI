@@ -21,7 +21,19 @@ public interface AuditService extends IService<OperationLogEntity> {
     /**
      * Records only explicitly selected object and relationship fields, never a request or entity.
      */
-    void record(
+    default void record(
+            Long actorId,
+            String targetType,
+            Long targetId,
+            String action,
+            String result,
+            String reasonCode,
+            AuditContextDto context,
+            Map<String, ?> changes) {
+        recordWithId(actorId, targetType, targetId, action, result, reasonCode, context, changes);
+    }
+
+    long recordWithId(
             Long actorId,
             String targetType,
             Long targetId,

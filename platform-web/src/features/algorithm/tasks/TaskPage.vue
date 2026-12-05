@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /* global setInterval, clearInterval, document, window */
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref } from 'vue'
 import {
   ElAlert,
   ElButton,
@@ -54,12 +54,11 @@ import {
   type Run,
   type Task,
 } from './model'
-import TaskDetailDrawer, {
-  type PublishedVersion,
-  type TaskDetailPayload,
-} from './TaskDetailDrawer.vue'
-import TaskEditor from './TaskEditor.vue'
-import TaskResultsDrawer from './TaskResultsDrawer.vue'
+import type { PublishedVersion, TaskDetailPayload } from './TaskDetailDrawer.vue'
+
+const TaskDetailDrawer = defineAsyncComponent(() => import('./TaskDetailDrawer.vue'))
+const TaskEditor = defineAsyncComponent(() => import('./TaskEditor.vue'))
+const TaskResultsDrawer = defineAsyncComponent(() => import('./TaskResultsDrawer.vue'))
 
 defineOptions({ name: 'AlgorithmTasks' })
 
@@ -109,12 +108,14 @@ const copyMode = ref(false)
 const initial = ref<TaskDetailPayload>()
 
 const detailOpen = ref(false)
+const detailMounted = ref(false)
 const detailInfo = ref<TaskDetailPayload>()
 const detailRuns = ref<Run[]>([])
 const detailVersions = ref<PublishedVersion[]>([])
 const detailNodes = ref<NodeOption[]>([])
 
 const resultsOpen = ref(false)
+const resultsMounted = ref(false)
 const resultsTask = ref<{ id: string; name: string } | null>(null)
 
 const removed = ref<Receipt | null>(null)
@@ -207,6 +208,7 @@ async function inspect(t: Task) {
     detailRuns.value = r
     detailVersions.value = v
     detailNodes.value = n
+    detailMounted.value = true
     detailOpen.value = true
   })
 }
@@ -315,6 +317,7 @@ async function refreshCleanup() {
 
 function openResults(t?: Task) {
   resultsTask.value = t ? { id: t.id, name: t.name } : null
+  resultsMounted.value = true
   resultsOpen.value = true
 }
 
@@ -334,6 +337,12 @@ function actualDotTone(state: string): string {
   if (tone === 'warning') return 'is-warning'
   if (tone === 'danger') return 'is-danger'
   return 'is-muted'
+}
+
+function hasStateMismatch(row: Task): boolean {
+  if (row.desiredState === 'RUNNING' && row.actualState !== 'RUNNING') return true
+  if (row.desiredState === 'STOPPED' && row.actualState !== 'STOPPED') return true
+  return false
 }
 
 let timer: ReturnType<typeof setInterval> | undefined
@@ -423,42 +432,54 @@ onBeforeUnmount(() => clearInterval(timer))
       </template>
     </ElAlert>
 
-    <ElAlert v-if="batch.length" title="批量删除结果" :closable="true" @close="batch = []">
-      <div v-for="item in batch" :key="item.task.id">
-        {{ item.task.name }} ·
-        {{ item.receipt ? statusLabel(item.receipt.actualState) : item.failure || '正在删除' }}
+    <ElAlert
+      v-if="batch.length"
+      title="批量删除结果"
+      type="info"
+      show-icon
+      :closable="true"
+      class="cleanup-banner"
+      @close="batch = []"
+    >
+      <div class="batch-result-list">
+        <div v-for="item in batch" :key="item.task.id" class="batch-result-item">
+          <span>{{ item.task.name }}</span>
+          <ElTag
+            size="small"
+            effect="plain"
+            :type="item.receipt ? actualStatusTag(item.receipt.actualState) : 'danger'"
+          >
+            {{ item.receipt ? statusLabel(item.receipt.actualState) : item.failure || '正在删除' }}
+          </ElTag>
+        </div>
       </div>
-      <ElButton link :disabled="busy" @click="refreshBatch">刷新停机状态</ElButton>
-      <ElButton
-        v-if="batch.some((v) => v.failure)"
-        link
-        :disabled="busy"
-        @click="removeSelected(true)"
-        >重试失败项</ElButton
-      >
+      <div class="batch-result-actions">
+        <ElButton link type="primary" :disabled="busy" @click="refreshBatch">刷新停机状态</ElButton>
+        <ElButton
+          v-if="batch.some((v) => v.failure)"
+          link
+          type="warning"
+          :disabled="busy"
+          @click="removeSelected(true)"
+          >重试失败项</ElButton
+        >
+      </div>
     </ElAlert>
     <TablePanel :initial-loading="viewMode === 'table' && initialCardLoading">
       <template #actions>
         <ElButton type="primary" :icon="Plus" @click="openEditor()">新增任务</ElButton>
-        <ElCheckbox
-          v-if="rows.length"
-          :model-value="checked.length === rows.length"
-          :indeterminate="checked.length > 0 && checked.length < rows.length"
-          @change="checked = $event ? rows.map((t) => t.id) : []"
-          >本页全选</ElCheckbox
-        >
-        <ElButton
-          v-if="checked.length"
-          type="danger"
-          plain
-          :disabled="busy"
-          @click="removeSelected(false)"
-          >批量删除（{{ checked.length }}）</ElButton
-        >
         <ElButton :icon="Document" @click="openResults()">检测结果</ElButton>
         <span v-if="total > 0" class="sf-count-pill">共 {{ total }} 个任务</span>
       </template>
       <template #tools>
+        <ElCheckbox
+          v-if="viewMode === 'card' && rows.length"
+          :model-value="checked.length === rows.length"
+          :indeterminate="checked.length > 0 && checked.length < rows.length"
+          class="card-select-all"
+          @change="checked = $event ? rows.map((t) => t.id) : []"
+          >本页全选</ElCheckbox
+        >
         <div class="view-switch" role="group" aria-label="视图切换">
           <button
             type="button"
@@ -483,6 +504,18 @@ onBeforeUnmount(() => clearInterval(timer))
         </div>
         <ElButton :icon="Refresh" :loading="loading" @click="load">刷新</ElButton>
       </template>
+
+      <div v-if="checked.length" class="selection-bar">
+        <span class="selection-bar__text"
+          >已选中 <strong>{{ checked.length }}</strong> 个任务</span
+        >
+        <div class="selection-bar__actions">
+          <ElButton link size="small" @click="checked = []">清空选择</ElButton>
+          <ElButton type="danger" plain size="small" :disabled="busy" @click="removeSelected(false)"
+            >批量删除（{{ checked.length }}）</ElButton
+          >
+        </div>
+      </div>
 
       <!-- Card Grid View (Default) -->
       <template v-if="viewMode === 'card'">
@@ -596,11 +629,23 @@ onBeforeUnmount(() => clearInterval(timer))
             </div>
 
             <div class="task-card__meta">
-              <div class="meta-cell">
-                <span class="meta-cell__label">期望状态</span>
-                <div class="meta-cell__value">
+              <div class="meta-cell meta-cell--full">
+                <span class="meta-cell__label">期望 → 实际状态</span>
+                <div class="meta-cell__state-compare">
                   <ElTag :type="desiredStatusTag(row.desiredState)" effect="plain" size="small">
                     {{ statusLabel(row.desiredState) }}
+                  </ElTag>
+                  <span class="state-arrow" aria-hidden="true">→</span>
+                  <ElTag :type="actualStatusTag(row.actualState)" effect="light" size="small">
+                    {{ statusLabel(row.actualState) }}
+                  </ElTag>
+                  <ElTag
+                    v-if="hasStateMismatch(row)"
+                    size="small"
+                    :type="actualStatusTag(row.actualState) === 'danger' ? 'danger' : 'warning'"
+                    effect="plain"
+                  >
+                    {{ actualStatusTag(row.actualState) === 'danger' ? '状态异常' : '同步中' }}
                   </ElTag>
                 </div>
               </div>
@@ -627,7 +672,7 @@ onBeforeUnmount(() => clearInterval(timer))
                 </span>
               </div>
 
-              <div class="meta-cell">
+              <div class="meta-cell meta-cell--full meta-cell--inline">
                 <span class="meta-cell__label">最近汇报</span>
                 <span class="meta-cell__value meta-cell__time">
                   {{ row.observedAt ? formatDateTime(row.observedAt) : '暂无汇报' }}
@@ -712,8 +757,17 @@ onBeforeUnmount(() => clearInterval(timer))
           </ElEmpty>
         </template>
 
-        <ElTableColumn width="46"
-          ><template #default="{ row }"
+        <ElTableColumn width="46">
+          <template #header>
+            <ElCheckbox
+              :aria-label="'全选本页任务'"
+              :disabled="!rows.length"
+              :model-value="rows.length > 0 && checked.length === rows.length"
+              :indeterminate="checked.length > 0 && checked.length < rows.length"
+              @change="checked = $event ? rows.map((t) => t.id) : []"
+            />
+          </template>
+          <template #default="{ row }"
             ><ElCheckbox
               :aria-label="'选择' + row.name"
               :model-value="checked.includes(row.id)"
@@ -890,6 +944,8 @@ onBeforeUnmount(() => clearInterval(timer))
       v-model="edit"
       fullscreen
       :show-close="false"
+      :close-on-press-escape="false"
+      :close-on-click-modal="false"
       destroy-on-close
       append-to-body
       class="task-workbench-dialog"
@@ -914,6 +970,7 @@ onBeforeUnmount(() => clearInterval(timer))
 
     <!-- Task Detail & Diagnostics Drawer -->
     <TaskDetailDrawer
+      v-if="detailMounted"
       v-model="detailOpen"
       :info="detailInfo"
       :runs="detailRuns"
@@ -929,6 +986,7 @@ onBeforeUnmount(() => clearInterval(timer))
 
     <!-- Detection Results Drawer -->
     <TaskResultsDrawer
+      v-if="resultsMounted"
       v-model="resultsOpen"
       :task-id="resultsTask?.id"
       :task-name="resultsTask?.name"
@@ -963,6 +1021,55 @@ onBeforeUnmount(() => clearInterval(timer))
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
+}
+
+.batch-result-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.batch-result-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--sf-fs-sub);
+}
+
+.batch-result-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 8px;
+}
+
+.card-select-all {
+  margin-right: 4px;
+}
+
+.selection-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 14px;
+  padding: 8px 14px;
+  border-radius: var(--sf-radius-md);
+  background: var(--sf-primary-soft);
+  border: 1px solid var(--sf-primary-border);
+}
+
+.selection-bar__text {
+  font-size: var(--sf-fs-sub);
+  color: var(--sf-primary-active);
+}
+
+.selection-bar__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
 }
 
 .view-switch {
@@ -1183,6 +1290,30 @@ onBeforeUnmount(() => clearInterval(timer))
   align-items: flex-start;
   gap: 4px;
   min-width: 0;
+}
+
+.meta-cell--full {
+  grid-column: 1 / -1;
+}
+
+.meta-cell--inline {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  padding-top: 6px;
+  border-top: 1px dashed var(--sf-border);
+}
+
+.meta-cell__state-compare {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.state-arrow {
+  font-size: var(--sf-fs-caption);
+  color: var(--sf-text-muted);
 }
 
 .meta-cell__label {

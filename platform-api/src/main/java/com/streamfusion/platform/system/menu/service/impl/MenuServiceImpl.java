@@ -300,8 +300,8 @@ public class MenuServiceImpl implements MenuService {
     }
 
     private static int navigationRank(MenuEntity menu) {
-        if ("SYSTEM".equals(menu.getNavigationGroup())) return 1;
-        if ("MONITOR".equals(menu.getNavigationGroup())) return 2;
+        if ("MONITOR".equals(menu.getNavigationGroup())) return 1;
+        if ("SYSTEM".equals(menu.getNavigationGroup())) return 2;
         return 0;
     }
 

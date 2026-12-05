@@ -3,6 +3,7 @@ import { computed } from 'vue'
 import { RouterLink } from 'vue-router'
 import { ElAlert, ElTag } from 'element-plus'
 import EChartBox from '../../../components/charts/EChartBox.vue'
+import { currentTheme } from '../../../styles/theme'
 import type { OperationsOverview, OverviewSection, SystemOverview } from '../api/types'
 import { buildGaugeOption, buildResourceTrendOption, calcPercent } from '../chartOptions'
 import { formatSectionReason, formatServiceStatus, serviceStatusTagType } from '../labels'
@@ -25,7 +26,7 @@ const firstGpu = computed(() => {
 })
 
 const hostCpuGauge = computed(() =>
-  buildGaugeOption('主机 CPU', props.system.data?.host?.cpuPercent ?? null),
+  buildGaugeOption('主机 CPU', props.system.data?.host?.cpuPercent ?? null, currentTheme.value),
 )
 const hostMemGauge = computed(() =>
   buildGaugeOption(
@@ -34,18 +35,24 @@ const hostMemGauge = computed(() =>
       props.system.data?.host?.memoryUsedBytes,
       props.system.data?.host?.memoryTotalBytes,
     ),
+    currentTheme.value,
   ),
 )
 const jvmHeapGauge = computed(() =>
   buildGaugeOption(
     'JVM 堆内存',
     calcPercent(props.system.data?.jvm?.heapUsedBytes, props.system.data?.jvm?.heapMaxBytes),
+    currentTheme.value,
   ),
 )
 const gpuGauge = computed(() =>
-  firstGpu.value ? buildGaugeOption('GPU 利用率', firstGpu.value.utilizationPercent) : null,
+  firstGpu.value
+    ? buildGaugeOption('GPU 利用率', firstGpu.value.utilizationPercent, currentTheme.value)
+    : null,
 )
-const trendOption = computed(() => buildResourceTrendOption(props.system.data?.resourceTrend ?? []))
+const trendOption = computed(() =>
+  buildResourceTrendOption(props.system.data?.resourceTrend ?? [], currentTheme.value),
+)
 
 const sortedServices = computed(() => {
   const list = props.system.data?.services ?? []

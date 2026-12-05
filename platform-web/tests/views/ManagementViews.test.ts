@@ -802,6 +802,55 @@ describe('management page interactions', () => {
     expect(api.setRoleMenus).toHaveBeenCalledExactlyOnceWith('2', '22', ['202'])
   })
 
+  it('disables superAdminOnly menu nodes and strips them when saving role menus', async () => {
+    api.getRoles.mockResolvedValue({ items: [role('2')], total: 1, page: 1, size: 20 })
+    api.getRoleMenus.mockResolvedValue({
+      roleId: '2',
+      version: '22',
+      selectedPageIds: ['202', '1015'],
+      tree: [
+        {
+          id: '1001',
+          name: '系统管理',
+          type: 'DIRECTORY',
+          enabled: true,
+          superAdminOnly: false,
+          children: [
+            {
+              id: '202',
+              name: '用户管理',
+              type: 'PAGE',
+              enabled: true,
+              superAdminOnly: false,
+              children: [],
+            },
+            {
+              id: '1015',
+              name: '安全设置',
+              type: 'PAGE',
+              enabled: true,
+              superAdminOnly: true,
+              children: [],
+            },
+          ],
+        },
+      ],
+    })
+    const root = await mount(RoleView)
+    await click(button(root, '配置页面', 0))
+    const treeData = findAll(root, 'ElTree')[0]!.props.data as Array<{
+      id: string
+      disabled: boolean
+      children: Array<{ id: string; disabled: boolean; superAdminOnly: boolean }>
+    }>
+    expect(treeData[0]!.disabled).toBe(false)
+    expect(treeData[0]!.children[0]!.disabled).toBe(false)
+    expect(treeData[0]!.children[1]!.superAdminOnly).toBe(true)
+    expect(treeData[0]!.children[1]!.disabled).toBe(true)
+    await click(button(root, '保存'))
+    expect(api.setRoleMenus).toHaveBeenCalledExactlyOnceWith('2', '22', ['202'])
+  })
+
   const deleteCases = [
     {
       name: 'role',

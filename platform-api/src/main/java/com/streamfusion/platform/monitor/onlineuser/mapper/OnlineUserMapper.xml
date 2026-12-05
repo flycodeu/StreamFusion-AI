@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.streamfusion.platform.monitor.onlineuser.mapper.OnlineUserMapper">
+
+    <sql id="activeSessionWhere">
+        FROM sys_login_record r
+        INNER JOIN sys_user u ON u.id = r.user_id
+        WHERE r.end_reason IS NULL
+          AND u.status &lt;&gt; 2
+          AND u.session_version = r.session_version
+          AND r.absolute_expires_at &gt; #{now}
+          AND TIMESTAMPADD(SECOND, r.idle_timeout_seconds + r.activity_interval_seconds, r.last_activity_at) &gt; #{now}
+    </sql>
+
+    <sql id="filteredWhere">
+        <include refid="activeSessionWhere"/>
+        <if test="keywordPattern != null">
+            AND (LOWER(u.username) LIKE LOWER(#{keywordPattern}) ESCAPE '!'
+                 OR LOWER(COALESCE(u.nickname, '')) LIKE LOWER(#{keywordPattern}) ESCAPE '!')
+        </if>
+        <if test="sourceIpPattern != null">
+            AND r.source_ip LIKE #{sourceIpPattern} ESCAPE '!'
+        </if>
+        <if test="regionType != null">
+            AND r.region_type = #{regionType}
+        </if>
+    </sql>
+
+    <select id="countAllOnline" resultType="long">
+        SELECT COUNT(*)
+        <include refid="activeSessionWhere"/>
+    </select>
+
+    <select id="countOnline" resultType="long">
+        SELECT COUNT(*)
+        <include refid="filteredWhere"/>
+    </select>
+
+    <select id="selectOnlinePage" resultType="com.streamfusion.platform.monitor.onlineuser.mapper.OnlineUserMapper$OnlineUserRow">
+        SELECT
+            r.id AS record_id,
+            r.user_id,
+            u.username,
+            u.nickname,
+            u.version AS user_version,
+            r.source_ip,
+            r.region_type,
+            r.region,
+            r.browser,
+            r.os,
+            r.login_at,
+            r.last_activity_at
+        <include refid="filteredWhere"/>
+        ORDER BY r.last_activity_at DESC, r.id DESC
+        LIMIT #{limit} OFFSET #{offset}
+    </select>
+
+</mapper>

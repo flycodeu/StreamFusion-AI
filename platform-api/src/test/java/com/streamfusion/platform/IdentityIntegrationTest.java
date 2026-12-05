@@ -138,7 +138,7 @@ class IdentityIntegrationTest extends SecureLoginSupport {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.isSuperAdmin").value(true))
                 .andExpect(jsonPath("$.data.permissions").doesNotExist())
-                .andExpect(jsonPath("$.data.modules.length()").value(16))
+                .andExpect(jsonPath("$.data.modules.length()").value(18))
                 .andExpect(jsonPath("$.data.modules").value(hasItem("algorithm_task")))
                 .andExpect(jsonPath("$.data.modules").value(hasItem("algorithm_catalog")))
                 .andExpect(jsonPath("$.data.modules").value(hasItem("algorithm_category")))
@@ -820,7 +820,7 @@ class IdentityIntegrationTest extends SecureLoginSupport {
         mvc.perform(get("/user/page").session(admin)).andExpect(status().isForbidden());
         mvc.perform(get("/auth/me").session(admin))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.modules.length()").value(15))
+                .andExpect(jsonPath("$.data.modules.length()").value(17))
                 .andExpect(jsonPath("$.data.modules").value(not(hasItem("user"))));
 
         jdbc.update("INSERT INTO sys_role_menu(role_id,menu_id) VALUES (1,1002)");

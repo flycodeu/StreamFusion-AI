@@ -154,13 +154,15 @@ class AdminReadIntegrationTest extends SecureLoginSupport {
         String monitor = "$.data.routes[?(@.id == '1008')]";
         mvc.perform(get("/auth/me").session(session))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath(monitor + ".name").value(contains("监控面板")))
+                .andExpect(jsonPath(monitor + ".name").value(contains("监控审计")))
                 .andExpect(
                         jsonPath(monitor + ".children[0].moduleKey")
                                 .value(contains("monitor_overview")))
-                .andExpect(jsonPath(monitor + ".children[1].moduleKey").value(contains("audit")))
-                .andExpect(jsonPath(monitor + ".children[2].moduleKey").value(contains("server")))
-                .andExpect(jsonPath(monitor + ".children[3].moduleKey").value(contains("server")))
+                .andExpect(
+                        jsonPath(monitor + ".children[1].moduleKey").value(contains("online_user")))
+                .andExpect(jsonPath(monitor + ".children[2].moduleKey").value(contains("audit")))
+                .andExpect(
+                        jsonPath(monitor + ".children[3].moduleKey").value(contains("diagnostics")))
                 .andExpect(jsonPath(monitor + ".children[4].moduleKey").value(contains("api-docs")))
                 .andExpect(
                         jsonPath(monitor + ".children[4].path")

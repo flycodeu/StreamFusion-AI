@@ -35,6 +35,7 @@ a {
 
 /* Unified page & card containers */
 .content-page {
+  flex: 1;
   padding: 18px var(--content-spacing);
   width: 100%;
   min-width: 0;
@@ -120,7 +121,7 @@ a {
 .el-table {
   --el-table-header-bg-color: var(--sf-surface-subtle);
   --el-table-header-text-color: var(--sf-text-regular);
-  --el-table-row-hover-bg-color: #f8fafc;
+  --el-table-row-hover-bg-color: var(--sf-surface-subtle);
   --el-table-border-color: var(--sf-border);
   --el-table-text-color: var(--sf-text-primary);
   font-size: var(--sf-fs-body);

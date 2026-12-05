@@ -29,6 +29,27 @@
   --sf-border-strong: #cbd5e1;
   --sf-border-light: #f1f5f9;
 
+  /* Shell tokens (sidebar & topbar) */
+  --sf-sidebar-bg: var(--sf-surface);
+  --sf-sidebar-sub-bg: transparent;
+  --sf-sidebar-border: var(--sf-border);
+  --sf-sidebar-text: var(--sf-text-regular);
+  --sf-sidebar-muted: var(--sf-text-muted);
+  --sf-sidebar-brand-text: var(--sf-text-primary);
+  --sf-sidebar-hover-bg: var(--sf-surface-subtle);
+  --sf-sidebar-hover-text: var(--sf-text-primary);
+  --sf-sidebar-active-bg: var(--sf-primary-soft);
+  --sf-sidebar-active-text: var(--sf-primary);
+  --sf-sidebar-active-border: var(--sf-primary);
+
+  --sf-topbar-bg: var(--sf-surface);
+  --sf-topbar-border: var(--sf-border);
+  --sf-topbar-text: var(--sf-text-primary);
+  --sf-topbar-muted: var(--sf-text-secondary);
+  --sf-topbar-sep: var(--sf-text-muted);
+  --sf-topbar-hover-bg: var(--sf-surface-muted);
+  --sf-topbar-account-hover-bg: var(--sf-surface-subtle);
+
   /* Slate text hierarchy */
   --sf-text-primary: #0f172a;
   --sf-text-regular: #334155;
@@ -128,4 +149,67 @@
   --border-subtle: var(--sf-border);
   --card-radius: var(--sf-radius-lg);
   --card-shadow: var(--sf-shadow-xs);
+}
+
+/* Industrial Blue theme */
+:root[data-theme='industrial-blue'] {
+  --sf-primary: #1d4ed8;
+  --sf-primary-hover: #2563eb;
+  --sf-primary-active: #1e40af;
+  --sf-primary-soft: #eff6ff;
+  --sf-primary-border: #93c5fd;
+
+  --sf-bg-canvas: #eef2f7;
+  --sf-border: #dbe3ee;
+  --sf-border-strong: #c1cde0;
+
+  --sf-sidebar-bg: #132033;
+  --sf-sidebar-sub-bg: #0d1726;
+  --sf-sidebar-border: #1e314d;
+  --sf-sidebar-text: #cbd5e1;
+  --sf-sidebar-muted: #94a3b8;
+  --sf-sidebar-brand-text: #f8fafc;
+  --sf-sidebar-hover-bg: rgba(59, 130, 246, 0.14);
+  --sf-sidebar-hover-text: #ffffff;
+  --sf-sidebar-active-bg: #1e3a5f;
+  --sf-sidebar-active-text: #ffffff;
+  --sf-sidebar-active-border: #3b82f6;
+
+  --sf-topbar-bg: linear-gradient(90deg, #1d4ed8 0%, #2563eb 100%);
+  --sf-topbar-border: #1e40af;
+  --sf-topbar-text: #ffffff;
+  --sf-topbar-muted: rgba(255, 255, 255, 0.8);
+  --sf-topbar-sep: rgba(255, 255, 255, 0.55);
+  --sf-topbar-hover-bg: rgba(255, 255, 255, 0.14);
+  --sf-topbar-account-hover-bg: rgba(255, 255, 255, 0.14);
+
+  --el-color-primary: var(--sf-primary);
+  --el-color-primary-light-3: #3b82f6;
+  --el-color-primary-light-5: #60a5fa;
+  --el-color-primary-light-7: #93c5fd;
+  --el-color-primary-light-8: #dbeafe;
+  --el-color-primary-light-9: var(--sf-primary-soft);
+  --el-color-primary-dark-2: var(--sf-primary-active);
+}
+
+:root[data-theme='industrial-blue'] .sf-sidebar-popper.el-popper {
+  background: var(--sf-sidebar-bg);
+  border-color: var(--sf-sidebar-border);
+}
+
+:root[data-theme='industrial-blue'] .sf-sidebar-popper .el-menu {
+  background: var(--sf-sidebar-bg);
+  --el-menu-bg-color: var(--sf-sidebar-bg);
+  --el-menu-text-color: var(--sf-sidebar-text);
+  --el-menu-hover-bg-color: var(--sf-sidebar-hover-bg);
+  --el-menu-active-color: var(--sf-sidebar-active-text);
+}
+
+:root[data-theme='industrial-blue'] .sf-sidebar-popper .el-menu-item:hover {
+  color: var(--sf-sidebar-hover-text);
+}
+
+:root[data-theme='industrial-blue'] .sf-sidebar-popper .el-menu-item.is-active {
+  background: var(--sf-sidebar-active-bg);
+  color: var(--sf-sidebar-active-text);
 }

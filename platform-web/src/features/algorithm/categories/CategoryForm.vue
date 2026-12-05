@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
-import { ElButton, ElDialog, ElForm, ElFormItem, ElInput } from 'element-plus'
+import { computed, ref, watch } from 'vue'
+import { ElButton, ElDialog, ElForm, ElFormItem, ElIcon, ElInput } from 'element-plus'
+import { Lock } from '@element-plus/icons-vue'
 import RequestError from '../../../components/feedback/RequestError.vue'
 import { useAsyncLoader } from '../../../composables/useAsyncLoader'
 import { confirmDanger } from '../../../utils/confirm'
@@ -14,17 +15,25 @@ import {
 } from './api/api'
 import ConflictReview from '../scenarios/ConflictReview.vue'
 import { difference } from '../scenarios/compare'
+
 const props = defineProps<{ category: ScenarioCategory | null }>()
 const emit = defineEmits<{ close: []; saved: [] }>()
-const base = ref(props.category),
-  remote = ref<ScenarioCategory | null>(null),
-  name = ref(base.value?.name ?? ''),
-  code = ref(base.value?.code ?? ''),
-  validation = ref('')
+
+const base = ref(props.category)
+const remote = ref<ScenarioCategory | null>(null)
+const name = ref(base.value?.name ?? '')
+const code = ref(base.value?.code ?? '')
+const validation = ref('')
 const { loading, error, run, captureScope } = useAsyncLoader()
+
 const dirty = computed(
   () => name.value !== (base.value?.name ?? '') || code.value !== (base.value?.code ?? ''),
 )
+
+watch([name, code], () => {
+  validation.value = ''
+})
+
 async function close() {
   if (loading.value) return
   const alive = captureScope()
@@ -34,14 +43,15 @@ async function close() {
   )
     emit('close')
 }
+
 async function save() {
   if (loading.value) return
-  const text = name.value.trim(),
-    key = code.value.trim()
+  const text = name.value.trim()
+  const key = code.value.trim()
   validation.value =
     !text || [...text].length > 64
       ? '分类名称须为 1 至 64 个字符。'
-      : !codePattern.test(key)
+      : !base.value && !codePattern.test(key)
         ? '编码须以大写字母开头，可包含大写字母、数字及下划线，最多 32 位。'
         : ''
   if (validation.value) return
@@ -50,6 +60,7 @@ async function save() {
     () => emit('saved'),
   )
 }
+
 async function compare() {
   const category = base.value
   if (!category) return
@@ -60,6 +71,7 @@ async function compare() {
     },
   )
 }
+
 function resolve(keepLocal: boolean) {
   if (!remote.value) return
   base.value = remote.value
@@ -68,29 +80,45 @@ function resolve(keepLocal: boolean) {
   error.value = null
 }
 </script>
+
 <template>
   <ElDialog
     :model-value="true"
     :title="base ? '编辑分类' : '新增分类'"
-    width="min(470px,96vw)"
+    width="min(480px, 94vw)"
+    class="management-dialog"
     append-to-body
     :before-close="close"
   >
     <ElForm label-position="top" :disabled="loading" @submit.prevent="save">
-      <ElFormItem label="分类名称" required
-        ><ElInput v-model="name" placeholder="例如：设备运行"
-      /></ElFormItem>
-      <ElFormItem label="分类编码" required
-        ><ElInput v-model="code" :disabled="!!base" maxlength="32" placeholder="例如：EQUIPMENT"
-      /></ElFormItem>
+      <ElFormItem label="分类名称" required>
+        <ElInput v-model="name" maxlength="64" placeholder="例如：设备运行" />
+      </ElFormItem>
+      <ElFormItem label="分类编码" required>
+        <ElInput
+          v-model="code"
+          :disabled="!!base"
+          maxlength="32"
+          placeholder="例如：EQUIPMENT"
+          class="category-code-input"
+        >
+          <template v-if="base" #suffix>
+            <ElIcon title="创建后编码不可修改"><Lock /></ElIcon>
+          </template>
+        </ElInput>
+      </ElFormItem>
     </ElForm>
-    <p v-if="validation" role="alert">{{ validation }}</p>
+
+    <p v-if="validation" class="form-field-error" role="alert">{{ validation }}</p>
     <RequestError :error="error" />
-    <ElButton
+
+    <div
       v-if="base && error instanceof ApiRequestError && error.code === 'VERSION_CONFLICT'"
-      @click="compare"
-      >比较最新分类</ElButton
+      class="conflict-btn-wrap"
     >
+      <ElButton @click="compare">比较最新分类</ElButton>
+    </div>
+
     <ConflictReview
       v-if="remote"
       :rows="difference('分类名称', name, remote.name)"
@@ -98,9 +126,30 @@ function resolve(keepLocal: boolean) {
       @cancel="remote = null"
       @apply="resolve"
     />
-    <template #footer
-      ><ElButton :disabled="loading" @click="close">取消</ElButton
-      ><ElButton type="primary" :loading="loading" @click="save">保存</ElButton></template
-    >
+
+    <template #footer>
+      <ElButton :disabled="loading" @click="close">取消</ElButton>
+      <ElButton type="primary" :loading="loading" @click="save">保存</ElButton>
+    </template>
   </ElDialog>
 </template>
+
+<style scoped>
+.category-code-input :deep(.el-input__inner) {
+  font-family: var(--sf-font-mono);
+}
+
+.form-field-error {
+  margin: 0 0 8px;
+  padding: 8px 12px;
+  border-radius: var(--sf-radius-sm);
+  background: var(--sf-danger-soft);
+  border: 1px solid var(--sf-danger-border);
+  color: var(--sf-danger);
+  font-size: var(--sf-fs-sub);
+}
+
+.conflict-btn-wrap {
+  margin-top: 8px;
+}
+</style>

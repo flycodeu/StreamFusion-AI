@@ -486,6 +486,8 @@ async function mount(component: Component, props = {}) {
   return root
 }
 async function settle() {
+  for (let i = 0; i < 4; i++) await nextTick()
+  await vi.dynamicImportSettled()
   for (let i = 0; i < 8; i++) await nextTick()
 }
 beforeEach(() => {

@@ -37,18 +37,20 @@ final class PreviewCreateRequests {
             throw BusinessException.error(ErrorCode.RATE_LIMITED);
     }
 
-    Entry add(
-            Key key, PreviewModels.CreateLease input, Instant expiresAt, PreviewDeadline deadline) {
-        Entry entry = new Entry(input, expiresAt, deadline);
+    Entry add(Key key, PreviewModels.CreateLease input, PreviewLeaseService.Lease lease) {
+        Entry entry = new Entry(input, lease.id, lease.expiresAt, lease.createDeadline);
         entries.put(key, entry);
         return entry;
     }
 
-    void removeExpired(Clock clock) {
+    void removeExpired(Clock clock, Set<String> retainedLeaseIds) {
+        var now = clock.instant();
         entries.values()
                 .removeIf(
                         entry ->
-                                entry.expiresAt.isBefore(clock.instant()) && entry.result.isDone());
+                                entry.result.isDone()
+                                        && entry.expiresAt.isBefore(now)
+                                        && !retainedLeaseIds.contains(entry.leaseId));
     }
 
     static long channelId(PreviewModels.CreateLease input) {
@@ -79,13 +81,18 @@ final class PreviewCreateRequests {
 
     static final class Entry {
         private final PreviewModels.CreateLease input;
+        private final String leaseId;
         private final Instant expiresAt;
         private final PreviewDeadline deadline;
         private final CompletableFuture<PreviewModels.LeaseView> result = new CompletableFuture<>();
 
         private Entry(
-                PreviewModels.CreateLease input, Instant expiresAt, PreviewDeadline deadline) {
+                PreviewModels.CreateLease input,
+                String leaseId,
+                Instant expiresAt,
+                PreviewDeadline deadline) {
             this.input = input;
+            this.leaseId = leaseId;
             this.expiresAt = expiresAt;
             this.deadline = deadline;
         }

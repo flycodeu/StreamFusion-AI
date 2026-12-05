@@ -187,12 +187,25 @@ interface ExpandableNode {
   collapse(): void
 }
 
-function onNodeClick(data: PreviewCatalogNode, node: ExpandableNode) {
-  if (data.kind === 'group' || data.kind === 'device') {
+async function onNodeClick(data: PreviewCatalogNode, node: ExpandableNode) {
+  if (data.kind === 'group') {
+    const open = !node.expanded
+    if (open) node.expand()
+    else node.collapse()
+    rememberExpand(data, open)
+  } else if (data.kind === 'device') {
+    if (data.device.channelCount === 1) {
+      await loadDeviceChannels(data.device.deviceId)
+      const entry = childPages.value.get(data.device.deviceId)
+      if (entry && !entry.failed && entry.channels.length === 1) {
+        pickChannel(entry.channels[0])
+        return
+      }
+    }
     const open = !node.expanded
     if (open) {
       node.expand()
-      if (data.kind === 'device') void loadDeviceChannels(data.device.deviceId)
+      void loadDeviceChannels(data.device.deviceId)
     } else {
       node.collapse()
     }
@@ -408,8 +421,21 @@ defineExpose({ openPicker })
                     <VideoPlay v-else />
                   </ElIcon>
                   <span class="tree-node__label">{{ data.label }}</span>
-                  <span v-if="data.kind === 'device'" class="tree-node__badge">
-                    {{ data.device.channelCount }} 路
+                  <span
+                    v-if="data.kind === 'device'"
+                    class="tree-node__badge"
+                    :class="{ 'is-single': data.device.channelCount === 1 }"
+                    :title="
+                      data.device.channelCount === 1 ? '单通道设备 · 点击直接选中' : undefined
+                    "
+                  >
+                    {{
+                      childPages.get(data.device.deviceId)?.loading
+                        ? '加载中…'
+                        : data.device.channelCount === 1
+                          ? '1 路 · 直选'
+                          : `${data.device.channelCount} 路`
+                    }}
                   </span>
                   <ElIcon
                     v-if="data.kind === 'channel' && data.channel.channelId === cameraId"
@@ -654,6 +680,11 @@ defineExpose({ openPicker })
   font-size: 11px;
   font-weight: 500;
   font-variant-numeric: tabular-nums;
+}
+
+.tree-node__badge.is-single {
+  background: var(--sf-primary-soft);
+  color: var(--sf-primary);
 }
 
 .tree-node__check {

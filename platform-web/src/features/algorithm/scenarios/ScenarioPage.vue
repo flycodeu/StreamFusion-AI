@@ -1,19 +1,27 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import {
+  ElAlert,
   ElButton,
-  ElEmpty,
   ElDialog,
+  ElEmpty,
   ElFormItem,
   ElInput,
   ElOption,
+  ElPopover,
   ElSelect,
   ElTable,
   ElTableColumn,
   ElTag,
   vLoading,
 } from 'element-plus'
-import { formatHitRule, resolveDefaults, type Parameters } from '../parameters'
+import {
+  formatExtraValue,
+  formatHitRule,
+  resolveDefaults,
+  type ExtraParameter,
+  type Parameters,
+} from '../parameters'
 import FilterBar from '../../../components/ui/FilterBar.vue'
 import StandardPagination from '../../../components/table/StandardPagination.vue'
 import TablePanel from '../../../components/table/TablePanel.vue'
@@ -84,11 +92,11 @@ function closeUsage() {
   usage.value = undefined
   usageScene.value = undefined
 }
-async function usagePage(page: number) {
+async function usagePage(pageNum: number) {
   if (!usageScene.value) return
   const scene = usageScene.value
   try {
-    const result = await sceneUsage(scene.id, page)
+    const result = await sceneUsage(scene.id, pageNum)
     if (usageScene.value?.id === scene.id) usage.value = result
   } catch (e) {
     mutation.value = e
@@ -144,32 +152,56 @@ function parameterItems(values?: Parameters | null) {
     { label: '命中', value: formatHitRule(effective.hitRule, effective.overlapFraction) },
   ]
 }
+
+function sceneExtras(values?: Parameters | null): ExtraParameter[] {
+  return values?.extras ?? []
+}
 </script>
 
 <template>
   <ElDialog
     :model-value="!!usage"
-    title="场景被任务占用"
-    width="min(620px,95vw)"
+    :title="usageScene ? `「${usageScene.name}」被任务占用` : '场景被任务占用'"
+    width="min(660px, 95vw)"
+    class="management-dialog"
+    append-to-body
     @close="closeUsage"
   >
-    <p>请在任务管理中移除绑定或删除占用任务。已发布的任务需重新发布变更。</p>
-    <ElTable
-      v-if="usage"
-      :data="usage.tasks.items"
-      empty-text="占用任务不在你的可见范围，请联系任务管理员"
-    >
-      <ElTableColumn prop="name" label="可查看的任务" /><ElTableColumn prop="id" label="任务 ID" />
-    </ElTable>
-    <ElButton v-if="usage && usage.tasks.page > 1" @click="usagePage(usage.tasks.page - 1)"
-      >上一页</ElButton
-    >
-    <ElButton
-      v-if="usage && usage.tasks.page * usage.tasks.size < usage.tasks.total"
-      @click="usagePage(usage.tasks.page + 1)"
-      >下一页</ElButton
-    >
+    <div class="usage-dialog-body">
+      <ElAlert
+        type="warning"
+        show-icon
+        :closable="false"
+        title="请先在任务管理中移除该场景绑定或删除占用任务；已运行的任务修改后需重新发布生效。"
+      />
+      <ElTable
+        v-if="usage"
+        :data="usage.tasks.items"
+        border
+        empty-text="占用任务不在你的可见范围，请联系任务管理员"
+      >
+        <ElTableColumn prop="name" label="可查看的任务" min-width="200" show-overflow-tooltip />
+        <ElTableColumn label="任务 ID" width="180">
+          <template #default="{ row }">
+            <span class="sf-mono">{{ row.id }}</span>
+          </template>
+        </ElTableColumn>
+      </ElTable>
+      <div v-if="usage && usage.tasks.total > usage.tasks.size" class="usage-pagination">
+        <StandardPagination
+          :page="usage.tasks.page"
+          :size="usage.tasks.size"
+          :total="usage.tasks.total"
+          :page-sizes="[usage.tasks.size]"
+          @change="usagePage"
+        />
+      </div>
+    </div>
+    <template #footer>
+      <ElButton type="primary" @click="closeUsage">知道了</ElButton>
+    </template>
   </ElDialog>
+
   <div class="content-page">
     <FilterBar :loading="loading" @search="search" @reset="reset">
       <ElFormItem label="场景">
@@ -197,6 +229,7 @@ function parameterItems(values?: Parameters | null) {
     <TablePanel :initial-loading="loading && !rows.length">
       <template #actions>
         <ElButton type="primary" @click="form = null">新增场景</ElButton>
+        <span v-if="total > 0" class="sf-count-pill">共 {{ total }} 个场景</span>
       </template>
       <template #tools>
         <ElButton :loading="loading" @click="load">刷新</ElButton>
@@ -218,28 +251,57 @@ function parameterItems(values?: Parameters | null) {
             <ElButton v-else-if="Object.values(filter).some((v) => v !== undefined)" @click="reset">
               清除筛选
             </ElButton>
-            <ElButton v-else @click="form = null">新增场景</ElButton>
+            <ElButton v-else type="primary" @click="form = null">新增场景</ElButton>
           </ElEmpty>
         </template>
 
-        <ElTableColumn prop="name" label="场景名称" min-width="120" show-overflow-tooltip />
-        <ElTableColumn label="场景编码" min-width="125" show-overflow-tooltip>
+        <ElTableColumn prop="name" label="场景名称" min-width="130" show-overflow-tooltip />
+        <ElTableColumn label="场景编码" min-width="130" show-overflow-tooltip>
           <template #default="{ row }">
             <span class="sf-mono">{{ row.scenarioCode }}</span>
           </template>
         </ElTableColumn>
-        <ElTableColumn prop="categoryName" label="分类" min-width="92" show-overflow-tooltip />
-        <ElTableColumn label="布控默认参数" min-width="290">
+        <ElTableColumn prop="categoryName" label="分类" min-width="96" show-overflow-tooltip />
+        <ElTableColumn label="布控默认参数" min-width="270">
           <template #default="{ row }">
-            <div class="param-matrix">
-              <div
-                v-for="item in parameterItems(row.contract?.defaults)"
-                :key="item.label"
-                class="param-chip"
-              >
-                <span class="param-chip__label">{{ item.label }}</span>
-                <span class="param-chip__value">{{ item.value }}</span>
+            <div class="param-cell">
+              <div class="param-matrix">
+                <div
+                  v-for="item in parameterItems(row.contract?.defaults)"
+                  :key="item.label"
+                  class="param-chip"
+                >
+                  <span class="param-chip__label">{{ item.label }}</span>
+                  <span class="param-chip__value">{{ item.value }}</span>
+                </div>
               </div>
+              <ElPopover
+                v-if="sceneExtras(row.contract?.defaults).length"
+                trigger="hover"
+                placement="top-start"
+                :width="300"
+              >
+                <template #reference>
+                  <span class="extra-count-badge">
+                    +{{ sceneExtras(row.contract?.defaults).length }} 项扩展参数
+                  </span>
+                </template>
+                <div class="extra-popover-list">
+                  <div
+                    v-for="ext in sceneExtras(row.contract?.defaults)"
+                    :key="ext.key"
+                    class="extra-popover-item"
+                  >
+                    <div class="extra-popover-item__name">
+                      <span>{{ ext.label }}</span>
+                      <span class="sf-mono extra-popover-item__key">{{ ext.key }}</span>
+                    </div>
+                    <span class="extra-popover-item__val">
+                      {{ formatExtraValue(ext.type, ext.defaultValue) }}
+                    </span>
+                  </div>
+                </div>
+              </ElPopover>
             </div>
           </template>
         </ElTableColumn>
@@ -250,12 +312,13 @@ function parameterItems(values?: Parameters | null) {
             </ElTag>
           </template>
         </ElTableColumn>
-        <ElTableColumn label="更新时间" min-width="150">
+        <ElTableColumn label="更新时间" width="160">
           <template #default="{ row }">{{ formatDateTime(row.updatedAt) }}</template>
         </ElTableColumn>
         <ElTableColumn
           label="操作"
           width="156"
+          fixed="right"
           class-name="table-actions-column"
           :resizable="false"
         >
@@ -283,6 +346,23 @@ function parameterItems(values?: Parameters | null) {
 </template>
 
 <style scoped>
+.usage-dialog-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.usage-pagination {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.param-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
 .param-matrix {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -316,5 +396,52 @@ function parameterItems(values?: Parameters | null) {
   font-weight: 500;
   color: var(--sf-text-primary);
   font-variant-numeric: tabular-nums;
+}
+
+.extra-count-badge {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  padding: 1px 8px;
+  border-radius: var(--sf-radius-pill);
+  background: var(--sf-primary-soft);
+  border: 1px solid var(--sf-primary-border);
+  color: var(--sf-primary);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: default;
+}
+
+.extra-popover-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.extra-popover-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: var(--sf-fs-caption);
+}
+
+.extra-popover-item__name {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  color: var(--sf-text-primary);
+  font-weight: 500;
+}
+
+.extra-popover-item__key {
+  color: var(--sf-text-muted);
+  font-weight: 400;
+}
+
+.extra-popover-item__val {
+  flex-shrink: 0;
+  color: var(--sf-text-regular);
+  font-weight: 500;
 }
 </style>

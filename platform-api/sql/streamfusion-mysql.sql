@@ -28,6 +28,7 @@ DROP TABLE IF EXISTS `inspection_job`;
 DROP TABLE IF EXISTS `inspection_budget`;
 DROP TABLE IF EXISTS `inspection_control`;
 DROP TABLE IF EXISTS `camera_group_history`;
+DROP TABLE IF EXISTS `sys_watermark_policy`;
 DROP TABLE IF EXISTS `storage_history_policy`;
 DROP TABLE IF EXISTS `storage_cleanup_rule`;
 DROP TABLE IF EXISTS `storage_cleanup_item`;
@@ -195,58 +196,56 @@ CREATE TABLE sys_menu (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='菜单';
 CREATE INDEX ix_menu_parent ON sys_menu(parent_id, sort_order, id);
 
--- 系统管理初始菜单
 INSERT INTO sys_menu (id, parent_id, name, type, icon, sort_order, navigation_group, visible, enabled)
-VALUES (1001, NULL, '系统管理', 'DIRECTORY', 'settings', 9000, 'SYSTEM', TRUE, TRUE);
--- 先创建目录，再插入带外键的子页面。
-INSERT INTO sys_menu (id, parent_id, name, type, icon, sort_order, navigation_group, visible, enabled)
-VALUES (1008, NULL, '监控面板', 'DIRECTORY', 'monitor', 10000, 'MONITOR', TRUE, TRUE);
-INSERT INTO sys_menu (id, parent_id, name, type, route_name, path, component_key, module_key, icon, sort_order, visible, enabled)
 VALUES
-    (1002, 1001, '用户管理', 'PAGE', 'SystemUsers', '/system/users', '/system/User', 'user', 'user', 0, TRUE, TRUE),
-    (1003, 1001, '角色管理', 'PAGE', 'SystemRoles', '/system/roles', '/system/Role', 'role', 'role', 1, TRUE, TRUE),
-    (1004, 1001, '菜单管理', 'PAGE', 'SystemMenus', '/system/menus', '/system/Menu', 'menu', 'menu', 2, TRUE, TRUE),
-    (1005, 1001, '部门管理', 'PAGE', 'SystemDepartments', '/system/departments', '/system/Department', 'department', 'department', 3, TRUE, TRUE),
-    (1012, 1001, '权限查询', 'PAGE', 'SystemAccessQuery', '/system/access-query', '/system/AccessQuery', 'access-query', 'role', 4, TRUE, TRUE),
-    (1014, 1008, '监控总览', 'PAGE', 'MonitorOverview', '/monitor/Overview', '/monitor/Overview', 'monitor_overview', 'analysis', 0, TRUE, TRUE),
-    (1006, 1008, '操作记录', 'PAGE', 'audit', '/monitor/Audit', '/monitor/Audit', 'audit', 'audit', 1, TRUE, TRUE),
-    (1007, 1008, '节点管理', 'PAGE', 'server', '/monitor/Server', '/monitor/Server', 'server', 'server', 2, TRUE, TRUE),
-    (1011, 1008, '预览节点', 'PAGE', 'PreviewServiceNodes', '/monitor/PreviewServiceNodes', '/preview/Nodes', 'server', 'connection', 3, TRUE, TRUE);
+    (1100, NULL, '视频管理', 'DIRECTORY', 'video-camera', 0, 'BUSINESS', TRUE, TRUE),
+    (1300, NULL, '基础设施', 'DIRECTORY', 'server', 20, 'BUSINESS', TRUE, TRUE),
+    (1008, NULL, '监控审计', 'DIRECTORY', 'monitor', 9000, 'MONITOR', TRUE, TRUE),
+    (1001, NULL, '系统管理', 'DIRECTORY', 'settings', 10000, 'SYSTEM', TRUE, TRUE);
 
--- 监控面板初始菜单
-INSERT INTO sys_menu (id, parent_id, name, type, route_name, path, component_key, module_key, icon, sort_order, visible, enabled)
-VALUES (1009, 1008, '接口文档', 'PAGE', 'MonitorApiDocs', '/monitor/ApiDocs', '/monitor/ApiDocs', 'api-docs', 'menu', 4, TRUE, TRUE);
-
--- BEGIN DIAGNOSTICS MENU SEED
-INSERT INTO sys_menu (id, parent_id, name, type, route_name, path, component_key, module_key, icon, sort_order, visible, enabled)
-VALUES (1010, 1008, '诊断日志', 'PAGE', 'MonitorDiagnostics', '/monitor/Diagnostics', '/monitor/Diagnostics', 'diagnostics', 'audit', 5, TRUE, TRUE);
--- END DIAGNOSTICS MENU SEED
-
--- BEGIN CAMERA MENU SEEDS
-INSERT INTO sys_menu (id, parent_id, name, type, icon, sort_order, visible, enabled)
-VALUES (1100, NULL, '视频管理', 'DIRECTORY', 'monitor', 0, TRUE, TRUE);
 INSERT INTO sys_menu (id, parent_id, name, type, route_name, path, component_key, module_key, icon, sort_order, visible, enabled)
 VALUES
     (1105, 1100, '预览中心', 'PAGE', 'PreviewCenter', '/preview/center', '/preview/Center', 'camera', 'monitor', 0, TRUE, TRUE),
-    (1101, 1100, '相机管理', 'PAGE', 'CameraManage', '/camera/manage', '/camera/Manage', 'camera', 'monitor', 1, TRUE, TRUE),
-    (1103, 1100, '视频分组', 'PAGE', 'CameraGroups', '/camera/groups', '/camera-group/Manage', 'camera', 'department', 2, TRUE, TRUE),
+    (1101, 1100, '相机管理', 'PAGE', 'CameraManage', '/camera/manage', '/camera/Manage', 'camera', 'camera', 1, TRUE, TRUE),
+    (1106, 1100, '相机状态', 'PAGE', 'CameraStatus', '/camera/status', '/camera/Status', 'camera', 'chart', 2, TRUE, TRUE),
     (1104, 1100, '相机授权', 'PAGE', 'CameraScopes', '/camera/scopes', '/camera-scope/Manage', 'camera_scope', 'role', 3, TRUE, TRUE),
-    (1106, 1100, '相机状态', 'PAGE', 'CameraStatus', '/camera/status', '/camera/Status', 'camera', 'monitor', 4, TRUE, TRUE);
+    (1103, 1100, '视频分组', 'PAGE', 'CameraGroups', '/camera/groups', '/camera-group/Manage', 'camera', 'department', 4, TRUE, TRUE);
 
--- Storage management uses the existing monitoring directory and module authorization.
-INSERT INTO sys_menu (id,parent_id,name,type,route_name,path,component_key,module_key,icon,sort_order,visible,enabled)
-VALUES (1013,1008,'图床管理','PAGE','StorageManage','/storage/manage','/storage/Manage','storage','connection',6,TRUE,TRUE);
-
--- 算法管理初始菜单
 -- BEGIN ALGORITHM CATALOG MENU
 INSERT INTO sys_menu (id, parent_id, name, type, icon, sort_order, visible, enabled)
 VALUES (1200, NULL, '算法管理', 'DIRECTORY', 'analysis', 10, TRUE, TRUE);
 INSERT INTO sys_menu (id, parent_id, name, type, route_name, path, component_key, module_key, icon, sort_order, visible, enabled)
 VALUES
-    (1202, 1200, '任务管理', 'PAGE', 'AlgorithmTasks', '/algorithm/tasks', '/algorithm/Tasks', 'algorithm_task', 'analysis', 0, TRUE, TRUE),
-    (1107, 1200, '场景管理', 'PAGE', 'AlgorithmScenarios', '/algorithm/scenarios', '/algorithm/Scenarios', 'algorithm_catalog', 'analysis', 1, TRUE, TRUE),
-    (1201, 1200, '分类管理', 'PAGE', 'AlgorithmCategories', '/algorithm/categories', '/algorithm/Categories', 'algorithm_category', 'menu', 2, TRUE, TRUE);
+    (1202, 1200, '任务管理', 'PAGE', 'AlgorithmTasks', '/algorithm/tasks', '/algorithm/Tasks', 'algorithm_task', 'operation', 0, TRUE, TRUE),
+    (1107, 1200, '场景管理', 'PAGE', 'AlgorithmScenarios', '/algorithm/scenarios', '/algorithm/Scenarios', 'algorithm_catalog', 'grid', 1, TRUE, TRUE),
+    (1201, 1200, '分类管理', 'PAGE', 'AlgorithmCategories', '/algorithm/categories', '/algorithm/Categories', 'algorithm_category', 'folder', 2, TRUE, TRUE);
 -- END ALGORITHM CATALOG MENU
+
+INSERT INTO sys_menu (id, parent_id, name, type, route_name, path, component_key, module_key, icon, sort_order, visible, enabled)
+VALUES
+    (1007, 1300, '主机与运行环境', 'PAGE', 'server', '/monitor/Server', '/monitor/Server', 'server', 'server', 0, TRUE, TRUE),
+    (1011, 1300, '预览节点', 'PAGE', 'PreviewServiceNodes', '/monitor/PreviewServiceNodes', '/preview/Nodes', 'server', 'connection', 1, TRUE, TRUE),
+    (1013, 1300, '图床存储', 'PAGE', 'StorageManage', '/storage/manage', '/storage/Manage', 'storage', 'files', 2, TRUE, TRUE);
+
+INSERT INTO sys_menu (id, parent_id, name, type, route_name, path, component_key, module_key, icon, sort_order, visible, enabled)
+VALUES
+    (1014, 1008, '监控总览', 'PAGE', 'MonitorOverview', '/monitor/Overview', '/monitor/Overview', 'monitor_overview', 'chart', 0, TRUE, TRUE),
+    (1016, 1008, '在线用户', 'PAGE', 'MonitorOnlineUsers', '/monitor/OnlineUsers', '/monitor/OnlineUsers', 'online_user', 'users', 1, TRUE, TRUE),
+    (1006, 1008, '操作记录', 'PAGE', 'audit', '/monitor/Audit', '/monitor/Audit', 'audit', 'audit', 2, TRUE, TRUE),
+    (1010, 1008, '诊断日志', 'PAGE', 'MonitorDiagnostics', '/monitor/Diagnostics', '/monitor/Diagnostics', 'diagnostics', 'search', 4, TRUE, TRUE),
+    (1009, 1008, '接口文档', 'PAGE', 'MonitorApiDocs', '/monitor/ApiDocs', '/monitor/ApiDocs', 'api-docs', 'tools', 5, TRUE, TRUE);
+
+INSERT INTO sys_menu (id, parent_id, name, type, route_name, path, component_key, module_key, icon, sort_order, visible, enabled)
+VALUES
+    (1002, 1001, '用户管理', 'PAGE', 'SystemUsers', '/system/users', '/system/User', 'user', 'user', 0, TRUE, TRUE),
+    (1003, 1001, '角色管理', 'PAGE', 'SystemRoles', '/system/roles', '/system/Role', 'role', 'role', 1, TRUE, TRUE),
+    (1005, 1001, '部门管理', 'PAGE', 'SystemDepartments', '/system/departments', '/system/Department', 'department', 'department', 2, TRUE, TRUE),
+    (1004, 1001, '菜单管理', 'PAGE', 'SystemMenus', '/system/menus', '/system/Menu', 'menu', 'menu', 3, TRUE, TRUE),
+    (1012, 1001, '权限查询', 'PAGE', 'SystemAccessQuery', '/system/access-query', '/system/AccessQuery', 'access-query', 'list', 4, TRUE, TRUE);
+
+INSERT INTO sys_menu (id, parent_id, name, type, route_name, path, component_key, module_key, icon, sort_order, visible, enabled)
+VALUES
+    (1015, 1001, '安全设置', 'PAGE', 'SystemWatermark', '/system/security', '/system/Security', 'watermark', 'settings', 5, TRUE, TRUE);
 
 -- 权限/用户角色关联表.sql
 CREATE TABLE sys_user_role (
@@ -409,6 +408,7 @@ CREATE TABLE sys_login_record (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='成功登录会话历史，无会话凭据';
 CREATE INDEX ix_login_record_user_time ON sys_login_record(user_id, login_at, id);
 CREATE INDEX ix_login_record_user_end ON sys_login_record(user_id, end_reason);
+CREATE INDEX ix_login_record_active ON sys_login_record(end_reason, last_activity_at, id);
 
 -- 相机/相机来源表.sql
 CREATE TABLE camera_source (
@@ -1152,6 +1152,18 @@ CREATE TABLE storage_history_policy (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='图床记录保留策略';
 INSERT INTO storage_history_policy(id,inherit_global,enabled,retention_days,version,updated_at)
 VALUES(0,0,0,NULL,0,CURRENT_TIMESTAMP(3));
+
+-- 安全审计/水印策略表.sql
+CREATE TABLE IF NOT EXISTS sys_watermark_policy (
+    id BIGINT NOT NULL PRIMARY KEY COMMENT '平台唯一策略 ID，固定为 1',
+    visible BOOLEAN NOT NULL DEFAULT TRUE COMMENT '显示账号与 IP 水印',
+    full_ip BOOLEAN NOT NULL DEFAULT FALSE COMMENT '显示完整 IP 地址',
+    version BIGINT NOT NULL DEFAULT 0 COMMENT '策略更新并发版本',
+    CONSTRAINT ck_watermark_singleton CHECK (id = 1 AND version >= 0)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='平台水印策略';
+
+INSERT INTO sys_watermark_policy (id)
+SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM sys_watermark_policy WHERE id = 1);
 
 -- 相机/分组归属变更表.sql
 CREATE TABLE camera_group_history (

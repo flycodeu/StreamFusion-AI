@@ -74,7 +74,7 @@ class RoleIntegrationTest extends SecureLoginSupport {
                                 "SELECT parent_id FROM sys_menu WHERE path='/system/menus' AND module_key='menu'",
                                 Long.class)
                         .toString();
-        String monitorRoot =
+        String infrastructureRoot =
                 jdbc.queryForObject(
                                 "SELECT parent_id FROM sys_menu WHERE path='/monitor/Server' AND module_key='server'",
                                 Long.class)
@@ -87,7 +87,10 @@ class RoleIntegrationTest extends SecureLoginSupport {
                         node ->
                                 childCounts.put(
                                         node.path("id").asText(), node.path("children").size()));
-        assertThat(childCounts).containsEntry(systemRoot, 5).containsEntry(monitorRoot, 7);
+        assertThat(childCounts)
+                .containsEntry(systemRoot, 6)
+                .containsEntry(infrastructureRoot, 3)
+                .containsEntry("1008", 5);
         write(
                 put("/roles/" + roleId + "/menus"),
                 admin,
@@ -830,6 +833,68 @@ class RoleIntegrationTest extends SecureLoginSupport {
                                                         List.of(managerRole, otherRole)))))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value("PROTECTED_ACCOUNT"));
+    }
+
+    @Test
+    void rejectsDirectSuperAdminOnlyPageGrantAndSkipsItOnDirectorySelection() throws Exception {
+        Csrf admin = admin();
+        String roleId = createRole(admin, "ORDINARY_AUDIT", List.of());
+
+        String watermarkId =
+                Long.toString(
+                        jdbc.queryForObject(
+                                "SELECT id FROM sys_menu WHERE module_key='watermark'",
+                                Long.class));
+        String systemDirId =
+                Long.toString(
+                        jdbc.queryForObject(
+                                "SELECT id FROM sys_menu WHERE type='DIRECTORY' AND navigation_group='SYSTEM'",
+                                Long.class));
+
+        mvc.perform(
+                        put("/roles/" + roleId + "/menus")
+                                .session(admin.session())
+                                .header(admin.header(), admin.token())
+                                .contentType("application/json")
+                                .content(
+                                        json.writeValueAsString(
+                                                Map.of(
+                                                        "version",
+                                                        "1",
+                                                        "menuIds",
+                                                        List.of(watermarkId)))))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
+
+        var menusResponse =
+                mvc.perform(get("/roles/" + roleId + "/menus").session(admin.session()))
+                        .andExpect(status().isOk())
+                        .andReturn();
+        var menusBody =
+                json.readTree(menusResponse.getResponse().getContentAsString()).path("data");
+        var watermarkNode =
+                menusBody.path("tree").findValues("id").stream()
+                        .filter(node -> watermarkId.equals(node.asText()))
+                        .count();
+        assertThat(watermarkNode).isEqualTo(1);
+
+        var updated =
+                write(
+                        put("/roles/" + roleId + "/menus"),
+                        admin,
+                        json.writeValueAsString(
+                                Map.of("version", "1", "menuIds", List.of(systemDirId))),
+                        200);
+        List<String> selected = new java.util.ArrayList<>();
+        updated.path("selectedPageIds").forEach(node -> selected.add(node.asText()));
+        assertThat(selected).isNotEmpty().doesNotContain(watermarkId);
+        assertThat(
+                        jdbc.queryForObject(
+                                "SELECT COUNT(*) FROM sys_role_menu WHERE role_id=? AND menu_id=?",
+                                Integer.class,
+                                Long.parseLong(roleId),
+                                Long.parseLong(watermarkId)))
+                .isZero();
     }
 
     private String createRole(Csrf actor, String code, List<String> menuIds) throws Exception {

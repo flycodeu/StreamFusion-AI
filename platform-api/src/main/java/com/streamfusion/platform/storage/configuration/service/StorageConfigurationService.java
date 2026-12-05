@@ -33,6 +33,7 @@ import java.util.Objects;
 import java.util.Set;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
@@ -162,7 +163,7 @@ public class StorageConfigurationService {
                 rows.getTotal());
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public Map<String, Object> create(
             StorageConfigurationCommands.Instance input, AuditContextDto context) {
         long actor = access.actor();

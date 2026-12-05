@@ -27,7 +27,10 @@ public class AccessServiceImpl extends ServiceImpl<AccessMapper, RoleEntity>
         List<RoleVo> roles = baseMapper.findRoles(userId);
         boolean superAdmin = roles.stream().anyMatch(role -> "SUPER_ADMIN".equals(role.getCode()));
         List<String> availableModules =
-                baseMapper.findModules(userId).stream().filter(modules::contains).toList();
+                baseMapper.findModules(userId).stream()
+                        .filter(modules::contains)
+                        .filter(module -> superAdmin || !"watermark".equals(module))
+                        .toList();
         return new AccessSnapshotDto(roles, availableModules, superAdmin);
     }
 

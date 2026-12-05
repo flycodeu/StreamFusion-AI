@@ -74,6 +74,13 @@ export function buildMenuRoutes(
         (!isSuperAdmin || node.moduleKey !== 'audit')
       )
         return []
+      if (
+        (componentPath === '/system/Security' ||
+          node.moduleKey === 'watermark' ||
+          node.path.toLowerCase() === '/system/security') &&
+        (!isSuperAdmin || node.moduleKey !== 'watermark')
+      )
+        return []
       if (!auditEntry && componentPath === '/monitor/Audit' && node.moduleKey === 'audit') {
         auditEntry = { id: node.id, visible: node.visible, ancestors }
       }

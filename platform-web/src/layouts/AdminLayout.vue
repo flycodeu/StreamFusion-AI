@@ -46,8 +46,12 @@ watch(
   top: -64px;
   left: 16px;
   z-index: 10;
-  padding: 12px;
-  background: white;
+  padding: 10px 14px;
+  background: var(--sf-surface);
+  color: var(--sf-primary);
+  border: 1px solid var(--sf-border);
+  border-radius: var(--sf-radius-sm);
+  box-shadow: var(--sf-shadow-sm);
 }
 .skip-link:focus {
   top: 8px;
@@ -60,6 +64,9 @@ watch(
 .workspace {
   flex: 1;
   min-width: 0;
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
   background: var(--sf-bg-canvas);
 }
 .sidebar-backdrop {

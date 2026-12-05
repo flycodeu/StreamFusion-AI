@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { nextTick, ref } from 'vue'
-import { ElButton, ElDialog, ElTree } from 'element-plus'
+import { ElButton, ElDialog, ElTag, ElTree } from 'element-plus'
 import * as api from './api/api'
 import type { Role, RoleMenuNode, RoleMenus } from './api/types'
 import RequestError from '../../components/feedback/RequestError.vue'
@@ -24,7 +24,7 @@ interface MenuCheckboxNode extends Omit<RoleMenuNode, 'children'> {
 
 function pageIds(nodes: RoleMenuNode[]): string[] {
   return nodes.flatMap((node) => [
-    ...(node.type === 'PAGE' ? [node.id] : []),
+    ...(node.type === 'PAGE' && !node.superAdminOnly ? [node.id] : []),
     ...pageIds(node.children),
   ])
 }
@@ -33,11 +33,14 @@ function menuTree(nodes: RoleMenuNode[], ancestorsEnabled = true): MenuCheckboxN
   return nodes.map((node) => {
     const effectiveEnabled = ancestorsEnabled && node.enabled
     const children = menuTree(node.children, effectiveEnabled)
+    const superAdminOnly = !!node.superAdminOnly
     return {
       ...node,
+      superAdminOnly,
       disabled:
         node.type === 'PAGE'
-          ? !effectiveEnabled && !roleMenus.value?.selectedPageIds.includes(node.id)
+          ? superAdminOnly ||
+            (!effectiveEnabled && !roleMenus.value?.selectedPageIds.includes(node.id))
           : children.every((child) => child.disabled),
       children,
     }
@@ -107,7 +110,16 @@ defineExpose({ openMenus })
         :props="{ label: 'name', children: 'children', disabled: 'disabled' }"
         show-checkbox
         default-expand-all
-      />
+      >
+        <template #default="{ data }">
+          <span class="role-menu-node">
+            <span class="role-menu-node__name" :class="{ 'is-super-only': data.superAdminOnly }">{{
+              data.name
+            }}</span>
+            <ElTag v-if="data.superAdminOnly" size="small" type="info" effect="plain">仅超管</ElTag>
+          </span>
+        </template>
+      </ElTree>
     </div>
     <template #footer
       ><ElButton :disabled="saving" @click="open = false">取消</ElButton
@@ -127,5 +139,13 @@ defineExpose({ openMenus })
 }
 .role-menu-tree-box :deep(.el-tree) {
   background: transparent;
+}
+.role-menu-node {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.role-menu-node__name.is-super-only {
+  color: var(--sf-text-muted);
 }
 </style>

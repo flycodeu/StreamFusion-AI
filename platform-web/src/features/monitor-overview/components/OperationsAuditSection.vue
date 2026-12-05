@@ -3,6 +3,8 @@ import { computed } from 'vue'
 import { RouterLink } from 'vue-router'
 import { ElAlert, ElTag } from 'element-plus'
 import EChartBox from '../../../components/charts/EChartBox.vue'
+import { readChartPalette } from '../../../components/charts/chartTheme'
+import { currentTheme } from '../../../styles/theme'
 import type { OperationsOverview, OverviewSection } from '../api/types'
 import { buildHorizontalBarOption, buildOperationsTrendOption } from '../chartOptions'
 import { formatSectionReason, formatTargetType } from '../labels'
@@ -22,7 +24,7 @@ const emit = defineEmits<{
 }>()
 
 const trendOption = computed(() =>
-  buildOperationsTrendOption(props.operations.data?.dailyTrend ?? []),
+  buildOperationsTrendOption(props.operations.data?.dailyTrend ?? [], currentTheme.value),
 )
 
 const topModulesOption = computed(() =>
@@ -31,7 +33,12 @@ const topModulesOption = computed(() =>
       label: formatTargetType(item.name),
       count: item.count,
     })),
-    { unit: '次', color: '#3b82f6', left: 78 },
+    {
+      unit: '次',
+      color: readChartPalette(currentTheme.value).primaryHover,
+      left: 78,
+      theme: currentTheme.value,
+    },
   ),
 )
 
@@ -86,7 +93,7 @@ function switchDays(next: 7 | 14) {
       <EChartBox
         v-if="operations.data"
         :option="trendOption"
-        height="244px"
+        height="260px"
         label="近期操作与登录趋势图"
         empty-text="统计窗口内暂无操作记录"
       />

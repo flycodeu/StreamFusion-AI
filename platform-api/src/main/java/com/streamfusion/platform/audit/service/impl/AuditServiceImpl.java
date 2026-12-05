@@ -49,7 +49,7 @@ public class AuditServiceImpl extends ServiceImpl<OperationLogMapper, OperationL
     }
 
     @Override
-    public void record(
+    public long recordWithId(
             Long actorId,
             String targetType,
             Long targetId,
@@ -73,5 +73,6 @@ public class AuditServiceImpl extends ServiceImpl<OperationLogMapper, OperationL
             entry.setClientSummary(context.getClientSummary());
         }
         if (!save(entry)) throw new IllegalStateException("Audit record was not persisted");
+        return entry.getId();
     }
 }

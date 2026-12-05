@@ -175,8 +175,8 @@
         SELECT <include refid="projection"/> FROM <include refid="joinedAssets"/>
         WHERE c.id=#{id} AND <include refid="com.streamfusion.platform.camera.scope.mapper.CameraScopeMapper.visibleCamera"/>
     </select>
-    <select id="pageDeviceStatus" resultType="com.streamfusion.platform.camera.status.query.CameraStatusPageRow">
-        SELECT c.* FROM (
+    <sql id="deviceStatusRows">
+        FROM (
             SELECT c.*,<include refid="deviceGroupName"/> AS device_name,
                 ROW_NUMBER() OVER (
                     PARTITION BY c.device_id ORDER BY <include refid="statusRepresentativeOrder"/>
@@ -198,6 +198,15 @@
         WHERE c.representative_order=1
         <if test="name != null">AND c.matches_name=1</if>
         <include refid="statusObservationFilter"/>
+    </sql>
+    <select id="countFailedDevices" resultType="long">
+        <bind name="name" value="null"/>
+        <bind name="layer" value="'CONTROL'"/>
+        <bind name="observation" value="'FAILED'"/>
+        SELECT COUNT(*) <include refid="deviceStatusRows"/>
+    </select>
+    <select id="pageDeviceStatus" resultType="com.streamfusion.platform.camera.status.query.CameraStatusPageRow">
+        SELECT c.* <include refid="deviceStatusRows"/>
         ORDER BY c.created_at DESC,c.id DESC
     </select>
 </mapper>

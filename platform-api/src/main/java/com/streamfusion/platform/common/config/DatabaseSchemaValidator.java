@@ -52,6 +52,7 @@ public class DatabaseSchemaValidator implements ApplicationRunner {
         if (required.isEmpty()) {
             throw new IllegalStateException("数据库结构检查未能读取实体映射，请检查 MyBatis 配置。");
         }
+        required.put("sys_watermark_policy", Set.of("id", "visible", "full_ip", "version"));
         // The catalog uses JDBC projections rather than mapped entities.
         required.put("algo_scenario_category", Set.of("id", "code", "name", "version"));
         required.put(

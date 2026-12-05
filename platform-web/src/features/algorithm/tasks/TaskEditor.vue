@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
   ElAlert,
   ElButton,
@@ -7,7 +7,6 @@ import {
   ElIcon,
   ElInput,
   ElInputNumber,
-  ElMessageBox,
   ElOption,
   ElRadioButton,
   ElRadioGroup,
@@ -17,14 +16,12 @@ import {
   ElTabs,
   ElTag,
 } from 'element-plus'
-import { ArrowDown, ArrowRight, Delete, WarningFilled } from '@element-plus/icons-vue'
+import { Check, Close } from '@element-plus/icons-vue'
 import RequestError from '../../../components/feedback/RequestError.vue'
 import HelpTip from '../../../components/ui/HelpTip.vue'
+import { confirmDanger } from '../../../utils/confirm'
 import type { PreviewChannel } from '../../preview/api/types'
 import * as api from './api/api'
-import { numericParameters, resolveDefaults } from '../parameters'
-import ExtraParameterEditor from '../ExtraParameterEditor.vue'
-import ParameterFields from '../ParameterFields.vue'
 import EvidenceFields from './EvidenceFields.vue'
 import {
   binding,
@@ -32,6 +29,7 @@ import {
   fresh,
   resolutionPresetKey,
   resolutionPresets,
+  scheduleModeLabel,
   type Binding,
   type Draft,
   type Frame,
@@ -43,6 +41,13 @@ import {
 import RegionEditor, { type ScopeOption } from './RegionEditor.vue'
 import ScheduleFields from './ScheduleFields.vue'
 import SourcePicker from './SourcePicker.vue'
+import TaskPublishNoticeDialog from './TaskPublishNoticeDialog.vue'
+import TaskScenarioCard from './TaskScenarioCard.vue'
+import {
+  buildPublishChangeNotices,
+  type DefaultChangeNotice,
+  type ValidationIssueItem,
+} from './taskEditorHelpers'
 
 const props = defineProps<{
   initial?: { task: Task; draft: Draft; scenes: Scene[] }
@@ -57,6 +62,11 @@ const version = ref(props.copy ? undefined : props.initial?.task.version)
 const fixed = !!props.initial && !props.copy && props.initial.task.publishedVersion !== '0'
 const autoName = ref(!props.initial || !!props.copy || !!props.initial.draft.automaticName)
 
+const baselineSnapshot = ref(JSON.stringify({ draft: draft.value, autoName: autoName.value }))
+const isDirty = computed(
+  () => JSON.stringify({ draft: draft.value, autoName: autoName.value }) !== baselineSnapshot.value,
+)
+
 const sourcePickerRef = ref<InstanceType<typeof SourcePicker>>()
 const currentChannel = ref<PreviewChannel | null>(null)
 const cameraName = ref(props.initial?.task.cameraName ?? '')
@@ -65,6 +75,8 @@ const activeTab = ref<'scenarios' | 'schedule' | 'more'>('scenarios')
 const expandedScenarioId = ref<string | null>(draft.value.scenarios[0]?.taskScenarioId ?? null)
 const advancedOpenIds = ref<Record<string, boolean>>({})
 const customResolutionMode = ref(resolutionPresetKey(draft.value.inferenceResolution) === 'CUSTOM')
+const canvasHighlight = ref(false)
+let highlightTimer: ReturnType<typeof globalThis.setTimeout> | undefined
 
 const options = ref<Scene[]>([])
 const choices = ref<NodeOption[]>([])
@@ -75,8 +87,12 @@ const more = ref(true)
 const searchingScenes = ref(false)
 
 const busy = ref(false)
-const validationIssues = ref<string[]>([])
+const validationIssues = ref<ValidationIssueItem[]>([])
 const requestError = ref<unknown>()
+const pendingPublish = ref<{
+  configurationDigest: string
+  notices: DefaultChangeNotice[]
+} | null>(null)
 
 const write = api.writer()
 const publish = api.writer()
@@ -87,6 +103,22 @@ const headerTitle = computed(() => {
   if (props.copy) return '复制新建任务'
   return props.initial ? '编辑任务' : '新增任务'
 })
+
+const scenarioBindingCounts = computed(() => {
+  const counts: Record<string, number> = {}
+  for (const b of draft.value.scenarios) {
+    counts[b.scenarioId] = (counts[b.scenarioId] ?? 0) + 1
+  }
+  return counts
+})
+
+const hasScenarioAlerts = computed(() =>
+  draft.value.scenarios.some(
+    (b) =>
+      known.value[b.scenarioId]?.enabled === false ||
+      (b.regionMode === 'CUSTOM' && !b.regions.length),
+  ),
+)
 
 const targetScenario = computed(() =>
   draft.value.scenarios.find((s) => s.taskScenarioId === scope.value),
@@ -145,8 +177,8 @@ const sourceResolution = computed(() => {
 const resolutionSelectValue = computed<string>({
   get: () =>
     customResolutionMode.value ? 'CUSTOM' : resolutionPresetKey(draft.value.inferenceResolution),
-  set: (key) => {
-    if (key === 'CUSTOM') {
+  set: (k) => {
+    if (k === 'CUSTOM') {
       customResolutionMode.value = true
       if (!draft.value.inferenceResolution) {
         const src = sourceResolution.value
@@ -158,7 +190,7 @@ const resolutionSelectValue = computed<string>({
       return
     }
     customResolutionMode.value = false
-    const preset = resolutionPresets.find((p) => p.key === key)
+    const preset = resolutionPresets.find((p) => p.key === k)
     draft.value.inferenceResolution = preset?.resolution ? { ...preset.resolution } : null
   },
 })
@@ -198,35 +230,12 @@ function sceneName(b: Binding): string {
   return known.value[b.scenarioId]?.name || b.scenarioId
 }
 
-function sceneCode(b: Binding): string {
-  return known.value[b.scenarioId]?.scenarioCode || ''
-}
-
-function regionModeLabel(b: Binding): string {
-  if (b.regionMode === 'INHERIT') return '共用区域'
-  if (b.regionMode === 'FULL') return '全画面'
-  return b.regions.length ? `单独画区 (${b.regions.length})` : '待画区'
-}
-
-function hasScenarioOverrides(b: Binding): boolean {
-  return (
-    b.confidence != null ||
-    b.holdSeconds != null ||
-    b.cooldownSeconds != null ||
-    b.hitRule != null ||
-    Object.keys(b.extraOverrides ?? {}).length > 0
-  )
-}
-
-function scenarioSummary(b: Binding): string {
-  const defaults = resolveDefaults(known.value[b.scenarioId]?.defaults)
-  const parts: string[] = []
-  const conf = b.confidence ?? defaults.confidence
-  const hold = b.holdSeconds ?? defaults.holdSeconds
-  if (conf != null) parts.push(`置信度 ${conf.toFixed(2)}`)
-  if (hold != null) parts.push(`持续 ${hold}s`)
-  parts.push(regionModeLabel(b))
-  return parts.join(' · ')
+function triggerCanvasHighlight() {
+  canvasHighlight.value = true
+  globalThis.clearTimeout(highlightTimer)
+  highlightTimer = globalThis.setTimeout(() => {
+    canvasHighlight.value = false
+  }, 900)
 }
 
 async function searchScenes(q: string, append = false) {
@@ -250,15 +259,12 @@ async function searchScenes(q: string, append = false) {
 async function handleSourceChange(c: PreviewChannel, profile: string | null) {
   if (c.channelId === draft.value.cameraId && profile === draft.value.streamProfileId) return
   if (draft.value.defaultRegions.length || draft.value.scenarios.some((b) => b.regions.length)) {
-    try {
-      await ElMessageBox.confirm('更换通道或码流将清空已画区域，是否继续？', '切换画面', {
-        confirmButtonText: '确定',
-        cancelButtonText: '取消',
-        type: 'warning',
-      })
-    } catch {
-      return
-    }
+    const ok = await confirmDanger(
+      '更换通道或码流将清空已画区域，是否继续？',
+      '切换画面',
+      '继续切换',
+    )
+    if (!ok) return
   }
   currentChannel.value = c
   draft.value.cameraId = c.channelId
@@ -296,7 +302,10 @@ function handleRegionsClear() {
 
 function handleScopeChange(nextScope: string) {
   scope.value = nextScope
-  if (nextScope) expandedScenarioId.value = nextScope
+  if (nextScope) {
+    expandedScenarioId.value = nextScope
+    activeTab.value = 'scenarios'
+  }
 }
 
 function addScenario(id: string) {
@@ -321,6 +330,7 @@ function setScenarioRegionMode(b: Binding, mode: Binding['regionMode']) {
   b.regionMode = mode
   if (mode === 'CUSTOM') {
     scope.value = b.taskScenarioId
+    triggerCanvasHighlight()
   } else {
     b.regions = []
     if (scope.value === b.taskScenarioId) scope.value = ''
@@ -330,19 +340,48 @@ function setScenarioRegionMode(b: Binding, mode: Binding['regionMode']) {
 function focusScenarioCanvas(b: Binding) {
   scope.value = b.taskScenarioId
   expandedScenarioId.value = b.taskScenarioId
+  activeTab.value = 'scenarios'
+  triggerCanvasHighlight()
 }
 
 function toggleAdvanced(id: string) {
   advancedOpenIds.value[id] = !advancedOpenIds.value[id]
 }
 
-function clientValidate(): string[] {
-  const issues: string[] = []
-  if (!draft.value.cameraId) issues.push('请选择监控通道')
-  if (!draft.value.name.trim()) issues.push('请填写任务名称')
+async function handleClose() {
+  if (busy.value) return
+  if (isDirty.value) {
+    const confirmed = await confirmDanger(
+      '当前任务配置有未保存的修改，确定放弃修改并关闭工作台？',
+      '关闭任务编辑',
+      '放弃修改',
+    )
+    if (!confirmed) return
+  }
+  emit('cancel')
+}
+
+function clientValidate(): ValidationIssueItem[] {
+  const issues: ValidationIssueItem[] = []
+  if (!draft.value.cameraId) {
+    issues.push({
+      message: '请选择监控通道',
+      actionLabel: '去选择',
+      action: () => sourcePickerRef.value?.openPicker(),
+    })
+  }
+  if (!draft.value.name.trim()) {
+    issues.push({ message: '请填写任务名称' })
+  }
   const res = draft.value.inferenceResolution
   if (res && (res.width < 160 || res.width > 7680 || res.height < 90 || res.height > 4320)) {
-    issues.push('分析分辨率须满足宽度 160～7680、高度 90～4320')
+    issues.push({
+      message: '分析分辨率须满足宽度 160～7680、高度 90～4320',
+      actionLabel: '去修改',
+      action: () => {
+        activeTab.value = 'more'
+      },
+    })
   }
   for (const b of draft.value.scenarios) {
     if (known.value[b.scenarioId]?.enabled === false) {
@@ -352,13 +391,46 @@ function clientValidate(): string[] {
         props.initial.draft.scenarios.some(
           (old) => old.taskScenarioId === b.taskScenarioId && old.scenarioId === b.scenarioId,
         )
-      if (!retained) issues.push(`「${sceneName(b)}」已停用，请移除后再保存`)
+      if (!retained) {
+        issues.push({
+          message: `「${sceneName(b)}」已停用，请移除后再保存`,
+          actionLabel: '定位',
+          action: () => {
+            activeTab.value = 'scenarios'
+            expandedScenarioId.value = b.taskScenarioId
+          },
+        })
+      }
     }
     if (b.regionMode === 'CUSTOM' && !b.regions.length) {
-      issues.push(`「${sceneName(b)}」已选单独画区，请在画面中绘制至少 1 个区域`)
+      issues.push({
+        message: `「${sceneName(b)}」已选单独画区，请在画面中绘制至少 1 个区域`,
+        actionLabel: '去画区',
+        action: () => focusScenarioCanvas(b),
+      })
     }
   }
   return issues
+}
+
+async function confirmPendingPublish() {
+  if (!pendingPublish.value || !key.value || busy.value) return
+  const digest = pendingPublish.value.configurationDigest
+  pendingPublish.value = null
+  busy.value = true
+  requestError.value = null
+  try {
+    await publish('/' + key.value + '/publish', 'POST', {
+      version: version.value,
+      configurationDigest: digest,
+    })
+    baselineSnapshot.value = JSON.stringify({ draft: draft.value, autoName: autoName.value })
+    emit('done')
+  } catch (e) {
+    requestError.value = e
+  } finally {
+    busy.value = false
+  }
 }
 
 async function save(start: boolean) {
@@ -373,7 +445,6 @@ async function save(start: boolean) {
       (b) => b.regionMode === 'CUSTOM' && !b.regions.length,
     )
     if (emptyCustom) {
-      activeTab.value = 'scenarios'
       focusScenarioCanvas(emptyCustom)
     }
     return
@@ -393,6 +464,7 @@ async function save(start: boolean) {
       key.value = res.taskId
       version.value = res.version
       savedBody = body
+      baselineSnapshot.value = JSON.stringify({ draft: draft.value, autoName: autoName.value })
     }
     if (start) {
       const { issues, inheritedChanges, configurationDigest, scenarios } = await api.validate(
@@ -400,74 +472,28 @@ async function save(start: boolean) {
       )
       if (issues.length) {
         validationIssues.value = [
-          '草稿已保存，以下项未通过启动校验：',
-          ...issues.map((i) => (i.path ? `${i.path}：${i.message}` : i.message)),
+          { message: '草稿已保存，以下项未通过启动校验：' },
+          ...issues.map((i) => ({
+            message: i.path ? `${i.path}：${i.message}` : i.message,
+          })),
         ]
         return
       }
-      const notices = inheritedChanges.map((change) => '相对上一版：' + change)
-      for (const current of scenarios) {
-        const b = draft.value.scenarios.find((item) => item.taskScenarioId === current.id)
-        if (!b) continue
-        const shown = resolveDefaults(known.value[b.scenarioId]?.defaults)
-        for (const field of numericParameters) {
-          const value = current.params[field.key] ?? null
-          if (b[field.key] == null && shown[field.key] !== value)
-            notices.push(
-              sceneName(b) +
-                ' · ' +
-                field.label +
-                '：编辑时 ' +
-                shown[field.key] +
-                '，当前 ' +
-                value,
-            )
-        }
-        const extras = new Map(shown.extras?.map((d) => [d.key, d]))
-        const fields = new Set([...extras.keys(), ...Object.keys(current.params)])
-        for (const key of fields) {
-          if (numericParameters.some((f) => f.key === key) || b.extraOverrides?.[key] != null)
-            continue
-          const before = extras.get(key)?.defaultValue ?? null
-          const after = current.params[key] ?? null
-          if (before !== after)
-            notices.push(
-              sceneName(b) +
-                ' · ' +
-                (extras.get(key)?.label ?? key) +
-                '：编辑时 ' +
-                (before ?? '算法默认') +
-                '，当前 ' +
-                (after ?? '算法默认'),
-            )
-        }
-        const hitRule = current.hitRule
-        if (
-          b.hitRule == null &&
-          (shown.hitRule !== hitRule || shown.overlapFraction !== current.overlapFraction)
-        )
-          notices.push(
-            sceneName(b) +
-              ' · 当前区域命中方式：' +
-              (hitRule ?? '未选用') +
-              (current.overlapFraction == null ? '' : ' ' + current.overlapFraction),
-          )
-      }
+      const notices = buildPublishChangeNotices(
+        draft.value.scenarios,
+        known.value,
+        inheritedChanges,
+        scenarios,
+      )
       if (notices.length) {
-        try {
-          await ElMessageBox.confirm(notices.join('；'), '确认场景默认参数变化', {
-            confirmButtonText: '按当前值发布',
-            cancelButtonText: '返回草稿',
-          })
-        } catch (reason) {
-          if (reason === 'cancel' || reason === 'close') return
-          throw reason
-        }
+        pendingPublish.value = { configurationDigest, notices }
+        return
       }
       await publish('/' + key.value + '/publish', 'POST', {
         version: version.value,
         configurationDigest,
       })
+      baselineSnapshot.value = JSON.stringify({ draft: draft.value, autoName: autoName.value })
     }
     emit('done')
   } catch (e) {
@@ -485,16 +511,23 @@ onMounted(async () => {
     requestError.value = e
   }
 })
+
+onBeforeUnmount(() => {
+  globalThis.clearTimeout(highlightTimer)
+})
 </script>
 
 <template>
   <div class="workbench">
     <header class="workbench__header">
       <div class="workbench__title-group">
+        <ElButton :disabled="busy" :icon="Close" text @click="handleClose">关闭</ElButton>
+        <span class="header-sep" aria-hidden="true" />
         <h2 class="workbench__title">{{ headerTitle }}</h2>
         <ElTag :type="fixed ? 'success' : 'warning'" effect="plain" size="small">
           {{ fixed ? '已发布' : '草稿' }}
         </ElTag>
+        <ElTag v-if="isDirty" type="info" effect="plain" size="small">未保存</ElTag>
       </div>
 
       <div class="workbench__name-bar">
@@ -513,7 +546,15 @@ onMounted(async () => {
       </div>
 
       <div class="workbench__actions">
-        <ElButton :disabled="busy" @click="emit('cancel')">关闭</ElButton>
+        <div class="readiness-pills">
+          <span class="readiness-pill" :class="{ 'is-ready': Boolean(draft.cameraId) }">
+            <ElIcon v-if="draft.cameraId"><Check /></ElIcon>
+            <span>{{ draft.cameraId ? '通道已选' : '未选通道' }}</span>
+          </span>
+          <span class="readiness-pill" :class="{ 'is-ready': draft.scenarios.length > 0 }">
+            <span>场景 {{ draft.scenarios.length }}</span>
+          </span>
+        </div>
         <ElButton :loading="busy" @click="save(false)">保存草稿</ElButton>
         <ElButton type="primary" :loading="busy" @click="save(true)">保存并启动</ElButton>
       </div>
@@ -546,6 +587,7 @@ onMounted(async () => {
           :reference-regions="draft.defaultRegions"
           :empty-hint="emptyRegionHint"
           :can-pick-source="!fixed"
+          :highlight="canvasHighlight"
           @update="handleRegionsUpdate"
           @update:scope="handleScopeChange"
           @clear="handleRegionsClear"
@@ -564,6 +606,7 @@ onMounted(async () => {
                   <span v-if="draft.scenarios.length" class="tab-count">
                     {{ draft.scenarios.length }}
                   </span>
+                  <span v-if="hasScenarioAlerts" class="tab-alert-dot" title="存在待处理项" />
                 </span>
               </template>
 
@@ -582,7 +625,21 @@ onMounted(async () => {
                     <ElOption v-for="s in options" :key="s.id" :value="s.id" :label="s.name">
                       <div class="scene-option">
                         <span class="scene-option__name">{{ s.name }}</span>
-                        <span class="scene-option__code sf-mono">{{ s.scenarioCode }}</span>
+                        <div class="scene-option__right">
+                          <ElTag
+                            v-if="scenarioBindingCounts[s.id]"
+                            size="small"
+                            type="info"
+                            effect="plain"
+                          >
+                            已添加{{
+                              scenarioBindingCounts[s.id] > 1
+                                ? ` ×${scenarioBindingCounts[s.id]}`
+                                : ''
+                            }}
+                          </ElTag>
+                          <span class="scene-option__code sf-mono">{{ s.scenarioCode }}</span>
+                        </div>
                       </div>
                     </ElOption>
                   </ElSelect>
@@ -602,237 +659,65 @@ onMounted(async () => {
                   </ElButton>
                 </div>
 
-                <ElEmpty
-                  v-if="!draft.scenarios.length"
-                  :image-size="52"
-                  description="暂未添加场景"
-                  class="empty-scenes"
-                />
+                <div v-if="!draft.scenarios.length" class="empty-scenes-guide">
+                  <ElEmpty :image-size="48" description="暂未添加检测场景" />
+                </div>
 
                 <div v-else class="scenario-list">
-                  <article
+                  <TaskScenarioCard
                     v-for="(b, i) in draft.scenarios"
                     :key="b.taskScenarioId"
-                    class="scenario-card"
-                    :class="{ 'is-canvas-active': scope === b.taskScenarioId }"
-                  >
-                    <header
-                      class="scenario-card__head"
-                      @click="
-                        expandedScenarioId =
-                          expandedScenarioId === b.taskScenarioId ? null : b.taskScenarioId
-                      "
-                    >
-                      <div class="scenario-card__title-wrap">
-                        <span class="scenario-index">{{ i + 1 }}</span>
-                        <div class="scenario-card__titles">
-                          <div class="scenario-card__name-row">
-                            <span class="scenario-card__name">{{ sceneName(b) }}</span>
-                            <ElTag
-                              v-if="known[b.scenarioId]?.enabled === false"
-                              type="info"
-                              size="small"
-                              >已停用</ElTag
-                            >
-                            <ElTag
-                              v-if="hasScenarioOverrides(b)"
-                              size="small"
-                              type="primary"
-                              effect="plain"
-                            >
-                              已调参
-                            </ElTag>
-                            <ElTag
-                              v-if="scope === b.taskScenarioId"
-                              size="small"
-                              type="primary"
-                              effect="light"
-                            >
-                              画区中
-                            </ElTag>
-                            <ElTag
-                              v-else-if="b.regionMode === 'CUSTOM' && !b.regions.length"
-                              size="small"
-                              type="warning"
-                              effect="plain"
-                            >
-                              待画区
-                            </ElTag>
-                          </div>
-                          <span
-                            v-if="expandedScenarioId !== b.taskScenarioId"
-                            class="scenario-card__summary"
-                          >
-                            {{ scenarioSummary(b) }}
-                          </span>
-                          <span v-else-if="sceneCode(b)" class="scenario-card__code sf-mono">
-                            {{ sceneCode(b) }}
-                          </span>
-                        </div>
-                      </div>
-
-                      <div class="scenario-card__head-actions">
-                        <ElButton
-                          text
-                          type="danger"
-                          size="small"
-                          :icon="Delete"
-                          aria-label="移除场景"
-                          @click.stop="removeScenario(i, b)"
-                        />
-                        <ElIcon class="expand-chevron">
-                          <ArrowDown v-if="expandedScenarioId === b.taskScenarioId" />
-                          <ArrowRight v-else />
-                        </ElIcon>
-                      </div>
-                    </header>
-
-                    <div v-if="expandedScenarioId === b.taskScenarioId" class="scenario-card__body">
-                      <div class="scenario-block">
-                        <ParameterFields
-                          :defaults="known[b.scenarioId]?.defaults"
-                          :values="b"
-                          task
-                          default-label="场景默认"
-                          @change="Object.assign(b, $event)"
-                        />
-                        <ExtraParameterEditor
-                          task
-                          :definitions="known[b.scenarioId]?.defaults?.extras ?? []"
-                          :values="b.extraOverrides"
-                          @overrides="b.extraOverrides = $event"
-                        />
-                      </div>
-
-                      <div class="form-cell scenario-divider">
-                        <label class="form-cell__label">
-                          <span>检测范围</span>
-                        </label>
-                        <ElRadioGroup
-                          :model-value="b.regionMode"
-                          size="small"
-                          class="region-mode-group"
-                          @update:model-value="
-                            setScenarioRegionMode(b, $event as Binding['regionMode'])
-                          "
-                        >
-                          <ElRadioButton value="INHERIT">共用区域</ElRadioButton>
-                          <ElRadioButton value="FULL">全画面</ElRadioButton>
-                          <ElRadioButton value="CUSTOM">单独画区</ElRadioButton>
-                        </ElRadioGroup>
-
-                        <div v-if="b.regionMode === 'CUSTOM'" class="custom-region-tip">
-                          <template v-if="b.regions.length">
-                            <span>已画 {{ b.regions.length }} 个区域</span>
-                            <ElButton
-                              v-if="scope !== b.taskScenarioId"
-                              link
-                              type="primary"
-                              size="small"
-                              @click="focusScenarioCanvas(b)"
-                            >
-                              去修改
-                            </ElButton>
-                          </template>
-                          <template v-else>
-                            <span class="is-warn">
-                              <ElIcon><WarningFilled /></ElIcon>
-                              请在左侧画面绘制区域
-                            </span>
-                            <ElButton
-                              v-if="scope !== b.taskScenarioId"
-                              link
-                              type="primary"
-                              size="small"
-                              @click="focusScenarioCanvas(b)"
-                            >
-                              去画区
-                            </ElButton>
-                          </template>
-                        </div>
-                      </div>
-
-                      <div class="advanced-fold">
-                        <button
-                          type="button"
-                          class="advanced-fold__trigger"
-                          @click="toggleAdvanced(b.taskScenarioId)"
-                        >
-                          <span>高级选项</span>
-                          <ElIcon class="advanced-fold__arrow">
-                            <ArrowDown v-if="advancedOpenIds[b.taskScenarioId]" />
-                            <ArrowRight v-else />
-                          </ElIcon>
-                        </button>
-
-                        <div v-if="advancedOpenIds[b.taskScenarioId]" class="advanced-fold__body">
-                          <div class="inline-setting-row">
-                            <label class="inline-setting-row__label">跟踪帧率（FPS）</label>
-                            <ElInputNumber
-                              v-model="b.trackFps"
-                              :min="0"
-                              :max="120"
-                              controls-position="right"
-                              class="compact-number-input"
-                            />
-                          </div>
-
-                          <div class="override-block">
-                            <div class="override-block__head">
-                              <span>独立分析频率</span>
-                              <ElSwitch
-                                :model-value="!!b.sampling"
-                                size="small"
-                                @update:model-value="
-                                  b.sampling = $event ? { ...draft.sampling } : null
-                                "
-                              />
-                            </div>
-                            <div v-if="b.sampling" class="override-sampling">
-                              <ElSelect v-model="b.sampling.mode">
-                                <ElOption value="FPS" label="每秒帧数" />
-                                <ElOption value="EVERY_N_SECONDS" label="每 N 秒一帧" />
-                              </ElSelect>
-                              <ElInputNumber
-                                v-model="b.sampling.value"
-                                :min="0.01"
-                                :max="60"
-                                :step="0.5"
-                                controls-position="right"
-                              />
-                            </div>
-                          </div>
-
-                          <div class="override-block">
-                            <div class="override-block__head">
-                              <span>单独取证设置</span>
-                              <ElSwitch
-                                :model-value="!!b.evidence"
-                                size="small"
-                                @update:model-value="
-                                  b.evidence = $event ? { ...draft.evidence } : null
-                                "
-                              />
-                            </div>
-                            <EvidenceFields v-if="b.evidence" v-model="b.evidence" />
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-                  </article>
+                    v-model:binding="draft.scenarios[i]"
+                    :index="i"
+                    :scene="known[b.scenarioId]"
+                    :expanded="expandedScenarioId === b.taskScenarioId"
+                    :canvas-active="scope === b.taskScenarioId"
+                    :advanced-open="Boolean(advancedOpenIds[b.taskScenarioId])"
+                    :draft-sampling="draft.sampling"
+                    :draft-evidence="draft.evidence"
+                    @toggle-expand="
+                      expandedScenarioId =
+                        expandedScenarioId === b.taskScenarioId ? null : b.taskScenarioId
+                    "
+                    @remove="removeScenario(i, b)"
+                    @set-region-mode="setScenarioRegionMode(b, $event)"
+                    @focus-canvas="focusScenarioCanvas(b)"
+                    @toggle-advanced="toggleAdvanced(b.taskScenarioId)"
+                  />
                 </div>
               </div>
             </ElTabPane>
 
-            <!-- TAB 2: 巡检计划 -->
-            <ElTabPane label="巡检计划" name="schedule">
+            <!-- TAB 2: 巡检与抽帧 -->
+            <ElTabPane name="schedule">
+              <template #label>
+                <span class="tab-label">
+                  <span>巡检与抽帧</span>
+                  <ElTag
+                    v-if="draft.schedule.mode !== 'CONTINUOUS'"
+                    size="small"
+                    effect="plain"
+                    type="info"
+                  >
+                    {{ scheduleModeLabel(draft.schedule.mode) }}
+                  </ElTag>
+                </span>
+              </template>
               <div class="tab-content">
                 <ScheduleFields v-model="draft" />
               </div>
             </ElTabPane>
 
-            <!-- TAB 3: 更多设置 -->
-            <ElTabPane label="更多设置" name="more">
+            <!-- TAB 3: 取证与运行 -->
+            <ElTabPane name="more">
+              <template #label>
+                <span class="tab-label">
+                  <span>取证与运行</span>
+                  <ElTag v-if="draft.runMode === 'SHADOW'" size="small" effect="plain" type="info">
+                    试运行
+                  </ElTag>
+                </span>
+              </template>
               <div class="tab-content more-stack">
                 <section class="more-card">
                   <h4 class="more-card__title">证据留存</h4>
@@ -983,12 +868,30 @@ onMounted(async () => {
           >
             <template #title>配置校验未通过</template>
             <ul class="issue-list">
-              <li v-for="(msg, idx) in validationIssues" :key="idx">{{ msg }}</li>
+              <li v-for="(item, idx) in validationIssues" :key="idx" class="issue-list__item">
+                <span>{{ item.message }}</span>
+                <ElButton
+                  v-if="item.action && item.actionLabel"
+                  link
+                  type="primary"
+                  size="small"
+                  @click="item.action()"
+                >
+                  {{ item.actionLabel }}
+                </ElButton>
+              </li>
             </ul>
           </ElAlert>
         </div>
       </aside>
     </div>
+
+    <TaskPublishNoticeDialog
+      :notices="pendingPublish?.notices ?? null"
+      :busy="busy"
+      @close="pendingPublish = null"
+      @confirm="confirmPendingPublish"
+    />
   </div>
 </template>
 
@@ -1007,9 +910,9 @@ onMounted(async () => {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 20px;
+  gap: 16px;
   height: 60px;
-  padding: 0 24px;
+  padding: 0 20px;
   background: var(--sf-surface);
   border-bottom: 1px solid var(--sf-border);
 }
@@ -1019,6 +922,12 @@ onMounted(async () => {
   align-items: center;
   gap: 10px;
   flex-shrink: 0;
+}
+
+.header-sep {
+  width: 1px;
+  height: 16px;
+  background: var(--sf-border);
 }
 
 .workbench__title {
@@ -1031,7 +940,7 @@ onMounted(async () => {
 .workbench__name-bar {
   flex: 1;
   min-width: 0;
-  max-width: 520px;
+  max-width: 460px;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -1046,7 +955,7 @@ onMounted(async () => {
 
 .workbench__name-input {
   flex: 1;
-  min-width: 150px;
+  min-width: 140px;
 }
 
 .auto-name-switch {
@@ -1071,12 +980,40 @@ onMounted(async () => {
   margin-left: 0;
 }
 
+.readiness-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-right: 4px;
+}
+
+.readiness-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: var(--sf-radius-pill);
+  background: var(--sf-surface-subtle);
+  border: 1px solid var(--sf-border);
+  color: var(--sf-text-secondary);
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.readiness-pill.is-ready {
+  background: var(--sf-success-soft);
+  border-color: var(--sf-success-border);
+  color: var(--sf-success);
+}
+
 .workbench__body {
   flex: 1 1 0;
   min-height: 0;
   overflow: hidden;
   display: grid;
-  grid-template-columns: minmax(0, 1.38fr) minmax(420px, 1fr);
+  grid-template-columns: minmax(0, 1fr) clamp(420px, 32vw, 520px);
 }
 
 .workbench__canvas-pane {
@@ -1154,6 +1091,13 @@ onMounted(async () => {
   font-weight: 600;
 }
 
+.tab-alert-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--sf-warning);
+}
+
 .tab-content {
   padding: 18px 20px 24px;
 }
@@ -1181,137 +1125,31 @@ onMounted(async () => {
   color: var(--sf-text-primary);
 }
 
+.scene-option__right {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
 .scene-option__code {
   color: var(--sf-text-muted);
 }
 
-.empty-scenes {
-  padding: 28px 0;
+.empty-scenes-guide {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 20px 12px;
+  border-radius: var(--sf-radius-md);
+  background: var(--sf-surface-subtle);
+  border: 1px dashed var(--sf-border);
 }
 
 .scenario-list {
   display: flex;
   flex-direction: column;
   gap: 12px;
-}
-
-.scenario-card {
-  border-radius: var(--sf-radius-md);
-  border: 1px solid var(--sf-border);
-  background: var(--sf-surface);
-  overflow: hidden;
-}
-
-.scenario-card.is-canvas-active {
-  border-color: var(--sf-primary);
-}
-
-.scenario-card__head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 12px 14px;
-  background: var(--sf-surface-subtle);
-  cursor: pointer;
-  user-select: none;
-}
-
-.scenario-card.is-canvas-active .scenario-card__head {
-  background: var(--sf-primary-soft);
-}
-
-.scenario-card__title-wrap {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  min-width: 0;
-  flex: 1;
-}
-
-.scenario-index {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 22px;
-  height: 22px;
-  padding: 0 6px;
-  border-radius: var(--sf-radius-pill);
-  background: var(--sf-surface);
-  border: 1px solid var(--sf-border);
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--sf-text-secondary);
-  flex-shrink: 0;
-}
-
-.scenario-card__titles {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-
-.scenario-card__name-row {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.scenario-card__name {
-  font-size: var(--sf-fs-body);
-  font-weight: 600;
-  color: var(--sf-text-primary);
-}
-
-.scenario-card__summary,
-.scenario-card__code {
-  font-size: var(--sf-fs-caption);
-  color: var(--sf-text-secondary);
-}
-
-.scenario-card__head-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  flex-shrink: 0;
-}
-
-.expand-chevron {
-  color: var(--sf-text-secondary);
-}
-
-.scenario-card__body {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  padding: 16px;
-  border-top: 1px solid var(--sf-border-light);
-}
-
-.scenario-block {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.scenario-divider {
-  padding-top: 12px;
-  border-top: 1px solid var(--sf-border-light);
-}
-
-.region-mode-group {
-  display: flex;
-  width: 100%;
-}
-
-.region-mode-group :deep(.el-radio-button) {
-  flex: 1;
-}
-
-.region-mode-group :deep(.el-radio-button__inner) {
-  width: 100%;
 }
 
 .resolution-option {
@@ -1381,10 +1219,6 @@ onMounted(async () => {
   gap: 6px;
 }
 
-.form-cell--full {
-  grid-column: 1 / -1;
-}
-
 .form-cell__label {
   display: inline-flex;
   align-items: center;
@@ -1397,78 +1231,6 @@ onMounted(async () => {
 .form-cell :deep(.el-input-number),
 .form-cell :deep(.el-select) {
   width: 100%;
-}
-
-.custom-region-tip {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin-top: 4px;
-  padding: 7px 10px;
-  border-radius: var(--sf-radius-sm);
-  background: var(--sf-surface-subtle);
-  font-size: var(--sf-fs-caption);
-  color: var(--sf-text-secondary);
-}
-
-.custom-region-tip .is-warn {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  color: var(--sf-warning);
-  font-weight: 500;
-}
-
-.advanced-fold {
-  border-top: 1px solid var(--sf-border-light);
-  padding-top: 10px;
-}
-
-.advanced-fold__trigger {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  width: 100%;
-  padding: 4px 0;
-  border: 0;
-  background: transparent;
-  color: var(--sf-text-secondary);
-  font-size: var(--sf-fs-sub);
-  font-weight: 500;
-  cursor: pointer;
-}
-
-.advanced-fold__trigger:hover {
-  color: var(--sf-primary);
-}
-
-.advanced-fold__body {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  margin-top: 10px;
-  padding: 12px;
-  border-radius: var(--sf-radius-sm);
-  background: var(--sf-surface-subtle);
-}
-
-.inline-setting-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.inline-setting-row__label {
-  font-size: var(--sf-fs-sub);
-  font-weight: 500;
-  color: var(--sf-text-regular);
-}
-
-.compact-number-input {
-  width: 132px;
-  flex-shrink: 0;
 }
 
 .runtime-pair {
@@ -1493,34 +1255,6 @@ onMounted(async () => {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-}
-
-.override-block {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding-top: 10px;
-  border-top: 1px solid var(--sf-border-light);
-}
-
-.override-block__head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  font-size: var(--sf-fs-sub);
-  font-weight: 500;
-  color: var(--sf-text-regular);
-}
-
-.override-sampling {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 132px;
-  gap: 10px;
-}
-
-.override-sampling :deep(.el-input-number) {
-  width: 100%;
 }
 
 .more-stack {
@@ -1583,6 +1317,30 @@ onMounted(async () => {
   margin: 4px 0 0;
   padding-left: 18px;
   line-height: 1.6;
+}
+
+.issue-list__item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+@media (max-width: 1320px) {
+  .workbench__header {
+    gap: 12px;
+    padding: 0 16px;
+  }
+
+  .workbench__name-bar {
+    max-width: 380px;
+  }
+}
+
+@media (max-width: 1240px) {
+  .readiness-pills {
+    display: none;
+  }
 }
 
 @media (max-width: 1120px) {

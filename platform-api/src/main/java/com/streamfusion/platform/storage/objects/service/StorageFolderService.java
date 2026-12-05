@@ -2,11 +2,9 @@ package com.streamfusion.platform.storage.objects.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
-import com.baomidou.mybatisplus.core.toolkit.IdWorker;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.streamfusion.platform.common.exception.BusinessException;
 import com.streamfusion.platform.common.exception.ErrorCode;
-import com.streamfusion.platform.common.util.PlatformTime;
 import com.streamfusion.platform.storage.configuration.entity.StorageInstance;
 import com.streamfusion.platform.storage.configuration.entity.StorageScope;
 import com.streamfusion.platform.storage.configuration.mapper.StorageInstanceMapper;
@@ -27,13 +25,13 @@ import com.streamfusion.platform.storage.tasks.entity.StorageTask;
 import com.streamfusion.platform.storage.tasks.service.StorageTaskService;
 import com.streamfusion.platform.storage.tasks.vo.StorageTaskViews;
 import com.streamfusion.platform.storage.web.StoragePlanExecution;
-import java.time.LocalDateTime;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
@@ -55,7 +53,7 @@ public class StorageFolderService {
     private final StorageJson json;
     private final StorageTaskViews views;
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public Map<String, Object> preview(long scopeId, StorageObjectCommands.FolderDeletion input) {
         var instance = configuration.lock(configuration.scope(scopeId).getInstanceId());
         var scope = configuration.scope(scopeId);
@@ -134,7 +132,7 @@ public class StorageFolderService {
         return result;
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public Map<String, Object> execute(long id, StoragePlanExecution input) {
         configuration.lock(require(id).getInstanceId());
         var plan = require(id);
@@ -176,32 +174,22 @@ public class StorageFolderService {
         var scope = configuration.scope(plan.getScopeId());
         scanner.requireSupportedProtection(instance, scope);
         var snapshot = scanner.snapshot(task, instance, scope, prefix(plan));
-        items.delete(
-                new LambdaQueryWrapper<StorageCleanupItem>()
-                        .eq(StorageCleanupItem::getPlanId, plan.getId()));
-        for (var object : snapshot.values()) {
-            var row = new StorageCleanupItem();
-            row.setId(IdWorker.getId());
-            row.setPlanId(plan.getId());
-            row.setObjectKey(object.key());
-            row.setEtag(object.etag());
-            row.setSizeBytes(object.size());
-            row.setLastModified(LocalDateTime.ofInstant(object.lastModified(), PlatformTime.ZONE));
-            row.setStatus("NOT_SENT");
-            items.insert(row);
-        }
-        tasks.validate(task);
         plan.setCandidateCount((long) snapshot.size());
         plan.setCandidateBytes(
                 snapshot.values().stream().mapToLong(StorageS3Client.ObjectInfo::size).sum());
         plan.setStatus("READY");
         plan.setVersion(plan.getVersion() + 1);
         plan.setExpiresAt(StorageRules.now().plusMinutes(10));
-        plans.updateById(plan);
-        tasks.finish(
+        tasks.writeWhileOwned(
                 task,
-                "SUCCEEDED",
-                Map.of("planId", plan.getId().toString(), "objects", snapshot.size()));
+                () -> {
+                    items.replaceCandidates(plan.getId(), snapshot.values(), null);
+                    plans.updateById(plan);
+                    tasks.finish(
+                            task,
+                            "SUCCEEDED",
+                            Map.of("planId", plan.getId().toString(), "objects", snapshot.size()));
+                });
     }
 
     public void delete(StorageTask task) {
@@ -231,35 +219,39 @@ public class StorageFolderService {
                                                 (StorageCleanupItem row) ->
                                                         row.getObjectKey().length())
                                         .reversed()));
-        invalidateSnapshots(instance, scope);
+        tasks.writeWhileOwned(task, () -> invalidateSnapshots(instance, scope));
         int deleted = scanner.deleteCandidates(task, instance, scope, folderPrefix, candidates);
         String state =
                 scanner.isFolderEmpty(instance, scope, folderPrefix) ? "SUCCEEDED" : "PARTIAL";
         plan.setStatus(state);
-        plans.updateById(plan);
-        tasks.finish(
+        tasks.writeWhileOwned(
                 task,
-                state,
-                Map.of(
-                        "deleted",
-                        deleted,
-                        "total",
-                        candidates.size(),
-                        "prefix",
-                        folderPrefix,
-                        "reasonCode",
-                        state.equals("SUCCEEDED")
-                                ? "STORAGE_FOLDER_DELETED"
-                                : "STORAGE_FOLDER_CHANGED"));
+                () -> {
+                    plans.updateById(plan);
+                    tasks.finish(
+                            task,
+                            state,
+                            Map.of(
+                                    "deleted",
+                                    deleted,
+                                    "total",
+                                    candidates.size(),
+                                    "prefix",
+                                    folderPrefix,
+                                    "reasonCode",
+                                    state.equals("SUCCEEDED")
+                                            ? "STORAGE_FOLDER_DELETED"
+                                            : "STORAGE_FOLDER_CHANGED"));
+                });
     }
 
-    public void failed(StorageTask task, RuntimeException error) {
+    public boolean failed(StorageTask task, RuntimeException error) {
         long id =
                 task.getType().equals("FOLDER_PREVIEW")
                         ? task.getId()
                         : json.read(task.getInputJson()).path("payload").path("planId").asLong();
         var plan = plans.selectById(id);
-        if (plan == null) return;
+        if (plan == null) return false;
         String reason =
                 error instanceof StorageRemoteException remote
                         ? remote.reason()
@@ -299,6 +291,7 @@ public class StorageFolderService {
                         prefix(plan),
                         "suggestion",
                         "刷新目录并查看删除记录；未处理及结果不明的项目不会自动重试"));
+        return true;
     }
 
     private void invalidateSnapshots(StorageInstance instance, StorageScope scope) {

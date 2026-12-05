@@ -256,17 +256,17 @@ function profileOptionLabel(profile: CameraProfile): string {
   width: min(680px, calc(100vw - 32px));
   max-height: calc(100dvh - 64px);
   margin: auto;
-  border-radius: 12px;
+  border-radius: var(--sf-radius-lg);
   overflow: hidden;
-  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.14);
+  box-shadow: var(--sf-shadow-md);
 }
 .status-detail-dialog > .el-dialog__header {
   padding: 16px 48px 16px 22px;
 }
 .status-detail-dialog .el-dialog__title {
-  font-size: 16px;
+  font-size: var(--sf-fs-section);
   font-weight: 600;
-  color: #0f172a;
+  color: var(--sf-text-primary);
 }
 .status-detail-dialog > .el-dialog__body {
   padding: 18px 22px 20px;
@@ -277,9 +277,9 @@ function profileOptionLabel(profile: CameraProfile): string {
 .status-device-summary {
   padding: 16px;
   margin-bottom: 16px;
-  border: 1px solid #e2e8f0;
-  border-radius: 10px;
-  background: #f8fafc;
+  border: 1px solid var(--sf-border);
+  border-radius: var(--sf-radius-lg);
+  background: var(--sf-surface-subtle);
 }
 .device-summary-heading {
   display: flex;
@@ -292,7 +292,7 @@ function profileOptionLabel(profile: CameraProfile): string {
   justify-content: center;
   width: 40px;
   height: 40px;
-  border-radius: 10px;
+  border-radius: var(--sf-radius-lg);
   background: var(--el-color-primary-light-9);
   color: var(--el-color-primary);
   flex-shrink: 0;
@@ -307,8 +307,8 @@ function profileOptionLabel(profile: CameraProfile): string {
 .device-summary-title h3 {
   margin: 0;
   overflow: hidden;
-  color: #0f172a;
-  font-size: 16px;
+  color: var(--sf-text-primary);
+  font-size: var(--sf-fs-section);
   font-weight: 600;
   line-height: 1.4;
   text-overflow: ellipsis;
@@ -320,22 +320,22 @@ function profileOptionLabel(profile: CameraProfile): string {
   align-items: center;
   gap: 6px;
   padding: 3px 10px;
-  border: 1px solid #e2e8f0;
-  border-radius: 99px;
-  background: #fff;
-  color: #64748b;
-  font-size: 12px;
+  border: 1px solid var(--sf-border);
+  border-radius: var(--sf-radius-pill);
+  background: var(--sf-surface);
+  color: var(--sf-text-secondary);
+  font-size: var(--sf-fs-caption);
   font-weight: 600;
 }
 .device-connection.state-accessible {
-  border-color: #a7f3d0;
-  background: #ecfdf5;
-  color: #059669;
+  border-color: var(--sf-success-border);
+  background: var(--sf-success-soft);
+  color: var(--sf-success);
 }
 .device-connection.state-failed {
-  border-color: #fecaca;
-  background: #fef2f2;
-  color: #b91c1c;
+  border-color: var(--sf-danger-border);
+  background: var(--sf-danger-soft);
+  color: var(--el-color-danger-dark-2);
 }
 .device-connection i {
   width: 6px;
@@ -349,8 +349,8 @@ function profileOptionLabel(profile: CameraProfile): string {
   flex-wrap: wrap;
   gap: 6px 12px;
   margin-top: 6px;
-  color: #64748b;
-  font-size: 12px;
+  color: var(--sf-text-secondary);
+  font-size: var(--sf-fs-caption);
   line-height: 1.5;
   font-variant-numeric: tabular-nums;
 }
@@ -362,7 +362,7 @@ function profileOptionLabel(profile: CameraProfile): string {
 }
 .device-summary-meta > span + span {
   padding-left: 12px;
-  border-left: 1px solid #cbd5e1;
+  border-left: 1px solid var(--sf-border-strong);
 }
 .detection-target-options {
   display: flex;
@@ -371,12 +371,12 @@ function profileOptionLabel(profile: CameraProfile): string {
   gap: 10px 14px;
   margin-top: 14px;
   padding-top: 14px;
-  border-top: 1px solid #e2e8f0;
-  color: #334155;
-  font-size: 13px;
+  border-top: 1px solid var(--sf-border);
+  color: var(--sf-text-regular);
+  font-size: var(--sf-fs-sub);
 }
 .detection-target-label {
-  color: #475569;
+  color: var(--sf-text-regular);
   font-weight: 600;
   flex-shrink: 0;
 }

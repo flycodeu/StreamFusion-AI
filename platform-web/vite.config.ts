@@ -14,6 +14,7 @@ export default defineConfig(({ mode }) => {
   return {
     plugins: [vue()],
     build: {
+      minify: env.SF_WEB_CODE_PROTECTION === 'off' ? false : 'oxc',
       sourcemap: false,
       rolldownOptions: {
         output: {

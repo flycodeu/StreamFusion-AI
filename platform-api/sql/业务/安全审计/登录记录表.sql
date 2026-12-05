@@ -26,3 +26,4 @@ CREATE TABLE sys_login_record (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='成功登录会话历史，无会话凭据';
 CREATE INDEX ix_login_record_user_time ON sys_login_record(user_id, login_at, id);
 CREATE INDEX ix_login_record_user_end ON sys_login_record(user_id, end_reason);
+CREATE INDEX ix_login_record_active ON sys_login_record(end_reason, last_activity_at, id);

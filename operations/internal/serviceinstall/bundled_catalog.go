@@ -35,7 +35,7 @@ func bundledDefinitions() []Definition {
 		}}}
 	git := Definition{Key: "git", Name: "Git (Ubuntu 24.04)", Kind: "TOOL", Category: "BUILD_TOOLS", Version: "2.43.0-1ubuntu7.4", Revision: "git-ubuntu2404-deb-v1", Platform: "linux/amd64", OfficialURL: "https://packages.ubuntu.com/noble-updates/git", RuntimeModes: []string{"NATIVE"}, SourceModes: []string{"ARCHIVE", "ONLINE"},
 		Native: &NativeDefinition{BuildRecipe: "GIT_DEB", RequiredTools: []string{"/usr/bin/dpkg-deb", "/usr/bin/dpkg-query", "/usr/bin/ldd", "/usr/bin/ssh", "/usr/bin/perl"}, Parts: []NativePart{
-			part("git_2.43.0-1ubuntu7.4_amd64.deb", security+"main/g/git/", "c79b7948ef9860c97ec74293a90178676e63368a0711c95c28a55af4edf1adab", 3680654),
+			part("git_2.43.0-1ubuntu7.4_amd64.deb", "https://snapshot.ubuntu.com/ubuntu/20261115T120000Z/pool/main/g/git/", "c79b7948ef9860c97ec74293a90178676e63368a0711c95c28a55af4edf1adab", 3680654),
 		}}}
 	return []Definition{redis, nginx, java, docker, git}
 }

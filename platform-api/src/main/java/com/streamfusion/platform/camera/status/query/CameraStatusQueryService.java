@@ -76,6 +76,10 @@ public class CameraStatusQueryService {
         return CameraStatusCheckVo.from(check);
     }
 
+    public long countFailedDevices(CameraAccessService.Visibility visibility) {
+        return channels.countFailedDevices(visibility, targets.upstreamKinds());
+    }
+
     @Transactional(readOnly = true)
     public CameraStatusPageVo devicePage(CameraStatusPageQuery query) {
         if (query == null || query.getLayer() == null) throw error(ErrorCode.VALIDATION_ERROR);

@@ -3,6 +3,7 @@ import { computed, ref } from 'vue'
 import { RouterLink } from 'vue-router'
 import { ElAlert, ElTag } from 'element-plus'
 import EChartBox from '../../../components/charts/EChartBox.vue'
+import { currentTheme } from '../../../styles/theme'
 import type {
   CameraOverview,
   OverviewSection,
@@ -48,7 +49,9 @@ const showRight = computed(
     props.storage.authorized,
 )
 
-const observationDonut = computed(() => buildObservationDonutOption(props.camera.data))
+const observationDonut = computed(() =>
+  buildObservationDonutOption(props.camera.data, currentTheme.value),
+)
 
 const distributionBar = computed(() => {
   const data = props.camera.data
@@ -60,11 +63,13 @@ const distributionBar = computed(() => {
         distributionTab.value === 'brand' ? formatBrand(row.name) : formatAccessCategory(row.name),
       count: row.count,
     })),
-    { unit: '台', color: '#2563eb', left: 82 },
+    { unit: '台', left: 82, theme: currentTheme.value },
   )
 })
 
-const nodeCapacityChart = computed(() => buildNodeCapacityOption(props.preview.data?.nodes ?? []))
+const nodeCapacityChart = computed(() =>
+  buildNodeCapacityOption(props.preview.data?.nodes ?? [], currentTheme.value),
+)
 
 function nodeStateTagType(
   state: string,

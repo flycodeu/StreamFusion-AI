@@ -5,6 +5,7 @@ import com.streamfusion.platform.media.preview.control.PreviewControl;
 import com.streamfusion.platform.media.preview.execution.LocalPreviewExecutor;
 import com.streamfusion.platform.media.preview.execution.PreviewExecutor;
 import com.streamfusion.platform.media.preview.node.repository.PreviewNodeRepository;
+import com.streamfusion.platform.media.preview.node.repository.PreviewReservationLedger;
 import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
@@ -66,24 +67,22 @@ public final class PreviewScheduler {
                 throw new PreviewFailure("SOURCE_GENERATION_PENDING");
             if (source != null && excluded.contains(source.nodeId()))
                 throw new PreviewFailure("SOURCE_ASSIGNMENT_CONFLICT");
-            candidates =
-                    source == null
-                            ? nodes.nodes().stream()
-                                    .filter(n -> n.mode().equals("REMOTE"))
-                                    .filter(n -> n.zlm() == null || codecs.contains("H264"))
-                                    .filter(n -> !excluded.contains(n.nodeId()))
-                                    .sorted(
-                                            Comparator.comparingInt(
-                                                            PreviewNodeRepository.Node::priority)
-                                                    .thenComparing(
-                                                            n ->
-                                                                    ledger.usage(n.nodeId())
-                                                                                    .viewers()
-                                                                            == 0)
-                                                    .thenComparing(
-                                                            PreviewNodeRepository.Node::nodeId))
-                                    .toList()
-                            : List.of(Objects.requireNonNull(nodes.node(source.nodeId())));
+            if (source != null) {
+                candidates = List.of(Objects.requireNonNull(nodes.node(source.nodeId())));
+            } else {
+                var occupied = ledger.nodesWithViewers();
+                candidates =
+                        nodes.nodes().stream()
+                                .filter(n -> n.mode().equals("REMOTE"))
+                                .filter(n -> n.zlm() == null || codecs.contains("H264"))
+                                .filter(n -> !excluded.contains(n.nodeId()))
+                                .sorted(
+                                        Comparator.comparingInt(
+                                                        PreviewNodeRepository.Node::priority)
+                                                .thenComparing(n -> !occupied.contains(n.nodeId()))
+                                                .thenComparing(PreviewNodeRepository.Node::nodeId))
+                                .toList();
+            }
         }
         String rejection = "NODE_NO_CAPACITY";
         for (var initial : candidates) {

@@ -34,6 +34,7 @@ const navigation = computed(
         :default-active="route?.path"
         :collapse="collapsed"
         :collapse-transition="false"
+        popper-class="sf-sidebar-popper"
         router
         unique-opened
       >
@@ -56,13 +57,13 @@ const navigation = computed(
   height: 100dvh;
   display: flex;
   flex-direction: column;
-  background: var(--sf-surface);
-  border-right: 1px solid var(--sf-border);
+  background: var(--sf-sidebar-bg);
+  border-right: 1px solid var(--sf-sidebar-border);
 }
 .brand {
   height: var(--header-height);
   flex-shrink: 0;
-  border-bottom: 1px solid var(--sf-border);
+  border-bottom: 1px solid var(--sf-sidebar-border);
   padding: 0 18px;
   display: flex;
   align-items: center;
@@ -72,7 +73,7 @@ const navigation = computed(
 }
 .brand-name {
   transition: opacity 0.15s ease;
-  color: var(--sf-text-primary);
+  color: var(--sf-sidebar-brand-text);
   font-size: var(--sf-fs-section);
   font-weight: 600;
   letter-spacing: -0.01em;
@@ -84,18 +85,28 @@ const navigation = computed(
 }
 .navigation :deep(.el-menu) {
   border-right: 0;
+  background: var(--sf-sidebar-bg);
+  --el-menu-bg-color: var(--sf-sidebar-bg);
   --el-menu-item-height: 44px;
   --el-menu-sub-item-height: 40px;
-  --el-menu-text-color: var(--sf-text-regular);
-  --el-menu-hover-bg-color: var(--sf-surface-subtle);
-  --el-menu-active-color: var(--sf-primary);
+  --el-menu-text-color: var(--sf-sidebar-text);
+  --el-menu-hover-bg-color: var(--sf-sidebar-hover-bg);
+  --el-menu-active-color: var(--sf-sidebar-active-text);
+}
+.navigation :deep(.el-menu-item:hover),
+.navigation :deep(.el-sub-menu__title:hover) {
+  color: var(--sf-sidebar-hover-text);
+}
+.navigation :deep(.el-sub-menu .el-menu) {
+  background: var(--sf-sidebar-sub-bg);
 }
 .navigation :deep(.app-icon) {
   margin-right: 12px;
 }
 .navigation :deep(.el-menu-item.is-active) {
-  background: var(--sf-primary-soft);
-  border-right: 3px solid var(--sf-primary);
+  background: var(--sf-sidebar-active-bg);
+  color: var(--sf-sidebar-active-text);
+  border-right: 3px solid var(--sf-sidebar-active-border);
   font-weight: 600;
 }
 .navigation :deep(.el-sub-menu .el-menu-item) {

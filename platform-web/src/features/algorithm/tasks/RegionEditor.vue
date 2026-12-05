@@ -55,6 +55,7 @@ const props = defineProps<{
   scopeOptions?: ScopeOption[]
   emptyHint?: string
   canPickSource?: boolean
+  highlight?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -113,6 +114,9 @@ const overlayStyle = computed(() =>
 const canDraw = computed(() => Boolean(rect.value && props.cameraId && props.profileId))
 
 const showScopeSelect = computed(() => (props.scopeOptions?.length ?? 0) > 1)
+const activeScopeLabel = computed(
+  () => props.scopeOptions?.find((o) => o.value === props.scope)?.label || '共用区域',
+)
 
 const isNearFirstVertex = computed(() => {
   if (tool.value !== 'POLYGON' || draftPoints.value.length < 3 || !hoverPoint.value || !rect.value)
@@ -533,6 +537,7 @@ onBeforeUnmount(() => {
           :model-value="scope"
           size="small"
           class="scope-select"
+          :class="{ 'is-custom': Boolean(scope) }"
           aria-label="绘制对象"
           @update:model-value="emit('update:scope', $event)"
         >
@@ -543,6 +548,15 @@ onBeforeUnmount(() => {
             :label="opt.label"
           />
         </ElSelect>
+        <span
+          v-else
+          class="scope-pill"
+          :class="{ 'is-custom': Boolean(scope) }"
+          title="当前画布绘制范围"
+        >
+          <span class="scope-pill__dot" />
+          <span>{{ activeScopeLabel }}</span>
+        </span>
 
         <div class="roi-toolbar__group" role="group" aria-label="绘制工具">
           <button
@@ -634,7 +648,11 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
-    <div ref="stage" class="roi-stage">
+    <div
+      ref="stage"
+      class="roi-stage"
+      :class="{ 'is-custom-scope': Boolean(scope), 'is-highlighted': highlight }"
+    >
       <video
         ref="video"
         autoplay
@@ -927,6 +945,39 @@ onBeforeUnmount(() => {
   width: 170px;
 }
 
+.scope-select.is-custom :deep(.el-select__wrapper) {
+  box-shadow: 0 0 0 1px var(--sf-primary) inset;
+  background: var(--sf-primary-soft);
+}
+
+.scope-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: var(--sf-radius-pill);
+  background: var(--sf-success-soft);
+  border: 1px solid var(--sf-success-border);
+  color: var(--sf-success);
+  font-size: var(--sf-fs-caption);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.scope-pill.is-custom {
+  background: var(--sf-primary-soft);
+  border-color: var(--sf-primary-border);
+  color: var(--sf-primary-active);
+}
+
+.scope-pill__dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: currentColor;
+}
+
 .roi-toolbar__group {
   display: inline-flex;
   align-items: center;
@@ -1036,7 +1087,19 @@ onBeforeUnmount(() => {
   background: #0f172a;
   border-radius: var(--sf-radius-lg);
   overflow: hidden;
-  border: 1px solid #1e293b;
+  border: 2px solid #1e293b;
+  transition:
+    border-color 0.2s ease,
+    box-shadow 0.2s ease;
+}
+
+.roi-stage.is-custom-scope {
+  border-color: var(--sf-primary);
+}
+
+.roi-stage.is-highlighted {
+  border-color: var(--sf-primary-hover);
+  box-shadow: 0 0 0 4px rgba(37, 99, 235, 0.25);
 }
 
 .roi-stage video {

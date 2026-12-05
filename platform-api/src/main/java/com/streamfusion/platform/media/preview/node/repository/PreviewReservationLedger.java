@@ -1,10 +1,9 @@
-package com.streamfusion.platform.media.preview.node.service;
+package com.streamfusion.platform.media.preview.node.repository;
 
 import com.streamfusion.platform.media.preview.PreviewFailure;
 import com.streamfusion.platform.media.preview.PreviewPlaybackPlanner;
 import com.streamfusion.platform.media.preview.control.PreviewBudget;
 import com.streamfusion.platform.media.preview.execution.PreviewExecutor;
-import com.streamfusion.platform.media.preview.node.repository.PreviewNodeRepository;
 import java.util.List;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
@@ -12,7 +11,8 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
- * Short transactions only. The scheduler serializes mutations; SQL locks protect budget updates.
+ * Platform-side reservations. Row locks serialize admission and release for a source across
+ * viewers.
  */
 @Repository
 public class PreviewReservationLedger {
@@ -51,6 +51,33 @@ public class PreviewReservationLedger {
                 .stream()
                 .findFirst()
                 .orElse(null);
+    }
+
+    public PreviewExecutor.SourceKey assignment(String viewerId) {
+        return sql
+                .query(
+                        "SELECT profile_id,connection_key FROM preview_viewer WHERE viewer_id=? AND profile_id IS NOT NULL AND connection_key IS NOT NULL",
+                        (row, i) ->
+                                new PreviewExecutor.SourceKey(
+                                        row.getLong("profile_id"), row.getString("connection_key")),
+                        viewerId)
+                .stream()
+                .findFirst()
+                .orElseThrow(() -> new PreviewFailure("MEDIA_NOT_READY"));
+    }
+
+    public List<String> viewersOnSource(PreviewExecutor.SourceKey source, String nodeId) {
+        return sql.queryForList(
+                "SELECT viewer_id FROM preview_viewer WHERE profile_id=? AND connection_key=? AND node_id=?",
+                String.class,
+                source.profileId(),
+                source.connectionKey(),
+                nodeId);
+    }
+
+    public java.util.Set<String> nodesWithViewers() {
+        return java.util.Set.copyOf(
+                sql.queryForList("SELECT DISTINCT node_id FROM preview_viewer", String.class));
     }
 
     public PreviewBudget.Usage usage(String node) {
@@ -98,15 +125,8 @@ public class PreviewReservationLedger {
                 status -> {
                     // Profile lock -> source -> node -> output/viewer. No network call in this
                     // transaction.
-                    sql.queryForList(
-                            "SELECT id FROM camera_stream_profile WHERE id=? FOR UPDATE",
-                            key.profileId());
-                    sql.queryForList(
-                            "SELECT profile_id FROM preview_source WHERE profile_id=? FOR UPDATE",
-                            key.profileId());
-                    sql.queryForList(
-                            "SELECT id FROM preview_node WHERE node_id=? FOR UPDATE",
-                            candidate.nodeId());
+                    lockSource(key.profileId());
+                    lockNode(candidate.nodeId());
                     var node = nodes.node(candidate.nodeId());
                     if (node == null
                             || node.version() != candidate.version()
@@ -180,14 +200,8 @@ public class PreviewReservationLedger {
                                     id);
                     if (rows.isEmpty()) throw new PreviewFailure("LEASE_EXPIRED");
                     long profile = ((Number) rows.getFirst().get("profile_id")).longValue();
-                    sql.queryForList(
-                            "SELECT id FROM camera_stream_profile WHERE id=? FOR UPDATE", profile);
-                    sql.queryForList(
-                            "SELECT profile_id FROM preview_source WHERE profile_id=? FOR UPDATE",
-                            profile);
-                    sql.queryForList(
-                            "SELECT id FROM preview_node WHERE node_id=? FOR UPDATE",
-                            rows.getFirst().get("node_id"));
+                    lockSource(profile);
+                    lockNode((String) rows.getFirst().get("node_id"));
                     if (sql.queryForList(
                                     "SELECT viewer_id FROM preview_viewer WHERE viewer_id=? FOR UPDATE",
                                     id)
@@ -215,6 +229,37 @@ public class PreviewReservationLedger {
                 });
     }
 
+    /**
+     * The individual ZLM output has closed. Under the same lock order as reserve, release a shared
+     * viewer or keep the last CLOSING row until the external source close is confirmed.
+     */
+    public boolean releaseDirectViewerIfShared(
+            String id, PreviewExecutor.SourceKey source, String nodeId) {
+        return transactions.execute(
+                status -> {
+                    lockSource(source.profileId());
+                    lockNode(nodeId);
+                    var viewers = viewersOnSource(source, nodeId);
+                    if (!viewers.contains(id)) return true;
+                    if (viewers.size() == 1) return false;
+                    // A pending CREATE for the shared source can belong to this viewer. Its journal
+                    // entry must outlive the viewer until cleanup of that exact stream.
+                    nodes.closed(id);
+                    pruneOutputs(source.profileId());
+                    return true;
+                });
+    }
+
+    private void lockSource(long profile) {
+        sql.queryForList("SELECT id FROM camera_stream_profile WHERE id=? FOR UPDATE", profile);
+        sql.queryForList(
+                "SELECT profile_id FROM preview_source WHERE profile_id=? FOR UPDATE", profile);
+    }
+
+    private void lockNode(String nodeId) {
+        sql.queryForList("SELECT id FROM preview_node WHERE node_id=? FOR UPDATE", nodeId);
+    }
+
     public void closed(String id) {
         transactions.executeWithoutResult(
                 status -> {
@@ -226,18 +271,11 @@ public class PreviewReservationLedger {
                     if (profiles.isEmpty()) return;
                     Long profile = profiles.getFirst();
                     if (profile != null) {
-                        sql.queryForList(
-                                "SELECT id FROM camera_stream_profile WHERE id=? FOR UPDATE",
-                                profile);
-                        sql.queryForList(
-                                "SELECT profile_id FROM preview_source WHERE profile_id=? FOR UPDATE",
-                                profile);
+                        lockSource(profile);
                     }
                     var viewer = nodes.viewer(id);
                     if (viewer == null) return;
-                    sql.queryForList(
-                            "SELECT id FROM preview_node WHERE node_id=? FOR UPDATE",
-                            viewer.nodeId());
+                    lockNode(viewer.nodeId());
                     nodes.resolved(id);
                     nodes.closed(id);
                     if (profile != null) {

@@ -5,6 +5,7 @@ import com.streamfusion.platform.media.preview.PreviewFailure;
 import com.streamfusion.platform.media.preview.PreviewModels;
 import com.streamfusion.platform.media.preview.execution.PreviewExecutor;
 import com.streamfusion.platform.media.preview.node.repository.PreviewNodeRepository;
+import com.streamfusion.platform.media.preview.node.repository.PreviewReservationLedger;
 import com.streamfusion.platform.media.preview.node.zlm.ZlmDirectGateway;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
@@ -12,41 +13,37 @@ import java.security.MessageDigest;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
-import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 
 /** Direct H264-only executor. Every remote mutation has a durable viewer and exact stream tuple. */
 @Component
 public final class ZlmDirectExecutor implements PreviewExecutor {
     public static final String CODEC_FALLBACK = "DIRECT_CODEC_FALLBACK";
+    private static final long LATE_CREATE_GRACE_MILLIS = 30_000;
     private final PreviewNodeRepository nodes;
     private final ZlmDirectGateway gateway;
-    private final JdbcTemplate sql;
+    private final PreviewReservationLedger ledger;
     private final Map<String, CompletableFuture<Void>> openings = new ConcurrentHashMap<>();
     private final Map<String, ZlmDirectGateway.Stream> streams = new ConcurrentHashMap<>();
-    private final java.util.Set<String> current = ConcurrentHashMap.newKeySet();
 
     public ZlmDirectExecutor(
-            PreviewNodeRepository nodes, ZlmDirectGateway gateway, JdbcTemplate sql) {
+            PreviewNodeRepository nodes,
+            ZlmDirectGateway gateway,
+            PreviewReservationLedger ledger) {
         this.nodes = nodes;
         this.gateway = gateway;
-        this.sql = sql;
+        this.ledger = ledger;
     }
 
     public void requireAvailable(PreviewNodeRepository.Node node, PreviewDeadline deadline) {
         if (node.zlm() == null) throw new PreviewFailure("NODE_CONFIGURATION_CHANGED");
         gateway.requireReady(node.zlm(), deadline);
-    }
-
-    public void prepared(String id) {
-        current.add(id);
     }
 
     @Override
@@ -87,9 +84,7 @@ public final class ZlmDirectExecutor implements PreviewExecutor {
                         throw new PreviewFailure("SOURCE_UNSUPPORTED");
                     String operation = opening(node, id, stream, deadline);
                     gateway.open(node.zlm(), stream, uri, deadline);
-                    sql.update(
-                            "UPDATE preview_operation SET state='SUCCEEDED' WHERE operation_id=?",
-                            operation);
+                    nodes.directOpenSucceeded(operation);
                 }
                 opening.complete(null);
             } catch (RuntimeException failure) {
@@ -126,11 +121,9 @@ public final class ZlmDirectExecutor implements PreviewExecutor {
         checkpoint.run();
         String operation = opening(node, id, output, deadline);
         gateway.openViewer(node.zlm(), source, output, deadline);
-        sql.update(
-                "UPDATE preview_operation SET state='SUCCEEDED' WHERE operation_id=?", operation);
+        nodes.directOpenSucceeded(operation);
         stats = awaitTracks(node, output, checkpoint, deadline);
         if (!"H264".equals(stats.videoCodec())) throw new PreviewFailure("CODEC_UNSUPPORTED");
-        nodes.state(id, "READY");
         return new Playback("H264", false, "H264");
     }
 
@@ -184,13 +177,7 @@ public final class ZlmDirectExecutor implements PreviewExecutor {
         if (viewer == null || "RESERVED".equals(viewer.state())) return List.of();
         var node = requireNode(id);
         if (gateway.exists(node.zlm(), requireStream(id, node), deadline)) return List.of();
-        var assignment = assignment(id);
-        return sql.queryForList(
-                "SELECT viewer_id FROM preview_viewer WHERE profile_id=? AND connection_key=? AND node_id=?",
-                String.class,
-                assignment.profileId(),
-                assignment.connectionKey(),
-                node.nodeId());
+        return ledger.viewersOnSource(ledger.assignment(id), node.nodeId());
     }
 
     @Override
@@ -209,7 +196,6 @@ public final class ZlmDirectExecutor implements PreviewExecutor {
     public void close(String id, PreviewDeadline deadline) {
         var viewer = nodes.viewer(id);
         if (viewer == null) {
-            current.remove(id);
             streams.remove(id);
             return;
         }
@@ -218,21 +204,11 @@ public final class ZlmDirectExecutor implements PreviewExecutor {
         var stream = requireStream(id, node);
         var output = viewerStream(id, stream);
         cleanup(node, output, deadline);
-        var assignment = assignment(id);
-        int others =
-                sql.queryForObject(
-                        "SELECT COUNT(*) FROM preview_viewer WHERE profile_id=? AND connection_key=? AND node_id=? AND viewer_id<>?",
-                        Integer.class,
-                        assignment.profileId(),
-                        assignment.connectionKey(),
-                        node.nodeId(),
-                        id);
-        if (others == 0) {
+        if (!ledger.releaseDirectViewerIfShared(id, ledger.assignment(id), node.nodeId())) {
             cleanup(node, stream, deadline);
             openings.remove(key(node, stream));
         }
         streams.remove(id);
-        current.remove(id);
     }
 
     @Override
@@ -256,21 +232,7 @@ public final class ZlmDirectExecutor implements PreviewExecutor {
     private ZlmDirectGateway.Stream requireStream(String id, PreviewNodeRepository.Node node) {
         var inMemory = streams.get(id);
         if (inMemory != null) return inMemory;
-        return tuple(node, assignment(id));
-    }
-
-    private SourceKey assignment(String id) {
-        var rows =
-                sql.queryForList(
-                        "SELECT profile_id,connection_key FROM preview_viewer WHERE viewer_id=?",
-                        id);
-        if (rows.isEmpty()
-                || rows.getFirst().get("profile_id") == null
-                || rows.getFirst().get("connection_key") == null)
-            throw new PreviewFailure("MEDIA_NOT_READY");
-        return new SourceKey(
-                ((Number) rows.getFirst().get("profile_id")).longValue(),
-                (String) rows.getFirst().get("connection_key"));
+        return tuple(node, ledger.assignment(id));
     }
 
     private static ZlmDirectGateway.Stream tuple(PreviewNodeRepository.Node node, SourceKey key) {
@@ -291,41 +253,20 @@ public final class ZlmDirectExecutor implements PreviewExecutor {
             String id,
             ZlmDirectGateway.Stream stream,
             PreviewDeadline deadline) {
-        sql.update(
-                "DELETE FROM preview_operation WHERE deadline_at<? AND state IN ('SUCCEEDED','FAILED','CLOSED')",
-                System.currentTimeMillis() - 120_000);
-        if (sql.queryForObject("SELECT COUNT(*) FROM preview_operation", Integer.class) >= 32768)
-            throw new PreviewFailure("NODE_JOURNAL_FULL");
-        String operation = UUID.randomUUID().toString();
-        long notBefore = System.currentTimeMillis() + deadline.remaining().toMillis() + 30_000;
-        sql.update(
-                "INSERT INTO preview_operation(operation_id,node_id,viewer_id,action,command_digest,deadline_at,state) VALUES(?,?,?,?,?,?,'PENDING')",
-                operation,
-                node.nodeId(),
-                id,
-                "CREATE",
-                digest(key(node, stream)),
-                notBefore);
-        return operation;
+        long cleanupAfter =
+                System.currentTimeMillis()
+                        + deadline.remaining().toMillis()
+                        + LATE_CREATE_GRACE_MILLIS;
+        return nodes.beginDirectOpen(node.nodeId(), id, digest(key(node, stream)), cleanupAfter);
     }
 
     private void cleanup(
             PreviewNodeRepository.Node node,
             ZlmDirectGateway.Stream stream,
             PreviewDeadline deadline) {
+        long closeStartedAt = System.currentTimeMillis();
         gateway.close(node.zlm(), stream, deadline);
-        Long notBefore =
-                sql.queryForObject(
-                        "SELECT COALESCE(MAX(deadline_at),0) FROM preview_operation WHERE node_id=? AND command_digest=? AND action='CREATE' AND state IN ('PENDING','UNKNOWN')",
-                        Long.class,
-                        node.nodeId(),
-                        digest(key(node, stream)));
-        if (notBefore != null && System.currentTimeMillis() < notBefore)
-            throw new PreviewFailure("CLEANUP_PENDING");
-        sql.update(
-                "UPDATE preview_operation SET state='CLOSED',reason_code='RESOURCE_CLOSED' WHERE node_id=? AND command_digest=? AND action='CREATE' AND state IN ('PENDING','UNKNOWN')",
-                node.nodeId(),
-                digest(key(node, stream)));
+        nodes.confirmDirectClose(node.nodeId(), digest(key(node, stream)), closeStartedAt);
     }
 
     private static String key(PreviewNodeRepository.Node node, ZlmDirectGateway.Stream stream) {

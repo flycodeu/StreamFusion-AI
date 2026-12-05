@@ -53,6 +53,7 @@ $initializationSources = @(
     '图床/图床记录保留策略表.sql'
 )
 $createOnlySources = @(
+    '安全审计/水印策略表.sql',
     '相机/分组归属变更表.sql',
     '巡检执行/巡检执行控制表.sql',
     '巡检执行/巡检执行预算表.sql',

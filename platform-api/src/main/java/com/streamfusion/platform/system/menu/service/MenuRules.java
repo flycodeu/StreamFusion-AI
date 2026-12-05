@@ -7,6 +7,7 @@ import com.streamfusion.platform.common.security.ModuleRegistry;
 import com.streamfusion.platform.common.validation.DecimalInput;
 import com.streamfusion.platform.system.menu.pojo.dto.MenuTreeQueryDto;
 import com.streamfusion.platform.system.menu.pojo.dto.MenuWriteDto;
+import com.streamfusion.platform.system.menu.pojo.vo.MenuNodeVo;
 import java.util.List;
 import java.util.Set;
 import java.util.regex.Pattern;
@@ -151,6 +152,23 @@ public class MenuRules {
 
     public long version(String value) {
         return DecimalInput.version(value, "version");
+    }
+
+    /** 与前端动态路由规则保持一致，识别仅允许超级管理员访问的受保护页面。 */
+    public static boolean isSuperAdminOnly(MenuNodeVo node) {
+        if (node == null || !"PAGE".equals(node.type()) || node.page() == null) {
+            return false;
+        }
+        return isSuperAdminOnlyPage(
+                node.page().moduleKey(), node.page().componentKey(), node.page().path());
+    }
+
+    public static boolean isSuperAdminOnlyPage(String moduleKey, String componentKey, String path) {
+        if ("watermark".equals(moduleKey)) return true;
+        if ("/system/Security".equals(componentKey)) return true;
+        if (path != null && "/system/security".equalsIgnoreCase(path)) return true;
+        if ("/monitor/SecurityAlerts".equals(componentKey)) return true;
+        return path != null && "/monitor/security-alerts".equalsIgnoreCase(path);
     }
 
     private static String blankToNull(String value) {

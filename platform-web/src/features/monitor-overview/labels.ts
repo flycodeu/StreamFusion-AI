@@ -1,3 +1,5 @@
+import { moduleNames } from '../audit/labels'
+
 const serviceStatusNames: Record<string, string> = {
   RUNNING: '运行中',
   REACHABLE: '端口可达',
@@ -52,6 +54,7 @@ const storageStatusNames: Record<string, string> = {
 }
 
 const targetTypeNames: Record<string, string> = {
+  ...moduleNames,
   AUTH: '登录认证',
   USER: '用户管理',
   ROLE: '角色管理',

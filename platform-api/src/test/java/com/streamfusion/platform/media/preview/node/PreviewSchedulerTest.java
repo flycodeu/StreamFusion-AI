@@ -4,17 +4,19 @@ import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.streamfusion.platform.audit.service.AuditService;
 import com.streamfusion.platform.media.preview.*;
 import com.streamfusion.platform.media.preview.control.PreviewBudget;
 import com.streamfusion.platform.media.preview.execution.*;
 import com.streamfusion.platform.media.preview.node.config.PreviewNodeProperties;
 import com.streamfusion.platform.media.preview.node.gateway.PreviewNodeConnection;
 import com.streamfusion.platform.media.preview.node.repository.PreviewNodeRepository;
+import com.streamfusion.platform.media.preview.node.repository.PreviewReservationLedger;
+import com.streamfusion.platform.media.preview.node.service.PreviewNodeAdministration;
+import com.streamfusion.platform.media.preview.node.service.PreviewNodeMaintenanceService;
 import com.streamfusion.platform.media.preview.node.service.PreviewNodeManager;
-import com.streamfusion.platform.media.preview.node.service.PreviewReservationLedger;
 import com.streamfusion.platform.media.preview.node.service.PreviewScheduler;
 import com.streamfusion.platform.media.preview.node.service.RemotePreviewExecutor;
-import com.streamfusion.platform.support.IdentitySchema;
 import com.streamfusion.previewnode.PreviewControlTestFixture;
 import java.net.URI;
 import java.nio.file.Path;
@@ -22,7 +24,6 @@ import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicInteger;
-import org.h2.jdbcx.JdbcDataSource;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -40,32 +41,7 @@ class PreviewSchedulerTest {
     PreviewRoutingExecutor routing;
 
     void initialize() throws Exception {
-        javax.sql.DataSource ds;
-        if ("true".equals(System.getenv("SF_PREVIEW_MYSQL_TEST"))) {
-            String database = "sf_s3_jdbc_" + UUID.randomUUID().toString().replace("-", "");
-            String origin = "jdbc:mysql://127.0.0.1:33317/";
-            try (var connection = java.sql.DriverManager.getConnection(origin, "root", "");
-                    var statement = connection.createStatement()) {
-                statement.execute("CREATE DATABASE " + database);
-            }
-            ds =
-                    new org.springframework.jdbc.datasource.DriverManagerDataSource(
-                            origin + database, "root", "");
-            var schema =
-                    new org.springframework.jdbc.datasource.init.ResourceDatabasePopulator(
-                            new org.springframework.core.io.FileSystemResource(
-                                    "sql/streamfusion-mysql.sql"));
-            schema.setSqlScriptEncoding("UTF-8");
-            schema.execute(ds);
-        } else {
-            var h2 = new JdbcDataSource();
-            h2.setURL(
-                    "jdbc:h2:mem:"
-                            + UUID.randomUUID()
-                            + ";MODE=MySQL;DB_CLOSE_DELAY=-1;LOCK_TIMEOUT=10000");
-            IdentitySchema.initialize(h2);
-            ds = h2;
-        }
+        var ds = PreviewTestDatabase.create();
         sql = new JdbcTemplate(ds);
         repository = new PreviewNodeRepository(sql);
         ledger =
@@ -119,6 +95,75 @@ class PreviewSchedulerTest {
         routing.start(id, List.of("H264"), () -> {}, deadline());
         routing.confirmReady(id, deadline());
         return id;
+    }
+
+    @Test
+    void slowMaintenanceAllowsAnotherNodeToOpenAndClose() throws Exception {
+        initialize();
+        manager = spy(manager);
+        scheduler = new PreviewScheduler(repository, ledger, manager, local);
+        routing =
+                new PreviewRoutingExecutor(
+                        local,
+                        new RemotePreviewExecutor(repository, manager, json),
+                        manager,
+                        repository,
+                        scheduler);
+        var inspected = new CountDownLatch(1);
+        var resume = new CountDownLatch(1);
+        try (var a = new PreviewControlTestFixture(directory.resolve("a"), "a");
+                var pool = Executors.newFixedThreadPool(2)) {
+            register(a, "a");
+            policy("a", "DRAINING", budget(12, 64), 100);
+            var target = repository.node("a");
+            var checked =
+                    manager.checkPolicy(
+                            "a",
+                            new PreviewNodeManager.Policy(
+                                    "DRAINING",
+                                    target.priority(),
+                                    target.budget(),
+                                    target.version()));
+            doAnswer(
+                            call -> {
+                                inspected.countDown();
+                                if (!resume.await(8, TimeUnit.SECONDS))
+                                    throw new AssertionError("maintenance stayed blocked");
+                                return a.service.snapshot();
+                            })
+                    .when(manager)
+                    .inspect(eq(target), any());
+            var service =
+                    new PreviewNodeMaintenanceService(
+                            mock(PreviewNodeAdministration.class),
+                            repository,
+                            ledger,
+                            manager,
+                            mock(AuditService.class));
+            var input =
+                    new PreviewNodeMaintenanceService.Input(
+                            "PREPARE", UUID.randomUUID().toString(), target.version());
+            var maintenance = pool.submit(() -> service.apply("a", input, null));
+            try {
+                assertThat(inspected.await(3, TimeUnit.SECONDS)).isTrue();
+                pool.submit(
+                                () -> {
+                                    assertThatThrownBy(() -> service.apply("a", input, null))
+                                            .hasMessage("NODE_DRAIN_REQUIRED");
+                                    assertThatThrownBy(() -> manager.policy(checked))
+                                            .hasMessage("NODE_DRAIN_REQUIRED");
+                                    var id = open(1);
+                                    routing.close(id, deadline());
+                                })
+                        .get(4, TimeUnit.SECONDS);
+            } finally {
+                resume.countDown();
+            }
+            assertThat(maintenance.get(5, TimeUnit.SECONDS).state()).isEqualTo("SEALED");
+            assertThatThrownBy(() -> manager.policy(checked))
+                    .hasMessage("NODE_CONFIGURATION_CHANGED");
+            assertThat(service.apply("a", input, null).permitId()).isEqualTo(input.permitId());
+        }
     }
 
     @Test

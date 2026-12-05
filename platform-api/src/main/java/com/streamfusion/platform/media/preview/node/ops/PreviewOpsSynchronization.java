@@ -7,9 +7,9 @@ import com.streamfusion.platform.common.exception.ErrorCode;
 import com.streamfusion.platform.media.preview.PreviewFailure;
 import com.streamfusion.platform.media.preview.control.PreviewBudget;
 import com.streamfusion.platform.media.preview.node.repository.PreviewNodeRepository;
+import com.streamfusion.platform.media.preview.node.repository.PreviewReservationLedger;
 import com.streamfusion.platform.media.preview.node.service.PreviewNodeAdministration;
 import com.streamfusion.platform.media.preview.node.service.PreviewNodeManager;
-import com.streamfusion.platform.media.preview.node.service.PreviewReservationLedger;
 import com.streamfusion.platform.media.preview.node.zlm.ZlmDirectGateway;
 import com.streamfusion.platform.media.preview.node.zlm.ZlmDirectService;
 import com.streamfusion.platform.system.access.service.AccessWriteLock;
@@ -103,7 +103,7 @@ public final class PreviewOpsSynchronization {
         if (input.digest() == null || !input.digest().matches("[a-f0-9]{64}"))
             throw new PreviewFailure("OPS_SYNC_REVIEW_REQUIRED");
         var strategy = strategyFor(node);
-        // Handoff, TLS/API readiness and physical emptiness checks never hold a SQL transaction.
+        long generation = manager.maintenanceGeneration(id);
         var candidate = strategy.prepare(node, input, (n, s) -> requireSelected(n, input, s));
         try {
             var review = review(strategy, node, candidate);
@@ -116,6 +116,7 @@ public final class PreviewOpsSynchronization {
                             if (!coordination.acquire())
                                 throw BusinessException.error(ErrorCode.FORBIDDEN);
                             long actor = administration.administrator();
+                            manager.requireGeneration(id, generation);
                             var current = requireIdle(id, input);
                             requireIdentity(current, candidate.source());
                             if (isNoOpSync(current, candidate, review)) return;

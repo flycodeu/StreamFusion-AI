@@ -13,11 +13,13 @@ import java.time.Instant;
 import java.util.*;
 import java.util.concurrent.*;
 import lombok.RequiredArgsConstructor;
+import org.slf4j.LoggerFactory;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
 import org.springframework.core.env.Environment;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /** Two bounded workers; periodic checks never write probe objects or delete stored files. */
 @Component
@@ -30,10 +32,9 @@ public class StorageWorker {
     private final StorageInstanceMapper instances;
     private final StorageJson json;
     private final StorageHistoryService history;
-    private static final org.slf4j.Logger LOG =
-            org.slf4j.LoggerFactory.getLogger(StorageWorker.class);
+    private static final org.slf4j.Logger LOG = LoggerFactory.getLogger(StorageWorker.class);
     private final Environment environment;
-    private final String owner = UUID.randomUUID().toString();
+    private final TransactionTemplate transactions;
     private final ThreadPoolExecutor workers =
             new ThreadPoolExecutor(
                     2,
@@ -47,6 +48,7 @@ public class StorageWorker {
                         return t;
                     },
                     new ThreadPoolExecutor.AbortPolicy());
+    private long nextClaimWarning;
     private final Semaphore slots = new Semaphore(2);
 
     private boolean integrationTest() {
@@ -63,7 +65,7 @@ public class StorageWorker {
         if (integrationTest() || !slots.tryAcquire()) return;
         StorageTask task = null;
         try {
-            task = tasks.claim(owner);
+            task = tasks.claim(UUID.randomUUID().toString());
             if (task == null) {
                 slots.release();
                 return;
@@ -79,8 +81,15 @@ public class StorageWorker {
                     });
         } catch (RuntimeException ex) {
             slots.release();
-            if (task != null)
-                tasks.finish(task, "FAILED", Map.of("reasonCode", "STORAGE_WORKER_UNAVAILABLE"));
+            if (task == null) {
+                long now = System.nanoTime();
+                if (nextClaimWarning == 0 || now - nextClaimWarning >= 0) {
+                    LOG.warn(
+                            "Storage task claim failed exceptionType={}",
+                            ex.getClass().getSimpleName());
+                    nextClaimWarning = now + TimeUnit.MINUTES.toNanos(1);
+                }
+            } else tasks.finish(task, "FAILED", Map.of("reasonCode", "STORAGE_WORKER_UNAVAILABLE"));
         }
     }
 
@@ -108,8 +117,6 @@ public class StorageWorker {
                     task.getRunId(),
                     tasks.require(task.getId()).getStatus());
         } catch (RuntimeException ex) {
-            if (task.getType().startsWith("FOLDER_")) folders.failed(task, ex);
-            cleanup.failPreview(task);
             String reason =
                     ex instanceof StorageRemoteException remote
                             ? remote.reason()
@@ -123,14 +130,21 @@ public class StorageWorker {
                     task.getRunId(),
                     reason,
                     ex.getClass().getSimpleName());
-            tasks.finish(
-                    task,
-                    reason.equals("CANCELLED") ? "CANCELLED" : "FAILED",
-                    Map.of(
-                            "reasonCode",
-                            reason,
-                            "suggestion",
-                            "核对接入配置与权限；用traceId、taskId和runId定位日志"));
+            transactions.executeWithoutResult(
+                    status -> {
+                        if (!tasks.lockRunning(task)) return;
+                        if (task.getType().startsWith("FOLDER_") && folders.failed(task, ex))
+                            return;
+                        cleanup.failPreview(task);
+                        tasks.finish(
+                                task,
+                                reason.equals("CANCELLED") ? "CANCELLED" : "FAILED",
+                                Map.of(
+                                        "reasonCode",
+                                        reason,
+                                        "suggestion",
+                                        "核对接入配置与权限；用traceId、taskId和runId定位日志"));
+                    });
         }
     }
 

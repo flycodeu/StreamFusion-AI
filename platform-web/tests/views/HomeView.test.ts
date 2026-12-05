@@ -8,10 +8,8 @@ import { ApiRequestError } from '../../src/lib/http/error'
 import type { MenuRoute } from '../../src/features/auth/api/types'
 
 const api = vi.hoisted(() => ({
-  getHealth: vi.fn(),
-  getPreviewCapacity: vi.fn(),
-  getCameraDevices: vi.fn(),
-  getStatusPage: vi.fn(),
+  getHomeSummary: vi.fn(),
+  pushRoute: vi.fn(),
 }))
 
 vi.mock('vue-router', async () => {
@@ -23,16 +21,10 @@ vi.mock('vue-router', async () => {
         return () => h('a', { targetRoute: props.to }, slots.default?.())
       },
     }),
+    useRouter: () => ({ push: api.pushRoute }),
   }
 })
-vi.mock('../../src/features/health/api/api', () => ({ getHealth: api.getHealth }))
-vi.mock('../../src/features/preview/api/api', () => ({
-  getPreviewCapacity: api.getPreviewCapacity,
-}))
-vi.mock('../../src/features/camera/device/api/api', () => ({
-  getCameraDevices: api.getCameraDevices,
-}))
-vi.mock('../../src/features/camera/status/api/api', () => ({ getStatusPage: api.getStatusPage }))
+vi.mock('../../src/features/home/api/api', () => ({ getHomeSummary: api.getHomeSummary }))
 vi.mock('element-plus', async () => {
   const { defineComponent, h } = await import('vue')
   return {
@@ -42,14 +34,14 @@ vi.mock('element-plus', async () => {
       },
     }),
     ElCard: defineComponent({
-      setup(_, { slots }) {
-        return () => h('section', slots.default?.())
+      setup(_, { attrs, slots }) {
+        return () => h('section', attrs, slots.default?.())
       },
     }),
   }
 })
 
-function route(id: string, path: string, componentKey: string): MenuRoute {
+function route(id: string, path: string, componentKey: string, moduleKey = 'camera'): MenuRoute {
   return {
     id,
     name: id,
@@ -59,7 +51,7 @@ function route(id: string, path: string, componentKey: string): MenuRoute {
     routeName: id,
     path,
     componentKey,
-    moduleKey: 'camera',
+    moduleKey,
     children: [],
   }
 }
@@ -78,7 +70,7 @@ function identity(routes: MenuRoute[]) {
       phone: null,
       email: null,
     },
-    modules: ['camera'],
+    modules: ['camera', 'online_user', 'monitor_overview'],
     roles: [],
     routes,
     isSuperAdmin: false,
@@ -91,7 +83,7 @@ async function mount() {
   app = renderer.createApp(HomeView)
   app.mount(root)
   await nextTick()
-  await vi.waitFor(() => expect(api.getHealth).toHaveBeenCalled())
+  await vi.waitFor(() => expect(api.getHomeSummary).toHaveBeenCalled())
   await nextTick()
   return root
 }
@@ -99,13 +91,28 @@ async function mount() {
 beforeEach(() => {
   vi.resetAllMocks()
   clearIdentity()
-  api.getHealth.mockResolvedValue({ status: 'UP' })
-  api.getPreviewCapacity.mockResolvedValue({ maxSessions: 16, occupiedSessions: 3 })
-  api.getCameraDevices.mockResolvedValue({
-    total: 2,
-    items: [{ deviceId: '701', channelCount: 16 }],
+  api.getHomeSummary.mockResolvedValue({
+    checkedAt: '2026-12-04T12:00:00Z',
+    platform: { status: 'UP', checkedAt: '2026-12-04T12:00:00Z' },
+    camera: {
+      authorized: true,
+      status: 'READY',
+      reasonCode: null,
+      data: { visibleDevices: 2, controlFailedChannels: 2 },
+    },
+    preview: {
+      authorized: true,
+      status: 'READY',
+      reasonCode: null,
+      data: { occupiedSessions: 3, maxSessions: 16, availableSessions: 13 },
+    },
+    onlineUsers: {
+      authorized: true,
+      status: 'READY',
+      reasonCode: null,
+      data: { onlineCount: 5 },
+    },
   })
-  api.getStatusPage.mockResolvedValue({ total: 2, items: [] })
 })
 
 afterEach(() => {
@@ -114,7 +121,7 @@ afterEach(() => {
 })
 
 describe('视频工作台', () => {
-  it('shows live figures and uses authorized menu paths, including the failed check filter', async () => {
+  it('loads aggregated home summary in a single call, supports card drilldown and shortcuts', async () => {
     identity([
       {
         ...route('video', '/video', ''),
@@ -123,23 +130,26 @@ describe('视频工作台', () => {
           route('1', '/video/assets', '/camera/Manage'),
           route('2', '/video/live', '/preview/Center'),
           route('3', '/video/checks', '/camera/Status'),
+          route('4', '/monitor/OnlineUsers', '/monitor/OnlineUsers', 'online_user'),
+          route('5', '/monitor/Overview', '/monitor/Overview', 'monitor_overview'),
         ],
       },
     ])
     const root = await mount()
     const content = text(root)
+    expect(api.getHomeSummary).toHaveBeenCalledTimes(1)
     expect(content).toContain('可见相机2 台')
-    expect(api.getCameraDevices).toHaveBeenCalledWith({ page: 1, size: 1 })
     expect(content).toContain('预览会话占用3 / 16')
     expect(content).toContain('连接检查异常设备2')
-    expect(content).not.toContain('实时推理流')
-    expect(content).not.toContain('最新推理截图')
-    expect(api.getStatusPage).toHaveBeenCalledWith({
-      layer: 'CONTROL',
-      observation: 'FAILED',
-      page: 1,
-      size: 1,
-    })
+    expect(content).toContain('当前在线会话5 人')
+    expect(content).toContain('常用入口')
+
+    const cards = nodes(root).filter(
+      (item) => item.type === 'section' && typeof item.props.onClick === 'function',
+    )
+    ;(cards[0]!.props.onClick as () => void)()
+    expect(api.pushRoute).toHaveBeenCalledWith('/video/assets')
+
     expect(
       nodes(root)
         .filter((item) => item.type === 'a')
@@ -148,22 +158,33 @@ describe('视频工作台', () => {
       '/video/assets',
       '/video/live',
       { path: '/video/checks', query: { observation: 'FAILED' } },
+      '/monitor/OnlineUsers',
+      '/monitor/Overview',
+      '/video/live',
+      '/video/assets',
+      '/monitor/Overview',
+      '/monitor/OnlineUsers',
     ])
   })
 
-  it('skips video requests and hides the links without authorized menu entries', async () => {
+  it('hides unauthorized cards and shortcuts when sections are denied', async () => {
     identity([])
+    api.getHomeSummary.mockResolvedValue({
+      checkedAt: '2026-12-04T12:00:00Z',
+      platform: { status: 'UP', checkedAt: '2026-12-04T12:00:00Z' },
+      camera: { authorized: false, status: 'DENIED', reasonCode: null, data: null },
+      preview: { authorized: false, status: 'DENIED', reasonCode: null, data: null },
+      onlineUsers: { authorized: false, status: 'DENIED', reasonCode: null, data: null },
+    })
     const root = await mount()
-    expect(api.getCameraDevices).not.toHaveBeenCalled()
-    expect(api.getPreviewCapacity).not.toHaveBeenCalled()
-    expect(api.getStatusPage).not.toHaveBeenCalled()
     expect(text(root)).toContain('平台服务连接正常')
+    expect(text(root)).not.toContain('常用入口')
     expect(nodes(root).filter((item) => item.type === 'a')).toHaveLength(0)
   })
 
-  it('keeps the request identifier available when the health check fails', async () => {
+  it('keeps the request identifier available when home summary fails', async () => {
     const traceId = 'a'.repeat(32)
-    api.getHealth.mockRejectedValue(
+    api.getHomeSummary.mockRejectedValue(
       new ApiRequestError('CONNECT_REFUSED', '平台后台未响应，无法连接服务', {
         status: 503,
         traceId,
@@ -175,6 +196,6 @@ describe('视频工作台', () => {
     expect(text(root)).toContain(traceId)
     const refresh = nodes(root).find((item) => item.type === 'button' && text(item) === '刷新')!
     ;(refresh.props.onClick as () => void)()
-    await vi.waitFor(() => expect(api.getHealth).toHaveBeenCalledTimes(2))
+    await vi.waitFor(() => expect(api.getHomeSummary).toHaveBeenCalledTimes(2))
   })
 })

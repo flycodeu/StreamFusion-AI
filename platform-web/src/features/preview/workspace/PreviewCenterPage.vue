@@ -47,6 +47,7 @@ const selectedChannel = computed(() =>
     : undefined,
 )
 const activeSlot = ref(0)
+let snapshotBusy = false
 const diagnosticFailure = ref<PreviewFailure | null>(null)
 const playback = usePreviewSlots()
 const {
@@ -253,7 +254,15 @@ async function menuAction(action: PreviewMenuAction) {
   closeContext(action !== 'diagnostics')
   if (action === 'diagnostics') showDiagnostics(index)
   if (action === 'snapshot') {
-    if (!(await snapshot(index))) ElMessage.info('当前还没有可抓取的画面')
+    if (snapshotBusy) return
+    snapshotBusy = true
+    try {
+      if (!(await snapshot(index))) ElMessage.info('当前还没有可抓取的画面')
+    } catch {
+      ElMessage.error('截图生成失败，请重试')
+    } finally {
+      snapshotBusy = false
+    }
   }
   if (action === 'maximize') toggleMaximize(index)
   if (action === 'reconnect') void retrySlot(index)

@@ -156,7 +156,7 @@ final class PreviewLeaseCleanupCoordinator {
         List<Lease> values;
         synchronized (guard) {
             values = List.copyOf(leases.values());
-            requests.removeExpired(clock);
+            requests.removeExpired(clock, leases.keySet());
         }
         for (var lease : values) {
             if (lease.closing) {

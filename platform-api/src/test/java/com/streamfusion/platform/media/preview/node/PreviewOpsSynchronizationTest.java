@@ -17,9 +17,9 @@ import com.streamfusion.platform.media.preview.node.ops.OpsNodeSource;
 import com.streamfusion.platform.media.preview.node.ops.OpsPreviewCatalog;
 import com.streamfusion.platform.media.preview.node.ops.PreviewOpsSynchronization;
 import com.streamfusion.platform.media.preview.node.repository.PreviewNodeRepository;
+import com.streamfusion.platform.media.preview.node.repository.PreviewReservationLedger;
 import com.streamfusion.platform.media.preview.node.service.PreviewNodeAdministration;
 import com.streamfusion.platform.media.preview.node.service.PreviewNodeManager;
-import com.streamfusion.platform.media.preview.node.service.PreviewReservationLedger;
 import com.streamfusion.platform.media.preview.node.zlm.ZlmDirectConnection;
 import com.streamfusion.platform.media.preview.node.zlm.ZlmDirectGateway;
 import com.streamfusion.platform.media.preview.node.zlm.ZlmDirectService;
@@ -100,7 +100,8 @@ class PreviewOpsSynchronizationTest {
                                             connection(token, "New name"),
                                             snapshot,
                                             nodes.node("node-a").version(),
-                                            System.currentTimeMillis()),
+                                            System.currentTimeMillis(),
+                                            0),
                                     token,
                                     original,
                                     source(release.get()));

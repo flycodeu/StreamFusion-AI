@@ -51,6 +51,19 @@ describe('diagnostic and audit labels', () => {
     expect(eventResult({ ...media, state: 'FUTURE_STATE', result: null })).toBe('FUTURE_STATE')
     expect(eventResult({ ...media, state: null, result: null })).toBe('状态未确认')
   })
+  it('labels the scenario, category and task operations written to the audit log', () => {
+    expect(moduleNames.ALGO_SCENARIO).toBe('算法场景')
+    expect(actionNames.SCENARIO_CREATE).toBe('新建算法场景')
+    expect(actionNames.SCENARIO_UPDATE).toBe('修改算法场景')
+    for (const [prefix, actions] of Object.entries({
+      SCENARIO: ['ENABLE', 'DISABLE', 'DELETE'],
+      SCENARIO_CATEGORY: ['CREATE', 'UPDATE', 'DELETE'],
+      TASK: ['CREATE', 'DRAFT', 'PUBLISH', 'START', 'STOP', 'DELETE'],
+    })) {
+      for (const action of actions)
+        expect(actionNames[`${prefix}_${action}`]).toMatch(/[\u4e00-\u9fff]/)
+    }
+  })
   it('covers camera modules, operations and safe change fields', () => {
     for (const name of [
       'CAMERA',

@@ -4,15 +4,17 @@ export function findMenuPagePath(
   routes: readonly MenuRoute[],
   componentKey: string,
   moduleKey?: string,
+  visibleOnly = false,
 ): string | null {
   for (const route of routes) {
+    if (visibleOnly && !route.visible) continue
     if (
       route.type === 'PAGE' &&
       route.componentKey === componentKey &&
       (moduleKey === undefined || route.moduleKey === moduleKey)
     )
       return route.path
-    const child = findMenuPagePath(route.children, componentKey, moduleKey)
+    const child = findMenuPagePath(route.children, componentKey, moduleKey, visibleOnly)
     if (child) return child
   }
   return null

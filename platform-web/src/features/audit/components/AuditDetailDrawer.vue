@@ -266,16 +266,16 @@ async function copyIdentifier(value: string | null | undefined, label: string): 
 <style scoped>
 .audit-detail {
   min-height: 120px;
-  color: #334155;
-  font-size: 14px;
+  color: var(--sf-text-regular);
+  font-size: var(--sf-fs-body);
   line-height: 1.6;
 }
 .audit-summary {
   padding: 16px;
   margin-bottom: 20px;
-  background: #f8fafc;
-  border: 1px solid #e2e8f0;
-  border-radius: 8px;
+  background: var(--sf-surface-subtle);
+  border: 1px solid var(--sf-border);
+  border-radius: var(--sf-radius-md);
 }
 .audit-summary-heading {
   display: flex;
@@ -287,19 +287,19 @@ async function copyIdentifier(value: string | null | undefined, label: string): 
   flex: 1;
   min-width: 120px;
   margin: 0;
-  color: #0f172a;
-  font-size: 16px;
+  color: var(--sf-text-primary);
+  font-size: var(--sf-fs-section);
   font-weight: 600;
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
 .audit-module {
   padding: 2px 7px;
-  border: 1px solid #e2e8f0;
+  border: 1px solid var(--sf-border);
   border-radius: 4px;
-  background: #fff;
-  color: #475569;
-  font-size: 12px;
+  background: var(--sf-surface);
+  color: var(--sf-text-regular);
+  font-size: var(--sf-fs-caption);
   font-weight: 500;
   overflow-wrap: anywhere;
 }
@@ -307,22 +307,22 @@ async function copyIdentifier(value: string | null | undefined, label: string): 
   flex-shrink: 0;
   padding: 2px 10px;
   margin-left: auto;
-  border: 1px solid #e2e8f0;
-  border-radius: 99px;
-  background: #f1f5f9;
-  color: #475569;
-  font-size: 12px;
+  border: 1px solid var(--sf-border);
+  border-radius: var(--sf-radius-pill);
+  background: var(--sf-surface-muted);
+  color: var(--sf-text-regular);
+  font-size: var(--sf-fs-caption);
   font-weight: 500;
 }
 .audit-result.is-success {
-  background: #ecfdf5;
-  border-color: #a7f3d0;
-  color: #059669;
+  background: var(--sf-success-soft);
+  border-color: var(--sf-success-border);
+  color: var(--sf-success);
 }
 .audit-result.is-failure {
-  background: #fef2f2;
-  border-color: #fecaca;
-  color: #b91c1c;
+  background: var(--sf-danger-soft);
+  border-color: var(--sf-danger-border);
+  color: var(--el-color-danger-dark-2);
 }
 .audit-summary-reason {
   display: flex;
@@ -330,10 +330,10 @@ async function copyIdentifier(value: string | null | undefined, label: string): 
   gap: 10px;
   margin: 12px 0 0;
   padding: 8px 10px;
-  border-radius: 6px;
-  background: #fef2f2;
-  color: #b91c1c;
-  font-size: 13px;
+  border-radius: var(--sf-radius-sm);
+  background: var(--sf-danger-soft);
+  color: var(--el-color-danger-dark-2);
+  font-size: var(--sf-fs-sub);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -348,8 +348,8 @@ async function copyIdentifier(value: string | null | undefined, label: string): 
   padding: 0;
   margin: 12px 0 0;
   list-style: none;
-  color: #64748b;
-  font-size: 13px;
+  color: var(--sf-text-secondary);
+  font-size: var(--sf-fs-sub);
 }
 .audit-summary-meta li {
   display: flex;
@@ -360,7 +360,7 @@ async function copyIdentifier(value: string | null | undefined, label: string): 
   content: '';
   height: 10px;
   margin: 0 10px;
-  border-left: 1px solid #cbd5e1;
+  border-left: 1px solid var(--sf-border-strong);
 }
 .audit-object-info,
 .audit-technical-fields {
@@ -374,16 +374,16 @@ async function copyIdentifier(value: string | null | undefined, label: string): 
 }
 .audit-object-info {
   padding-bottom: 16px;
-  border-bottom: 1px dashed #e2e8f0;
+  border-bottom: 1px dashed var(--sf-border);
 }
 .audit-object-info dt {
   margin-bottom: 4px;
-  color: #64748b;
-  font-size: 13px;
+  color: var(--sf-text-secondary);
+  font-size: var(--sf-fs-sub);
 }
 .audit-object-info dd {
   margin: 0;
-  color: #1e293b;
+  color: var(--sf-text-primary);
   line-height: 24px;
   overflow-wrap: anywhere;
 }
@@ -400,10 +400,10 @@ async function copyIdentifier(value: string | null | undefined, label: string): 
 }
 .audit-identifier code {
   min-width: 0;
-  color: #64748b;
-  font:
-    12px/24px Consolas,
-    monospace;
+  color: var(--sf-text-secondary);
+  font-family: var(--sf-font-mono);
+  font-size: var(--sf-fs-caption);
+  line-height: 24px;
   overflow-wrap: anywhere;
   user-select: all;
 }
@@ -418,7 +418,7 @@ async function copyIdentifier(value: string | null | undefined, label: string): 
   border: 0;
   border-radius: 4px;
   background: transparent;
-  color: #94a3b8;
+  color: var(--sf-text-muted);
   cursor: pointer;
   transition:
     background 0.15s ease,
@@ -429,31 +429,31 @@ async function copyIdentifier(value: string | null | undefined, label: string): 
   height: 14px;
 }
 .audit-copy:hover {
-  background: #e2e8f0;
-  color: #334155;
+  background: var(--sf-border);
+  color: var(--sf-text-regular);
 }
 .audit-copy:focus-visible,
 .audit-technical summary:focus-visible {
-  outline: 2px solid #2563eb;
+  outline: 2px solid var(--sf-primary);
   outline-offset: 3px;
 }
 .detail-section-title {
   margin: 20px 0 10px;
-  color: #1e293b;
-  font-size: 14px;
+  color: var(--sf-text-primary);
+  font-size: var(--sf-fs-body);
   font-weight: 600;
 }
 .audit-changes {
   overflow: hidden;
-  border: 1px solid #e2e8f0;
-  border-radius: 6px;
+  border: 1px solid var(--sf-border);
+  border-radius: var(--sf-radius-sm);
 }
 .audit-changes :deep(.el-table) {
-  --el-table-border-color: #f1f5f9;
-  --el-table-header-bg-color: #f8fafc;
-  --el-table-header-text-color: #475569;
-  --el-table-row-hover-bg-color: #f8fafc;
-  font-size: 13px;
+  --el-table-border-color: var(--sf-border-light);
+  --el-table-header-bg-color: var(--sf-surface-subtle);
+  --el-table-header-text-color: var(--sf-text-regular);
+  --el-table-row-hover-bg-color: var(--sf-surface-subtle);
+  font-size: var(--sf-fs-sub);
 }
 .audit-changes :deep(.el-table__inner-wrapper::before) {
   display: none;
@@ -470,9 +470,9 @@ async function copyIdentifier(value: string | null | undefined, label: string): 
 }
 .audit-technical {
   margin-top: 20px;
-  border-radius: 8px;
-  background: #f8fafc;
-  font-size: 13px;
+  border-radius: var(--sf-radius-md);
+  background: var(--sf-surface-subtle);
+  font-size: var(--sf-fs-sub);
 }
 .audit-technical > summary {
   display: flex;
@@ -480,7 +480,7 @@ async function copyIdentifier(value: string | null | undefined, label: string): 
   justify-content: space-between;
   gap: 12px;
   padding: 12px 14px;
-  color: #475569;
+  color: var(--sf-text-regular);
   font-weight: 500;
   cursor: pointer;
   list-style: none;
@@ -494,8 +494,8 @@ async function copyIdentifier(value: string | null | undefined, label: string): 
   width: 6px;
   height: 6px;
   margin-right: 3px;
-  border-right: 1px solid #94a3b8;
-  border-bottom: 1px solid #94a3b8;
+  border-right: 1px solid var(--sf-text-muted);
+  border-bottom: 1px solid var(--sf-text-muted);
   transform: rotate(45deg);
 }
 .audit-technical[open] > summary::after {
@@ -517,7 +517,7 @@ async function copyIdentifier(value: string | null | undefined, label: string): 
   grid-column: 1 / -1;
 }
 .audit-technical-field dt {
-  color: #64748b;
+  color: var(--sf-text-secondary);
 }
 .audit-technical-field dd {
   margin: 0;
@@ -528,7 +528,7 @@ async function copyIdentifier(value: string | null | undefined, label: string): 
 .diagnostic-json summary {
   width: fit-content;
   cursor: pointer;
-  color: #475569;
+  color: var(--sf-text-regular);
 }
 .diagnostic-json pre {
   max-height: 240px;
@@ -537,14 +537,14 @@ async function copyIdentifier(value: string | null | undefined, label: string): 
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   padding: 12px;
-  border-radius: 6px;
+  border-radius: var(--sf-radius-sm);
   background: #0f172a;
   color: #e2e8f0;
   scrollbar-width: thin;
   scrollbar-color: #475569 #0f172a;
-  font:
-    12px/1.7 Consolas,
-    monospace;
+  font-family: var(--sf-font-mono);
+  font-size: var(--sf-fs-caption);
+  line-height: 1.7;
 }
 .audit-detail-actions {
   display: flex;
@@ -556,16 +556,16 @@ async function copyIdentifier(value: string | null | undefined, label: string): 
   height: 28px;
   margin: 0;
   padding: 0 12px;
-  border-color: #dbe2ea;
-  border-radius: 6px;
-  background: #fff;
-  color: #334155;
-  font-size: 12px;
+  border-color: var(--sf-border);
+  border-radius: var(--sf-radius-sm);
+  background: var(--sf-surface);
+  color: var(--sf-text-regular);
+  font-size: var(--sf-fs-caption);
 }
 .audit-detail-actions :deep(.el-button:hover) {
-  border-color: #cbd5e1;
-  background: #f8fafc;
-  color: #0f172a;
+  border-color: var(--sf-border-strong);
+  background: var(--sf-surface-subtle);
+  color: var(--sf-text-primary);
 }
 @media (max-width: 640px) {
   .audit-object-info,

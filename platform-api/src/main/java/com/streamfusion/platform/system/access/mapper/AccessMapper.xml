@@ -33,12 +33,14 @@
         ORDER BY r.code
     </select>
 
+    <sql id="superAdminMembership">
+        SELECT 1 FROM sys_user_role ur
+        JOIN sys_role r ON r.id = ur.role_id
+        WHERE ur.user_id = #{userId} AND r.code = 'SUPER_ADMIN' AND r.status = 'ENABLED'
+    </sql>
+
     <select id="isSuperAdmin" resultType="boolean">
-        SELECT EXISTS (
-            SELECT 1 FROM sys_user_role ur
-            JOIN sys_role r ON r.id = ur.role_id
-            WHERE ur.user_id = #{userId} AND r.code = 'SUPER_ADMIN' AND r.status = 'ENABLED'
-        )
+        SELECT EXISTS (<include refid="superAdminMembership"/>)
     </select>
 
     <select id="findRolesForUsers" resultMap="userRoleAssignment">
@@ -97,6 +99,9 @@
             SELECT 1
             <include refid="activePageSource"/>
               AND m.module_key = #{module}
+              <if test="module == 'watermark'">
+                  AND EXISTS (<include refid="superAdminMembership"/>)
+              </if>
         )
     </select>
 

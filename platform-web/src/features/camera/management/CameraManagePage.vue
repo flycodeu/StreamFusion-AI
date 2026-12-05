@@ -1,11 +1,10 @@
 <script setup lang="ts">
 /** 相机管理工作台主页面：协调左侧分组树、设备分页表格、批量删除、详单抽屉及接入向导。 */
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { sessionState } from '../../../session/state'
 import { findPreviewPath } from '../../../router/menuPath'
 import { useDeviceRefresh } from '../status/runs/useDeviceRefresh'
-import PlanDialog from '../status/plans/PlanDialog.vue'
 import {
   ElButton,
   ElCheckbox,
@@ -31,18 +30,24 @@ import { confirmDanger } from '../../../utils/confirm'
 import { lifecycleLabels } from '../model/presentation'
 import CameraDeviceTable from '../device/components/CameraDeviceTable.vue'
 import MobileDeviceList from '../device/components/MobileDeviceList.vue'
-import CameraAddDialog from '../access/wizard/CameraAddDialog.vue'
-import ImportTasksDialog from '../access/jobs/ImportTasksDialog.vue'
-import DeviceDetailPanel from '../device/DeviceDetailPanel.vue'
 import CameraGroupSidebar from '../groups/CameraGroupSidebar.vue'
-import GroupEditor from '../groups/GroupEditor.vue'
 import CameraWorkspaceHeader from './CameraWorkspaceHeader.vue'
-import DeviceMoveDialog from '../device/components/DeviceMoveDialog.vue'
-import DeviceEditor from '../device/components/DeviceEditor.vue'
-import DeviceDeleteDialog from '../device/components/DeviceDeleteDialog.vue'
 import { getGroupTree, deleteGroup } from '../groups/api/api'
 import type { CameraGroup } from '../groups/api/types'
 import './camera-manage.css'
+
+const PlanDialog = defineAsyncComponent(() => import('../status/plans/PlanDialog.vue'))
+const CameraAddDialog = defineAsyncComponent(() => import('../access/wizard/CameraAddDialog.vue'))
+const ImportTasksDialog = defineAsyncComponent(() => import('../access/jobs/ImportTasksDialog.vue'))
+const DeviceDetailPanel = defineAsyncComponent(() => import('../device/DeviceDetailPanel.vue'))
+const GroupEditor = defineAsyncComponent(() => import('../groups/GroupEditor.vue'))
+const DeviceMoveDialog = defineAsyncComponent(
+  () => import('../device/components/DeviceMoveDialog.vue'),
+)
+const DeviceEditor = defineAsyncComponent(() => import('../device/components/DeviceEditor.vue'))
+const DeviceDeleteDialog = defineAsyncComponent(
+  () => import('../device/components/DeviceDeleteDialog.vue'),
+)
 
 defineOptions({ name: 'CameraManage' })
 const props = withDefaults(defineProps<{ focusGroups?: boolean }>(), { focusGroups: false })

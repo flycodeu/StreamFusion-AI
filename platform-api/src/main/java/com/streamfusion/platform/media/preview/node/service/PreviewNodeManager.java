@@ -21,8 +21,10 @@ import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -53,7 +55,8 @@ public final class PreviewNodeManager {
             PreviewNodeConnection connection,
             PreviewControl.Snapshot snapshot,
             Long expectedVersion,
-            long checkedAt) {}
+            long checkedAt,
+            long generation) {}
 
     public record ConnectionInput(
             String nodeId,
@@ -68,7 +71,11 @@ public final class PreviewNodeManager {
     public record Policy(String mode, int priority, PreviewBudget budget, long version) {}
 
     public record PolicyChange(
-            String nodeId, Policy policy, PreviewControl.Snapshot snapshot, long checkedAt) {}
+            String nodeId,
+            Policy policy,
+            PreviewControl.Snapshot snapshot,
+            long checkedAt,
+            long generation) {}
 
     public record NodeStatus(
             String nodeId,
@@ -92,6 +99,28 @@ public final class PreviewNodeManager {
             PreviewControl.Snapshot observation,
             PreviewAdmissionProtection.Observation protection,
             OpsNodeSource opsSource) {}
+
+    private final Set<String> maintaining = new HashSet<>();
+    private final Map<String, Long> maintenanceGenerations = new HashMap<>();
+
+    public synchronized long maintenanceGeneration(String id) {
+        if (maintaining.contains(id)) throw new PreviewFailure("NODE_DRAIN_REQUIRED");
+        return maintenanceGenerations.getOrDefault(id, 0L);
+    }
+
+    synchronized void beginMaintenance(String id) {
+        if (!maintaining.add(id)) throw new PreviewFailure("NODE_DRAIN_REQUIRED");
+    }
+
+    synchronized void endMaintenance(String id) {
+        maintaining.remove(id);
+        maintenanceGenerations.merge(id, 1L, Long::sum);
+    }
+
+    public synchronized void requireGeneration(String id, long expected) {
+        if (maintenanceGeneration(id) != expected)
+            throw new PreviewFailure("NODE_CONFIGURATION_CHANGED");
+    }
 
     final Set<String> localViewers = new HashSet<>();
     private final PreviewNodeRepository repository;
@@ -266,6 +295,7 @@ public final class PreviewNodeManager {
     }
 
     public Registration registration(PreviewNodeConnection connection) {
+        long generation = maintenanceGeneration(connection.nodeId());
         var old = repository.node(connection.nodeId());
         if (old != null && "REMOTE".equals(old.mode()))
             throw new PreviewFailure("NODE_DRAIN_REQUIRED");
@@ -279,10 +309,12 @@ public final class PreviewNodeManager {
                 connection,
                 snapshot,
                 old == null ? null : old.version(),
-                System.currentTimeMillis());
+                System.currentTimeMillis(),
+                generation);
     }
 
     public synchronized View register(Registration candidate) {
+        requireGeneration(candidate.connection().nodeId(), candidate.generation());
         var old = repository.node(candidate.connection().nodeId());
         if (System.currentTimeMillis() - candidate.checkedAt() > 5000
                 || old != null && old.mode().equals("REMOTE")
@@ -317,7 +349,11 @@ public final class PreviewNodeManager {
     }
 
     public record ModeChange(
-            String mode, long version, PreviewControl.Snapshot snapshot, long checkedAt) {}
+            String mode,
+            long version,
+            PreviewControl.Snapshot snapshot,
+            long checkedAt,
+            long generation) {}
 
     public ModeChange checkMode(String mode, long version) {
         if (repository.nodes().stream().filter(n -> !n.local()).count() > 1)
@@ -328,11 +364,12 @@ public final class PreviewNodeManager {
                 || mode == null
                 || !Set.of("LOCAL", "REMOTE", "DRAINING").contains(mode))
             throw new PreviewFailure("NODE_CONFIGURATION_CHANGED");
+        long generation = maintenanceGeneration(node.nodeId());
         var snapshot =
                 mode.equals("DRAINING")
                         ? null
                         : inspect(node, PreviewDeadline.after(Duration.ofSeconds(4)));
-        return new ModeChange(mode, version, snapshot, System.currentTimeMillis());
+        return new ModeChange(mode, version, snapshot, System.currentTimeMillis(), generation);
     }
 
     public synchronized View changeMode(ModeChange change) {
@@ -341,6 +378,7 @@ public final class PreviewNodeManager {
                 || node.version() != change.version()
                 || System.currentTimeMillis() - change.checkedAt() > 5000)
             throw new PreviewFailure("NODE_CONFIGURATION_CHANGED");
+        requireGeneration(node.nodeId(), change.generation());
         String mode = change.mode();
         if (!node.mode().equals(mode)) {
             if (mode.equals("REMOTE")) {
@@ -378,6 +416,7 @@ public final class PreviewNodeManager {
     }
 
     public PolicyChange checkPolicy(String id, Policy p) {
+        long generation = maintenanceGeneration(id);
         var node = repository.node(id);
         if (node == null
                 || p == null
@@ -415,10 +454,11 @@ public final class PreviewNodeManager {
                 && (p.budget().maxViewers() > limits.maxSessions()
                         || p.budget().maxTranscodes() > limits.maxTranscodes()))
             throw new PreviewFailure("NODE_BUDGET_MISMATCH");
-        return new PolicyChange(id, p, observed, System.currentTimeMillis());
+        return new PolicyChange(id, p, observed, System.currentTimeMillis(), generation);
     }
 
     public synchronized void policy(PolicyChange change) {
+        requireGeneration(change.nodeId(), change.generation());
         var node = repository.node(change.nodeId());
         var p = change.policy();
         if (node == null

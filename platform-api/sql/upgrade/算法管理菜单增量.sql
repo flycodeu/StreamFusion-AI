@@ -22,9 +22,9 @@ SELECT 1200,NULL,'算法管理','DIRECTORY','analysis',10,TRUE,TRUE WHERE NOT EX
 UPDATE sys_menu SET name='算法管理',version=version+1 WHERE id=1200 AND name<>'算法管理';
 INSERT INTO sys_menu(id,parent_id,name,type,route_name,path,component_key,module_key,icon,sort_order,visible,enabled)
 SELECT p.id,1200,p.name,'PAGE',p.route_name,p.path,p.component_key,p.module_key,p.icon,p.sort_order,TRUE,TRUE FROM (
-    SELECT 1202 id,'任务管理' name,'AlgorithmTasks' route_name,'/algorithm/tasks' path,'/algorithm/Tasks' component_key,'algorithm_task' module_key,'analysis' icon,0 sort_order
-    UNION ALL SELECT 1107,'场景管理','AlgorithmScenarios','/algorithm/scenarios','/algorithm/Scenarios','algorithm_catalog','analysis',1
-    UNION ALL SELECT 1201,'分类管理','AlgorithmCategories','/algorithm/categories','/algorithm/Categories','algorithm_category','menu',2
+    SELECT 1202 id,'任务管理' name,'AlgorithmTasks' route_name,'/algorithm/tasks' path,'/algorithm/Tasks' component_key,'algorithm_task' module_key,'operation' icon,0 sort_order
+    UNION ALL SELECT 1107,'场景管理','AlgorithmScenarios','/algorithm/scenarios','/algorithm/Scenarios','algorithm_catalog','grid',1
+    UNION ALL SELECT 1201,'分类管理','AlgorithmCategories','/algorithm/categories','/algorithm/Categories','algorithm_category','folder',2
 ) p WHERE NOT EXISTS(SELECT 1 FROM sys_menu m WHERE m.id=p.id);
 UPDATE sys_menu SET sort_order=CASE id WHEN 1202 THEN 0 WHEN 1107 THEN 1 ELSE 2 END,version=version+1
 WHERE id IN (1202,1107,1201) AND sort_order<>CASE id WHEN 1202 THEN 0 WHEN 1107 THEN 1 ELSE 2 END;

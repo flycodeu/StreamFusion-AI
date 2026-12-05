@@ -130,8 +130,7 @@ class StorageFolderSnapshotScanner {
                 // SeaweedFS may remove an empty parent automatically after deleting its final
                 // child.
                 if (marker && ex.status() == 404) {
-                    row.setStatus("ABSENT");
-                    items.updateById(row);
+                    recordStatus(task, row, "ABSENT", null);
                     continue;
                 }
                 throw ex;
@@ -143,24 +142,31 @@ class StorageFolderSnapshotScanner {
                     "DELETING",
                     Map.of("deleted", deleted, "total", candidates.size(), "prefix", folderPrefix),
                     null);
-            row.setStatus("SENDING");
-            items.updateById(row);
+            recordStatus(task, row, "SENDING", null);
             try {
                 if (marker) s3.deleteEmptyMarker(instance, scope.getBucket(), object);
                 else s3.deleteSelected(instance, scope.getBucket(), object);
             } catch (StorageRemoteException failure) {
                 if (failure.status() != 0) {
-                    row.setStatus("FAILED");
-                    row.setReasonCode(failure.reason());
-                    items.updateById(row);
+                    recordStatus(task, row, "FAILED", failure.reason());
                 }
                 throw failure;
             }
-            row.setStatus("DELETED");
-            items.updateById(row);
+            recordStatus(task, row, "DELETED", null);
             deleted++;
         }
         return deleted;
+    }
+
+    private void recordStatus(
+            StorageTask task, StorageCleanupItem row, String status, String reason) {
+        tasks.writeWhileOwned(
+                task,
+                () -> {
+                    row.setStatus(status);
+                    row.setReasonCode(reason);
+                    items.updateById(row);
+                });
     }
 
     boolean isFolderEmpty(StorageInstance instance, StorageScope scope, String folderPrefix) {
