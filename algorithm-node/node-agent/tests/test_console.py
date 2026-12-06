@@ -9,7 +9,9 @@ from app.resources.views import sampler
 pytestmark = pytest.mark.django_db
 
 
-def test_login_direct_roles_and_revoke(client, monkeypatch):
+def test_login_direct_roles_and_revoke(client, monkeypatch, caplog):
+    import logging
+
     user = NodeUser.objects.create_superuser("admin", password="nodePass123")
     viewer = NodeUser.objects.create_user("view", password="viewPass123")
     monkeypatch.setattr(
@@ -17,16 +19,36 @@ def test_login_direct_roles_and_revoke(client, monkeypatch):
     )
     assert client.get("/").url == "/node/"
     assert "login" in client.get("/node/").url
-    response = client.post(
-        reverse("admin:login"), {"username": "admin", "password": "nodePass123"}, follow=True
-    )
+    with caplog.at_level(logging.INFO):
+        Client().post(reverse("admin:login"), {"username": "admin", "password": "wrongPass123"})
+        response = client.post(
+            reverse("admin:login"), {"username": "admin", "password": "nodePass123"}, follow=True
+        )
+    logs_text = "\n".join(rec.getMessage() for rec in caplog.records)
+    assert "action=auth.login result=fail user=admin" in logs_text
+    assert "action=auth.login result=ok user=admin" in logs_text
+    assert "user=admin" in logs_text
+    assert "nodePass123" not in logs_text and "wrongPass123" not in logs_text
     html = response.content.decode()
     assert response.status_code == 200 and "资源总览" in html
     assert "实时资源趋势" in html and "核心服务与进程" in html
     assert "修改密码" in html and "退出登录" in html
     assert "系统管理" in html and "环境配置" in html
+    assert "sf-sidebar-collapsed" in html and "sf-nav-child-icon" in html
+    assert "console/favicon.svg" in html
+    app_index = client.get("/node/accounts/")
+    app_html = app_index.content.decode()
+    assert app_index.status_code == 200
+    assert "console/node.css" in app_html
+    assert app_html.index("unfold/css/styles.css") < app_html.index("console/node.css")
     users = reverse("admin:accounts_nodeuser_changelist")
-    assert client.get(users).status_code == 200
+    users_res = client.get(users)
+    assert users_res.status_code == 200
+    users_html = users_res.content.decode()
+    assert "新增账号" in users_html and "sf-accounts-bar" in users_html
+    assert "支持按角色、状态筛选或批量撤销会话与解锁" not in users_html
+    assert 'href="/node/accounts/"' not in users_html
+    assert 'class="addlink' not in users_html
     second = Client()
     assert second.login(username="admin", password="nodePass123")
     assert "login" in client.get(users).url
@@ -51,7 +73,12 @@ def test_add_reset_disable_and_lock(client):
     client.login(username="admin", password="nodePass123")
     add = reverse("admin:accounts_nodeuser_add")
     url = reverse("admin:accounts_nodeuser_changelist")
-    assert client.get(add).status_code == 200
+    add_res = client.get(add)
+    assert add_res.status_code == 200
+    add_html = add_res.content.decode()
+    assert "console/node.css" in add_html
+    assert "创建账号后，可在编辑页面调整启用状态" in add_html
+    assert "After you've created a user" not in add_html
     invalid = client.post(add, {"username": "abc", "password1": "1234567", "password2": "1234567"})
     assert invalid.status_code == 200 and not NodeUser.objects.filter(username="abc").exists()
     data = {"username": "reader", "password1": "readPass123", "password2": "readPass123"}
@@ -90,6 +117,7 @@ def test_csrf_static_and_password_policy(caplog):
     assert f'href="{login}"' in rejected.content.decode()
     with caplog.at_level(logging.INFO, logger="streamfusion.request"):
         assert strict.get("/node/static/console/node.css").status_code == 200
+    assert strict.get("/node/static/console/favicon.svg").status_code == 200
     assert any("route=<static>" in rec.getMessage() for rec in caplog.records)
     assert all("node.css" not in rec.getMessage() for rec in caplog.records)
     for value in ["1234567", "a" * 13]:

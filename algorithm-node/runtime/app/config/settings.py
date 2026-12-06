@@ -34,6 +34,7 @@ class Settings(ProfileSettings):
     )
     log_max_bytes: int = Field(default=10 * 1024 * 1024, ge=1024, le=100 * 1024 * 1024)
     log_backups: int = Field(default=5, ge=1, le=10)
+    log_retention_days: int = Field(default=7, ge=1, le=365)
     docs_enabled: bool = True
 
     @field_validator("host")

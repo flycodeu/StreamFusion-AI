@@ -186,6 +186,10 @@ def run(environment: str, check: bool) -> None:
     state = root / "bootstrap"
     prepare_state(state)
     ff, gst = media(cfg.ffmpeg_bin, cfg.gstreamer_bin)
+    runtime_work = Path(rt[2])
+    if not WINDOWS and runtime_work == RUNTIME / ".run":
+        if "runtime" in pending or (root / "runtime" / "logs").is_dir():
+            runtime_work = root / "runtime"
     agent_env = dict(
         common,
         SF_AGENT_HOST=cfg.host,
@@ -197,6 +201,7 @@ def run(environment: str, check: bool) -> None:
         SF_AGENT_S3_HOST=endpoints["seaweedfs"].host,
         SF_AGENT_S3_PORT=str(endpoints["seaweedfs"].port),
         SF_AGENT_RUNTIME_PORT=str(rt[1]),
+        SF_AGENT_RUNTIME_LOG_DIR=str(cfg.runtime_log_dir or runtime_work / "logs"),
     )
     if not WINDOWS:
         for name in ("node-agent", "runtime"):
@@ -236,9 +241,7 @@ def run(environment: str, check: bool) -> None:
             else:
                 env.update(SF_RUNTIME_HOST=rt[0], SF_RUNTIME_PORT=str(rt[1]))
                 if not WINDOWS:
-                    env["SF_RUNTIME_WORK_DIR"] = str(
-                        root / "runtime" if Path(rt[2]) == RUNTIME / ".run" else rt[2]
-                    )
+                    env["SF_RUNTIME_WORK_DIR"] = str(runtime_work)
             command = [str(python(cwd)), "-m", "app"]
         plans.append((target, bind, command, cwd, env, extra, state))
     for target, bind, command, cwd, env, extra, directory in plans:

@@ -7,11 +7,11 @@ import sys
 import traceback
 from contextvars import ContextVar
 from datetime import datetime
-from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from typing import Any
 
 from app.config.settings import DEFAULT_LOG_TIMEZONE
+from app.diagnostics.archive import DatedLogHandler
 
 trace_id: ContextVar[str] = ContextVar("trace_id", default="-")
 TRACE_PATTERN = re.compile(r"^[a-f0-9]{32}$")
@@ -141,12 +141,13 @@ def configure_logging(
     max_bytes: int,
     backups: int,
     log_timezone: str = DEFAULT_LOG_TIMEZONE,
+    retention_days: int = 7,
 ) -> tuple[list[logging.Handler], int]:
     log_dir = work_dir / "logs"
     log_dir.mkdir(parents=True, exist_ok=True)
     console = logging.StreamHandler(sys.stderr)
-    file_handler = RotatingFileHandler(
-        log_dir / f"{service}.log", maxBytes=max_bytes, backupCount=backups, encoding="utf-8"
+    file_handler = DatedLogHandler(
+        log_dir, service, max_bytes, backups, retention_days, log_timezone
     )
     root = logging.getLogger()
     previous = (list(root.handlers), root.level)

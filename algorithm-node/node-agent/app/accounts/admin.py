@@ -1,3 +1,4 @@
+import logging
 from typing import TYPE_CHECKING, Any
 
 from django.contrib import admin, messages
@@ -12,6 +13,8 @@ from unfold.decorators import display
 from unfold.forms import AdminPasswordChangeForm, UserChangeForm, UserCreationForm
 
 from app.accounts.models import NodeUser
+
+AUDIT = logging.getLogger("streamfusion.audit")
 
 if TYPE_CHECKING:
     BaseUserAdmin = UserAdmin[NodeUser]
@@ -42,6 +45,9 @@ class AccountAdmin(BaseUserAdmin, ModelAdmin):
     add_form = NodeUserForm
     form = NodeUserChangeForm
     change_password_form = AdminPasswordChangeForm
+    show_add_link = False
+    list_before_template = "accounts/list_toolbar.html"  # type: ignore[assignment]
+    add_form_template = "accounts/add_form.html"
     list_display = ("username", "role_badge", "account_status", "session_status", "last_login")
     search_fields = ("username",)
     list_filter = ("is_active", "is_superuser")
@@ -96,14 +102,28 @@ class AccountAdmin(BaseUserAdmin, ModelAdmin):
     def save_model(self, request: HttpRequest, obj: Model, form: Any, change: bool) -> None:
         if not isinstance(obj, NodeUser):
             raise TypeError("Expected node user")
+        actor = str(getattr(request.user, "username", "") or "-")
         if not change:
             super().save_model(request, obj, form, change)
+            AUDIT.info(
+                "action=account.create actor=%s target=%s role=%s result=ok",
+                actor,
+                obj.username,
+                "admin" if obj.is_superuser else "viewer",
+            )
             return
         fields = {"username", "is_active", "is_superuser"}.intersection(form.changed_data)
+        changed = sorted(fields)
         if fields.intersection({"is_active", "is_superuser"}):
             obj.session_key = ""
             fields.add("session_key")
         obj.save(update_fields=fields)
+        AUDIT.info(
+            "action=account.update actor=%s target=%s fields=%s result=ok",
+            actor,
+            obj.username,
+            ",".join(changed) or "-",
+        )
 
     @admin.action(description="撤销所选账号的会话", permissions=["change"])
     @transaction.atomic
@@ -115,6 +135,11 @@ class AccountAdmin(BaseUserAdmin, ModelAdmin):
         for account in targets:
             self.log_change(request, account, "撤销会话")
         count = targets.update(session_key="")
+        AUDIT.info(
+            "action=account.revoke_sessions actor=%s count=%d result=ok",
+            str(getattr(request.user, "username", "") or "-"),
+            count,
+        )
         self.message_user(request, f"已撤销 {count} 个账号的会话。", messages.SUCCESS)
 
     @admin.action(description="解除登录锁定", permissions=["change"])
@@ -124,4 +149,9 @@ class AccountAdmin(BaseUserAdmin, ModelAdmin):
         for account in targets:
             self.log_change(request, account, "解除登录锁定")
         count = queryset.update(failed_count=0, locked_until=None)
+        AUDIT.info(
+            "action=account.unlock actor=%s count=%d result=ok",
+            str(getattr(request.user, "username", "") or "-"),
+            count,
+        )
         self.message_user(request, f"已解除 {count} 个账号的登录锁定。", messages.SUCCESS)

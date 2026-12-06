@@ -12,9 +12,12 @@ from unfold.sites import UnfoldAdminSite
 
 from app.accounts.admin import AccountAdmin
 from app.accounts.models import NodeUser
+from app.diagnostics import bundle as diagnostic_bundle
 from app.environment.views import overview, probe_api
+from app.logs import views as log_views
 from app.resources.instance import sampler
 from app.resources.views import snapshot_api
+from app.tasks import views as task_views
 
 
 def can_manage_accounts(request: HttpRequest) -> bool:
@@ -64,6 +67,22 @@ class NodeSite(UnfoldAdminSite):
 
     def get_urls(self) -> list[URLPattern | URLResolver]:
         return [
+            path(
+                "tasks/",
+                self.admin_view(partial(task_views.overview, admin_site=self)),
+                name="node_tasks",
+            ),
+            path(
+                "api/diagnostics/export/",
+                self.admin_view(diagnostic_bundle.export_view),
+                name="diagnostics_export",
+            ),
+            path(
+                "logs/",
+                self.admin_view(partial(log_views.overview, admin_site=self)),
+                name="node_logs",
+            ),
+            path("logs/download/", self.admin_view(log_views.download), name="node_log_download"),
             path(
                 "environment/",
                 self.admin_view(partial(overview, admin_site=self)),

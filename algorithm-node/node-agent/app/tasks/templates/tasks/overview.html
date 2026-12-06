@@ -1,0 +1,179 @@
+{% extends "unfold/layouts/base.html" %}
+{% load static %}
+{% block is_fullwidth %}1{% endblock %}
+{% block content %}
+<div class="sf-page" data-tasks-board>
+  <!-- Top Card: Platform Sync & Node Capabilities -->
+  <section class="sf-card sf-panel-card" aria-label="平台同步与节点能力">
+    <div class="sf-panel-head">
+      <div class="sf-panel-title-wrap">
+        <h2>平台同步状态</h2>
+        <span class="sf-meta-text">{{ node_platform_mode }}</span>
+      </div>
+      <span class="sf-status-inline">
+        {% if not platform_origin %}
+          <span class="sf-dot is-muted"></span>
+          <span>未接入平台（单机模式）</span>
+        {% elif sync_status.lastError %}
+          <span class="sf-dot is-warn"></span>
+          <span>同步异常（{{ sync_status.retrySeconds|default:1 }}s 后重试）</span>
+        {% elif sync_status.registered %}
+          <span class="sf-dot is-ok"></span>
+          <span>已注册同步</span>
+        {% else %}
+          <span class="sf-dot is-warn"></span>
+          <span>等待注册</span>
+        {% endif %}
+      </span>
+    </div>
+
+    <div class="sf-task-sync-grid">
+      <div class="sf-task-kv">
+        <span>平台地址</span>
+        <code>{{ platform_origin|default:"—" }}</code>
+      </div>
+      <div class="sf-task-kv">
+        <span>节点标识</span>
+        <code>{{ node_id|default:"—" }}</code>
+      </div>
+      <div class="sf-task-kv">
+        <span>最近同步版本</span>
+        <code>{% if sync_status.revision != None %}rev {{ sync_status.revision }}{% else %}—{% endif %}</code>
+      </div>
+      <div class="sf-task-kv">
+        <span>最近同步时间</span>
+        <code>{{ sync_status.lastSyncAt|default:"—" }}</code>
+      </div>
+    </div>
+
+    {% if sync_status.lastError %}
+      <div class="sf-advice-banner is-warn">最近同步异常：<code>{{ sync_status.lastError }}</code></div>
+    {% endif %}
+
+    {% if scenarios %}
+      <div class="sf-task-scenarios">
+        <span class="sf-meta-text">已声明场景：</span>
+        {% for code, ver in scenarios %}
+          <span class="sf-scenario-chip"><code>{{ code }}</code><span>{{ ver }}</span></span>
+        {% endfor %}
+      </div>
+    {% endif %}
+  </section>
+
+  <!-- Main Card: Read-Only TaskInbox Table -->
+  <section class="sf-card sf-panel-card" aria-label="已接收任务收件箱">
+    <div class="sf-task-toolbar">
+      <div class="sf-panel-title-wrap">
+        <h2>已接收任务</h2>
+        <span class="sf-meta-text">TaskInbox 只读视图 · 共 {{ tasks|length }} 项</span>
+      </div>
+      <div class="sf-task-search-wrap">
+        <input type="search" class="sf-input" placeholder="按任务 ID、分配 ID 或场景筛选…" data-task-search aria-label="筛选任务">
+      </div>
+    </div>
+
+    <div class="sf-scroll">
+      <table class="sf-data-table">
+        <thead>
+          <tr>
+            <th>任务 ID</th>
+            <th>分配 ID / 版本</th>
+            <th>场景</th>
+            <th>期望状态</th>
+            <th>实际状态</th>
+            <th>摘要</th>
+            <th style="width: 96px">操作</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for task in tasks %}
+            <tr data-task-row="{{ task.taskId|lower }} {{ task.assignmentId|lower }} {{ task.scenario|lower }}">
+              <td><code>{{ task.taskId }}</code></td>
+              <td><code>{{ task.assignmentId }}</code> <span class="sf-mini-tag">v{{ task.version }}</span></td>
+              <td><code>{{ task.scenario }}</code></td>
+              <td>
+                <span class="sf-status-inline">
+                  <span class="sf-dot is-ok"></span>
+                  <span>{{ task.desiredState }}</span>
+                </span>
+              </td>
+              <td>
+                <span class="sf-status-inline">
+                  <span class="sf-dot is-muted"></span>
+                  <span>{{ task.actualState }}</span>
+                </span>
+              </td>
+              <td><code>{{ task.digestShort }}…</code></td>
+              <td>
+                <button type="button" class="sf-link-btn" data-open-task="{{ forloop.counter0 }}">查看 Spec</button>
+              </td>
+            </tr>
+          {% empty %}
+            <tr>
+              <td colspan="7" class="sf-empty-cell">当前 TaskInbox 暂无已同步任务配置</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- Right-Side Slide-Over TaskSpec Drawer -->
+  <dialog class="sf-drawer" data-task-drawer aria-label="任务配置详情">
+    <div class="sf-drawer-head">
+      <div class="sf-drawer-title-group">
+        <span class="sf-tile-icon is-ok" aria-hidden="true">
+          <span class="material-symbols-outlined">assignment</span>
+        </span>
+        <div>
+          <div class="sf-drawer-title-row">
+            <h3 data-task-field="taskId">—</h3>
+            <span class="sf-tile-ver" data-task-field="version">—</span>
+          </div>
+          <p class="sf-meta-text" data-task-field="assignmentId">—</p>
+        </div>
+      </div>
+      <button type="button" class="sf-icon-btn" data-close-dialog aria-label="关闭">
+        <span class="material-symbols-outlined">close</span>
+      </button>
+    </div>
+
+    <div class="sf-drawer-body">
+      <div class="sf-drawer-status-bar">
+        <div class="sf-drawer-state-pill">
+          <span class="sf-dot is-ok"></span>
+          <span class="sf-drawer-state-text is-ok" data-task-field="desiredState">—</span>
+        </div>
+        <span class="sf-meta-text" data-task-field="actualState">—</span>
+      </div>
+
+      <section class="sf-drawer-section">
+        <h4>校验信息</h4>
+        <table class="sf-desc-table">
+          <tbody>
+            <tr>
+              <th scope="row">场景</th>
+              <td><code data-task-field="scenario">—</code></td>
+            </tr>
+            <tr>
+              <th scope="row">SHA-256 摘要</th>
+              <td><code data-task-field="digest">—</code></td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+
+      <section class="sf-drawer-section">
+        <div class="sf-snippet-head">
+          <h4>TaskSpec 配置（已脱敏）</h4>
+          <button type="button" class="sf-btn sf-btn-default sf-btn-xs" data-copy-spec>复制 JSON</button>
+        </div>
+        <pre class="sf-code-block" data-task-field="specJson"></pre>
+      </section>
+    </div>
+  </dialog>
+</div>
+
+{{ tasks|json_script:"sf-tasks-data" }}
+<script defer src="{% static 'tasks/tasks.js' %}"></script>
+{% endblock %}

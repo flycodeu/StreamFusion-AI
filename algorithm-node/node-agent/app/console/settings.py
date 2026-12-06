@@ -30,7 +30,9 @@ INSTALLED_APPS = [
     "app.accounts.apps.AccountsConfig",
     "app.console",
     "app.environment",
+    "app.logs",
     "app.resources",
+    "app.tasks",
 ]
 MIDDLEWARE = [
     "app.diagnostics.middleware.RequestLog",
@@ -136,6 +138,11 @@ UNFOLD = {
                         "icon": "dashboard",
                         "link": reverse_lazy("admin:index"),
                     },
+                    {
+                        "title": "节点任务",
+                        "icon": "assignment",
+                        "link": reverse_lazy("admin:node_tasks"),
+                    },
                 ],
             },
             {
@@ -145,10 +152,17 @@ UNFOLD = {
                 "items": [
                     {
                         "title": "环境配置",
+                        "icon": "tune",
                         "link": reverse_lazy("admin:environment"),
                     },
                     {
+                        "title": "运行日志",
+                        "icon": "terminal",
+                        "link": reverse_lazy("admin:node_logs"),
+                    },
+                    {
                         "title": "账号管理",
+                        "icon": "manage_accounts",
                         "link": reverse_lazy("admin:accounts_nodeuser_changelist"),
                         "permission": "app.console.site.can_manage_accounts",
                     },

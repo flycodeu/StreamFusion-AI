@@ -81,7 +81,10 @@ def test_trace_errors_and_safe_request_logs(tmp_path: Path) -> None:
         assert "/health" in client.get("/openapi.json").json()["paths"]
         assert client.post("/health").status_code == 405
 
-    log = (tmp_path / "logs" / "algorithm-runtime.log").read_text(encoding="utf-8")
+    log = "\n".join(
+        path.read_text(encoding="utf-8")
+        for path in (tmp_path / "logs").glob("*/*/*/algorithm-runtime.log")
+    )
     for secret in ("do-not-leak", "alice:private", "request-secret", "secret-path-token"):
         assert secret not in log
     records = [json.loads(line) for line in log.splitlines()]

@@ -17,11 +17,14 @@
                             {% endif %}
                         </button>
 
-                        <ol class="sf-nav-children" {% if group.collapsible %}x-show="navigationOpen" x-transition.opacity{% endif %}>
+                        <ol class="sf-nav-children" {% if group.collapsible %}x-show="navigationOpen || !sidebarOpen" x-transition.opacity{% endif %}>
                             {% for item in group.items %}
                                 {% if item.has_permission %}
                                     <li>
-                                        <a href="{% if item.link_callback %}{{ item.link_callback }}{% else %}{{ item.link }}{% endif %}" class="sf-nav-child {% if item.active %}is-active{% endif %}" {% if item.link_attrs %}{% include "unfold/helpers/attrs.html" with attrs=item.link_attrs %}{% endif %}>
+                                        <a href="{% if item.link_callback %}{{ item.link_callback }}{% else %}{{ item.link }}{% endif %}" class="sf-nav-child {% if item.active %}is-active{% endif %}" title="{{ item.title }}" {% if item.link_attrs %}{% include "unfold/helpers/attrs.html" with attrs=item.link_attrs %}{% endif %}>
+                                            {% if item.icon %}
+                                                <span class="material-symbols-outlined sf-nav-icon sf-nav-child-icon">{{ item.icon }}</span>
+                                            {% endif %}
                                             <span class="sf-nav-title">{{ item.title|safe }}</span>
                                             {% include "unfold/helpers/app_list_badge.html" with item=item %}
                                         </a>
@@ -35,7 +38,7 @@
                         {% for item in group.items %}
                             {% if item.has_permission %}
                                 <li>
-                                    <a href="{% if item.link_callback %}{{ item.link_callback }}{% else %}{{ item.link }}{% endif %}" class="sf-nav-item {% if item.active %}is-active{% endif %}" {% if item.link_attrs %}{% include "unfold/helpers/attrs.html" with attrs=item.link_attrs %}{% endif %}>
+                                    <a href="{% if item.link_callback %}{{ item.link_callback }}{% else %}{{ item.link }}{% endif %}" class="sf-nav-item {% if item.active %}is-active{% endif %}" title="{{ item.title }}" {% if item.link_attrs %}{% include "unfold/helpers/attrs.html" with attrs=item.link_attrs %}{% endif %}>
                                         {% if item.icon %}
                                             <span class="material-symbols-outlined sf-nav-icon">{{ item.icon }}</span>
                                         {% endif %}

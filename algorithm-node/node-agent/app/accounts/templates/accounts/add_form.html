@@ -1,0 +1,5 @@
+{% extends "admin/change_form.html" %}
+
+{% block form_top %}
+  {% include "unfold/helpers/messages/info.html" with message="创建账号后，可在编辑页面调整启用状态、管理员权限或重置密码。" %}
+{% endblock %}

@@ -1,0 +1,13 @@
+{% load admin_urls %}
+{% url cl.opts|admin_urlname:"add" as add_url %}
+<section class="sf-accounts-bar" aria-label="账号管理操作栏">
+  <div class="sf-accounts-bar-info">
+    <h3>账号列表</h3>
+  </div>
+  {% if has_add_permission and add_url %}
+    <a href="{% add_preserved_filters add_url is_popup to_field %}" class="sf-btn sf-btn-primary">
+      <span class="material-symbols-outlined">person_add</span>
+      <span>新增账号</span>
+    </a>
+  {% endif %}
+</section>

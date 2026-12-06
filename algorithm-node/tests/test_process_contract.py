@@ -6,6 +6,7 @@ import os
 import shutil
 import subprocess
 import sys
+from datetime import datetime
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -114,7 +115,8 @@ def test_configured_log_time_preserves_instant_on_console_and_disk(tmp_path, mon
         finally:
             observability.restore_logging(previous)
         assert json.loads(capsys.readouterr().err)["timestamp"] == expected
-        last = (tmp_path / "logs/clock.log").read_text(encoding="utf-8").splitlines()[-1]
+        path = tmp_path / "logs" / expected[:10].replace("-", "/") / "clock.log"
+        last = path.read_text(encoding="utf-8").splitlines()[-1]
         assert json.loads(last)["timestamp"] == expected
 
     monkeypatch.setenv(key, "+25:00")
@@ -140,7 +142,9 @@ def test_redaction_and_logger_lifecycle(tmp_path):
             observability.restore_logging(previous)
         assert (logger.handlers, logger.level) == initial
     records = [
-        json.loads(line) for line in (tmp_path / "logs/fixture.log").read_text().splitlines()
+        json.loads(line)
+        for path in (tmp_path / "logs").glob("*/*/*/fixture.log")
+        for line in path.read_text(encoding="utf-8").splitlines()
     ]
     assert len(records) == 2
     for record in records:
@@ -148,6 +152,44 @@ def test_redaction_and_logger_lifecycle(tmp_path):
         assert record["message"] == expected
         assert "first" not in record["exception"]
         assert "sample-value" not in record["exception"]
+
+
+def test_dated_rotation_restart_and_retention(tmp_path):
+    root = tmp_path / "logs"
+    other = root / "2026/12/05/keep.txt"
+    other.parent.mkdir(parents=True)
+    other.write_text("unrelated", encoding="utf-8")
+    logger = logging.getLogger("rotation")
+
+    def emit(instant, text):
+        record = logger.makeRecord("rotation", logging.INFO, "", 1, text, (), None)
+        record.created = datetime.fromisoformat(instant).timestamp()
+        logger.handle(record)
+
+    def start():
+        return observability.configure_logging("fixture", tmp_path, "INFO", 1024, 1, "+08:00", 2)
+
+    before = start()
+    try:
+        emit("2026-12-05T15:59:59+00:00", "yesterday")
+        for seq in range(4):
+            emit("2026-12-05T16:00:00+00:00", f"{seq}" + "字" * 250)
+    finally:
+        observability.restore_logging(before)
+    day = root / "2026/12/06"
+    assert sorted(p.name for p in day.iterdir()) == ["fixture.2.log", "fixture.3.log"]
+    assert (other.parent / "fixture.log").is_file()
+    before = start()
+    try:
+        emit("2026-12-06T05:10:00+00:00", "after restart")
+        emit("2026-12-06T16:00:00+00:00", "new day")
+    finally:
+        observability.restore_logging(before)
+    records = (day / "fixture.3.log").read_text(encoding="utf-8").splitlines()
+    assert json.loads(records[0])["message"].startswith("3字")
+    assert json.loads(records[-1])["message"] == "after restart"
+    assert not (other.parent / "fixture.log").exists()
+    assert other.is_file() and (root / "2026/12/07/fixture.log").is_file()
 
 
 def test_diagnostics_output_is_local_to_the_selected_interpreter(tmp_path):

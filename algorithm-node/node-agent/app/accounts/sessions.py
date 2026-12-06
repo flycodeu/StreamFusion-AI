@@ -1,3 +1,4 @@
+import logging
 from collections.abc import Callable
 from typing import Any
 
@@ -10,6 +11,8 @@ from django.dispatch import receiver
 from django.http import HttpRequest, HttpResponse
 
 from app.accounts.models import NodeUser
+
+AUDIT = logging.getLogger("streamfusion.audit")
 
 
 @receiver(user_logged_in)
@@ -30,13 +33,14 @@ def record_session(sender: object, request: HttpRequest, user: NodeUser, **kwarg
 
 @receiver(user_logged_out)
 def record_logout(
-    sender: object, request: HttpRequest, user: NodeUser | None, **kwargs: Any
+    sender: object, request: HttpRequest | None, user: NodeUser | None, **kwargs: Any
 ) -> None:
     if user is not None:
-        NodeUser.objects.filter(
-            pk=user.pk, session_key=request.session.get("node_login_key")
-        ).update(session_key="")
+        session_key = request.session.get("node_login_key") if request is not None else None
+        NodeUser.objects.filter(pk=user.pk, session_key=session_key).update(session_key="")
         LogEntry.objects.log_actions(user.pk, [user], CHANGE, "退出节点")
+        ip = str(request.META.get("REMOTE_ADDR") or "-") if request is not None else "-"
+        AUDIT.info("action=auth.logout result=ok user=%s ip=%s", user.username, ip)
 
 
 class CurrentSession:

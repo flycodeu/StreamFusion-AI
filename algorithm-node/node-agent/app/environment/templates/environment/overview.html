@@ -1,4 +1,4 @@
-{% extends "admin/base_site.html" %}
+{% extends "unfold/layouts/base.html" %}
 {% load node_display static %}
 {% block is_fullwidth %}1{% endblock %}
 {% block content %}
@@ -48,6 +48,7 @@
         {% endfor %}
       </div>
       <div class="sf-hero-actions">
+        <a class="sf-btn sf-btn-default" href="{% url 'admin:diagnostics_export' %}">导出诊断报告</a>
         <button type="button" class="sf-btn sf-btn-default" data-open-env-modal>查看 .env</button>
         <button type="button" class="sf-btn sf-btn-primary" data-probe-all>全部检测</button>
       </div>

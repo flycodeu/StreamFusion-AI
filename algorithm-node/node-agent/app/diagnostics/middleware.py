@@ -8,6 +8,50 @@ from django.http import HttpRequest, HttpResponse
 
 from app.diagnostics.logging import TRACE_PATTERN, trace_id
 
+ACCESS_LOG = logging.getLogger("streamfusion.request")
+_SAFE_GET_KEYS = (
+    "service",
+    "day",
+    "file",
+    "level",
+    "q",
+    "force",
+    "before",
+    "is_active__exact",
+    "is_superuser__exact",
+)
+_SAFE_POST_KEYS = ("action", "username", "service", "force", "is_active", "is_superuser")
+
+
+def _client_ip(request: HttpRequest) -> str:
+    return str(request.META.get("REMOTE_ADDR") or "-")
+
+
+def _actor(request: HttpRequest) -> str:
+    user = getattr(request, "user", None)
+    if user is not None and getattr(user, "is_authenticated", False):
+        return str(getattr(user, "username", "") or "-")
+    return "anonymous"
+
+
+def _clean_param(value: object) -> str:
+    text = " ".join(str(value).split())
+    return text[:48] if text else "-"
+
+
+def _safe_params(request: HttpRequest) -> str:
+    pairs: list[str] = []
+    for key in _SAFE_GET_KEYS:
+        val = request.GET.get(key)
+        if val not in (None, ""):
+            pairs.append(f"{key}={_clean_param(val)}")
+    if request.method == "POST":
+        for key in _SAFE_POST_KEYS:
+            val = request.POST.get(key)
+            if val not in (None, ""):
+                pairs.append(f"{key}={_clean_param(val)}")
+    return ",".join(pairs) if pairs else "-"
+
 
 class RequestLog:
     def __init__(self, get_response: Callable[[HttpRequest], HttpResponse]) -> None:
@@ -28,12 +72,37 @@ class RequestLog:
                 route = "<static>"
             else:
                 route = "<unmatched>"
-            logging.getLogger("streamfusion.request").info(
-                "method=%s route=%s status=%s durationMs=%.2f",
+            duration_ms = (monotonic() - start) * 1000
+            if route == "<static>":
+                ACCESS_LOG.info(
+                    "method=%s route=%s status=%s durationMs=%.2f",
+                    request.method,
+                    route,
+                    response.status_code,
+                    duration_ms,
+                )
+                return response
+
+            status = response.status_code
+            level = (
+                logging.ERROR
+                if status >= 500
+                else logging.WARNING
+                if status >= 400
+                else logging.INFO
+            )
+            size = "stream" if getattr(response, "streaming", False) else str(len(response.content))
+            ACCESS_LOG.log(
+                level,
+                "method=%s route=%s user=%s ip=%s params=%s status=%s bytes=%s durationMs=%.2f",
                 request.method,
                 route,
-                response.status_code,
-                (monotonic() - start) * 1000,
+                _actor(request),
+                _client_ip(request),
+                _safe_params(request),
+                status,
+                size,
+                duration_ms,
             )
             return response
         finally:

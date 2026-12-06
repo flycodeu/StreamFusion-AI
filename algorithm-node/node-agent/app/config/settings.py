@@ -37,6 +37,7 @@ class Settings(ProfileSettings):
     )
     log_max_bytes: int = Field(default=10 * 1024 * 1024, ge=1024, le=100 * 1024 * 1024)
     log_backups: int = Field(default=5, ge=1, le=10)
+    log_retention_days: int = Field(default=7, ge=1, le=365)
 
     tls_cert: Path | None = None
     tls_key: Path | None = None
@@ -65,13 +66,14 @@ class Settings(ProfileSettings):
     s3_access_key: SecretStr | None = None
     s3_secret_key: SecretStr | None = None
     runtime_port: int = Field(default=8101, ge=1, le=65535)
+    runtime_log_dir: Path | None = None
 
     @field_validator("s3_access_key", "s3_secret_key")
     @classmethod
     def nonblank_s3_key(cls, value: SecretStr | None) -> SecretStr | None:
         return value if value and value.get_secret_value().strip() else None
 
-    @field_validator("ffmpeg_bin", "gstreamer_bin", "zlm_ini", "zlm_root")
+    @field_validator("ffmpeg_bin", "gstreamer_bin", "zlm_ini", "zlm_root", "runtime_log_dir")
     @classmethod
     def node_software_path(cls, value: Path | None) -> Path | None:
         return (PROJECT_DIR.parent / value).resolve() if value else None

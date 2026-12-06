@@ -45,3 +45,9 @@ sudo systemctl stop streamfusion-node@node-agent streamfusion-node@runtime
 ```
 
 前台开发用 `Ctrl+C` 停止。一个节点工作目录只运行一个 Agent；视频流由 Runtime 的执行层扩展。
+
+## 运行日志
+
+登录控制台，打开「系统管理 → 运行日志」，选择服务和日期。选中文件后可按级别、消息或 traceId 筛选，展开异常堆栈，或点「下载完整文件」导出该分卷。升级前的文件在「旧版日志」中查看。
+
+每个服务按自己的日志时区归档，默认北京时间。例如 `node-agent/.run/logs/2026/12/06/node-agent.log` 和 `runtime/.run/logs/2026/12/06/algorithm-runtime.log`。Linux 托管安装默认写入 `/var/lib/streamfusion/{node-agent,runtime}/logs/`。默认保留 7 天，每天每服务最多保留 6 个分卷，每卷约 10 MiB。可在对应环境文件调整 `LOG_RETENTION_DAYS`、`LOG_BACKUPS`、`LOG_MAX_BYTES`，变量前缀分别为 `SF_AGENT_` 和 `SF_RUNTIME_`。手动更换 Runtime 工作目录时，将 Agent 的 `SF_AGENT_RUNTIME_LOG_DIR` 指向该目录下的 `logs`。

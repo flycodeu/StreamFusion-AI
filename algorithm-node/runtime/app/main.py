@@ -38,6 +38,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             config.log_max_bytes,
             config.log_backups,
             config.log_timezone,
+            config.log_retention_days,
         )
         logger = logging.getLogger("streamfusion.lifecycle")
         logger.info(

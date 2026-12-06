@@ -48,6 +48,7 @@ async def application(scope: Scope, receive: ASGIReceiveCallable, send: ASGISend
         node.log_max_bytes,
         node.log_backups,
         node.log_timezone,
+        node.log_retention_days,
     )
     sampler.start()
     sync = asyncio.create_task(synchronize(node)) if node.platform_url else None
@@ -64,5 +65,6 @@ async def application(scope: Scope, receive: ASGIReceiveCallable, send: ASGISend
             sync.cancel()
             with suppress(asyncio.CancelledError):
                 await sync
+        logging.getLogger("streamfusion.lifecycle").info("Django node stopping")
         restore_logging(previous)
     await send({"type": "lifespan.shutdown.complete"})

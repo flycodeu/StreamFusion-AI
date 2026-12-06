@@ -1,3 +1,4 @@
+import logging
 from typing import Any
 
 from django.conf import settings
@@ -10,6 +11,7 @@ from app.console.templatetags.node_display import DETAIL_LABELS
 from app.environment.service import Environment, UnknownService
 
 discovery = Environment(settings.NODE)
+AUDIT = logging.getLogger("streamfusion.audit")
 
 GROUPS: tuple[tuple[str, str], ...] = (
     ("runtime", "运行核心"),
@@ -138,6 +140,16 @@ def probe_api(request: HttpRequest) -> JsonResponse:
         report = discovery.sample(force=force, only=service)
     except UnknownService:
         return JsonResponse({"error": "UNKNOWN_SERVICE"}, status=400)
+    summary = report.get("summary") or {}
+    actor = str(getattr(getattr(request, "user", None), "username", "") or "-")
+    AUDIT.info(
+        "action=env.probe actor=%s scope=%s ok=%s warn=%s error=%s result=ok",
+        actor,
+        service or "all",
+        summary.get("ok", 0),
+        summary.get("warn", 0),
+        summary.get("error", 0),
+    )
     response = JsonResponse(report)
     response["Cache-Control"] = "no-store"
     return response

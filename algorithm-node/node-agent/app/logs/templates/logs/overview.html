@@ -1,0 +1,132 @@
+{% extends "unfold/layouts/base.html" %}
+{% load static %}
+{% block is_fullwidth %}1{% endblock %}
+{% block extrastyle %}{{ block.super }}<link rel="stylesheet" href="{% static 'logs/reader.css' %}">{% endblock %}
+{% block content %}
+<div class="sf-page log-page" data-log-viewer>
+  <section class="log-bar" aria-label="日志查询条件">
+    <form method="get" class="log-bar-form" data-log-form>
+      <div class="log-field">
+        <label for="log-service">服务</label>
+        <select id="log-service" name="service" data-auto-submit data-reset-file>
+          {% for key, label in services.items %}
+            <option value="{{ key }}"{% if key == service %} selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+      </div>
+
+      <div class="log-field">
+        <label for="log-day">日期</label>
+        {% if day == "legacy" %}
+          <input type="hidden" name="day" value="legacy" data-legacy-day>
+          <input id="log-day" type="date" data-date-switch aria-label="切换归档日期">
+        {% else %}
+          <input id="log-day" type="date" name="day" value="{{ day }}" required data-auto-submit data-reset-file>
+        {% endif %}
+      </div>
+
+      {% if files %}
+        <div class="log-field">
+          <label for="log-file">文件</label>
+          <select id="log-file" name="file" data-auto-submit data-file-select>
+            {% for item in files %}
+              <option value="{{ item.path.name }}"{% if selected == item %} selected{% endif %}>{{ item.path.name }} ({{ item.size|filesizeformat }})</option>
+            {% endfor %}
+          </select>
+        </div>
+      {% endif %}
+
+      <div class="log-field">
+        <label for="log-level">级别</label>
+        <select id="log-level" name="level" data-auto-submit>
+          <option value="">全部级别</option>
+          {% for value in levels %}
+            <option value="{{ value }}"{% if value == level %} selected{% endif %}>{{ value }}</option>
+          {% endfor %}
+        </select>
+      </div>
+
+      <div class="log-field log-field-search">
+        <label for="log-q">关键字</label>
+        <input id="log-q" type="search" name="q" value="{{ search }}" maxlength="128" placeholder="搜索消息、traceId 或任务标识…">
+      </div>
+
+      <div class="log-bar-actions">
+        <button type="submit" class="sf-btn sf-btn-primary">查询</button>
+        {% if day == "legacy" %}
+          <a class="sf-btn sf-btn-default" href="{% url 'admin:node_logs' %}?service={{ service }}">今日日志</a>
+        {% else %}
+          <a class="sf-btn sf-btn-default" href="{% url 'admin:node_logs' %}?service={{ service }}&amp;day=legacy">旧版日志</a>
+        {% endif %}
+      </div>
+    </form>
+  </section>
+
+  <section class="log-terminal" aria-label="日志终端输出">
+    <header class="log-term-head">
+      <div class="log-term-title">
+        <span class="material-symbols-outlined" aria-hidden="true">terminal</span>
+        {% if selected %}
+          <strong>{{ selected.path.name }}</strong>
+          <span class="log-term-pill">{{ selected.size|filesizeformat }}</span>
+          <span class="log-term-pill">{{ rows|length }} 行</span>
+        {% else %}
+          <strong>{% if day == "legacy" %}旧版日志{% else %}{{ service }} · {{ day }}{% endif %}</strong>
+          <span class="log-term-pill">0 行</span>
+        {% endif %}
+      </div>
+
+      <div class="log-term-actions">
+        <label class="log-term-toggle">
+          <input type="checkbox" checked data-log-wrap>
+          <span>自动换行</span>
+        </label>
+        {% if selected %}
+          <button type="button" class="log-term-btn" data-log-copy>复制</button>
+          <a class="log-term-btn" href="{% url 'admin:node_log_download' %}?service={{ service }}&amp;day={{ day }}&amp;file={{ selected.path.name|urlencode }}">下载</a>
+        {% endif %}
+      </div>
+    </header>
+
+    <div class="log-term-body" data-log-body>
+      {% if selected %}
+        {% for row in rows %}
+          <div class="log-line" data-level="{{ row.level }}">
+            <span class="log-ln" aria-hidden="true">{{ forloop.counter }}</span>
+            <div class="log-content">
+              <div class="log-row-main"><time class="log-ts">{{ row.timestamp|default:"—" }}</time> <span class="log-lvl" data-level="{{ row.level }}">{{ row.level|default:"INFO" }}</span>{% if row.traceId and row.traceId != "-" %} <a class="log-trace" title="筛选此 traceId" href="{% querystring service=service day=day q=row.traceId level=None before=None file=selected.path.name %}">{{ row.traceId }}</a>{% endif %} <span class="log-msg">{{ row.message }}</span>{% if row.taskId or row.runId or row.eventId %} <span class="log-ctx">{% if row.taskId %}taskId={{ row.taskId }} {% endif %}{% if row.runId %}runId={{ row.runId }} {% endif %}{% if row.eventId %}eventId={{ row.eventId }}{% endif %}</span>{% endif %}</div>
+              {% if row.exception %}
+                <details class="log-exc">
+                  <summary>异常堆栈</summary>
+                  <pre>{{ row.exception }}</pre>
+                </details>
+              {% endif %}
+            </div>
+          </div>
+        {% empty %}
+          <div class="log-term-empty"># 当前条件下暂无日志记录</div>
+        {% endfor %}
+      {% else %}
+        <div class="log-term-empty"># {% if missing %}所选文件已不存在，请重新选择归档文件。{% elif day == "legacy" %}此服务暂无旧版日志。{% else %}所选日期暂无归档日志，可切换日期或查看旧版日志。{% endif %}</div>
+      {% endif %}
+    </div>
+
+    {% if selected %}
+      {% if cursor or request.GET.before %}
+        <footer class="log-term-foot">
+          <span class="log-term-foot-note">最新记录在顶部</span>
+          <div class="log-term-foot-links">
+            {% if request.GET.before %}
+              <a class="log-term-btn" href="{% querystring service=service day=day before=None file=selected.path.name %}">返回最新</a>
+            {% endif %}
+            {% if cursor %}
+              <a class="log-term-btn" href="{% querystring service=service day=day before=cursor file=selected.path.name %}">查看更早记录 →</a>
+            {% endif %}
+          </div>
+        </footer>
+      {% endif %}
+    {% endif %}
+  </section>
+</div>
+<script defer src="{% static 'logs/reader.js' %}"></script>
+{% endblock %}

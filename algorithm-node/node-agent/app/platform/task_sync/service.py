@@ -2,6 +2,9 @@ import asyncio
 import http.client
 import logging
 import sqlite3
+from datetime import datetime
+from threading import Lock
+from typing import Any
 
 from app.config.settings import Settings
 from app.platform.task_sync.assignments import receive_assignment
@@ -10,6 +13,26 @@ from app.platform.transport.client import PlatformClient, RejectedRequest
 from app.tasks.inbox.repository import TaskInbox
 
 LOG = logging.getLogger("streamfusion.task_sync")
+
+_sync_lock = Lock()
+_sync_state: dict[str, Any] = {
+    "registered": False,
+    "instanceId": "",
+    "revision": None,
+    "lastSyncAt": None,
+    "lastError": None,
+    "retrySeconds": None,
+}
+
+
+def get_sync_status() -> dict[str, Any]:
+    with _sync_lock:
+        return dict(_sync_state)
+
+
+def _update_sync_status(**updates: Any) -> None:
+    with _sync_lock:
+        _sync_state.update(updates)
 
 
 async def synchronize(settings: Settings) -> None:
@@ -23,6 +46,7 @@ async def synchronize(settings: Settings) -> None:
 
 
 async def _sync_loop(client: PlatformClient, inbox: TaskInbox) -> None:
+    tz = datetime.strptime(client.settings.log_timezone, "%z").tzinfo
     registered = False
     delay = 1
     while True:
@@ -31,6 +55,12 @@ async def _sync_loop(client: PlatformClient, inbox: TaskInbox) -> None:
                 await asyncio.to_thread(client.register)
                 await asyncio.to_thread(inbox.initialize, client.instance)
                 registered = True
+                _update_sync_status(
+                    registered=True,
+                    instanceId=client.instance,
+                    lastError=None,
+                    retrySeconds=None,
+                )
             after, version = 0, 0
             while True:
                 data = await asyncio.to_thread(
@@ -59,6 +89,12 @@ async def _sync_loop(client: PlatformClient, inbox: TaskInbox) -> None:
                             raise
                 if not page.hasMore:
                     break
+            _update_sync_status(
+                revision=page.assignmentRevision,
+                lastSyncAt=datetime.now(tz).strftime("%Y-%m-%d %H:%M:%S"),
+                lastError=None,
+                retrySeconds=None,
+            )
             await asyncio.to_thread(
                 client.request, f"/nodes/watch?sinceRevision={page.assignmentRevision}&seconds=8"
             )
@@ -74,11 +110,17 @@ async def _sync_loop(client: PlatformClient, inbox: TaskInbox) -> None:
         ) as exc:
             if isinstance(exc, RejectedRequest) and exc.status in (401, 404, 409):
                 registered = False
+            status = getattr(exc, "status", "-")
+            _update_sync_status(
+                registered=registered,
+                lastError=f"{type(exc).__name__} (status={status})",
+                retrySeconds=delay,
+            )
             LOG.warning(
                 "Task sync failed node=%s error=%s status=%s retrySeconds=%d",
                 client.settings.node_id,
                 type(exc).__name__,
-                getattr(exc, "status", "-"),
+                status,
                 delay,
             )
             await asyncio.sleep(delay)
