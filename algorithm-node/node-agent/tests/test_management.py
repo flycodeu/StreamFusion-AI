@@ -181,6 +181,24 @@ def test_parse_linux_snmp_counters() -> None:
     }
 
 
+def test_seaweedfs_local_auto_discovery(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.environment.discovery import seaweedfs
+
+    config = Settings(_env_file=None, s3_host="")
+    monkeypatch.setattr(
+        seaweedfs, "reachable", lambda host, port: (host, port) == ("127.0.0.1", 8333)
+    )
+    detected = seaweedfs.probe(config)
+    assert detected.state == "本机已启动（未配置）"
+    assert detected.level == "warn"
+    assert detected.endpoint == "127.0.0.1:8333"
+
+    monkeypatch.setattr(seaweedfs, "reachable", lambda host, port: False)
+    unconfigured = seaweedfs.probe(config)
+    assert unconfigured.state == "未配置"
+    assert unconfigured.level == "muted"
+
+
 def test_tls_pair_validation(tmp_path: Path) -> None:
     from pydantic import ValidationError
 

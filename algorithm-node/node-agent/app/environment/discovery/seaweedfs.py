@@ -13,6 +13,27 @@ def probe(config: Settings) -> Observation:
     )
     keys = ["SF_AGENT_S3_HOST", "SF_AGENT_S3_PORT", "SF_AGENT_S3_BUCKET"]
     if not config.s3_host:
+        local_ok = reachable("127.0.0.1", config.s3_port)
+        latency_ms = int(round((time.perf_counter() - started) * 1000))
+        if local_ok:
+            return Observation(
+                "SeaweedFS S3",
+                "本机已启动（未配置）",
+                "本机默认端口探测",
+                dict(host="127.0.0.1", port=config.s3_port, bucket=config.s3_bucket),
+                key="seaweedfs",
+                category="storage",
+                level="warn",
+                latencyMs=latency_ms,
+                impact="",
+                advice=(
+                    f"检测到本机 127.0.0.1:{config.s3_port} 已监听，"
+                    "请在 .env 中配置 SF_AGENT_S3_HOST=127.0.0.1 启用"
+                ),
+                endpoint=f"127.0.0.1:{config.s3_port}",
+                envKeys=keys,
+                envTemplate=template,
+            )
         return Observation(
             "SeaweedFS S3",
             "未配置",
@@ -20,7 +41,7 @@ def probe(config: Settings) -> Observation:
             key="seaweedfs",
             category="storage",
             level="muted",
-            latencyMs=0,
+            latencyMs=latency_ms,
             impact="",
             advice="",
             endpoint="",

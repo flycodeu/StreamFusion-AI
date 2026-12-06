@@ -99,6 +99,9 @@ def test_repeat_from_previous_login_form_recovers_existing_session(monkeypatch):
     login = reverse("admin:login")
     dashboard = reverse("admin:index")
     form = browser.get(login)
+    login_html = form.content.decode()
+    assert "console/node.css" in login_html
+    assert login_html.index("unfold/css/styles.css") < login_html.index("console/node.css")
     data = {
         "username": "admin",
         "password": "nodePass123",
