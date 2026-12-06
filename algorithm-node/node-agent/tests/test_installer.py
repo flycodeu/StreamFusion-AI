@@ -1,6 +1,7 @@
 """Exercise bootstrap discovery with live sockets and the same package reader as init."""
 
 import hashlib
+import json
 import threading
 import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -8,11 +9,111 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from pydantic import ValidationError
+
+from app.config.settings import Settings
 
 
 @pytest.fixture(autouse=True)
 def bootstrap_path(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / "deploy/bootstrap"))
+
+
+@pytest.mark.parametrize("configured", [True, False])
+def test_new_s3_credentials_from_profile_or_generated(
+    configured: bool,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import native_services
+    from supervision import atomic
+
+    monkeypatch.setattr(native_services, "service_file", atomic)
+    profile = tmp_path / ".env.prod"
+    profile.write_text(
+        "SF_AGENT_S3_ACCESS_KEY=example-access\nSF_AGENT_S3_SECRET_KEY=example-secret\n"
+        if configured
+        else "SF_AGENT_S3_ACCESS_KEY=\nSF_AGENT_S3_SECRET_KEY=\n"
+    )
+    settings = Settings(_env_file=profile)
+    path = native_services.weed_config(tmp_path, settings.s3_access_key, settings.s3_secret_key)
+    before = path.read_bytes()
+    keys = json.loads(before)["identities"][0]["credentials"][0]
+    assert all(keys.values())
+    if configured:
+        assert keys == {"accessKey": "example-access", "secretKey": "example-secret"}
+    native_services.weed_config(tmp_path, None, None)
+    assert path.read_bytes() == before
+    log = capsys.readouterr().out
+    assert ("已使用配置的密钥" if configured else "已自动生成密钥") in log
+    assert str(path) in log and all(key not in log for key in keys.values())
+
+
+@pytest.mark.parametrize("field", ["s3_access_key", "s3_secret_key"])
+def test_reject_incomplete_s3_key_pair(field: str) -> None:
+    with pytest.raises(ValidationError, match="必须同时填写") as error:
+        Settings(_env_file=None, **{field: "only-one-private-value"})
+    assert "only-one-private-value" not in str(error.value)
+
+
+@pytest.mark.parametrize("s3_host", ["", "127.0.0.1"])
+def test_fresh_install_bind_addresses(
+    s3_host: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import configparser
+
+    import install
+    import native_services
+    from services import Endpoint
+    from supervision import atomic
+
+    settings = Settings(_env_file=None, s3_host=s3_host)
+    monkeypatch.setattr(install, "Settings", lambda **_: settings)
+    monkeypatch.setattr(
+        install.subprocess, "check_output", lambda *a, **kw: '["127.0.0.1",8101,".run"]'
+    )
+    bindings = {}
+
+    def discover(target: Endpoint, explicit: bool, bind: str) -> None:
+        bindings[target.name] = bind
+
+    monkeypatch.setattr(install, "discover", discover)
+    monkeypatch.setattr(install, "check_free", lambda *_: None)
+    install.run("local", check=True)
+    assert bindings["zlm"] == "0.0.0.0"
+    assert bindings["seaweedfs"] == (s3_host or "0.0.0.0")
+
+    monkeypatch.setattr(native_services, "prepare_state", lambda p: p.mkdir(exist_ok=True))
+    monkeypatch.setattr(native_services, "service_file", atomic)
+    monkeypatch.setattr(native_services, "service_binary", lambda name: tmp_path / name)
+    ini = configparser.ConfigParser()
+    ini.read(native_services.zlm_config(tmp_path, 8088), encoding="utf-8")
+    assert ini["general"]["listen_ip"] == bindings["zlm"]
+    command, _ = native_services.native_command(
+        Endpoint("seaweedfs", "127.0.0.1", 8333), bindings["seaweedfs"], tmp_path, tmp_path, False
+    )
+    assert f"-s3.ip.bind={bindings['seaweedfs']}" in command
+    assert "-ip.bind=127.0.0.1" in command
+
+
+@pytest.mark.parametrize("name", ["zlm", "seaweedfs"])
+def test_reuse_reports_listener_scope(name: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    from services import Endpoint, psutil, reuse_message
+
+    def listener(ip: str, pid: int) -> SimpleNamespace:
+        return SimpleNamespace(
+            status=psutil.CONN_LISTEN, laddr=SimpleNamespace(ip=ip, port=8088), pid=pid
+        )
+
+    target = Endpoint(name, "127.0.0.1", 8088)
+    sockets = [listener("127.0.0.1", 10), listener("192.0.2.5", 20)]
+    monkeypatch.setattr(psutil, "net_connections", lambda **_: sockets)
+    assert "仅监听本机" in reuse_message(target)
+    sockets[:] = [listener("0.0.0.0", 10)]
+    assert "仅监听本机" not in reuse_message(target)
+    sockets.clear()
+    assert "请核对" in reuse_message(target)
 
 
 @pytest.mark.parametrize(

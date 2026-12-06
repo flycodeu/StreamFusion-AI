@@ -8,6 +8,7 @@ from pathlib import Path
 
 import psutil
 from packages import WINDOWS, service_binary
+from pydantic import SecretStr
 from services import Endpoint, local_hosts
 from supervision import prepare_state, service_file
 
@@ -18,7 +19,8 @@ def zlm_config(directory: Path, port: int) -> Path:
         web = directory / "www"
         prepare_state(web)
         config = {
-            "api": {"secret": secrets.token_hex(24)},
+            "general": {"listen_ip": "0.0.0.0"},
+            "api": {"secret": secrets.token_hex(24), "apiDebug": 0},
             "http": {"port": port, "sslport": 0, "rootPath": web.as_posix()},
             "rtsp": {"port": 8554, "sslport": 0},
             "rtmp": {"port": 0, "sslport": 0},
@@ -45,24 +47,29 @@ def zlm_config(directory: Path, port: int) -> Path:
     return ini
 
 
-def weed_config(directory: Path) -> Path:
+def weed_config(
+    directory: Path, access_key: SecretStr | None, secret_key: SecretStr | None
+) -> Path:
     path = directory / "s3.json"
-    if not path.exists():
+    if path.exists():
+        print(f"[凭据] 沿用 SeaweedFS 已保存的密钥：{path}", flush=True)
+        return path
+    if access_key and secret_key:
+        credentials = {
+            "accessKey": access_key.get_secret_value(),
+            "secretKey": secret_key.get_secret_value(),
+        }
+        source = "已使用配置的密钥"
+    else:
         credentials = {"accessKey": secrets.token_hex(12), "secretKey": secrets.token_urlsafe(32)}
-        service_file(
-            path,
-            json.dumps(
-                {
-                    "identities": [
-                        {
-                            "name": "node",
-                            "credentials": [credentials],
-                            "actions": ["Admin", "Read", "Write", "List", "Tagging"],
-                        }
-                    ]
-                }
-            ),
-        )
+        source = "已自动生成密钥"
+    identity = {
+        "name": "node",
+        "credentials": [credentials],
+        "actions": ["Admin", "Read", "Write", "List", "Tagging"],
+    }
+    service_file(path, json.dumps({"identities": [identity]}))
+    print(f"[凭据] SeaweedFS {source}，保存位置：{path}", flush=True)
     return path
 
 
@@ -76,7 +83,14 @@ def extra_ports(target: Endpoint, bind: str) -> list[tuple[str, int]]:
 
 
 def native_command(
-    target: Endpoint, bind: str, root: Path, state: Path, explicit_zlm_config: bool
+    target: Endpoint,
+    bind: str,
+    root: Path,
+    state: Path,
+    explicit_zlm_config: bool,
+    *,
+    s3_access_key: SecretStr | None = None,
+    s3_secret_key: SecretStr | None = None,
 ) -> tuple[list[str], Path]:
     name = target.name
     cwd = state
@@ -110,7 +124,7 @@ def native_command(
             f"-s3.port={target.port}",
             "-s3.port.iceberg=0",
             "-s3.port.lance=0",
-            "-s3.config=" + str(weed_config(state)),
+            "-s3.config=" + str(weed_config(state, s3_access_key, s3_secret_key)),
             "-master.volumeSizeLimitMB=1024",
         ]
     else:
@@ -160,6 +174,6 @@ def ensure_owned_bucket(target: Endpoint, state: Path, bucket: str) -> bool:
         exists = f"error: bucket {bucket} already exists" in output.splitlines()
         if not (created or exists):
             raise ValueError(f"本机 SeaweedFS 已启动，未能确认桶 {bucket}，请检查 filer 日志")
-        print(f"[存储] 本机桶 {bucket} 已就绪", flush=True)
+        print(f"[存储] 本机桶 {bucket} 已就绪，凭据文件：{state / 's3.json'}", flush=True)
         return True
     return False

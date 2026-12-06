@@ -13,7 +13,7 @@ from pathlib import Path
 import psutil
 from native_services import ensure_owned_bucket, extra_ports, native_command
 from packages import ROOT, WINDOWS, media
-from services import Endpoint, check_free, discover, identity, wait_ready
+from services import Endpoint, check_free, discover, identity, reuse_message, wait_ready
 from supervision import prepare_state, service_file, supervise
 
 AGENT = ROOT / "node-agent"
@@ -122,9 +122,9 @@ def run(environment: str, check: bool) -> None:
     targets = [
         (Endpoint("zlm", cfg.zlm_host, zport or 8088, cfg.zlm_https), bool(zport), "0.0.0.0"),
         (
-            Endpoint("seaweedfs", cfg.s3_host or "127.0.0.1", cfg.s3_port),
+            Endpoint("seaweedfs", local_host(cfg.s3_host or "0.0.0.0"), cfg.s3_port),
             bool(cfg.s3_host),
-            cfg.s3_host or "127.0.0.1",
+            cfg.s3_host or "0.0.0.0",
         ),
         (Endpoint("runtime", local_host(rt[0]), rt[1]), True, rt[0]),
         (
@@ -151,7 +151,7 @@ def run(environment: str, check: bool) -> None:
             continue
         endpoints[target.name] = found or target
         if found:
-            print(f"[已运行，复用] {target.name} {found.address}；跳过启动", flush=True)
+            print(reuse_message(found), flush=True)
         else:
             print(f"[待启动] {target.name} {target.address}", flush=True)
             pending.append(target.name)
@@ -205,7 +205,13 @@ def run(environment: str, check: bool) -> None:
         cwd = state
         if name in {"zlm", "seaweedfs"}:
             command, cwd = native_command(
-                target, bind, root, state, bool(cfg.zlm_ini or cfg.zlm_https)
+                target,
+                bind,
+                root,
+                state,
+                bool(cfg.zlm_ini or cfg.zlm_https),
+                s3_access_key=cfg.s3_access_key,
+                s3_secret_key=cfg.s3_secret_key,
             )
             if name == "zlm":
                 agent_env["SF_AGENT_ZLM_INI"] = str(state / "zlm.ini")
@@ -226,7 +232,7 @@ def run(environment: str, check: bool) -> None:
         wait_ready(target)
         if target.name == "seaweedfs" and not ensure_owned_bucket(target, state, bucket):
             raise ValueError("S3 已监听，但不能确认属于本节点；保留已有服务及其存储桶")
-        print(f"[就绪] {target.name} {target.address}", flush=True)
+        print(f"[就绪] {target.name} {target.address}（监听 {bind}）", flush=True)
     host = local_host(cfg.host)
     if cfg.host in {"0.0.0.0", "::"}:
         for group in psutil.net_if_addrs().values():

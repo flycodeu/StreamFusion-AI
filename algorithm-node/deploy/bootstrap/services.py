@@ -2,6 +2,7 @@
 
 import errno
 import http.client
+import ipaddress
 import json
 import os
 import re
@@ -28,6 +29,32 @@ class Endpoint:
     @property
     def address(self) -> str:
         return f"[{self.host}]:{self.port}" if ":" in self.host else f"{self.host}:{self.port}"
+
+
+def reuse_message(target: Endpoint) -> str:
+    message = f"[已运行，复用] {target.name} {target.address}；跳过启动"
+    if target.name not in {"zlm", "seaweedfs"}:
+        return message
+    try:
+        addresses = socket.getaddrinfo(target.host, target.port, type=socket.SOCK_STREAM)
+        hosts = {ipaddress.ip_address(str(addr[4][0])) for addr in addresses}
+        if not hosts or not all(host.is_loopback for host in hosts):
+            return message
+        listeners = [
+            c
+            for c in psutil.net_connections(kind="tcp")
+            if c.status == psutil.CONN_LISTEN and c.laddr.port == target.port
+        ]
+    except (OSError, psutil.Error):
+        listeners = []
+    if not listeners:
+        return message + "；仅确认回环地址可达，请核对原服务的局域网监听"
+    owners = {c.pid for c in listeners if ipaddress.ip_address(c.laddr.ip) in hosts}
+    if owners and None not in owners:
+        listeners = [c for c in listeners if c.pid in owners]
+    if all(ipaddress.ip_address(c.laddr.ip).is_loopback for c in listeners):
+        return message + "；该服务端口仅监听本机，局域网无法直连，请调整原服务的监听地址"
+    return message
 
 
 def identity(endpoint: Endpoint) -> bool:

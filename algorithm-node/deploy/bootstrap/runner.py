@@ -8,7 +8,7 @@ import sys
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
-from services import Endpoint, check_free, discover
+from services import Endpoint, check_free, discover, reuse_message
 
 
 def launch(spec_file: Path) -> int:
@@ -26,7 +26,7 @@ def launch(spec_file: Path) -> int:
     try:
         existing = discover(target, True, spec["bind"], containers=False)
         if existing:
-            log.info("[复用] %s %s，跳过启动", target.name, existing.address)
+            log.info("%s", reuse_message(existing))
             return 0
         for host, port in spec["extra_ports"]:
             check_free(host, port)

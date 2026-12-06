@@ -20,7 +20,9 @@
 
 初始化检查 ZLM 版本接口、SeaweedFS S3 响应以及两个 Python 服务的健康身份。原生 ZLM/weed 使用其他端口时，会同时检查对应进程的监听地址；本机 Docker 部署会检查容器发布的端口。已有远端服务可在所选 Agent 配置文件中填写 `SF_AGENT_ZLM_HOST`、`SF_AGENT_ZLM_HTTP_PORT` 或 `SF_AGENT_S3_HOST`、`SF_AGENT_S3_PORT`。已有服务继续使用原有启停方式。
 
-新装 ZLM 默认提供 HTTP 8088 和 RTSP 8554。新装 SeaweedFS 默认使用回环 S3 8333，内部组件使用回环端口。需要提供局域网 S3 时，可在首次初始化前将 `SF_AGENT_S3_HOST` 设为本机指定网卡的 IP。本机托管的默认桶是 `node-evidence`，可通过 `SF_AGENT_S3_BUCKET` 指定。Runtime 默认只在本机 8101 提供健康检查。
+新装 ZLM 和 SeaweedFS 默认监听所有 IPv4 网卡，换服务器无需填写 IP。客户端用服务器的业务网 IP 或域名访问 ZLM 的 HTTP 8088、RTSP 8554 和 S3 的 HTTP 8333。按业务网段放行这三个端口。SeaweedFS 4.48 的 S3 gRPC 也绑定同一网卡，默认端口 18333 应限制在节点内部。Master、Volume、Filer 和 Runtime 默认监听回环地址。复用已有服务时，初始化日志会提示仅监听本机的端口。
+
+如需指定 S3 密钥，首次初始化前在 Agent 的所选环境文件（如 `node-agent/.env.prod`）同时填写 `SF_AGENT_S3_ACCESS_KEY` 和 `SF_AGENT_S3_SECRET_KEY`。两项留空会生成一对随机密钥，日志打印保存位置。重复初始化沿用已保存的凭据；已有外部服务由原部署管理密钥。默认桶为 `node-evidence`，可通过 `SF_AGENT_S3_BUCKET` 指定。读取私有图片使用签名请求或有效的预签名链接。
 
 新装服务的配置位于 Linux 的 `/var/lib/streamfusion/bootstrap/` 或 Windows 的 `.run/services/bootstrap/`。其中 `zlm.ini` 和 `s3.json` 保存本机生成的凭据，备份时一并保护。SeaweedFS 数据位于同级 `seaweedfs/`，更新代码或软件包时保留该目录。
 

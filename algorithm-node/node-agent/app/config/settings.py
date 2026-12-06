@@ -62,6 +62,8 @@ class Settings(ProfileSettings):
     s3_host: str = ""
     s3_port: int = Field(default=8333, ge=1, le=65535)
     s3_bucket: str = ""
+    s3_access_key: SecretStr | None = None
+    s3_secret_key: SecretStr | None = None
     runtime_port: int = Field(default=8101, ge=1, le=65535)
 
     @field_validator("ffmpeg_bin", "gstreamer_bin", "zlm_ini", "zlm_root")
@@ -78,6 +80,10 @@ class Settings(ProfileSettings):
     def validate_management(self) -> Self:
         if bool(self.tls_cert) != bool(self.tls_key):
             raise ValueError("configure tls_cert and tls_key together")
+        if bool(self.s3_access_key) != bool(self.s3_secret_key):
+            raise ValueError(
+                "SF_AGENT_S3_ACCESS_KEY 与 SF_AGENT_S3_SECRET_KEY 必须同时填写或同时留空"
+            )
         return self
 
     @field_validator("mysql_host", "redis_host", "zlm_host", "s3_host")

@@ -13,7 +13,9 @@
 
 首次安装准备可访问的 MySQL 节点库。已有配置从所选环境文件读取。新环境会提示输入 MySQL 连接信息，并在库中还没有管理员时创建账号。初始化最后输出实测可访问的管理地址，例如 `http://192.168.1.20:8100/node/`。已有配置使用回环地址时，可在该环境的 Agent 文件中设置 `SF_AGENT_HOST=0.0.0.0`，并向局域网开放实际管理端口。
 
-初始化优先复用已确认的 ZLM、SeaweedFS、Agent 和 Runtime，打印服务地址。不同程序占用所需端口时会报出冲突。FFmpeg 和 GStreamer 按任务调用。只查看服务发现结果，在已准备环境的机器上加 `--check` 或 `-Check`。[软件包、服务启停与故障定位](deploy/bootstrap/README.md)
+新装节点默认通过局域网提供 ZLM 预览（HTTP 8088、RTSP 8554）和 SeaweedFS 图片访问（S3 8333）。S3 密钥可在环境文件中指定，留空会自动生成并打印保存位置。
+
+初始化优先复用已确认的 ZLM、SeaweedFS、Agent 和 Runtime。仅监听本机的媒体或存储端口会在日志中提示。不同程序占用所需端口时会报出冲突。FFmpeg 和 GStreamer 按任务调用。只查看服务发现结果，在已准备环境的机器上加 `--check` 或 `-Check`。[软件包、服务启停与故障定位](deploy/bootstrap/README.md)
 
 ## 分别启动开发进程
 
