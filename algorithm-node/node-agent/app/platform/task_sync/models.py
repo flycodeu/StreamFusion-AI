@@ -82,6 +82,7 @@ class TaskSettings(BaseModel):
     model_config = ConfigDict(strict=True)
 
     schemaVersion: Literal["2.1"]
+    runMode: Literal["PRODUCTION", "SHADOW"]
     assignmentId: str
     taskId: str
     taskVersion: int

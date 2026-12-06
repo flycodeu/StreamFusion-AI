@@ -9,15 +9,18 @@ import com.streamfusion.platform.algorithm.task.pojo.vo.NodeReceiptVo;
 import com.streamfusion.platform.algorithm.task.pojo.vo.NodeStreamVo;
 import com.streamfusion.platform.algorithm.task.pojo.vo.NodeWatchVo;
 import com.streamfusion.platform.algorithm.task.pojo.vo.TaskSpecSnapshotVo;
+import com.streamfusion.platform.common.response.R;
 import java.util.UUID;
+import org.springframework.web.context.request.async.DeferredResult;
 
 public interface AlgorithmNodeService {
     void register(String node, NodeRegistrationDto input);
 
+    void offline(String node, UUID instance);
+
     NodeInventoryVo sync(String node, NodeSyncDto input);
 
-    NodeWatchVo watch(String node, UUID instance, long revision, int seconds)
-            throws InterruptedException;
+    DeferredResult<R<NodeWatchVo>> watch(String node, UUID instance, long revision, int seconds);
 
     TaskSpecSnapshotVo snapshot(String node, UUID instance, long id, long version);
 

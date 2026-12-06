@@ -17,6 +17,9 @@ _SAFE_GET_KEYS = (
     "q",
     "force",
     "before",
+    "page",
+    "role",
+    "status",
     "is_active__exact",
     "is_superuser__exact",
 )

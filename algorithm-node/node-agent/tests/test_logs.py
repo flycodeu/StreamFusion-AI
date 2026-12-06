@@ -34,24 +34,26 @@ def archive(settings, tmp_path):
 @pytest.mark.django_db
 def test_console_read_filter_download_and_legacy(client, archive):
     agent, runtime = archive
-    reader = reverse("admin:node_logs")
-    download = reverse("admin:node_log_download")
+    reader = reverse("api_logs")
+    download = reverse("api_log_download")
     params = {"service": "algorithm-runtime", "day": "2026-12-06", "file": runtime.name}
     for url in (reader, download):
-        assert "login" in client.get(url, params).url
+        assert client.get(url, params).status_code == 401
     NodeUser.objects.create_user("view", password="reader123")
     assert client.login(username="view", password="reader123")
     response = client.get(reader, params)
-    assert response.status_code == 200 and "运行日志" in response.content.decode()
-    assert "algorithm-runtime 消息069" in response.content.decode()
-    assert "node-agent 消息" not in response.content.decode()
-    cursor = response.context_data["cursor"]
-    older = client.get(reader, {**params, "before": cursor}).context_data["rows"]
+    assert response.status_code == 200
+    payload = response.json()
+    assert any("algorithm-runtime 消息069" in row["message"] for row in payload["rows"])
+    assert all("node-agent 消息" not in row["message"] for row in payload["rows"])
+    cursor = payload["cursor"]
+    older = client.get(reader, {**params, "before": cursor}).json()["rows"]
     assert older[0]["message"].endswith("019") and older[-1]["message"].endswith("000")
-    filtered = client.get(reader, {**params, "q": "TRACE01", "level": "ERROR"})
-    assert len(filtered.context_data["rows"]) == 1
-    assert "&lt;private&gt;" in filtered.content.decode()
-    assert "node-agent 消息069" in client.get(reader, {"day": "2026-12-06"}).content.decode()
+    filtered = client.get(reader, {**params, "q": "TRACE01", "level": "ERROR"}).json()["rows"]
+    assert len(filtered) == 1
+    assert "<private>" in filtered[0]["exception"]
+    agent_rows = client.get(reader, {"day": "2026-12-06"}).json()["rows"]
+    assert any("node-agent 消息069" in row["message"] for row in agent_rows)
     response = client.get(download, params)
     expected = runtime.read_bytes()
     with runtime.open("ab") as stream:
@@ -61,12 +63,13 @@ def test_console_read_filter_download_and_legacy(client, archive):
     assert b"".join(response.streaming_content) == expected
     legacy = agent.parents[3] / "node-agent.log.1"
     legacy.write_text("old record", encoding="utf-8")
-    assert "old record" in client.get(reader, {"day": "legacy"}).content.decode()
+    legacy_rows = client.get(reader, {"day": "legacy"}).json()["rows"]
+    assert any("old record" in row["message"] for row in legacy_rows)
     assert client.get(download, {"day": "legacy", "file": legacy.name}).status_code == 200
     assert client.get(download, {**params, "file": "../.env"}).status_code == 404
     assert client.get(download, {**params, "service": "../runtime"}).status_code == 400
     assert client.get(download, {**params, "day": "../.."}).status_code == 400
-    assert client.get(reader, {**params, "day": "2026-07-01"}).context_data["files"] == []
+    assert client.get(reader, {**params, "day": "2026-07-01"}).json()["files"] == []
 
 
 @pytest.mark.django_db(transaction=True)
@@ -79,7 +82,7 @@ def test_asgi_download_is_streamed(archive):
 
 async def _check_stream(client, runtime):
     response = await client.get(
-        reverse("admin:node_log_download"),
+        reverse("api_log_download"),
         {"service": "algorithm-runtime", "day": "2026-12-06", "file": runtime.name},
     )
     assert response.status_code == 200 and response.is_async
@@ -104,18 +107,32 @@ def test_reader_formats_iso_timestamp(tmp_path: Path):
     directory.mkdir(parents=True)
     path = directory / "node-agent.log"
     path.write_text(
-        json.dumps(
-            {
-                "timestamp": "2026-12-06T13:30:47.727877+08:00",
-                "level": "INFO",
-                "message": "formatted check",
-            }
+        "\n".join(
+            [
+                json.dumps(
+                    {
+                        "timestamp": "2026-12-06T13:30:47.727877+08:00",
+                        "level": "INFO",
+                        "message": "formatted check",
+                    }
+                ),
+                json.dumps(
+                    {
+                        "timestamp": "2026-12-06 15:49:52",
+                        "level": "INFO",
+                        "message": "already formatted check",
+                    }
+                ),
+            ]
         )
         + "\n",
         encoding="utf-8",
     )
     rows, _ = read_page(LogFile(path, path.stat().st_size), None, "", "")
-    assert rows[0]["timestamp"] == "2026-12-06 13:30:47"
+    assert [row["timestamp"] for row in rows] == [
+        "2026-12-06 15:49:52",
+        "2026-12-06 13:30:47",
+    ]
 
 
 def test_symlinks_excluded(tmp_path):

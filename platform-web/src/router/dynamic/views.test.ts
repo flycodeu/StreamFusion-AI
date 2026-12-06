@@ -21,6 +21,7 @@ describe('file-based business page resolution', () => {
       '/monitor/OnlineUsers',
       '/monitor/Overview',
       '/monitor/Server',
+      '/nodes/Registry',
       '/preview/Center',
       '/preview/Nodes',
       '/storage/Manage',

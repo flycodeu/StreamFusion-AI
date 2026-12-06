@@ -155,10 +155,10 @@ class MenuIntegrationTest extends SecureLoginSupport {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data").isEmpty());
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM sys_role_menu", Integer.class))
-                .isEqualTo(22);
+                .isEqualTo(23);
         mvc.perform(get("/auth/me").session(auth.session()))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.routes.length()").value(5));
+                .andExpect(jsonPath("$.data.routes.length()").value(6));
         assertThat(
                         jdbc.queryForObject(
                                 "SELECT COUNT(*) FROM sys_operation_log WHERE target_type='MENU' AND result='SUCCESS'",
@@ -246,8 +246,8 @@ class MenuIntegrationTest extends SecureLoginSupport {
                 .andExpect(jsonPath("$.code").value("FORBIDDEN"));
         mvc.perform(get("/auth/me").session(auth.session()))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.routes.length()").value(5))
-                .andExpect(jsonPath("$.data.modules.length()").value(18));
+                .andExpect(jsonPath("$.data.routes.length()").value(6))
+                .andExpect(jsonPath("$.data.modules.length()").value(19));
     }
 
     @Test
@@ -271,8 +271,8 @@ class MenuIntegrationTest extends SecureLoginSupport {
         mvc.perform(get("/auth/me").session(auth.session()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.isSuperAdmin").value(true))
-                .andExpect(jsonPath("$.data.modules.length()").value(18))
-                .andExpect(jsonPath("$.data.routes.length()").value(5));
+                .andExpect(jsonPath("$.data.modules.length()").value(19))
+                .andExpect(jsonPath("$.data.routes.length()").value(6));
         // Configuration remains manageable even when this service version cannot serve its module.
         mvc.perform(get("/menus").session(auth.session()))
                 .andExpect(status().isOk())
@@ -313,7 +313,7 @@ class MenuIntegrationTest extends SecureLoginSupport {
                                 Long.parseLong(later)))
                 .isEqualTo("BUSINESS");
         List<String> expectedRoots =
-                List.of("1100", earlier, "1200", "1300", later, "8800", "1001");
+                List.of("1100", earlier, "1200", "1600", "1300", later, "8800", "1001");
         var me =
                 mvc.perform(get("/auth/me").session(auth.session()))
                         .andExpect(status().isOk())
@@ -535,7 +535,7 @@ class MenuIntegrationTest extends SecureLoginSupport {
                 .andExpect(jsonPath("$.data.children.length()").value(0));
         mvc.perform(get("/auth/me").session(auth.session()))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.routes.length()").value(5));
+                .andExpect(jsonPath("$.data.routes.length()").value(6));
         mvc.perform(get("/menus").session(auth.session()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data[1].enabled").value(false));

@@ -37,6 +37,36 @@ def load_contract(folder: str, filename: str) -> dict:
     return json.loads((ROOT / folder / f"{filename}.json").read_text(encoding="utf-8"))
 
 
+def test_node_capability_distinguishes_empty_and_unavailable():
+    schema = load_contract("schemas", "node-capability.schema")
+    Draft202012Validator.check_schema(schema)
+    validator = Draft202012Validator(schema, format_checker=FormatChecker())
+    sample = load_contract("examples", "node-capability.example")
+    validator.validate(sample)
+    validator.validate({**sample, "models": []})
+    offline = {**sample, "runtimeState": "UNAVAILABLE", "models": None, "runningTasks": None}
+    validator.validate(offline)
+    assert not validator.is_valid({**offline, "runningTasks": 0})
+    assert not validator.is_valid({**sample, "models": None})
+    assert not validator.is_valid({**sample, "simulatedTasks": 0})
+    bad_model = copy.deepcopy(sample)
+    bad_model["models"][0]["simulated"] = True
+    assert not validator.is_valid(bad_model)
+    # Legacy minimal payload (without optional resources/admissionStatus/maxTasks/runtimeMode) stays valid.
+    minimal = {
+        "sequence": 2,
+        "sampledAt": "2026-12-06T00:00:00Z",
+        "runtimeState": "ONLINE",
+        "models": [],
+        "runningTasks": 0,
+    }
+    validator.validate(minimal)
+    assert not validator.is_valid({**sample, "admissionStatus": "INVALID"})
+    bad_res = copy.deepcopy(sample)
+    bad_res["resources"]["cpuPercent"] = 150
+    assert not validator.is_valid(bad_res)
+
+
 def test_code_and_artifact_tasks_remain_distinct() -> None:
     legacy = Draft202012Validator(load_contract("schemas", "task-spec.schema"))
     current = Draft202012Validator(load_contract("schemas", "task-spec-v2.schema"))

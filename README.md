@@ -1,6 +1,8 @@
 # StreamFusion AI
 
-StreamFusion AI 是视频接入与运维平台。当前管理端支持用户与权限、相机档案、设备目录导入、状态巡检、ZLMediaKit WebRTC 预览和 S3 图床。算法节点的独立管理端提供账号、主机资源和环境探测页面；Algorithm Runtime 的模型推理与自动告警尚未接入。[节点启动说明](algorithm-node/README.md)
+StreamFusion AI 是视频接入与运维平台，支持用户与权限、相机档案、设备目录导入、状态巡检、ZLMediaKit WebRTC 预览和 S3 图床。
+
+在平台录入算法节点后，可查看节点上报的模型、场景、可用容量和运行任务。节点接收任务配置并保存到本地数据库，可在节点控制台查看接入来源和执行状态。当前安全帽模型用于联调占位，真实推理与自动告警尚未接入。[节点启动说明](algorithm-node/README.md)
 
 [快速开始](#快速开始) · [开发指南](DEVELOPMENT.md) · [StreamFusion Ops](operations/README.md) · [问题反馈](https://github.com/flycodeu/StreamFusion-AI/issues)
 
@@ -30,7 +32,7 @@ Copy-Item platform-api/config/application-local.yml.example platform-api/config/
 ```powershell
 Push-Location platform-api
 .\mvnw.cmd -DskipTests package
-java -jar target/platform-api-0.1.0-SNAPSHOT.jar --spring.profiles.active=local --bootstrap-admin
+java -jar target/platform-api-0.1.0.jar --spring.profiles.active=local --bootstrap-admin
 Pop-Location
 ```
 

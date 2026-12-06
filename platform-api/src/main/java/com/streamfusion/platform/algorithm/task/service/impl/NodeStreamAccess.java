@@ -1,7 +1,6 @@
 package com.streamfusion.platform.algorithm.task.service.impl;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import com.streamfusion.platform.algorithm.task.config.AlgorithmNodeProperties;
 import com.streamfusion.platform.algorithm.task.pojo.vo.NodeStreamVo;
 import com.streamfusion.platform.camera.device.service.CameraPlaybackProfiles;
 import com.streamfusion.platform.camera.scope.mapper.CameraScopeMapper;
@@ -10,6 +9,7 @@ import com.streamfusion.platform.common.exception.ErrorCode;
 import com.streamfusion.platform.common.util.PlatformTime;
 import com.streamfusion.platform.media.preview.PreviewDeadline;
 import com.streamfusion.platform.media.preview.source.PreviewLocatorService;
+import com.streamfusion.platform.nodes.AlgorithmNodeTokenStore;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.Objects;
@@ -24,7 +24,7 @@ public class NodeStreamAccess {
     private final TaskDocuments docs;
     private final Clock clock;
     private final NodeTaskService tasks;
-    private final AlgorithmNodeProperties settings;
+    private final AlgorithmNodeTokenStore tokenStore;
     private final TaskLookupService lookup;
     private final CameraPlaybackProfiles profiles;
     private final CameraScopeMapper scopes;
@@ -58,7 +58,7 @@ public class NodeStreamAccess {
         var location =
                 locators.resolve(profile, check, PreviewDeadline.after(Duration.ofSeconds(8)));
         if (location.uri().getRawUserInfo() != null
-                && !settings.getCredentialedStreamNodes().contains(node))
+                && !tokenStore.isCredentialedStreamAllowed(node))
             throw BusinessException.error(ErrorCode.FORBIDDEN);
         return new NodeStreamVo(location.uri().toASCIIString());
     }

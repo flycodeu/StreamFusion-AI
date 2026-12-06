@@ -99,9 +99,9 @@ def test_configured_log_time_preserves_instant_on_console_and_disk(tmp_path, mon
     profile = tmp_path / ".env.test"
     logger = logging.getLogger("fixture")
     for offset, expected in (
-        ("+08:00", "1970-01-01T08:00:00.125000+08:00"),
-        ("-03:30", "1969-12-31T20:30:00.125000-03:30"),
-        ("+00:00", "1970-01-01T00:00:00.125000+00:00"),
+        ("+08:00", "1970-01-01 08:00:00"),
+        ("-03:30", "1969-12-31 20:30:00"),
+        ("+00:00", "1970-01-01 00:00:00"),
     ):
         profile.write_text(f"{key}={offset}\n", encoding="utf-8")
         settings = Settings(_env_file=profile)

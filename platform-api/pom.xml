@@ -10,7 +10,7 @@
     </parent>
     <groupId>com.streamfusion</groupId>
     <artifactId>platform-api</artifactId>
-    <version>0.1.0-SNAPSHOT</version>
+    <version>0.1.0</version>
     <name>StreamFusion Platform API</name>
     <description>StreamFusion platform management API</description>
     <properties>

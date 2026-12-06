@@ -13,4 +13,8 @@ INSERT INTO django_content_type (id, app_label, model) VALUES
   (3, 'auth', 'group'),
   (4, 'contenttypes', 'contenttype'),
   (5, 'sessions', 'session'),
-  (6, 'accounts', 'nodeuser');
+  (6, 'accounts', 'nodeuser'),
+  (7, 'tasks', 'platformsource'),
+  (8, 'tasks', 'taskconfig'),
+  (9, 'tasks', 'taskrun'),
+  (10, 'tasks', 'taskhistoryrecord');

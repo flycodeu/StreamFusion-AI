@@ -152,9 +152,17 @@
     LEFT JOIN algo_node n ON n.node_id = a.node_id
     WHERE t.id>#{cursor}
       AND t.desired_state = 'RUNNING'
-      AND (t.reason IS NULL OR t.reason&lt;>'REPUBLISH_REQUIRED') AND
-    (t.active_assignment_id IS NULL OR n.instance_id&lt;>a.instance_id OR n.last_heartbeat_at&lt;#{stale} OR
-    (a.state = 'RUNNING' AND a.lease_until&lt;=#{now}))
+      AND (t.reason IS NULL OR t.reason&lt;>'REPUBLISH_REQUIRED')
+      AND (
+        t.active_assignment_id IS NULL
+        OR a.id IS NULL
+        OR n.node_id IS NULL
+        OR n.instance_id&lt;>a.instance_id
+        OR n.last_heartbeat_at&lt;#{stale}
+        OR (a.state IN ('ACCEPTED', 'RUNNING') AND a.lease_until&lt;=#{now})
+        OR (a.state IN ('REJECTED', 'FAILED')
+            AND a.reason_code IN ('CAPACITY_EXCEEDED', 'INSUFFICIENT_VRAM', 'DECODER_EXHAUSTED'))
+      )
     ORDER BY t.id
     LIMIT 32
   </select>
@@ -167,6 +175,7 @@
       AND a.task_version = #{version}
       AND a.instance_id = n.instance_id
       AND n.last_heartbeat_at>=#{stale}
-    AND (a.state&lt;>'RUNNING' OR a.lease_until>#{now})
+      AND a.state IN ('PENDING_SYNC', 'ACCEPTED', 'RUNNING')
+      AND (a.state='PENDING_SYNC' OR a.lease_until>#{now})
   </select>
 </mapper>

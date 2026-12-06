@@ -1,6 +1,5 @@
 package com.streamfusion.platform.bootstrap.security;
 
-import com.streamfusion.platform.algorithm.task.config.AlgorithmNodeProperties;
 import com.streamfusion.platform.algorithm.task.security.AlgorithmNodeAuthentication;
 import com.streamfusion.platform.common.exception.BusinessException;
 import com.streamfusion.platform.common.exception.ErrorCode;
@@ -8,6 +7,7 @@ import com.streamfusion.platform.common.web.ApiErrorWriter;
 import com.streamfusion.platform.inspection.evidence.config.InspectionEvidenceProperties;
 import com.streamfusion.platform.inspection.evidence.config.InspectionNodeAuthentication;
 import com.streamfusion.platform.monitor.loginrecord.service.LoginRecordService;
+import com.streamfusion.platform.nodes.AlgorithmNodeTokenStore;
 import com.streamfusion.platform.system.auth.security.ModuleAuthorizationService;
 import com.streamfusion.platform.system.auth.security.SessionGuardFilter;
 import com.streamfusion.platform.system.auth.service.CurrentUserService;
@@ -34,10 +34,22 @@ public class SecurityConfiguration {
     @Bean
     @Order(0)
     SecurityFilterChain algorithmNodes(
-            HttpSecurity http, ApiErrorWriter writer, AlgorithmNodeProperties properties)
+            HttpSecurity http, ApiErrorWriter writer, AlgorithmNodeTokenStore tokenStore)
             throws Exception {
         http.securityMatcher("/internal/algo/v1/**")
-                .authorizeHttpRequests(r -> r.anyRequest().hasRole("ALGORITHM_NODE"))
+                .authorizeHttpRequests(
+                        r ->
+                                r.dispatcherTypeMatchers(DispatcherType.ASYNC)
+                                        .access(
+                                                (authentication, context) ->
+                                                        new AuthorizationDecision(
+                                                                context.getRequest()
+                                                                                .getAttribute(
+                                                                                        AlgorithmNodeAuthentication
+                                                                                                .NODE_ID)
+                                                                        != null))
+                                        .anyRequest()
+                                        .hasRole("ALGORITHM_NODE"))
                 .csrf(AbstractHttpConfigurer::disable)
                 .securityContext(
                         c ->
@@ -54,7 +66,7 @@ public class SecurityConfiguration {
                 .formLogin(AbstractHttpConfigurer::disable)
                 .logout(AbstractHttpConfigurer::disable)
                 .addFilterAfter(
-                        new AlgorithmNodeAuthentication(properties, writer),
+                        new AlgorithmNodeAuthentication(tokenStore, writer),
                         SecurityContextHolderFilter.class);
         return http.build();
     }

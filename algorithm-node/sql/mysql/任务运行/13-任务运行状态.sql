@@ -1,0 +1,25 @@
+-- task_run · 本地 worker 运行态、租约与平台回执状态表
+CREATE TABLE `task_run` (
+  `id` bigint NOT NULL AUTO_INCREMENT,
+  `assignment_id` varchar(64) NOT NULL,
+  `version` bigint NOT NULL,
+  `task_id` varchar(64) NOT NULL,
+  `epoch` bigint NOT NULL,
+  `sha256` varchar(64) NOT NULL,
+  `instance` varchar(64) NOT NULL,
+  `run_id` varchar(128) NOT NULL,
+  `actual_state` varchar(32) NOT NULL,
+  `phase` varchar(32) NOT NULL,
+  `worker_pid` int NULL,
+  `lease_until` varchar(64) NULL,
+  `last_renewed_at` double NOT NULL,
+  `reason_code` varchar(64) NULL,
+  `message` varchar(512) NULL,
+  `reported_running` tinyint(1) NOT NULL,
+  `reported_terminal` tinyint(1) NOT NULL,
+  `updated_at` datetime(6) NOT NULL,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_task_run_assign_ver` (`assignment_id`, `version`),
+  KEY `task_run_instance_094032ca` (`instance`),
+  KEY `task_run_run_id_c0da0baf` (`run_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;

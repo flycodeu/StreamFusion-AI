@@ -62,6 +62,11 @@ VALUES
     (1201, 1200, '分类管理', 'PAGE', 'AlgorithmCategories', '/algorithm/categories', '/algorithm/Categories', 'algorithm_category', 'folder', 2, TRUE, TRUE);
 -- END ALGORITHM CATALOG MENU
 
+INSERT INTO sys_menu (id,parent_id,name,type,icon,sort_order,visible,enabled)
+VALUES (1600,NULL,'节点管理','DIRECTORY','connection',11,TRUE,TRUE);
+INSERT INTO sys_menu (id,parent_id,name,type,route_name,path,component_key,module_key,icon,sort_order,visible,enabled)
+VALUES (1601,1600,'算法节点','PAGE','NodeRegistry','/nodes/registry','/nodes/Registry','node_registry','connection',0,TRUE,TRUE);
+
 INSERT INTO sys_menu (id, parent_id, name, type, route_name, path, component_key, module_key, icon, sort_order, visible, enabled)
 VALUES
     (1007, 1300, '主机与运行环境', 'PAGE', 'server', '/monitor/Server', '/monitor/Server', 'server', 'server', 0, TRUE, TRUE),

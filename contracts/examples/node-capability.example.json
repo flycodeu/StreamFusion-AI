@@ -1,0 +1,35 @@
+{
+  "sequence": 1,
+  "sampledAt": "2026-12-06T00:00:00Z",
+  "runtimeState": "ONLINE",
+  "runtimeMode": "worker",
+  "admissionStatus": "AVAILABLE",
+  "maxTasks": 16,
+  "models": [
+    {
+      "code": "helmet_detector",
+      "name": "安全帽检测",
+      "scenarios": [
+        "helmet_missing"
+      ]
+    }
+  ],
+  "runningTasks": 0,
+  "resources": {
+    "cpuPercent": 24.5,
+    "cpuCores": 16,
+    "memoryUsedMiB": 6144,
+    "memoryTotalMiB": 32768,
+    "memoryPercent": 18.8,
+    "diskFreeMiB": 204800,
+    "diskTotalMiB": 512000,
+    "diskPercent": 60.0,
+    "gpuCount": 1,
+    "gpuName": "NVIDIA RTX 4090",
+    "gpuPercent": 32.0,
+    "vramUsedMiB": 4096,
+    "vramTotalMiB": 24576,
+    "vramPercent": 16.7,
+    "gpuTempC": 52.0
+  }
+}

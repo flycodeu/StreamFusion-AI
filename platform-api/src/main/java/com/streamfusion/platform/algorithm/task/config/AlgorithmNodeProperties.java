@@ -16,6 +16,8 @@ import org.springframework.stereotype.Component;
 public class AlgorithmNodeProperties {
     private Map<String, String> nodeTokens = Map.of();
     private Set<String> credentialedStreamNodes = Set.of();
+    private boolean reconcileEnabled = true;
+    private long reconcileIntervalMs = 15000L;
 
     @PostConstruct
     void validate() {
@@ -27,8 +29,11 @@ public class AlgorithmNodeProperties {
                                         !e.getKey().matches("[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
                                                 || !e.getValue().matches("[!-~]{32,256}")))
             throw new IllegalStateException("Invalid algorithm node credentials");
-        if (!nodeTokens.keySet().containsAll(credentialedStreamNodes))
-            throw new IllegalStateException("Unknown node in credentialed stream configuration");
+        if (credentialedStreamNodes.size() > 100
+                || credentialedStreamNodes.stream()
+                        .anyMatch(
+                                id -> id == null || !id.matches("[A-Za-z0-9][A-Za-z0-9._-]{0,63}")))
+            throw new IllegalStateException("Invalid node in credentialed stream configuration");
         credentialedStreamNodes = Set.copyOf(credentialedStreamNodes);
         nodeTokens = Map.copyOf(nodeTokens);
     }

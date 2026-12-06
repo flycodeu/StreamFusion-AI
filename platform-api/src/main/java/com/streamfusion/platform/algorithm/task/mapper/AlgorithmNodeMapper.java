@@ -9,12 +9,33 @@ import org.apache.ibatis.annotations.Param;
 
 @Mapper
 public interface AlgorithmNodeMapper extends BaseMapper<AlgorithmNodeEntity> {
+
+    record CandidateRow(
+            String nodeId,
+            String instanceId,
+            String name,
+            String displayName,
+            String scenarioCodes,
+            LocalDateTime lastHeartbeatAt,
+            long assignmentRevision,
+            Integer maxTasks,
+            String schedulable,
+            String reportJson,
+            LocalDateTime reportedAt,
+            int assignedTasks) {}
+
     List<AlgorithmNodeEntity> lockNode(@Param("node") String node);
 
-    List<AlgorithmNodeEntity> candidates(
-            @Param("since") LocalDateTime since, @Param("target") String target);
+    List<CandidateRow> candidateRows(
+            @Param("since") LocalDateTime since,
+            @Param("target") String target,
+            @Param("excludeTaskId") Long excludeTaskId);
+
+    List<CandidateRow> optionRows();
 
     List<Long> revisions(@Param("node") String node, @Param("instance") String instance);
+
+    Long currentRevision(@Param("node") String node);
 
     int advanceRevision(@Param("node") String node);
 

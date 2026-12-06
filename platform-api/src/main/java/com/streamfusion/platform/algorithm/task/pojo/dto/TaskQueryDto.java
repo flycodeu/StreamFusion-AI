@@ -33,4 +33,8 @@ public class TaskQueryDto extends PageQueryDto {
 
     @Schema(description = "实际状态")
     private String actual;
+
+    @Schema(description = "当前分配节点 ID")
+    @jakarta.validation.constraints.Pattern(regexp = "[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+    private String nodeId;
 }

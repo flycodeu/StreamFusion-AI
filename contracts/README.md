@@ -17,9 +17,15 @@
 
 ### 任务管理与节点接入
 
+平台在独立的「节点管理 → 算法节点」登记节点 ID、显示名称、协议（HTTP/HTTPS）、管理地址和端口，支持在平台侧直接执行连通检测，并自动签发或轮换该节点的接入凭据（同时兼容部署配置 `platform.algorithm.node-tokens[节点ID]`）。
+
+`POST /internal/algo/v1/nodes/capabilities` 沿用节点凭据及 `X-Agent-Instance`。每个实例上报递增的 sequence、UTC 采集时间、Runtime 状态、模型及其场景和运行任务数。Runtime 不可达时清单和计数均为 null。平台按节点及实例接收最新样本，旧 Agent 可继续使用原注册和同步接口。[能力报文](schemas/node-capability.schema.json) · [能力样例](examples/node-capability.example.json)
+
+节点控制台通过同一路径的 `GET` 读取平台已保存的当前实例视图，返回 `connectionState`、`reportStatus`、`reportedAt`、`scenarios`、`capability` 和 `assignmentCounts`。能力状态为 `PENDING`（尚无报告）、`CURRENT`（已同步）、`REJECTED`（上报被拒）或 `STALE`（最近成功报告已过期）。无成功样本时能力及成功接收时间为 null。被拒样本保留原成功报告，后续有效上报恢复状态。查询其他实例返回 409。
+
 任务页通过会话操作草稿、发布、启停和删除。平台冻结 TaskSpec 2.1 的 UTF-8 字节及 SHA-256。没有兼容节点时，发布成功后进入等待分配。同通道可改码流并复核区域，跨通道复制为新任务。结果和运行引用保留原任务版本，停用和删除均按原分配撤销。
 
-算法节点主动连接 HTTPS 下的 `/internal/algo/v1`，所有请求携带 `X-Node-Id` 和独立的 Bearer 凭据。平台以 `platform.algorithm.node-tokens[节点ID]` 配置逐节点凭据。每次开机生成实例 UUID，后续取快照、回执、观察窗口、取址和事件请求在 `X-Agent-Instance` 提交它。注册和同步使用正文中的 `instanceId`。同一节点的旧实例仍有心跳或执行租期时，新实例注册返回 409。
+算法节点主动连接平台 HTTP/HTTPS 下的 `/internal/algo/v1`，所有请求携带 `X-Node-Id` 和独立的 Bearer 凭据。每次开机生成实例 UUID，后续取快照、回执、观察窗口、取址和事件请求在 `X-Agent-Instance` 提交它。注册和同步使用正文中的 `instanceId`。同一节点的旧实例仍有心跳或执行租期时，新实例注册返回 409。节点校验任务快照后本地持久化存储并回报 `ACCEPTED`。
 
 | 调用 | 内容 |
 |---|---|

@@ -1,9 +1,7 @@
 import socket
 from contextlib import suppress
 
-from django.urls import reverse_lazy
-
-from app.config.settings import PROJECT_DIR, Settings
+from app.config.settings import Settings
 from app.console.secret import signing_key
 from app.resources.linux_network import kernel_addresses
 
@@ -20,7 +18,6 @@ else:
     ALLOWED_HOSTS.extend(f"[{ip}]" if ":" in ip else ip for ip in addresses)
 ALLOWED_HOSTS.extend(host.strip() for host in NODE.allowed_hosts.split(",") if host.strip())
 INSTALLED_APPS = [
-    "unfold",
     "django.contrib.admin",
     "django.contrib.auth",
     "django.contrib.contenttypes",
@@ -31,8 +28,9 @@ INSTALLED_APPS = [
     "app.console",
     "app.environment",
     "app.logs",
+    "app.nodes",
     "app.resources",
-    "app.tasks",
+    "app.tasks.apps.TasksConfig",
 ]
 MIDDLEWARE = [
     "app.diagnostics.middleware.RequestLog",
@@ -52,7 +50,7 @@ ROOT_URLCONF = "app.console.urls"
 TEMPLATES = [
     {
         "BACKEND": "django.template.backends.django.DjangoTemplates",
-        "DIRS": [PROJECT_DIR / "app/console/templates"],
+        "DIRS": [],
         "APP_DIRS": True,
         "OPTIONS": {
             "context_processors": [
@@ -71,6 +69,7 @@ DATABASES = {
         "PASSWORD": NODE.mysql_password.get_secret_value() if NODE.mysql_password else "",
         "HOST": NODE.mysql_host,
         "PORT": NODE.mysql_port,
+        "CONN_HEALTH_CHECKS": True,
         "OPTIONS": {
             "charset": "utf8mb4",
             "connect_timeout": 3,
@@ -99,75 +98,5 @@ STATIC_URL = "/node/static/"
 STATIC_ROOT = NODE.work_dir / "static"
 STATIC_ROOT.mkdir(parents=True, exist_ok=True)
 WHITENOISE_USE_FINDERS = True
+CSRF_FAILURE_VIEW = "app.console.api.csrf_failure"
 LOGGING_CONFIG = None
-UNFOLD = {
-    "DASHBOARD_CALLBACK": "app.resources.views.dashboard",
-    "SITE_TITLE": "StreamFusion 节点控制台",
-    "SITE_HEADER": "StreamFusion",
-    "SITE_SUBHEADER": "算法节点",
-    "SITE_SYMBOL": "dns",
-    "SITE_URL": None,
-    "ENVIRONMENT": "app.console.site.environment_badge",
-    "THEME": "light",
-    "COLORS": {
-        "primary": {
-            "50": "#eff6ff",
-            "100": "#dbeafe",
-            "200": "#bfdbfe",
-            "300": "#93c5fd",
-            "400": "#60a5fa",
-            "500": "#3b82f6",
-            "600": "#2563eb",
-            "700": "#1d4ed8",
-            "800": "#1e40af",
-            "900": "#1e3a8a",
-            "950": "#172554",
-        }
-    },
-    "SHOW_HISTORY": True,
-    "SIDEBAR": {
-        "show_search": False,
-        "show_all_applications": False,
-        "navigation": [
-            {
-                "title": "",
-                "collapsible": False,
-                "items": [
-                    {
-                        "title": "资源总览",
-                        "icon": "dashboard",
-                        "link": reverse_lazy("admin:index"),
-                    },
-                    {
-                        "title": "节点任务",
-                        "icon": "assignment",
-                        "link": reverse_lazy("admin:node_tasks"),
-                    },
-                ],
-            },
-            {
-                "title": "系统管理",
-                "icon": "settings",
-                "collapsible": True,
-                "items": [
-                    {
-                        "title": "环境配置",
-                        "icon": "tune",
-                        "link": reverse_lazy("admin:environment"),
-                    },
-                    {
-                        "title": "运行日志",
-                        "icon": "terminal",
-                        "link": reverse_lazy("admin:node_logs"),
-                    },
-                    {
-                        "title": "账号管理",
-                        "icon": "manage_accounts",
-                        "link": reverse_lazy("admin:accounts_nodeuser_changelist"),
-                        "permission": "app.console.site.can_manage_accounts",
-                    },
-                ],
-            },
-        ],
-    },
-}

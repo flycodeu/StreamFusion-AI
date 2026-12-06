@@ -99,7 +99,9 @@ class JsonFormatter(logging.Formatter):
         else:
             message = record.getMessage()
         payload: dict[str, Any] = {
-            "timestamp": datetime.fromtimestamp(record.created, self.timezone).isoformat(),
+            "timestamp": datetime.fromtimestamp(record.created, self.timezone).strftime(
+                "%Y-%m-%d %H:%M:%S"
+            ),
             "level": record.levelname,
             "service": self.service,
             "traceId": trace_id.get(),

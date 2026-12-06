@@ -1,4 +1,5 @@
 import csv
+import math
 import shutil
 import subprocess
 from typing import Any
@@ -11,7 +12,8 @@ def _number(raw: str) -> float | None:
     if not cleaned or cleaned.upper() in {"[N/A]", "N/A", "[NOT SUPPORTED]", "NOT SUPPORTED"}:
         return None
     try:
-        return round(float(cleaned), 1)
+        parsed = float(cleaned)
+        return round(parsed, 1) if math.isfinite(parsed) else None
     except ValueError:
         return None
 
@@ -75,7 +77,8 @@ def _to_float(value: Any) -> float | None:
     if value is None or value == "":
         return None
     try:
-        return float(value)
+        parsed = float(value)
+        return parsed if math.isfinite(parsed) else None
     except (TypeError, ValueError):
         return None
 

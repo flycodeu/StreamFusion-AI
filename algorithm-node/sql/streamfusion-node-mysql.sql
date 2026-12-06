@@ -29,7 +29,8 @@ INSERT INTO django_migrations (app, name, applied) VALUES
   ('admin', '0001_initial', UTC_TIMESTAMP(6)),
   ('admin', '0002_logentry_remove_auto_add', UTC_TIMESTAMP(6)),
   ('admin', '0003_logentry_add_action_flag_choices', UTC_TIMESTAMP(6)),
-  ('sessions', '0001_initial', UTC_TIMESTAMP(6));
+  ('sessions', '0001_initial', UTC_TIMESTAMP(6)),
+  ('tasks', '0001_initial', UTC_TIMESTAMP(6));
 
 -- django_content_type · 模型所属应用和模型名，供权限和审计引用
 CREATE TABLE `django_content_type` (
@@ -46,7 +47,11 @@ INSERT INTO django_content_type (id, app_label, model) VALUES
   (3, 'auth', 'group'),
   (4, 'contenttypes', 'contenttype'),
   (5, 'sessions', 'session'),
-  (6, 'accounts', 'nodeuser');
+  (6, 'accounts', 'nodeuser'),
+  (7, 'tasks', 'platformsource'),
+  (8, 'tasks', 'taskconfig'),
+  (9, 'tasks', 'taskrun'),
+  (10, 'tasks', 'taskhistoryrecord');
 
 -- auth_permission · 各类模型的权限编码和名称
 CREATE TABLE `auth_permission` (
@@ -83,7 +88,23 @@ INSERT INTO auth_permission (id, content_type_id, codename, name) VALUES
   (21, 6, 'add_nodeuser', 'Can add 节点账号'),
   (22, 6, 'change_nodeuser', 'Can change 节点账号'),
   (23, 6, 'delete_nodeuser', 'Can delete 节点账号'),
-  (24, 6, 'view_nodeuser', 'Can view 节点账号');
+  (24, 6, 'view_nodeuser', 'Can view 节点账号'),
+  (25, 7, 'add_platformsource', 'Can add 平台来源'),
+  (26, 7, 'change_platformsource', 'Can change 平台来源'),
+  (27, 7, 'delete_platformsource', 'Can delete 平台来源'),
+  (28, 7, 'view_platformsource', 'Can view 平台来源'),
+  (29, 8, 'add_taskconfig', 'Can add 任务收件箱'),
+  (30, 8, 'change_taskconfig', 'Can change 任务收件箱'),
+  (31, 8, 'delete_taskconfig', 'Can delete 任务收件箱'),
+  (32, 8, 'view_taskconfig', 'Can view 任务收件箱'),
+  (33, 9, 'add_taskrun', 'Can add 任务运行状态'),
+  (34, 9, 'change_taskrun', 'Can change 任务运行状态'),
+  (35, 9, 'delete_taskrun', 'Can delete 任务运行状态'),
+  (36, 9, 'view_taskrun', 'Can view 任务运行状态'),
+  (37, 10, 'add_taskhistoryrecord', 'Can add 平台任务执行记录'),
+  (38, 10, 'change_taskhistoryrecord', 'Can change 平台任务执行记录'),
+  (39, 10, 'delete_taskhistoryrecord', 'Can delete 平台任务执行记录'),
+  (40, 10, 'view_taskhistoryrecord', 'Can view 平台任务执行记录');
 
 -- auth_group · Django 权限组名称
 CREATE TABLE `auth_group` (
@@ -175,4 +196,77 @@ CREATE TABLE `django_admin_log` (
   CONSTRAINT `django_admin_log_content_type_id_c4bce8eb_fk_django_co` FOREIGN KEY (`content_type_id`) REFERENCES `django_content_type` (`id`),
   CONSTRAINT `django_admin_log_user_id_c564eba6_fk_accounts_nodeuser_id` FOREIGN KEY (`user_id`) REFERENCES `accounts_nodeuser` (`id`),
   CONSTRAINT `django_admin_log_chk_1` CHECK ((`action_flag` >= 0))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+-- platform_source · 已接入的平台地址、节点身份与最近同步时间
+CREATE TABLE `platform_source` (
+  `source_key` varchar(64) NOT NULL,
+  `node_id` varchar(128) NOT NULL,
+  `address` varchar(512) NOT NULL,
+  `first_connected_at` datetime(6) NOT NULL,
+  `last_sync_at` datetime(6) NULL,
+  PRIMARY KEY (`source_key`),
+  KEY `idx_platform_source_conn` (`first_connected_at` DESC, `source_key`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+-- task_config · 当前活动任务分配快照与实例隔离收件箱
+CREATE TABLE `task_config` (
+  `id` bigint NOT NULL AUTO_INCREMENT,
+  `assignment_id` varchar(64) NOT NULL,
+  `version` bigint NOT NULL,
+  `task_id` varchar(64) NOT NULL,
+  `instance` varchar(64) NOT NULL,
+  `digest` varchar(64) NOT NULL,
+  `spec` longtext NOT NULL,
+  `created_at` datetime(6) NOT NULL,
+  `updated_at` datetime(6) NOT NULL,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_task_config_assign_ver` (`assignment_id`, `version`),
+  KEY `task_config_instance_50f96561` (`instance`),
+  KEY `idx_task_config_task_id` (`task_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+-- task_run · 本地 worker 运行态、租约与平台回执状态表
+CREATE TABLE `task_run` (
+  `id` bigint NOT NULL AUTO_INCREMENT,
+  `assignment_id` varchar(64) NOT NULL,
+  `version` bigint NOT NULL,
+  `task_id` varchar(64) NOT NULL,
+  `epoch` bigint NOT NULL,
+  `sha256` varchar(64) NOT NULL,
+  `instance` varchar(64) NOT NULL,
+  `run_id` varchar(128) NOT NULL,
+  `actual_state` varchar(32) NOT NULL,
+  `phase` varchar(32) NOT NULL,
+  `worker_pid` int NULL,
+  `lease_until` varchar(64) NULL,
+  `last_renewed_at` double NOT NULL,
+  `reason_code` varchar(64) NULL,
+  `message` varchar(512) NULL,
+  `reported_running` tinyint(1) NOT NULL,
+  `reported_terminal` tinyint(1) NOT NULL,
+  `updated_at` datetime(6) NOT NULL,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_task_run_assign_ver` (`assignment_id`, `version`),
+  KEY `task_run_instance_094032ca` (`instance`),
+  KEY `task_run_run_id_c0da0baf` (`run_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+-- task_history · 长期留存的平台任务分配快照与启停记录
+CREATE TABLE `task_history` (
+  `id` bigint NOT NULL AUTO_INCREMENT,
+  `source` varchar(64) NOT NULL,
+  `assignment_id` varchar(64) NOT NULL,
+  `version` bigint NOT NULL,
+  `task_id` varchar(64) NOT NULL,
+  `epoch` bigint NOT NULL,
+  `digest` varchar(64) NOT NULL,
+  `spec` longtext NOT NULL,
+  `received_at` datetime(6) NOT NULL,
+  `state` varchar(32) NOT NULL,
+  `stopped_at` datetime(6) NULL,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_task_history_src_assign_ver` (`source`, `assignment_id`, `version`),
+  KEY `idx_task_history_received` (`received_at` DESC, `source`, `assignment_id`, `version`),
+  KEY `idx_task_history_task_id` (`task_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;

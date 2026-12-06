@@ -20,7 +20,7 @@ BASELINE = ROOT / "platform-api/sql/streamfusion-mysql.sql"
 CATALOG_TABLES = {"algo_scenario", "algo_scenario_category"}
 TASK_TABLES = {"algo_task", "algo_task_version", "algo_task_assignment", "algo_task_operation",
                "algo_task_scenario_ref", "algo_task_result", "algo_node"}
-NEW_TABLES = {"sys_watermark_policy", "camera_group_history", "camera_device_group", "camera_device_source", "camera_channel_source"} | CATALOG_TABLES | TASK_TABLES
+NEW_TABLES = {"algo_node_profile", "algo_node_capability", "sys_watermark_policy", "camera_group_history", "camera_device_group", "camera_device_source", "camera_channel_source"} | CATALOG_TABLES | TASK_TABLES
 TREE_TABLES = {"sys_dept", "sys_menu", "camera_group"}
 OMIT = {
     "camera_device": {"source_id", "external_device_key", "external_device_ref"},
@@ -506,6 +506,7 @@ def assemble(source_name, destination, columns, fingerprint, locators):
         "COMMIT;",
         (BASELINE.parent / "upgrade" / "在线用户与超管菜单一致增量.sql").read_text(encoding="utf-8"),
         (BASELINE.parent / "upgrade" / "五域导航增量.sql").read_text(encoding="utf-8"),
+        (BASELINE.parent / "upgrade" / "节点管理菜单增量.sql").read_text(encoding="utf-8"),
         "SELECT DATABASE() AS upgraded_database, "
         "(SELECT COUNT(*) FROM camera_device) AS devices, "
         "(SELECT COUNT(*) FROM camera_channel) AS channels, "

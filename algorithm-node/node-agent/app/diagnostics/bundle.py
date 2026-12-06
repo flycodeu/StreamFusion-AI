@@ -10,10 +10,11 @@ from django.http import HttpRequest, HttpResponse
 from django.views.decorators.http import require_GET
 
 from app.config.settings import Settings
+from app.console.api import require_node_auth
 from app.diagnostics.logging import redact
 from app.environment import views as env_views
 from app.logs.reader import list_files, read_page
-from app.platform.task_sync.service import get_sync_status
+from app.platform.task_sync.status import get_sync_status
 from app.resources.instance import sampler
 from app.tasks.inbox.repository import TaskInbox
 
@@ -81,12 +82,13 @@ def build_diagnostic_bundle(
 
 
 @require_GET
+@require_node_auth
 def export_view(request: HttpRequest) -> HttpResponse:
     node = settings.NODE
     env_report = env_views.discovery.sample(force=False)
     res_snapshot = sampler.sample(force=False)
     sync_status = get_sync_status()
-    inbox_count = len(TaskInbox(node.work_dir / "task-inbox.sqlite3").list_configs())
+    inbox_count = TaskInbox().count_configs()
 
     bundle = build_diagnostic_bundle(node, env_report, res_snapshot, sync_status, inbox_count)
     payload = json.dumps(bundle, ensure_ascii=False, indent=2)

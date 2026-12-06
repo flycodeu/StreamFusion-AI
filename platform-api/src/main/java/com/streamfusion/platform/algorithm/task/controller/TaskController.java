@@ -56,7 +56,7 @@ public class TaskController {
     @Operation(summary = "分页查询")
     @GetMapping("/tasks")
     public R<PageResultVo<TaskSummaryVo>> list(
-            @ParameterObject @ModelAttribute TaskQueryDto filter) {
+            @ParameterObject @Valid @ModelAttribute TaskQueryDto filter) {
         return R.success(service.list(filter));
     }
 

@@ -1,6 +1,6 @@
 # 算法节点
 
-管理页面由 Django 提供，随 Agent 安装。节点使用独立的 MySQL 8 数据库。[数据库表清单与初始化 SQL](sql/README.md)
+管理控制台基于 Vue 3 + Element Plus 构建并预编译内嵌于 Agent，启动 `node-agent` 即同时提供接口与管理页面（无需单独启动前端进程）。节点使用独立的 MySQL 8 数据库。[数据库表清单与初始化 SQL](sql/README.md)
 
 ## 整机初始化
 
@@ -32,7 +32,7 @@ uv run --locked python manage.py createsuperuser --username admin
 uv run --locked python -m app
 ```
 
-前两条用于首次安装。日常启动只需最后一条。需要运行算法进程时，在另一个终端进入 `runtime` 并执行 `uv run --locked python -m app`。[局域网、HTTPS 和环境选择](node-agent/README.md)
+前两条用于首次安装。日常启动只需最后一条，同时托管后端接口与 `/node/` 前端控制台；修改 `node-web` 源码后可执行 `pnpm --dir node-web run build` 重新生成内置静态资源。需要运行算法进程时，在另一个终端进入 `runtime` 并执行 `uv run --locked python -m app`。[局域网、HTTPS 和环境选择](node-agent/README.md)
 
 ## 手动安装 Linux 后台服务
 

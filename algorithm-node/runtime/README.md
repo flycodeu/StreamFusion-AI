@@ -6,6 +6,8 @@
 uv run --locked python -m app
 ```
 
+当前模型清单包含安全帽检测（`helmet_detector`，场景 `helmet_missing`）。它作为占位接入常规任务流程。运行数按 Worker 状态统计，帧和推理时间由实际处理记录提供。
+
 健康地址为 [http://127.0.0.1:8101/health](http://127.0.0.1:8101/health)。管理页面由 [Node Agent](../node-agent/README.md) 提供。
 
 前台用 `Ctrl+C` 停止。Linux 后台使用 `streamfusion-node@runtime.service`，可独立启停。[systemd 安装和命令](../deploy/systemd/README.md)

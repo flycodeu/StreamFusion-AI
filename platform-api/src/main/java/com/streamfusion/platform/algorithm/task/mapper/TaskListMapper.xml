@@ -5,15 +5,15 @@
     CASE WHEN t.actual_state='RUNNING' AND EXISTS(SELECT 1 FROM algo_task_assignment a
       WHERE a.id = t.active_assignment_id
         AND a.task_version = t.applied_version
-        AND a.lease_until&lt;=CURRENT_TIMESTAMP(6)) THEN 'LOST'
+        AND a.lease_until&lt;=#{now}) THEN 'LOST'
     WHEN t.actual_state='STARTING'
       AND EXISTS(SELECT 1 FROM algo_task_assignment a WHERE a.id=t.active_assignment_id
       AND a.task_version=t.published_version
-      AND a.lease_until&lt;=CURRENT_TIMESTAMP(6)) THEN 'LOST'
+      AND a.lease_until&lt;=#{now}) THEN 'LOST'
     WHEN t.actual_state='STOPPING'
       AND NOT EXISTS(SELECT 1 FROM algo_task_assignment a WHERE a.task_id=t.id
         AND a.state='REVOKING'
-        AND a.lease_until>CURRENT_TIMESTAMP(6)) THEN 'LEASE_EXPIRED'
+        AND a.lease_until>#{now}) THEN 'LEASE_EXPIRED'
     ELSE t.actual_state END
   </sql>
   <sql id="taskSource">
@@ -45,6 +45,7 @@
       OR JSON_SEARCH(LOWER(v.config_json), 'one', LOWER(CONCAT('%',#{f.scenarioName},'%')), '!',
         '$.scenarios[*].scenarioname', '$.scenarios[*].scenariocode') IS NOT NULL)</if>
     <if test="f.cameraId!=null">AND t.camera_id=#{f.cameraId}</if>
+    <if test="f.nodeId!=null">AND EXISTS(SELECT 1 FROM algo_task_assignment node_assignment WHERE node_assignment.id=t.active_assignment_id AND node_assignment.task_version=t.published_version AND node_assignment.node_id=#{f.nodeId})</if>
     <if test="f.scenarioId!=null">AND EXISTS(SELECT 1 FROM algo_task_scenario_ref r WHERE r.task_id=t.id AND r.task_version=t.published_version AND r.scenario_id=#{f.scenarioId})</if>
     <if test="f.desired!=null">AND t.desired_state=#{f.desired}</if>
     <if test="f.actual!=null">AND (<include refid="reportedState"/>)=#{f.actual}</if>

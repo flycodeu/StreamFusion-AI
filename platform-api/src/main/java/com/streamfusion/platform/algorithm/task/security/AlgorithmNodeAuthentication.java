@@ -1,15 +1,13 @@
 package com.streamfusion.platform.algorithm.task.security;
 
-import com.streamfusion.platform.algorithm.task.config.AlgorithmNodeProperties;
 import com.streamfusion.platform.common.exception.ErrorCode;
 import com.streamfusion.platform.common.web.ApiErrorWriter;
+import com.streamfusion.platform.nodes.AlgorithmNodeTokenStore;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -19,7 +17,8 @@ import org.springframework.web.filter.OncePerRequestFilter;
 
 @RequiredArgsConstructor
 public final class AlgorithmNodeAuthentication extends OncePerRequestFilter {
-    private final AlgorithmNodeProperties properties;
+    public static final String NODE_ID = AlgorithmNodeAuthentication.class.getName() + ".NODE_ID";
+    private final AlgorithmNodeTokenStore tokenStore;
     private final ApiErrorWriter errors;
 
     @Override
@@ -27,16 +26,13 @@ public final class AlgorithmNodeAuthentication extends OncePerRequestFilter {
             HttpServletRequest request, HttpServletResponse response, FilterChain chain)
             throws ServletException, IOException {
         String node = request.getHeader("X-Node-Id");
-        String expected = node == null ? null : properties.getNodeTokens().get(node);
         String header = request.getHeader("Authorization");
-        if (!request.isSecure()
-                || expected == null
+        if (node == null
+                || !node.matches("[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
                 || header == null
                 || header.length() > 263
                 || !header.startsWith("Bearer ")
-                || !MessageDigest.isEqual(
-                        expected.getBytes(StandardCharsets.UTF_8),
-                        header.substring(7).getBytes(StandardCharsets.UTF_8))) {
+                || !tokenStore.matches(node, header.substring(7))) {
             errors.write(request, response, ErrorCode.UNAUTHORIZED);
             return;
         }
@@ -45,6 +41,7 @@ public final class AlgorithmNodeAuthentication extends OncePerRequestFilter {
             errors.write(request, response, ErrorCode.PAYLOAD_TOO_LARGE);
             return;
         }
+        request.setAttribute(NODE_ID, node);
         var context = SecurityContextHolder.createEmptyContext();
         context.setAuthentication(
                 UsernamePasswordAuthenticationToken.authenticated(

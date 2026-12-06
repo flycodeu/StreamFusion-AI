@@ -10,9 +10,9 @@ import java.util.Map;
 import java.util.UUID;
 
 public record NodeRegistrationDto(
-        @Schema(description = "算法节点显示名称") @NotBlank @Size(max = 96) String name,
-        @Schema(description = "节点本次启动生成的实例 UUID") @NotNull UUID instanceId,
-        @Schema(description = "节点支持的场景编码及对应参数修订号") @NotNull @Size(max = 256)
+        @Schema(description = "节点显示名称") @NotBlank @Size(max = 96) String name,
+        @Schema(description = "当前节点实例标识") @NotNull UUID instanceId,
+        @Schema(description = "节点支持的能力编码与参数修订版本") @NotNull @Size(max = 256)
                 Map<
                                 @Pattern(regexp = "[a-z][a-z0-9_]{0,63}") String,
                                 @NotNull @Pattern(regexp = "standard-1|standard-2|none-1") String>

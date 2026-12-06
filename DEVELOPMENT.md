@@ -27,7 +27,7 @@
 使用已初始化的数据库和构建完成的 API JAR。以下在 `platform-api` 的交互式终端执行。
 
 ```powershell
-java -jar target/platform-api-0.1.0-SNAPSHOT.jar --spring.profiles.active=local --bootstrap-admin
+java -jar target/platform-api-0.1.0.jar --spring.profiles.active=local --bootstrap-admin
 ```
 
 引导执行一次并退出，用户表非空或已成功引导时会拒绝。用 `--platform.bootstrap.department-id=` 留空初始部门。非交互引导使用 `--platform.bootstrap.default-admin=true`，由 `SF_BOOTSTRAP_USERNAME`、`SF_BOOTSTRAP_NICKNAME`、`SF_BOOTSTRAP_DEPARTMENT_ID`、`SF_BOOTSTRAP_PASSWORD` 控制，以这种方式创建的账号首次登录需改密。普通用户新建、重置使用 `SF_AUTH_INITIAL_PASSWORD`。部署环境显式提供引导密码和普通用户初始密码。

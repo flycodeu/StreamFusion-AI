@@ -10,11 +10,14 @@ import com.streamfusion.platform.algorithm.task.pojo.vo.NodeStreamVo;
 import com.streamfusion.platform.algorithm.task.pojo.vo.NodeWatchVo;
 import com.streamfusion.platform.algorithm.task.pojo.vo.TaskSpecSnapshotVo;
 import com.streamfusion.platform.algorithm.task.service.AlgorithmNodeService;
+import com.streamfusion.platform.common.response.R;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.web.context.request.async.DeferredResult;
 
 @Service
 @RequiredArgsConstructor
@@ -25,6 +28,7 @@ public class AlgorithmNodeServiceImpl implements AlgorithmNodeService {
     private final NodeTaskResults results;
     private final NodeStreamAccess streams;
     private final Map<String, Long> scanPositions = new ConcurrentHashMap<>();
+    private final Set<String> reconciling = ConcurrentHashMap.newKeySet();
 
     @Override
     public void register(String node, NodeRegistrationDto input) {
@@ -32,18 +36,29 @@ public class AlgorithmNodeServiceImpl implements AlgorithmNodeService {
     }
 
     @Override
+    public void offline(String node, UUID instance) {
+        directory.offline(node, instance);
+    }
+
+    @Override
     public NodeInventoryVo sync(String node, NodeSyncDto input) {
         tasks.heartbeat(node, input.instanceId());
-        if (input.afterId() == 0)
-            scanPositions.compute(
-                    node, (key, cursor) -> assignments.reconcile(cursor == null ? 0 : cursor));
+        if (input.afterId() == 0 && reconciling.add(node)) {
+            try {
+                long cursor = scanPositions.getOrDefault(node, 0L);
+                long next = assignments.reconcile(cursor);
+                scanPositions.put(node, next);
+            } finally {
+                reconciling.remove(node);
+            }
+        }
         return tasks.inventory(node, input);
     }
 
     @Override
-    public NodeWatchVo watch(String node, UUID instance, long revision, int seconds)
-            throws InterruptedException {
-        return directory.watch(node, instance, revision, seconds);
+    public DeferredResult<R<NodeWatchVo>> watch(
+            String node, UUID instance, long revision, int seconds) {
+        return directory.watchAsync(node, instance, revision, seconds);
     }
 
     @Override

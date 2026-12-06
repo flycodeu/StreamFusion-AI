@@ -27,17 +27,21 @@ public interface TaskListMapper {
 
     record ScenarioBindingRow(String taskId, String bindingId, String scenarioName) {}
 
-    TaskSummaryRow summary(@Param("taskId") long taskId);
+    TaskSummaryRow summary(@Param("taskId") long taskId, @Param("now") LocalDateTime now);
 
     List<TaskSummaryRow> list(
             @Param("visibility") Visibility visibility,
             @Param("f") TaskQueryDto f,
+            @Param("now") LocalDateTime now,
             @Param("size") int size,
             @Param("offset") long offset);
 
     List<ScenarioBindingRow> scenarioBindings(@Param("taskIds") List<Long> taskIds);
 
-    long count(@Param("visibility") Visibility visibility, @Param("f") TaskQueryDto f);
+    long count(
+            @Param("visibility") Visibility visibility,
+            @Param("f") TaskQueryDto f,
+            @Param("now") LocalDateTime now);
 
     List<TaskResultVo> results(
             @Param("visibility") Visibility visibility,

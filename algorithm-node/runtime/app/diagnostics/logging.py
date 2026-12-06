@@ -20,7 +20,7 @@ from app.diagnostics.archive import DatedLogHandler
 
 trace_id: ContextVar[str] = ContextVar("trace_id", default="-")
 TRACE_PATTERN = re.compile(r"^[a-f0-9]{32}$")
-URL_CREDENTIALS = re.compile(r"(?i)([a-z][a-z0-9+.-]*://)[^/\s@]+@")
+URL_CREDENTIALS = re.compile(r"(?i)([a-z][a-z0-9+.-]*://)[^\s/]+@")
 BEARER = re.compile(r"(?i)\bBearer\s+[^\s,;\"']+")
 SECRETS = re.compile(
     r"""(?ix)(["']?(?:password|passwd|token|secret|api[_-]?key|access[_-]?key|
@@ -94,7 +94,9 @@ class JsonFormatter(logging.Formatter):
 
     def format(self, record: logging.LogRecord) -> str:
         payload: dict[str, Any] = {
-            "timestamp": datetime.fromtimestamp(record.created, self.timezone).isoformat(),
+            "timestamp": datetime.fromtimestamp(record.created, self.timezone).strftime(
+                "%Y-%m-%d %H:%M:%S"
+            ),
             "level": record.levelname,
             "service": self.service,
             "traceId": trace_id.get(),

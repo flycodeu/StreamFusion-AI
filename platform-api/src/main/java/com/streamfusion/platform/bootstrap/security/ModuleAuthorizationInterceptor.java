@@ -1,5 +1,6 @@
 package com.streamfusion.platform.bootstrap.security;
 
+import com.streamfusion.platform.algorithm.task.security.AlgorithmNodeAuthentication;
 import com.streamfusion.platform.common.exception.BusinessException;
 import com.streamfusion.platform.common.exception.ErrorCode;
 import com.streamfusion.platform.common.security.ModuleRegistry;
@@ -9,6 +10,7 @@ import com.streamfusion.platform.monitor.home.controller.HomeSummaryController;
 import com.streamfusion.platform.system.auth.controller.AuthController;
 import com.streamfusion.platform.system.auth.security.ModuleAuthorizationService;
 import com.streamfusion.platform.system.auth.service.CurrentUserService;
+import jakarta.servlet.DispatcherType;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
@@ -37,10 +39,16 @@ public final class ModuleAuthorizationInterceptor implements HandlerInterceptor 
                 return true;
             }
             if (request.getAttribute(InspectionNodeAuthentication.NODE_ID) != null) return true;
-            if (method.getBeanType()
-                            == com.streamfusion.platform.algorithm.task.controller
-                                    .AlgorithmNodeController.class
-                    && request.isUserInRole("ALGORITHM_NODE")) return true;
+            if ((method.getBeanType()
+                                    == com.streamfusion.platform.algorithm.task.controller
+                                            .AlgorithmNodeController.class
+                            || method.getBeanType()
+                                    == com.streamfusion.platform.nodes.NodeReportingController
+                                            .class)
+                    && (request.isUserInRole("ALGORITHM_NODE")
+                            || (request.getDispatcherType() == DispatcherType.ASYNC
+                                    && request.getAttribute(AlgorithmNodeAuthentication.NODE_ID)
+                                            != null))) return true;
             String module = ModuleRegistry.moduleOf(method);
             if (module == null) {
                 // 认证/个人中心由认证控制器负责；其他业务控制器必须显式声明模块。

@@ -1,0 +1,661 @@
+<script setup lang="ts">
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { ElAlert, ElButton, ElOption, ElSelect, ElTag, vLoading } from 'element-plus'
+import { CopyDocument, Refresh } from '@element-plus/icons-vue'
+import { errorText, requestJson } from '../../api/client'
+import { sessionState } from '../../session/state'
+import CoreHeatmapCard from './CoreHeatmapCard.vue'
+import { copyValue, fmtDateTime, fmtGib, fmtKbps, fmtReading, fmtUptime, meterTone } from './format'
+import NetworkCard from './NetworkCard.vue'
+import ResourceTrendChart from './ResourceTrendChart.vue'
+import type { ResourceSnapshot } from './types'
+
+const sample = ref<ResourceSnapshot | null>(null)
+const loading = ref(false)
+const error = ref('')
+const intervalMs = ref<number>(5000)
+let timerId: ReturnType<typeof setInterval> | null = null
+
+const gpuSummary = computed(() => sample.value?.gpuSummary)
+
+const gpuDotClass = computed(() => {
+  const g = gpuSummary.value
+  if (!g || g.count <= 0) return ''
+  const peak = Math.max(g.gpuPercent ?? 0, g.vramPercent ?? 0)
+  if (peak >= 90) return 'is-danger'
+  if (peak >= 75) return 'is-warn'
+  return 'is-ok'
+})
+
+let loadSeq = 0
+
+async function load(force = false): Promise<void> {
+  if (!force && loading.value) return
+  const seq = ++loadSeq
+  loading.value = true
+  error.value = ''
+  try {
+    const data = await requestJson<ResourceSnapshot>('/node/api/resources/snapshot/', {
+      params: force ? { force: 1 } : undefined,
+    })
+    if (seq !== loadSeq) return
+    sample.value = data
+    if (typeof data.runtimeHealthy === 'boolean') {
+      sessionState.node.runtimeHealthy = data.runtimeHealthy
+    }
+  } catch (err) {
+    if (seq !== loadSeq) return
+    error.value = errorText(err, '读取节点资源快照失败')
+  } finally {
+    if (seq === loadSeq) loading.value = false
+  }
+}
+
+function resetTimer(): void {
+  if (timerId !== null) {
+    clearInterval(timerId)
+    timerId = null
+  }
+  if (intervalMs.value > 0) {
+    timerId = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return
+      void load(false)
+    }, intervalMs.value)
+  }
+}
+
+function handleVisibilityChange(): void {
+  if (typeof document !== 'undefined' && !document.hidden && intervalMs.value > 0) {
+    void load(false)
+  }
+}
+
+watch(intervalMs, resetTimer)
+
+onMounted(() => {
+  void load(false)
+  resetTimer()
+  document.addEventListener('visibilitychange', handleVisibilityChange)
+})
+
+onUnmounted(() => {
+  if (timerId !== null) clearInterval(timerId)
+  document.removeEventListener('visibilitychange', handleVisibilityChange)
+})
+</script>
+
+<template>
+  <div v-loading="loading && !sample" class="content-page">
+    <div class="sf-toolbar-card">
+      <div class="sf-toolbar-group summary-facts">
+        <strong>{{ sample?.host || sessionState.node.host || '—' }}</strong>
+        <span class="sep">·</span>
+        <span>{{ fmtReading(sample?.system) }} · {{ fmtReading(sample?.architecture) }}</span>
+        <span class="sep">·</span>
+        <span>已运行 {{ fmtUptime(sample?.hostUptimeSeconds) }}</span>
+        <template v-if="sample?.loadAvg?.length">
+          <span class="sep">·</span>
+          <span>负载 {{ sample.loadAvg.join(' / ') }}</span>
+        </template>
+      </div>
+
+      <div class="sf-toolbar-group">
+        <span class="sf-section-sub">更新于 {{ fmtDateTime(sample?.sampledAt) }}</span>
+        <ElSelect v-model="intervalMs" size="small" style="width: 102px" aria-label="刷新间隔">
+          <ElOption label="5 秒" :value="5000" />
+          <ElOption label="10 秒" :value="10000" />
+          <ElOption label="30 秒" :value="30000" />
+          <ElOption label="暂停" :value="0" />
+        </ElSelect>
+        <ElButton size="small" :icon="Refresh" :loading="loading" @click="load(true)">刷新</ElButton>
+      </div>
+    </div>
+
+    <ElAlert v-if="error || sample?.samplingError" :title="error || sample?.samplingError || ''" type="error" show-icon :closable="false" />
+
+    <section class="kpi-grid" aria-label="主机关键指标">
+      <article class="sf-card kpi-card">
+        <div class="kpi-head">
+          <span class="kpi-label">CPU 使用率</span>
+          <span class="kpi-status">
+            <span
+              class="sf-dot"
+              :class="
+                sample?.cpuPercent == null
+                  ? ''
+                  : sample.cpuPercent >= 90
+                    ? 'is-danger'
+                    : sample.cpuPercent >= 75
+                      ? 'is-warn'
+                      : 'is-ok'
+              "
+            />
+            <span>
+              {{
+                sample?.cpuPercent == null
+                  ? '等待采样'
+                  : sample.cpuPercent >= 90
+                    ? '高负载'
+                    : sample.cpuPercent >= 75
+                      ? '偏高'
+                      : '正常'
+              }}
+            </span>
+          </span>
+        </div>
+        <div class="kpi-value-row">
+          <strong class="kpi-value">
+            {{ sample?.cpuPercent != null ? `${sample.cpuPercent}%` : '—' }}
+          </strong>
+          <span v-if="sample?.cpuActiveCores != null && sample?.logical" class="kpi-denom">
+            活跃 {{ sample.cpuActiveCores }} / {{ sample.logical }} 核
+          </span>
+        </div>
+        <div class="meter-track">
+          <div
+            class="meter-fill"
+            :style="{
+              width: `${sample?.cpuPercent ?? 0}%`,
+              background: meterTone(sample?.cpuPercent),
+            }"
+          />
+        </div>
+        <p class="kpi-meta" :title="sample?.cpu || ''">
+          {{ fmtReading(sample?.physical) }} 核 {{ fmtReading(sample?.logical) }} 线程
+          <template v-if="sample?.cpuFreqMhz"> · {{ Math.round(sample.cpuFreqMhz) }} MHz</template>
+          · {{ fmtReading(sample?.cpu) }}
+        </p>
+      </article>
+
+      <article class="sf-card kpi-card">
+        <div class="kpi-head">
+          <span class="kpi-label">内存使用</span>
+          <span class="kpi-status">
+            <span
+              class="sf-dot"
+              :class="
+                sample?.memoryPercent == null
+                  ? ''
+                  : sample.memoryPercent >= 90
+                    ? 'is-danger'
+                    : sample.memoryPercent >= 75
+                      ? 'is-warn'
+                      : 'is-ok'
+              "
+            />
+            <span>{{ sample?.memoryPercent != null ? `${sample.memoryPercent}%` : '—' }}</span>
+          </span>
+        </div>
+        <div class="kpi-value-row">
+          <strong class="kpi-value">{{ fmtGib(sample?.memoryUsedMiB) }}</strong>
+          <span class="kpi-denom">/ {{ fmtGib(sample?.memoryTotalMiB) }} GiB</span>
+        </div>
+        <div class="meter-track">
+          <div
+            class="meter-fill"
+            :style="{
+              width: `${sample?.memoryPercent ?? 0}%`,
+              background: meterTone(sample?.memoryPercent),
+            }"
+          />
+        </div>
+        <p class="kpi-meta">可用 {{ fmtGib(sample?.memoryAvailableMiB) }} GiB</p>
+      </article>
+
+      <article class="sf-card kpi-card">
+        <div class="kpi-head">
+          <span class="kpi-label">GPU 算力与显存</span>
+          <span class="kpi-status">
+            <span class="sf-dot" :class="gpuDotClass" />
+            <span>
+              {{
+                gpuSummary?.vramPercent != null
+                  ? `显存 ${gpuSummary.vramPercent}%`
+                  : gpuSummary?.count
+                    ? '在位'
+                    : 'CPU 模式'
+              }}
+            </span>
+          </span>
+        </div>
+        <div class="kpi-value-row">
+          <strong class="kpi-value">
+            {{ gpuSummary?.gpuPercent != null ? `${gpuSummary.gpuPercent}%` : '—' }}
+          </strong>
+        </div>
+        <div class="meter-track">
+          <div
+            class="meter-fill"
+            :style="{
+              width: `${gpuSummary?.gpuPercent ?? 0}%`,
+              background: meterTone(gpuSummary?.gpuPercent),
+            }"
+          />
+        </div>
+        <p class="kpi-meta">
+          <template v-if="gpuSummary?.totalMiB">
+            显存 {{ fmtGib(gpuSummary.usedMiB) }} / {{ fmtGib(gpuSummary.totalMiB) }} GiB
+            <template v-if="gpuSummary.maxTempC != null"> · {{ gpuSummary.maxTempC }}°C</template>
+          </template>
+          <template v-else-if="gpuSummary?.primaryName">{{ gpuSummary.primaryName }}</template>
+          <template v-else>未检测到独立 GPU</template>
+        </p>
+      </article>
+
+      <article class="sf-card kpi-card">
+        <div class="kpi-head">
+          <span class="kpi-label">网络与工作卷</span>
+          <span class="kpi-status">
+            <span
+              class="sf-dot"
+              :class="
+                sample?.diskPercent == null
+                  ? ''
+                  : sample.diskPercent >= 90
+                    ? 'is-danger'
+                    : sample.diskPercent >= 80
+                      ? 'is-warn'
+                      : 'is-ok'
+              "
+            />
+            <span>工作卷 {{ sample?.diskPercent != null ? `${sample.diskPercent}%` : '—' }}</span>
+          </span>
+        </div>
+        <div class="kpi-value-row">
+          <strong class="kpi-value kpi-value--net">
+            <template v-if="sample?.networkSummary?.rxMbps != null">
+              ↓ {{ sample.networkSummary.rxMbps }} · ↑ {{ sample.networkSummary.txMbps }} Mbps
+            </template>
+            <template v-else>
+              ↓ {{ fmtKbps(sample?.netRxKbps) }} · ↑ {{ fmtKbps(sample?.netTxKbps) }}
+            </template>
+          </strong>
+        </div>
+        <div class="meter-track">
+          <div
+            class="meter-fill"
+            :style="{
+              width: `${sample?.diskPercent ?? 0}%`,
+              background: meterTone(sample?.diskPercent, 80),
+            }"
+          />
+        </div>
+        <p class="kpi-meta">
+          工作卷 {{ fmtGib(sample?.diskUsedMiB) }} / {{ fmtGib(sample?.diskTotalMiB) }} GiB
+          <template v-if="sample?.diskReadKbps != null">
+            · 读 {{ fmtKbps(sample.diskReadKbps) }} / 写 {{ fmtKbps(sample.diskWriteKbps) }}
+          </template>
+          <template v-else>（余 {{ fmtGib(sample?.diskFreeMiB) }} GiB）</template>
+        </p>
+      </article>
+    </section>
+
+    <div class="split-7-5">
+      <ResourceTrendChart :history="sample?.history ?? []" />
+
+      <section class="sf-card">
+        <div class="sf-section-head">
+          <div>
+            <h2 class="sf-section-title">核心服务与进程</h2>
+            <span class="sf-section-sub sf-mono">
+              Agent :{{ sample?.agentPort ?? '—' }} · Runtime :{{ sample?.runtimePort ?? '—' }}
+            </span>
+          </div>
+          <ElTag
+            size="small"
+            effect="plain"
+            :type="
+              sample?.runtimeHealthy === true
+                ? 'success'
+                : sample?.runtimeHealthy === false
+                  ? 'warning'
+                  : 'info'
+            "
+          >
+            {{
+              sample?.runtimeHealthy === true
+                ? 'Runtime 在线'
+                : sample?.runtimeHealthy === false
+                  ? 'Runtime 未连接'
+                  : '待检'
+            }}
+          </ElTag>
+        </div>
+
+        <div v-if="sample?.runtimeHealthy === false" class="offline-hint">
+          <span>
+            Algorithm Runtime (:{{ sample?.runtimePort ?? 8101 }}) 未连接，可在
+            <code>runtime</code> 目录执行：
+          </span>
+          <div class="cmd-row">
+            <code class="sf-mono">uv run --locked python -m app</code>
+            <ElButton
+              link
+              size="small"
+              :icon="CopyDocument"
+              @click="copyValue('uv run --locked python -m app', '已复制启动命令')"
+            />
+          </div>
+        </div>
+
+        <div v-if="sample?.processes?.length" class="proc-list">
+          <div v-for="proc in sample.processes" :key="proc.pid" class="proc-row">
+            <div class="proc-main">
+              <span
+                class="sf-dot"
+                :class="
+                  proc.service === 'Node Agent' || proc.service === 'Algorithm Runtime'
+                    ? 'is-ok'
+                    : ''
+                "
+              />
+              <strong>{{ proc.service }}</strong>
+              <ElTag v-for="port in proc.ports" :key="port" size="small" effect="plain">
+                :{{ port }}
+              </ElTag>
+            </div>
+            <div class="proc-metrics sf-mono">
+              <span>
+                PID {{ proc.pid }}
+                <ElButton
+                  link
+                  size="small"
+                  :icon="CopyDocument"
+                  @click="copyValue(String(proc.pid), '已复制 PID')"
+                />
+              </span>
+              <span>{{ fmtReading(proc.rssMiB) }} MiB</span>
+              <span>CPU {{ fmtReading(proc.cpuPercent) }}%</span>
+              <span>{{ fmtUptime(proc.uptimeSeconds) }}</span>
+            </div>
+          </div>
+        </div>
+        <p v-else class="empty-note">暂无已采集进程</p>
+      </section>
+    </div>
+
+    <CoreHeatmapCard
+      :cores="sample?.cpuPerCore ?? []"
+      :active-cores="sample?.cpuActiveCores"
+      :freq-mhz="sample?.cpuFreqMhz"
+    />
+
+    <div class="split-7-5">
+      <section class="sf-card">
+        <div class="sf-section-head">
+          <div>
+            <h2 class="sf-section-title">GPU 设备卡槽</h2>
+            <span class="sf-section-sub">{{ sample?.gpus?.length ?? 0 }} 张设备</span>
+          </div>
+        </div>
+
+        <div v-if="sample?.gpus?.length" class="gpu-list">
+          <article v-for="(card, idx) in sample.gpus" :key="card.uuid || idx" class="gpu-slot">
+            <div class="gpu-head">
+              <div>
+                <strong>#{{ idx }} {{ card.name }}</strong>
+                <div class="sf-section-sub">
+                  驱动 {{ fmtReading(card.driver) }}
+                  <template v-if="card.temperatureC != null"> · {{ card.temperatureC }} °C</template>
+                </div>
+              </div>
+              <ElButton
+                v-if="card.uuid"
+                size="small"
+                :icon="CopyDocument"
+                @click="copyValue(card.uuid, '已复制 UUID')"
+              >
+                复制 UUID
+              </ElButton>
+            </div>
+            <div class="gpu-meters">
+              <div>
+                <div class="meter-label">
+                  <span>核心利用率</span>
+                  <strong>{{ card.gpuPercent != null ? `${card.gpuPercent}%` : '—' }}</strong>
+                </div>
+                <div class="meter-track">
+                  <div
+                    class="meter-fill"
+                    :style="{
+                      width: `${card.gpuPercent ?? 0}%`,
+                      background: meterTone(card.gpuPercent),
+                    }"
+                  />
+                </div>
+              </div>
+              <div>
+                <div class="meter-label">
+                  <span>显存占用</span>
+                  <strong>{{ fmtGib(card.usedMiB) }} / {{ fmtGib(card.totalMiB) }} GiB</strong>
+                </div>
+                <div class="meter-track">
+                  <div
+                    class="meter-fill"
+                    :style="{
+                      width: `${card.memoryPercent ?? 0}%`,
+                      background: meterTone(card.memoryPercent),
+                    }"
+                  />
+                </div>
+              </div>
+            </div>
+          </article>
+        </div>
+        <p v-else class="empty-note">当前主机未检测到 GPU 设备</p>
+      </section>
+
+      <NetworkCard :summary="sample?.networkSummary" :interfaces="sample?.network ?? []" />
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.summary-facts {
+  font-size: 13px;
+  color: var(--sf-text-regular);
+  font-variant-numeric: tabular-nums;
+}
+
+.summary-facts strong {
+  color: var(--sf-text-primary);
+}
+
+.sep {
+  color: var(--sf-text-muted);
+}
+
+.kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.kpi-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.kpi-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.kpi-label {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--sf-text-secondary);
+}
+
+.kpi-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--sf-text-regular);
+}
+
+.kpi-value-row {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-height: 30px;
+}
+
+.kpi-value {
+  font-size: var(--sf-fs-kpi);
+  font-weight: 700;
+  color: var(--sf-text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.kpi-value--net {
+  font-size: 17px;
+}
+
+.kpi-denom {
+  font-size: 12.5px;
+  color: var(--sf-text-secondary);
+}
+
+.meter-track {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--sf-surface-muted);
+  overflow: hidden;
+}
+
+.meter-fill {
+  height: 100%;
+  border-radius: 999px;
+  transition: width 0.25s ease;
+}
+
+.kpi-meta {
+  margin: 0;
+  font-size: 12px;
+  color: var(--sf-text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.split-7-5 {
+  display: grid;
+  grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+  gap: 14px;
+  align-items: start;
+}
+
+.offline-hint {
+  margin-bottom: 12px;
+  padding: 10px 12px;
+  border-radius: var(--sf-radius-md);
+  border: 1px solid #fde68a;
+  background: var(--sf-warning-soft);
+  font-size: 12.5px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cmd-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.proc-list,
+.gpu-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.proc-row,
+.gpu-slot {
+  padding: 10px 12px;
+  border-radius: var(--sf-radius-md);
+  border: 1px solid var(--sf-border);
+  background: var(--sf-surface-subtle);
+}
+
+.proc-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.proc-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.proc-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  color: var(--sf-text-secondary);
+}
+
+.gpu-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.gpu-meters {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.meter-label {
+  display: flex;
+  justify-content: space-between;
+  font-size: 12px;
+  color: var(--sf-text-secondary);
+  margin-bottom: 5px;
+}
+
+.meter-label strong {
+  color: var(--sf-text-primary);
+}
+
+.empty-note {
+  margin: 0;
+  color: var(--sf-text-secondary);
+  font-size: var(--sf-fs-sub);
+}
+
+@media (max-width: 1120px) {
+  .kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .split-7-5 {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 600px) {
+  .kpi-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .gpu-meters {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+</style>

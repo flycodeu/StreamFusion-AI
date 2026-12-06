@@ -18,11 +18,10 @@ from app.tasks.inbox.repository import TaskInbox
 
 @pytest.mark.django_db
 def test_tasks_page_and_spec_redaction(client, settings, tmp_path: Path) -> None:
-    tasks_url = reverse("admin:node_tasks")
-    assert "login" in client.get(tasks_url).url
+    tasks_url = reverse("api_tasks")
+    assert client.get(tasks_url).status_code == 401
 
-    inbox_path = tmp_path / "task-inbox.sqlite3"
-    inbox = TaskInbox(inbox_path)
+    inbox = TaskInbox()
     inbox.initialize("inst-01")
     spec = {
         "taskId": "task-cam-01",
@@ -46,13 +45,16 @@ def test_tasks_page_and_spec_redaction(client, settings, tmp_path: Path) -> None
 
     response = client.get(tasks_url)
     assert response.status_code == 200
-    html = response.content.decode()
-    assert "节点任务" in html
-    assert "task-cam-01" in html
-    assert "helmet_missing" in html
-    assert "已接收（期望运行）" in html
-    assert "未接入执行器" in html
-    assert "hidden-rtsp-pass" not in html
+    body = response.content.decode("utf-8")
+    data = response.json()
+    assert data["total"] == 1
+    item = data["items"][0]
+    assert item["taskId"] == "task-cam-01"
+    assert "helmet_missing" in item["scenario"]
+    assert item["desiredState"] == "已接收（期望运行）"
+    assert item["actualState"] == "待启动"
+    assert item["phase"] == "PENDING_START"
+    assert "hidden-rtsp-pass" not in body
 
 
 @pytest.mark.django_db
@@ -61,8 +63,8 @@ def test_diagnostics_export_download_and_redaction(
 ) -> None:
     from django.db import OperationalError
 
-    export_url = reverse("admin:diagnostics_export")
-    assert "login" in client.get(export_url).url
+    export_url = reverse("api_diagnostics_export")
+    assert client.get(export_url).status_code == 401
 
     offline = Mock()
     offline.cursor.side_effect = OperationalError(2003, "db offline")

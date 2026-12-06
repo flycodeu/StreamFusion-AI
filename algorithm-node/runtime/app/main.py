@@ -1,7 +1,7 @@
-"""algorithm-runtime process foundation; no platform sync or inference."""
+"""algorithm-runtime local control plane and worker process supervisor."""
 
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from typing import Literal
 
@@ -11,6 +11,7 @@ from pydantic import BaseModel
 from starlette.exceptions import HTTPException
 from starlette.responses import JSONResponse
 
+from app.capabilities import router as capabilities_router
 from app.observability import (
     RequestLoggingMiddleware,
     configure_logging,
@@ -18,16 +19,29 @@ from app.observability import (
     restore_logging,
 )
 from app.settings import Settings
+from app.worker.protocol import StartRunRequest
+from app.worker.router import router as worker_router
+from app.worker.supervisor import WorkerSupervisor
 
 
 class HealthResponse(BaseModel):
     status: Literal["UP"] = "UP"
     service: Literal["algorithm-runtime"] = "algorithm-runtime"
-    mode: Literal["skeleton"] = "skeleton"
+    mode: Literal["worker"] = "worker"
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
+def create_app(
+    settings: Settings | None = None,
+    *,
+    worker_command_factory: Callable[[StartRunRequest], list[str]] | None = None,
+    worker_backoff_base_seconds: float = 1.0,
+) -> FastAPI:
     config = settings if settings is not None else Settings()
+    supervisor = WorkerSupervisor(
+        config,
+        command_factory=worker_command_factory,
+        backoff_base_seconds=worker_backoff_base_seconds,
+    )
 
     @asynccontextmanager
     async def lifespan(application: FastAPI) -> AsyncIterator[None]:
@@ -41,8 +55,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             config.log_retention_days,
         )
         logger = logging.getLogger("streamfusion.lifecycle")
+        supervisor.start()
         logger.info(
-            "Service started mode=skeleton environment=%s listen=%s:%s",
+            "Service started mode=worker environment=%s listen=%s:%s",
             config.environment,
             config.host,
             config.port,
@@ -51,6 +66,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             yield
         finally:
             logger.info("Service stopping")
+            await supervisor.shutdown()
             restore_logging(previous)
 
     application = FastAPI(
@@ -61,17 +77,32 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         redoc_url=None,
         openapi_url="/openapi.json" if config.docs_enabled else None,
     )
+    application.state.settings = config
+    application.state.supervisor = supervisor
     application.add_middleware(RequestLoggingMiddleware)
+    application.include_router(capabilities_router)
+    application.include_router(worker_router)
 
     @application.exception_handler(HTTPException)
     async def http_error(request: Request, exc: HTTPException) -> JSONResponse:
-        codes = {404: "NOT_FOUND", 405: "METHOD_NOT_ALLOWED"}
+        codes = {
+            401: "UNAUTHORIZED",
+            404: "NOT_FOUND",
+            405: "METHOD_NOT_ALLOWED",
+            409: "CONFLICT",
+            503: "CAPACITY_EXCEEDED",
+        }
+        messages = {
+            401: "Unauthorized",
+            404: "Resource not found",
+            405: "Method not allowed",
+            409: "Conflict",
+            503: "Capacity exceeded",
+        }
         return JSONResponse(
             error_body(
                 codes.get(exc.status_code, "HTTP_ERROR"),
-                {404: "Resource not found", 405: "Method not allowed"}.get(
-                    exc.status_code, "Request rejected"
-                ),
+                messages.get(exc.status_code, "Request rejected"),
             ),
             status_code=exc.status_code,
             headers=exc.headers,

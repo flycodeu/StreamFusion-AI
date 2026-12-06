@@ -5,7 +5,6 @@ description = "StreamFusion Django node console and platform coordinator"
 requires-python = ">=3.12,<3.13"
 dependencies = [
     "Django>=5.2,<5.3",
-    "django-unfold>=0.70,<1",
     "whitenoise>=6.8,<7",
     "mysqlclient>=2.2.7,<3",
     "uvicorn==0.53.0",
@@ -52,7 +51,3 @@ files = ["app"]
 
 [tool.django-stubs]
 django_settings_module = "tests.django_settings"
-
-[[tool.mypy.overrides]]
-module = "unfold.*"
-follow_untyped_imports = true

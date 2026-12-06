@@ -99,6 +99,36 @@ public class DatabaseSchemaValidator implements ApplicationRunner {
                         "assignment_revision",
                         "last_heartbeat_at"));
         required.put(
+                "algo_node_profile",
+                Set.of(
+                        "node_id",
+                        "display_name",
+                        "management_protocol",
+                        "management_host",
+                        "management_port",
+                        "access_token_hash",
+                        "access_token_hint",
+                        "token_updated_at",
+                        "last_probe_at",
+                        "last_probe_ok",
+                        "last_probe_message",
+                        "max_tasks",
+                        "schedulable",
+                        "allow_credentialed_stream",
+                        "remark",
+                        "version",
+                        "created_at",
+                        "updated_at"));
+        required.put(
+                "algo_node_capability",
+                Set.of(
+                        "node_id",
+                        "instance_id",
+                        "sample_sequence",
+                        "report_json",
+                        "received_at",
+                        "last_attempt_ok"));
+        required.put(
                 "algo_task_result",
                 Set.of(
                         "event_id",

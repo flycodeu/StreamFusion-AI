@@ -1,0 +1,210 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Authenticated node capability and resource telemetry sample",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "sequence",
+    "sampledAt",
+    "runtimeState",
+    "models",
+    "runningTasks"
+  ],
+  "properties": {
+    "sequence": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "sampledAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "runtimeState": {
+      "enum": [
+        "ONLINE",
+        "UNAVAILABLE"
+      ]
+    },
+    "runtimeMode": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 32
+    },
+    "admissionStatus": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "enum": [
+        "AVAILABLE",
+        "DEGRADED",
+        "SATURATED",
+        "UNAVAILABLE",
+        null
+      ]
+    },
+    "maxTasks": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 1,
+      "maximum": 10000
+    },
+    "models": {
+      "type": [
+        "array",
+        "null"
+      ],
+      "maxItems": 64,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "code",
+          "name",
+          "scenarios"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9_.-]{1,64}$"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 96
+          },
+          "scenarios": {
+            "type": "array",
+            "maxItems": 64,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]{0,63}$"
+            }
+          }
+        }
+      }
+    },
+    "runningTasks": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 0
+    },
+    "resources": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "cpuPercent": {
+          "type": ["number", "null"],
+          "minimum": 0,
+          "maximum": 100
+        },
+        "cpuCores": {
+          "type": ["integer", "null"],
+          "minimum": 1,
+          "maximum": 4096
+        },
+        "memoryUsedMiB": {
+          "type": ["integer", "null"],
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        "memoryTotalMiB": {
+          "type": ["integer", "null"],
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        "memoryPercent": {
+          "type": ["number", "null"],
+          "minimum": 0,
+          "maximum": 100
+        },
+        "diskFreeMiB": {
+          "type": ["integer", "null"],
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        "diskTotalMiB": {
+          "type": ["integer", "null"],
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        "diskPercent": {
+          "type": ["number", "null"],
+          "minimum": 0,
+          "maximum": 100
+        },
+        "gpuCount": {
+          "type": ["integer", "null"],
+          "minimum": 0,
+          "maximum": 64
+        },
+        "gpuName": {
+          "type": ["string", "null"],
+          "maxLength": 128
+        },
+        "gpuPercent": {
+          "type": ["number", "null"],
+          "minimum": 0,
+          "maximum": 100
+        },
+        "vramUsedMiB": {
+          "type": ["integer", "null"],
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        "vramTotalMiB": {
+          "type": ["integer", "null"],
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        "vramPercent": {
+          "type": ["number", "null"],
+          "minimum": 0,
+          "maximum": 100
+        },
+        "gpuTempC": {
+          "type": ["number", "null"],
+          "minimum": -50,
+          "maximum": 200
+        }
+      }
+    }
+  },
+  "if": {
+    "properties": {
+      "runtimeState": {
+        "const": "ONLINE"
+      }
+    }
+  },
+  "then": {
+    "properties": {
+      "models": {
+        "type": "array"
+      },
+      "runningTasks": {
+        "type": "integer"
+      }
+    }
+  },
+  "else": {
+    "properties": {
+      "models": {
+        "type": "null"
+      },
+      "runningTasks": {
+        "type": "null"
+      }
+    }
+  }
+}

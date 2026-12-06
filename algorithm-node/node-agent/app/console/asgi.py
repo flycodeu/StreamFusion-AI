@@ -8,13 +8,13 @@ from asgiref.typing import ASGI3Application, ASGIReceiveCallable, ASGISendCallab
 from django.conf import settings
 from django.core.asgi import get_asgi_application
 
-from app.diagnostics.logging import configure_logging, restore_logging
-from app.platform.task_sync.service import synchronize
-from app.resources.instance import sampler
-from app.supervision.instance import AgentAlreadyRunning, claim_work_directory
-
 os.environ.setdefault("DJANGO_SETTINGS_MODULE", "app.console.settings")
 web = cast(ASGI3Application, get_asgi_application())
+
+from app.diagnostics.logging import configure_logging, restore_logging  # noqa: E402
+from app.platform.task_sync.service import synchronize  # noqa: E402
+from app.resources.instance import sampler  # noqa: E402
+from app.supervision.instance import AgentAlreadyRunning, claim_work_directory  # noqa: E402
 
 
 async def application(scope: Scope, receive: ASGIReceiveCallable, send: ASGISendCallable) -> None:

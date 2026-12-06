@@ -68,6 +68,14 @@ class Resources:
                 return None
             return self._result.get("runtimeHealthy")
 
+    def latest_snapshot(self) -> dict[str, Any]:
+        with self._published:
+            if self._failed or not self._result:
+                return {}
+            if time.monotonic() - self._last > max(15.0, self.interval_seconds + _SAMPLE_WAIT):
+                return {}
+            return dict(self._result)
+
     def sample(self, force: bool = False) -> dict[str, Any]:
         with self._published:
             seen = self._result

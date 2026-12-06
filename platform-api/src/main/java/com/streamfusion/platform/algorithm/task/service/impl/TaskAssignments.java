@@ -11,6 +11,8 @@ import com.streamfusion.platform.common.util.PlatformTime;
 import java.time.Clock;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Isolation;
@@ -34,18 +36,53 @@ public class TaskAssignments {
     }
 
     void dispatch(AlgorithmTaskEntity task, long version, ObjectNode config, boolean restart) {
+        dispatch(task, version, config, restart, false);
+    }
+
+    private void dispatch(
+            AlgorithmTaskEntity task,
+            long version,
+            ObjectNode config,
+            boolean restart,
+            boolean reconcile) {
         if (taskMapper.disabledScenes(task.getId(), version) > 0) {
             revoke(task.getId());
             taskMapper.waitForNode(task.getId(), "SCENARIO_DISABLED");
             return;
         }
         String target = config.path("targetNodeId").asText(null);
+        boolean respectCooldown = reconcile || target == null;
+        var previous = assignmentMapper.latest(task.getId());
+        String reuseNodeId =
+                !restart
+                                && task.getActiveAssignmentId() != null
+                                && previous != null
+                                && task.getActiveAssignmentId() == previous.id()
+                                && "RUNNING".equals(task.getDesiredState())
+                                && (target == null || target.equals(previous.nodeId()))
+                        ? previous.nodeId()
+                        : null;
+
         var expanded =
                 restart ? publication.compatibleSnapshot(config, task.getId(), version) : config;
-        var selected = directory.select(target, requirements(expanded));
+        var selected =
+                selectLockedCandidate(
+                        target,
+                        requirements(expanded),
+                        task.getId(),
+                        reuseNodeId,
+                        previous,
+                        respectCooldown);
         if (selected.isEmpty() && !expanded.equals(config)) {
             expanded = config;
-            selected = directory.select(target, requirements(config));
+            selected =
+                    selectLockedCandidate(
+                            target,
+                            requirements(config),
+                            task.getId(),
+                            reuseNodeId,
+                            previous,
+                            respectCooldown);
         }
         if (selected.isEmpty()) {
             revoke(task.getId());
@@ -53,15 +90,11 @@ public class TaskAssignments {
             return;
         }
         var node = selected.get();
-        var previous = assignmentMapper.latest(task.getId());
         boolean reuse =
-                !restart
-                        && task.getActiveAssignmentId() != null
+                reuseNodeId != null
                         && previous != null
-                        && task.getActiveAssignmentId() == previous.id()
                         && node.id().equals(previous.nodeId())
-                        && node.instance().equals(previous.instanceId())
-                        && "RUNNING".equals(task.getDesiredState());
+                        && node.instance().equals(previous.instanceId());
         long epoch = previous == null ? 1 : previous.epoch() + (reuse ? 0 : 1);
         long id = reuse ? task.getActiveAssignmentId() : IdWorker.getId();
         if (!reuse) revoke(task.getId());
@@ -80,7 +113,31 @@ public class TaskAssignments {
         directory.changed(node.id());
     }
 
-    private static java.util.Map<String, String> requirements(ObjectNode config) {
+    private Optional<NodeDirectory.Member> selectLockedCandidate(
+            String target,
+            Map<String, String> needed,
+            long taskId,
+            String reuseNodeId,
+            TaskAssignmentMapper.LatestAssignment previous,
+            boolean respectCooldown) {
+        for (var candidate :
+                directory.selectRanked(target, needed, taskId, reuseNodeId, respectCooldown)) {
+            boolean inPlaceReuse =
+                    reuseNodeId != null
+                            && previous != null
+                            && candidate.id().equals(previous.nodeId())
+                            && candidate.instance().equals(previous.instanceId());
+            var verified =
+                    directory.lockAndVerify(
+                            candidate.id(), needed, taskId, inPlaceReuse, respectCooldown);
+            if (verified.isPresent()) {
+                return verified;
+            }
+        }
+        return Optional.empty();
+    }
+
+    private static Map<String, String> requirements(ObjectNode config) {
         var required = new HashMap<String, String>();
         for (var scene : config.withArray("scenarios"))
             required.put(
@@ -113,7 +170,12 @@ public class TaskAssignments {
                                     PlatformTime.nowMicros(clock))
                             > 0) continue;
             var snapshot = versionMapper.configuration(id, task.getPublishedVersion());
-            dispatch(task, task.getPublishedVersion(), docs.readSnapshotObject(snapshot), true);
+            dispatch(
+                    task,
+                    task.getPublishedVersion(),
+                    docs.readSnapshotObject(snapshot),
+                    true,
+                    true);
         }
         return tasks.size() < 32 ? 0 : tasks.getLast();
     }

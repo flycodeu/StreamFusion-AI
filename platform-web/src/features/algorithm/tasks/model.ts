@@ -56,7 +56,21 @@ export type Scene = {
   defaults: Parameters | null
   parameterRevision: string | null
 }
-export type NodeOption = { id: string; name: string; online: boolean }
+export type NodeOption = {
+  id: string
+  name: string
+  online: boolean
+  runningTasks?: number | null
+  assignedTasks?: number
+  maxTasks?: number | null
+  schedulable?: string
+  runtimeState?: string | null
+  cpuPercent?: number | null
+  memoryPercent?: number | null
+  gpuPercent?: number | null
+  vramPercent?: number | null
+  admissionStatus?: string | null
+}
 export type Task = {
   id: string
   name: string

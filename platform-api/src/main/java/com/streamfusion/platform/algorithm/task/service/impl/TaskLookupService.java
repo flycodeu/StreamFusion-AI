@@ -15,6 +15,8 @@ import com.streamfusion.platform.algorithm.task.pojo.vo.TaskSummaryVo;
 import com.streamfusion.platform.camera.scope.CameraAccessService.Actor;
 import com.streamfusion.platform.common.exception.BusinessException;
 import com.streamfusion.platform.common.exception.ErrorCode;
+import com.streamfusion.platform.common.util.PlatformTime;
+import java.time.Clock;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -34,6 +36,7 @@ class TaskLookupService {
     private final TaskDocuments docs;
     private final TaskPublication publication;
     private final TaskListMapper lists;
+    private final Clock clock;
 
     static <T> T one(List<T> rows) {
         if (rows.isEmpty()) throw BusinessException.error(ErrorCode.NOT_FOUND);
@@ -129,7 +132,7 @@ class TaskLookupService {
 
     TaskDetailVo detail(long id, Actor actor) {
         var row = row(id, actor, false);
-        var summary = enrich(List.of(lists.summary(id))).getFirst();
+        var summary = enrich(List.of(lists.summary(id, PlatformTime.nowMicros(clock)))).getFirst();
         var draft = docs.readDraft(row.getDraftJson());
         return new TaskDetailVo(summary, draft, publication.bindings(draft));
     }

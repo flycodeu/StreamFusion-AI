@@ -47,11 +47,15 @@ public interface AlgorithmTaskMapper extends BaseMapper<AlgorithmTaskEntity> {
     }
 
     default int markStopped(String desired, String actual, long taskId) {
-        return update(
+        var wrapper =
                 byTaskId(taskId)
                         .set(AlgorithmTaskEntity::getDesiredState, desired)
                         .set(AlgorithmTaskEntity::getActualState, actual)
-                        .set(AlgorithmTaskEntity::getReason, null));
+                        .set(AlgorithmTaskEntity::getReason, null);
+        if ("STOPPED".equals(actual)) {
+            wrapper.set(AlgorithmTaskEntity::getActiveAssignmentId, null);
+        }
+        return update(wrapper);
     }
 
     default int discardDraft(long taskId) {
@@ -65,6 +69,7 @@ public interface AlgorithmTaskMapper extends BaseMapper<AlgorithmTaskEntity> {
         return update(
                 byTaskId(taskId)
                         .set(AlgorithmTaskEntity::getActualState, "STOPPED")
+                        .set(AlgorithmTaskEntity::getActiveAssignmentId, null)
                         .set(AlgorithmTaskEntity::getAppliedVersion, null)
                         .set(AlgorithmTaskEntity::getReason, null));
     }

@@ -1,11 +1,16 @@
+from __future__ import annotations
+
 import json
-import sqlite3
-from collections.abc import Iterator
-from contextlib import closing, contextmanager
-from pathlib import Path
+from datetime import datetime
 from typing import Any
 
+from django.db import DatabaseError, transaction
+
 from app.diagnostics.logging import redact
+from app.tasks.db import db_session
+from app.tasks.history import TaskHistory
+from app.tasks.models import TaskConfig, TaskRun
+from app.tasks.runs.repository import RunRepository
 
 
 def _redact_obj(value: Any) -> Any:
@@ -18,69 +23,130 @@ def _redact_obj(value: Any) -> Any:
     return value
 
 
-class TaskInbox:
-    def __init__(self, path: Path) -> None:
-        self.path = path
+def _format_iso_tz(value: str | None, log_timezone: str) -> str | None:
+    if not value:
+        return None
+    try:
+        tz = datetime.strptime(log_timezone, "%z").tzinfo
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        if parsed.tzinfo is None or tz is None:
+            return value
+        return parsed.astimezone(tz).strftime("%Y-%m-%d %H:%M:%S")
+    except ValueError:
+        return value
 
-    @contextmanager
-    def _connection(self) -> Iterator[sqlite3.Connection]:
-        with closing(sqlite3.connect(self.path, timeout=2)) as db, db:
-            db.execute("PRAGMA max_page_count=16384")
-            yield db
+
+class TaskInbox:
+    def __init__(self, source: str | None = None) -> None:
+        self.history = TaskHistory(source) if source else None
 
     def initialize(self, instance: str) -> None:
-        with self._connection() as db:
-            db.execute("""CREATE TABLE IF NOT EXISTS task_config (
-                assignment_id TEXT NOT NULL, version INTEGER NOT NULL, task_id TEXT NOT NULL,
-                instance TEXT NOT NULL, digest TEXT NOT NULL, spec BLOB NOT NULL,
-                PRIMARY KEY(assignment_id,version))""")
+        with db_session():
             # Successful registration fences all previous instances of this node.
-            db.execute("DELETE FROM task_config WHERE instance<>?", (instance,))
+            TaskConfig.objects.exclude(instance=instance).delete()
 
     def digest(self, assignment_id: str, version: int) -> str | None:
-        with self._connection() as db:
-            row = db.execute(
-                "SELECT digest FROM task_config WHERE assignment_id=? AND version=?",
-                (assignment_id, version),
-            ).fetchone()
-        return str(row[0]) if row else None
+        with db_session():
+            digest = (
+                TaskConfig.objects.filter(assignment_id=assignment_id, version=version)
+                .values_list("digest", flat=True)
+                .first()
+            )
+        return str(digest) if digest is not None else None
+
+    def get_spec(self, assignment_id: str, version: int) -> bytes | None:
+        try:
+            with db_session():
+                raw = (
+                    TaskConfig.objects.filter(assignment_id=assignment_id, version=version)
+                    .values_list("spec", flat=True)
+                    .first()
+                )
+        except DatabaseError:
+            return None
+        if raw is None:
+            return None
+        return raw.encode("utf-8") if isinstance(raw, str) else bytes(raw)
 
     def store(
         self, assignment_id: str, version: int, task_id: str, instance: str, digest: str, raw: bytes
     ) -> None:
-        with self._connection() as db:
-            db.execute(
-                "INSERT INTO task_config (assignment_id, version, task_id, instance, digest, spec) "
-                "VALUES (?,?,?,?,?,?)",
-                (assignment_id, version, task_id, instance, digest, raw),
+        spec_text = raw.decode("utf-8")
+        with db_session(), transaction.atomic():
+            if self.history:
+                self.history.record(assignment_id, version, task_id, digest, raw)
+            TaskConfig.objects.create(
+                assignment_id=assignment_id,
+                version=version,
+                task_id=task_id,
+                instance=instance,
+                digest=digest,
+                spec=spec_text,
             )
 
     def discard(self, assignment_id: str, version: int) -> None:
-        with self._connection() as db:
-            db.execute(
-                "DELETE FROM task_config WHERE assignment_id=? AND version=?",
-                (assignment_id, version),
-            )
+        with db_session(), transaction.atomic():
+            if self.history:
+                self.history.stop(assignment_id, version)
+            TaskConfig.objects.filter(assignment_id=assignment_id, version=version).delete()
 
-    def list_configs(self) -> list[dict[str, Any]]:
-        if not self.path.is_file():
-            return []
+    def has_assignment(self, assignment_id: str) -> bool:
+        with db_session():
+            return TaskConfig.objects.filter(assignment_id=assignment_id).exists()
+
+    def list_keys(self) -> list[tuple[str, int]]:
         try:
-            with closing(sqlite3.connect(self.path, timeout=2)) as db:
-                rows = db.execute(
-                    "SELECT assignment_id, version, task_id, instance, digest, spec "
-                    "FROM task_config ORDER BY assignment_id ASC, version DESC"
-                ).fetchall()
-        except sqlite3.OperationalError:
+            with db_session():
+                return [
+                    (str(assignment_id), int(version))
+                    for assignment_id, version in TaskConfig.objects.values_list(
+                        "assignment_id", "version"
+                    )
+                ]
+        except DatabaseError:
+            return []
+
+    def count_configs(self) -> int:
+        try:
+            with db_session():
+                configs = list(TaskConfig.objects.values_list("assignment_id", "version"))
+                if not configs:
+                    return 0
+                failed_keys = set(
+                    TaskRun.objects.filter(actual_state="FAILED").values_list(
+                        "assignment_id", "version"
+                    )
+                )
+                return len(
+                    {
+                        str(assignment_id)
+                        for assignment_id, version in configs
+                        if (assignment_id, version) not in failed_keys
+                    }
+                )
+        except DatabaseError:
+            return 0
+
+    def list_configs(self, log_timezone: str = "+08:00") -> list[dict[str, Any]]:
+        try:
+            with db_session():
+                rows = list(
+                    TaskConfig.objects.order_by("assignment_id", "-version").values(
+                        "assignment_id", "version", "task_id", "instance", "digest", "spec"
+                    )
+                )
+            run_map = RunRepository().list_by_key()
+        except DatabaseError:
             return []
 
         items: list[dict[str, Any]] = []
-        for assignment_id, version, task_id, instance, digest, raw_spec in rows:
-            raw_text = (
-                bytes(raw_spec).decode("utf-8", errors="replace")
-                if isinstance(raw_spec, (bytes, bytearray, memoryview))
-                else str(raw_spec)
-            )
+        for row in rows:
+            assignment_id = str(row["assignment_id"])
+            version = int(row["version"])
+            task_id = str(row["task_id"])
+            instance = str(row["instance"])
+            digest_str = str(row["digest"])
+            raw_text = str(row["spec"])
             try:
                 parsed: Any = json.loads(raw_text)
             except ValueError:
@@ -102,18 +168,24 @@ class TaskInbox:
                     scenario = str(
                         safe_spec.get("scenario") or safe_spec.get("scenarioCode") or "—"
                     )
-            digest_str = str(digest)
+            run = run_map.get((assignment_id, version))
             items.append(
                 {
-                    "assignmentId": str(assignment_id),
-                    "version": int(version),
-                    "taskId": str(task_id),
-                    "instance": str(instance),
+                    "assignmentId": assignment_id,
+                    "version": version,
+                    "taskId": task_id,
+                    "instance": instance,
                     "digest": digest_str,
                     "digestShort": digest_str[:12],
                     "scenario": scenario,
                     "desiredState": "已接收（期望运行）",
-                    "actualState": "未接入执行器",
+                    "actualState": run.actual_state if run else "待启动",
+                    "phase": run.phase if run else "PENDING_START",
+                    "runId": run.run_id if run else None,
+                    "workerPid": run.worker_pid if run else None,
+                    "leaseUntil": _format_iso_tz(run.lease_until, log_timezone) if run else None,
+                    "reasonCode": run.reason_code if run else None,
+                    "message": run.message if run else None,
                     "specJson": json.dumps(safe_spec, ensure_ascii=False, indent=2),
                 }
             )

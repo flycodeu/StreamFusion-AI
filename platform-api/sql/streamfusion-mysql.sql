@@ -12,6 +12,8 @@ EXECUTE camera_drop_statement;
 DEALLOCATE PREPARE camera_drop_statement;
 -- END MYSQL DEFERRED DROP
 DROP TABLE IF EXISTS `algo_task_result`;
+DROP TABLE IF EXISTS `algo_node_capability`;
+DROP TABLE IF EXISTS `algo_node_profile`;
 DROP TABLE IF EXISTS `algo_node`;
 DROP TABLE IF EXISTS `algo_task_operation`;
 DROP TABLE IF EXISTS `algo_task_assignment`;
@@ -220,6 +222,11 @@ VALUES
     (1107, 1200, '场景管理', 'PAGE', 'AlgorithmScenarios', '/algorithm/scenarios', '/algorithm/Scenarios', 'algorithm_catalog', 'grid', 1, TRUE, TRUE),
     (1201, 1200, '分类管理', 'PAGE', 'AlgorithmCategories', '/algorithm/categories', '/algorithm/Categories', 'algorithm_category', 'folder', 2, TRUE, TRUE);
 -- END ALGORITHM CATALOG MENU
+
+INSERT INTO sys_menu (id,parent_id,name,type,icon,sort_order,visible,enabled)
+VALUES (1600,NULL,'节点管理','DIRECTORY','connection',11,TRUE,TRUE);
+INSERT INTO sys_menu (id,parent_id,name,type,route_name,path,component_key,module_key,icon,sort_order,visible,enabled)
+VALUES (1601,1600,'算法节点','PAGE','NodeRegistry','/nodes/registry','/nodes/Registry','node_registry','connection',0,TRUE,TRUE);
 
 INSERT INTO sys_menu (id, parent_id, name, type, route_name, path, component_key, module_key, icon, sort_order, visible, enabled)
 VALUES
@@ -1445,7 +1452,7 @@ CREATE TABLE algo_task_assignment (
     task_id BIGINT NOT NULL,
     task_version BIGINT NOT NULL,
     epoch BIGINT NOT NULL,
-    node_id VARCHAR(64) NOT NULL,
+    node_id VARCHAR(64) CHARACTER SET ascii NOT NULL,
     instance_id CHAR(36) CHARACTER SET ascii NOT NULL,
     spec_text MEDIUMTEXT NOT NULL,
     spec_sha256 CHAR(64) CHARACTER SET ascii NOT NULL,
@@ -1485,6 +1492,45 @@ CREATE TABLE algo_node (
     last_heartbeat_at DATETIME(6) NOT NULL,
     assignment_revision BIGINT NOT NULL DEFAULT 0
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='已认证算法节点与分配清单修订';
+
+-- 节点管理/节点档案表.sql
+CREATE TABLE IF NOT EXISTS algo_node_profile (
+    node_id VARCHAR(64) CHARACTER SET ascii NOT NULL PRIMARY KEY COMMENT '节点标识',
+    display_name VARCHAR(96) NOT NULL COMMENT '显示名称',
+    management_protocol VARCHAR(8) CHARACTER SET ascii NOT NULL DEFAULT 'http' COMMENT '管理协议：http、https',
+    management_host VARCHAR(253) CHARACTER SET ascii NOT NULL COMMENT '管理主机或IP',
+    management_port INT NOT NULL COMMENT '管理端口',
+    access_token_hash CHAR(64) CHARACTER SET ascii NULL COMMENT '接入凭据SHA-256哈希',
+    access_token_hint VARCHAR(24) CHARACTER SET ascii NULL COMMENT '接入凭据脱敏摘要',
+    token_updated_at DATETIME(6) NULL COMMENT '凭据签发或轮换时间',
+    last_probe_at DATETIME(6) NULL COMMENT '最近连通检测时间',
+    last_probe_ok BOOLEAN NULL COMMENT '最近连通检测结果',
+    last_probe_message VARCHAR(255) NULL COMMENT '最近连通检测摘要',
+    max_tasks INT NULL COMMENT '并发任务参考软上限（可选）',
+    schedulable VARCHAR(16) CHARACTER SET ascii NOT NULL DEFAULT 'ACTIVE' COMMENT '调度状态：ACTIVE、DRAINING、DISABLED',
+    allow_credentialed_stream BOOLEAN NOT NULL DEFAULT TRUE COMMENT '是否允许下发含鉴权信息的RTSP码流',
+    remark VARCHAR(255) NULL COMMENT '备注',
+    version BIGINT NOT NULL DEFAULT 1 COMMENT '编辑版本',
+    created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) COMMENT '创建时间',
+    updated_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) COMMENT '更新时间',
+    CONSTRAINT uq_algo_node_token_hash UNIQUE (access_token_hash),
+    CONSTRAINT ck_algo_node_protocol CHECK (management_protocol IN ('http', 'https')),
+    CONSTRAINT ck_algo_node_port CHECK (management_port BETWEEN 1 AND 65535),
+    CONSTRAINT ck_algo_node_max_tasks CHECK (max_tasks IS NULL OR max_tasks BETWEEN 1 AND 10000),
+    CONSTRAINT ck_algo_node_schedulable CHECK (schedulable IN ('ACTIVE', 'DRAINING', 'DISABLED')),
+    CONSTRAINT ck_algo_node_version CHECK (version >= 1)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='平台登记的算法节点档案与接入凭据';
+
+-- 节点管理/节点能力表.sql
+CREATE TABLE IF NOT EXISTS algo_node_capability (
+    node_id VARCHAR(64) CHARACTER SET ascii NOT NULL PRIMARY KEY COMMENT '节点标识',
+    instance_id CHAR(36) CHARACTER SET ascii NOT NULL COMMENT '节点实例ID',
+    sample_sequence BIGINT NOT NULL COMMENT '实例能力采样序号',
+    report_json TEXT NULL COMMENT '节点能力摘要JSON',
+    received_at DATETIME(6) NULL COMMENT '平台接收时间',
+    last_attempt_ok BOOLEAN NOT NULL DEFAULT TRUE COMMENT '最近一次能力上报是否通过校验',
+    CONSTRAINT fk_algo_cap_node FOREIGN KEY (node_id) REFERENCES algo_node(node_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='节点当前实例最近一次能力报告';
 
 -- 算法任务/算法任务结果表.sql
 CREATE TABLE algo_task_result (

@@ -62,7 +62,10 @@ public class AuditChanges {
                     "removedLogCount",
                     "format",
                     "rowCount",
-                    "fileBytes");
+                    "fileBytes",
+                    "schedulable",
+                    "maxTasks",
+                    "allowCredentialedStream");
     private static final Map<String, String> RELATIONS =
             Map.ofEntries(
                     Map.entry("roleIds", "ROLE"),

@@ -13,5 +13,5 @@ def test_health_without_external_services(tmp_path: Path) -> None:
     assert response.json() == {
         "status": "UP",
         "service": "algorithm-runtime",
-        "mode": "skeleton",
+        "mode": "worker",
     }

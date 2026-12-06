@@ -5,7 +5,6 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.streamfusion.platform.algorithm.catalog.mapper.ScenarioMapper;
 import com.streamfusion.platform.algorithm.catalog.pojo.entity.ScenarioEntity;
 import com.streamfusion.platform.algorithm.catalog.service.ScenarioParameterService;
-import com.streamfusion.platform.algorithm.task.config.AlgorithmNodeProperties;
 import com.streamfusion.platform.algorithm.task.pojo.dto.TaskConfigDto;
 import com.streamfusion.platform.algorithm.task.pojo.dto.TaskConfigDto.RegionMode;
 import com.streamfusion.platform.algorithm.task.pojo.dto.TaskConfigDto.ScheduleMode;
@@ -15,6 +14,7 @@ import com.streamfusion.platform.algorithm.task.pojo.vo.TaskValidationVo;
 import com.streamfusion.platform.camera.device.service.CameraPreviewCatalog;
 import com.streamfusion.platform.camera.scope.mapper.CameraScopeMapper;
 import com.streamfusion.platform.common.validation.DecimalInput;
+import com.streamfusion.platform.nodes.AlgorithmNodeTokenStore;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -30,7 +30,7 @@ class TaskPublication {
     private final CameraScopeMapper scopes;
     private final TaskDocuments docs;
     private final ScenarioParameterService parameters;
-    private final AlgorithmNodeProperties agreements;
+    private final AlgorithmNodeTokenStore tokenStore;
 
     private TaskScenarioOptionVo scene(ScenarioEntity row) {
         var contract = parameters.resolve(row.getScenarioCode(), row.getDefaultsJson());
@@ -87,7 +87,7 @@ class TaskPublication {
         TaskRules.validate(c);
         var channel = source(c);
         var issues = new ArrayList<TaskValidationIssueVo>();
-        if (c.targetNodeId() != null && !agreements.getNodeTokens().containsKey(c.targetNodeId()))
+        if (c.targetNodeId() != null && !tokenStore.isAuthorizedNode(c.targetNodeId()))
             issues.add(new TaskValidationIssueVo("targetNodeId", "指定节点未获接入授权，请选择其他节点或自动分配"));
         var effective = docs.json().createObjectNode();
         effective.put("taskName", c.name());

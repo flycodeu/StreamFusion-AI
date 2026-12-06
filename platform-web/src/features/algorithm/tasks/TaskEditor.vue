@@ -841,12 +841,94 @@ onBeforeUnmount(() => {
                         v-for="n in choices"
                         :key="n.id"
                         :value="n.id"
-                        :label="`${n.name}${n.online ? '' : '（离线）'}`"
+                        :label="`${n.name}${
+                          !n.online
+                            ? '（离线）'
+                            : n.schedulable && n.schedulable !== 'ACTIVE'
+                              ? n.schedulable === 'DRAINING'
+                                ? '（排空）'
+                                : '（禁调）'
+                              : n.runtimeState === 'UNAVAILABLE' ||
+                                  n.admissionStatus === 'UNAVAILABLE'
+                                ? '（不可用）'
+                                : n.admissionStatus === 'SATURATED' ||
+                                    (n.maxTasks != null &&
+                                      n.assignedTasks != null &&
+                                      n.assignedTasks >= n.maxTasks)
+                                  ? '（已饱和）'
+                                  : ''
+                        }`"
                       >
                         <div class="node-option">
-                          <span class="node-dot" :class="{ 'is-online': n.online }" />
+                          <span
+                            class="node-dot"
+                            :class="{
+                              'is-danger':
+                                n.online &&
+                                (n.schedulable === 'DISABLED' ||
+                                  n.runtimeState === 'UNAVAILABLE' ||
+                                  n.admissionStatus === 'UNAVAILABLE' ||
+                                  n.admissionStatus === 'SATURATED' ||
+                                  (n.maxTasks != null &&
+                                    n.assignedTasks != null &&
+                                    n.assignedTasks >= n.maxTasks)),
+                              'is-warn':
+                                n.online &&
+                                (n.schedulable === 'DRAINING' || n.admissionStatus === 'DEGRADED'),
+                              'is-online':
+                                n.online &&
+                                (!n.schedulable || n.schedulable === 'ACTIVE') &&
+                                n.runtimeState !== 'UNAVAILABLE' &&
+                                n.admissionStatus !== 'UNAVAILABLE' &&
+                                n.admissionStatus !== 'SATURATED' &&
+                                n.admissionStatus !== 'DEGRADED' &&
+                                !(
+                                  n.maxTasks != null &&
+                                  n.assignedTasks != null &&
+                                  n.assignedTasks >= n.maxTasks
+                                ),
+                            }"
+                          />
                           <span>{{ n.name }}</span>
-                          <span class="node-state">{{ n.online ? '在线' : '离线' }}</span>
+                          <span class="node-state">
+                            <template v-if="n.online">
+                              <template v-if="n.assignedTasks != null">
+                                分配 {{ n.assignedTasks }}{{ n.maxTasks ? `/${n.maxTasks}` : '' }}
+                              </template>
+                              <template v-if="n.gpuPercent != null">
+                                · GPU {{ Math.round(n.gpuPercent) }}%
+                              </template>
+                              <template v-else-if="n.cpuPercent != null">
+                                · CPU {{ Math.round(n.cpuPercent) }}%
+                              </template>
+                              <template v-if="n.schedulable && n.schedulable !== 'ACTIVE'">
+                                · {{ n.schedulable === 'DRAINING' ? '排空' : '禁调' }}
+                              </template>
+                              <template
+                                v-else-if="
+                                  n.runtimeState === 'UNAVAILABLE' ||
+                                  n.admissionStatus === 'UNAVAILABLE'
+                                "
+                              >
+                                · 不可用
+                              </template>
+                              <template
+                                v-else-if="
+                                  n.admissionStatus === 'SATURATED' ||
+                                  (n.maxTasks != null &&
+                                    n.assignedTasks != null &&
+                                    n.assignedTasks >= n.maxTasks)
+                                "
+                              >
+                                · 已饱和
+                              </template>
+                              <template v-else-if="n.admissionStatus === 'DEGRADED'">
+                                · 高负载
+                              </template>
+                              <template v-else> · 在线</template>
+                            </template>
+                            <template v-else>离线</template>
+                          </span>
                         </div>
                       </ElOption>
                     </ElSelect>
@@ -1295,6 +1377,14 @@ onBeforeUnmount(() => {
 
 .node-dot.is-online {
   background: var(--sf-success);
+}
+
+.node-dot.is-warn {
+  background: var(--el-color-warning);
+}
+
+.node-dot.is-danger {
+  background: var(--el-color-danger);
 }
 
 .node-state {

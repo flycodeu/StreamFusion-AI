@@ -66,7 +66,13 @@ class Settings(ProfileSettings):
     s3_access_key: SecretStr | None = None
     s3_secret_key: SecretStr | None = None
     runtime_port: int = Field(default=8101, ge=1, le=65535)
+    runtime_token: SecretStr | None = None
     runtime_log_dir: Path | None = None
+    lease_renew_interval_seconds: int = Field(default=15, ge=5, le=25)
+    max_tasks: int | None = Field(default=None, ge=1, le=10000)
+    min_free_mem_mb: int = Field(default=256, ge=0, le=1048576)
+    min_free_vram_mb: int = Field(default=0, ge=0, le=1048576)
+    max_cpu_percent: float = Field(default=95.0, ge=10.0, le=100.0)
 
     @field_validator("s3_access_key", "s3_secret_key")
     @classmethod
@@ -78,10 +84,20 @@ class Settings(ProfileSettings):
     def node_software_path(cls, value: Path | None) -> Path | None:
         return (PROJECT_DIR.parent / value).resolve() if value else None
 
-    @field_validator("tls_cert", "tls_key", mode="before")
+    @field_validator("tls_cert", "tls_key", "max_tasks", "runtime_token", mode="before")
     @classmethod
-    def optional_tls_path(cls, value: object) -> object:
-        return None if value == "" else value
+    def optional_blank_none(cls, value: object) -> object:
+        return None if isinstance(value, str) and value.strip() == "" else value
+
+    @field_validator("runtime_token")
+    @classmethod
+    def valid_runtime_token(cls, value: SecretStr | None) -> SecretStr | None:
+        if value is None:
+            return None
+        raw = value.get_secret_value()
+        if not re.fullmatch(r"[!-~]{16,256}", raw):
+            raise ValueError("runtime_token must be 16-256 printable ASCII characters")
+        return value
 
     @model_validator(mode="after")
     def validate_management(self) -> Self:
@@ -101,6 +117,18 @@ class Settings(ProfileSettings):
         return value
 
     platform_url: str = ""
+    platform_ca: Path | None = None
+
+    @field_validator("platform_ca")
+    @classmethod
+    def platform_ca_file(cls, value: Path | None) -> Path | None:
+        if value is None:
+            return None
+        path = (PROJECT_DIR / value).resolve()
+        if not path.is_file():
+            raise ValueError("SF_AGENT_PLATFORM_CA 需要可读的 PEM 证书文件")
+        return path
+
     platform_token: SecretStr | None = None
     node_id: str = ""
     node_name: str = Field(default="", max_length=96)
@@ -118,7 +146,7 @@ class Settings(ProfileSettings):
         except ValueError:
             raise ValueError("platform_url contains an invalid host or port") from None
         if (
-            url.scheme != "https"
+            url.scheme not in {"http", "https"}
             or not url.hostname
             or port == 0
             or url.username is not None
@@ -126,7 +154,7 @@ class Settings(ProfileSettings):
             or url.query
             or url.fragment
         ):
-            raise ValueError("platform_url must be an HTTPS base URL")
+            raise ValueError("platform_url must be an HTTP or HTTPS base URL")
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", self.node_id):
             raise ValueError("invalid node_id")
         if self.platform_token is None or not re.fullmatch(

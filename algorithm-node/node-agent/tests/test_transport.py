@@ -66,6 +66,27 @@ def test_sync_transport_reuses_connection_and_discards_broken_responses(monkeypa
             client.request("/late")
 
 
+def test_http_platform_url_connects_directly_without_tls() -> None:
+    with platform_fixture() as (port, requests):
+        client = PlatformClient(
+            Settings(
+                _env_file=None,
+                platform_url=f"http://127.0.0.1:{port}",
+                node_id="fixture",
+                platform_token=SecretStr("x" * 32),
+                scenarios={"helmet_missing": "standard-1"},
+            )
+        )
+        try:
+            assert client.request("/plain") == b"{}"
+            assert client.watch(1, 5) == b"{}"
+            assert len(requests) == 2
+            # Watch uses a separate TCP connection from control requests.
+            assert len(set(requests)) == 2
+        finally:
+            client.close()
+
+
 @pytest.mark.parametrize("port", ["0", "65536", "invalid"])
 def test_invalid_platform_port_fails_before_sync_startup(port: str) -> None:
     with pytest.raises(ValidationError):

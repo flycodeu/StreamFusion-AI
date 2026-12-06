@@ -69,7 +69,9 @@ $createOnlySources = @(
     '算法任务/算法任务版本表.sql',
     '算法任务/算法任务分配表.sql',
     '算法任务/算法任务操作表.sql',
-    '算法任务/算法节点表.sql'
+    '算法任务/算法节点表.sql',
+    '节点管理/节点档案表.sql',
+    '节点管理/节点能力表.sql',
     '算法任务/算法任务结果表.sql'
 )
 $names = $initializationSources + $createOnlySources

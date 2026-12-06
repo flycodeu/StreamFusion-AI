@@ -72,8 +72,8 @@ def test_environment_probe_api_and_single_service(client, tmp_path: Path, monkey
     isolated = Environment(Settings(_env_file=None, work_dir=tmp_path, s3_host=""))
     monkeypatch.setattr(env_views, "discovery", isolated)
 
-    probe_url = reverse("admin:environment_probe")
-    assert "login" in client.get(probe_url).url
+    probe_url = reverse("api_environment_probe")
+    assert client.get(probe_url).status_code == 401
 
     NodeUser.objects.create_superuser("admin", password="nodePass123")
     assert client.login(username="admin", password="nodePass123")
@@ -90,21 +90,11 @@ def test_environment_probe_api_and_single_service(client, tmp_path: Path, monkey
     assert single.status_code == 200
     assert single.json()["summary"]["total"] == payload["summary"]["total"]
 
-    page = client.get(reverse("admin:environment"))
+    page = client.get("/node/environment")
     assert page.status_code == 200
-    body = page.content.decode()
-    assert all(
-        text in body
-        for text in (
-            "运行核心",
-            "流媒体引擎",
-            "数据与存储",
-            "查看 .env",
-            "全部检测",
-            "sf-env-report",
-        )
-    )
-    assert body.index("unfold/css/styles.css") < body.index("console/node.css")
+    body = page.content.decode("utf-8")
+    assert '<div id="app">' in body
+    assert "/node/static/webui/assets/" in body
 
 
 def test_resources_sampler_fast_cache_and_throughput(tmp_path: Path, monkeypatch) -> None:

@@ -83,12 +83,14 @@ public class TaskServiceImpl implements TaskService {
                         search(filter.getCameraName()),
                         search(filter.getScenarioName()),
                         filter.getDesired(),
-                        filter.getActual());
+                        filter.getActual(),
+                        filter.getNodeId());
+        var now = PlatformTime.nowMicros(clock);
         return new PageResultVo<>(
-                lookup.enrich(lists.list(visible, f, filter.getSize(), p.offset())),
+                lookup.enrich(lists.list(visible, f, now, filter.getSize(), p.offset())),
                 filter.getPage(),
                 filter.getSize(),
-                lists.count(visible, f));
+                lists.count(visible, f, now));
     }
 
     @Override
@@ -149,7 +151,8 @@ public class TaskServiceImpl implements TaskService {
         var receipt = lookup.replay(actor, key.toString(), null);
         if (receipt == null) throw BusinessException.error(ErrorCode.NOT_FOUND);
         var row = lookup.row(Long.parseLong(receipt.taskId()), actor, true);
-        return new TaskOperationVo(receipt, lists.summary(row.getId()).actualState());
+        return new TaskOperationVo(
+                receipt, lists.summary(row.getId(), PlatformTime.nowMicros(clock)).actualState());
     }
 
     @Override
@@ -327,7 +330,12 @@ public class TaskServiceImpl implements TaskService {
     private void publish(AlgorithmTaskEntity row, long actor, String expectedDigest) {
         var c = docs.readDraft(row.getDraftJson());
         var check = publication.check(c);
-        if (!check.issues().isEmpty()) throw TaskRules.invalid("scenarios");
+        if (!check.issues().isEmpty()) {
+            String path = check.issues().getFirst().path();
+            String field = path == null ? "" : path.replaceFirst("[^A-Za-z0-9_].*$", "");
+            throw TaskRules.invalid(
+                    field.matches("[A-Za-z][A-Za-z0-9_]{0,63}") ? field : "scenarios");
+        }
         long version = row.getPublishedVersion() + 1;
         if (expectedDigest != null && !expectedDigest.equals(check.configurationDigest()))
             throw BusinessException.error(ErrorCode.VERSION_CONFLICT);

@@ -31,6 +31,7 @@ import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.context.request.async.DeferredResult;
 
 @Tag(name = "算法节点接入")
 @RestController
@@ -46,6 +47,13 @@ public class AlgorithmNodeController {
         return R.success();
     }
 
+    @Operation(summary = "节点实例优雅下线")
+    @PostMapping("/nodes/offline")
+    public R<Void> offline(Principal node, @RequestHeader("X-Agent-Instance") UUID instance) {
+        service.offline(node.getName(), instance);
+        return R.success();
+    }
+
     @Operation(summary = "对账并拉取分配清单")
     @PostMapping("/nodes/sync")
     public NodeInventoryVo sync(Principal node, @Valid @RequestBody NodeSyncDto request) {
@@ -54,13 +62,12 @@ public class AlgorithmNodeController {
 
     @Operation(summary = "等待分配变更")
     @GetMapping("/nodes/watch")
-    public R<NodeWatchVo> watch(
+    public DeferredResult<R<NodeWatchVo>> watch(
             Principal node,
             @RequestHeader("X-Agent-Instance") UUID instance,
             @RequestParam @PositiveOrZero long sinceRevision,
-            @RequestParam(defaultValue = "25") @Min(0) @Max(25) int seconds)
-            throws InterruptedException {
-        return R.success(service.watch(node.getName(), instance, sinceRevision, seconds));
+            @RequestParam(defaultValue = "25") @Min(0) @Max(25) int seconds) {
+        return service.watch(node.getName(), instance, sinceRevision, seconds);
     }
 
     @Operation(summary = "获取不可变任务快照")

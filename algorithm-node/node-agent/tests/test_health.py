@@ -1,5 +1,8 @@
 import asyncio
+import os
 import re
+import subprocess
+import sys
 from unittest.mock import AsyncMock, Mock
 
 from django.test import Client
@@ -82,3 +85,12 @@ def test_http_requires_successful_lifespan() -> None:
     sent = AsyncMock()
     asyncio.run(asgi.application({"type": "http"}, AsyncMock(), sent))
     assert sent.await_args_list[0].args[0]["status"] == 503
+
+
+def test_asgi_cold_import_initializes_django_before_models() -> None:
+    env = dict(os.environ, DJANGO_SETTINGS_MODULE="tests.django_settings")
+    subprocess.run(
+        [sys.executable, "-c", "import app.console.asgi"],
+        check=True,
+        env=env,
+    )

@@ -181,6 +181,10 @@ public class NodeTaskService {
                 report.state() == NodeReceiptState.FAILED ? now : null,
                 id,
                 version);
+        if (Set.of("CAPACITY_EXCEEDED", "INSUFFICIENT_VRAM", "DECODER_EXHAUSTED")
+                .contains(report.reasonCode())) {
+            directory.recordCapacityCooldown(node);
+        }
         taskMapper.recordDecision(error ? next : "STARTING", report.reasonCode(), task.getId());
         return new NodeReceiptVo(next, null);
     }

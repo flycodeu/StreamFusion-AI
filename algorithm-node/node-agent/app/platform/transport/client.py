@@ -1,13 +1,20 @@
 import http.client
 import json
+import re
+import ssl
+from collections.abc import Mapping
+from contextlib import closing
 from threading import Lock
+from typing import Any
 from urllib.parse import urlsplit
 from uuid import uuid4
 
 from app.config.settings import Settings
+from app.diagnostics.logging import TRACE_PATTERN, trace_id
 from app.platform.task_sync.models import Assignment
 
 MAX_SPEC_BYTES = 4 * 1024 * 1024
+_ERROR_CODE_RE = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
 
 
 class ResponseTooLarge(ValueError):
@@ -15,19 +22,50 @@ class ResponseTooLarge(ValueError):
 
 
 class RejectedRequest(Exception):
-    def __init__(self, status: int) -> None:
+    def __init__(self, status: int, path: str = "", code: str | None = None) -> None:
         self.status = status
-        super().__init__(f"platform returned HTTP {status}")
+        self.path = path
+        self.code = code
+        detail = f"platform returned HTTP {status}"
+        if path:
+            detail += f" on {path}"
+        if code:
+            detail += f" ({code})"
+        super().__init__(detail)
+
+
+def _extract_error_code(response: http.client.HTTPResponse) -> str | None:
+    try:
+        raw = response.read(4096)
+    except (OSError, http.client.HTTPException):
+        return None
+    if not raw:
+        return None
+    try:
+        parsed = json.loads(raw)
+    except ValueError:
+        return None
+    code = parsed.get("code") if isinstance(parsed, dict) else None
+    if isinstance(code, str) and _ERROR_CODE_RE.fullmatch(code):
+        return code
+    return None
 
 
 class PlatformClient:
-    def __init__(self, settings: Settings) -> None:
+    def __init__(
+        self, settings: Settings, *, instance: str | None = None, timeout: float = 12
+    ) -> None:
         self.settings = settings
-        self.instance = str(uuid4())
+        self.instance = instance or str(uuid4())
         base = urlsplit(settings.platform_url)
         if not base.hostname or settings.platform_token is None:
             raise ValueError("missing platform connection")
-        self._connection = http.client.HTTPSConnection(base.hostname, base.port, timeout=12)
+        self._scheme = base.scheme
+        self._host = base.hostname
+        self._port = base.port
+        self._cafile = settings.platform_ca
+        self._connection: http.client.HTTPConnection = self._make_connection(timeout=timeout)
+        self._watch_connection: http.client.HTTPConnection = self._make_connection(timeout=14)
         self._path = base.path.rstrip("/") + "/internal/algo/v1"
         self._headers = {
             "Authorization": "Bearer " + settings.platform_token.get_secret_value(),
@@ -36,25 +74,50 @@ class PlatformClient:
             "Content-Type": "application/json",
         }
         self._lock = Lock()
+        self._watch_lock = Lock()
         self._closed = False
 
-    def close(self) -> None:
-        with self._lock:
-            self._closed = True
-            self._connection.close()
+    def _make_connection(self, *, timeout: float) -> http.client.HTTPConnection:
+        if self._scheme == "https":
+            if self._cafile:
+                context = ssl.create_default_context(cafile=self._cafile)
+                return http.client.HTTPSConnection(
+                    self._host, self._port, timeout=timeout, context=context
+                )
+            return http.client.HTTPSConnection(self._host, self._port, timeout=timeout)
+        return http.client.HTTPConnection(self._host, self._port, timeout=timeout)
 
-    def request(self, path: str, body: object | None = None) -> bytes:
+    def close(self) -> None:
+        self._closed = True
+        try:
+            with self._lock:
+                self._connection.close()
+        finally:
+            with self._watch_lock:
+                self._watch_connection.close()
+
+    def _send(
+        self,
+        connection: http.client.HTTPConnection,
+        lock: Lock,
+        path: str,
+        body: object | None = None,
+    ) -> bytes:
         payload = None if body is None else json.dumps(body).encode()
-        with self._lock:
+        headers = dict(self._headers)
+        current_trace = trace_id.get()
+        if TRACE_PATTERN.fullmatch(current_trace):
+            headers["X-Trace-Id"] = current_trace
+        with lock:
             if self._closed:
                 raise OSError("platform client stopped")
             try:
-                self._connection.request(
-                    "GET" if payload is None else "POST", self._path + path, payload, self._headers
+                connection.request(
+                    "GET" if payload is None else "POST", self._path + path, payload, headers
                 )
-                with self._connection.getresponse() as response:
+                with connection.getresponse() as response:
                     if response.status != 200:
-                        raise RejectedRequest(response.status)
+                        raise RejectedRequest(response.status, path, _extract_error_code(response))
                     data = response.read(MAX_SPEC_BYTES + 1)
                     if len(data) > MAX_SPEC_BYTES:
                         raise ResponseTooLarge("node response exceeds size limit")
@@ -64,28 +127,100 @@ class PlatformClient:
                     return data
             except (OSError, http.client.HTTPException, RejectedRequest, ValueError):
                 # The next sync reconnects. Its coordinator decides whether to replay a receipt.
-                self._connection.close()
+                connection.close()
                 raise
 
-    def register(self) -> None:
+    def request(self, path: str, body: object | None = None) -> bytes:
+        return self._send(self._connection, self._lock, path, body)
+
+    def watch(self, since_revision: int, seconds: int = 8) -> bytes:
+        bounded = max(1, min(int(seconds), 10))
+        return self._send(
+            self._watch_connection,
+            self._watch_lock,
+            f"/nodes/watch?sinceRevision={since_revision}&seconds={bounded}",
+            None,
+        )
+
+    def register(self, scenarios: Mapping[str, str] | None = None) -> None:
+        declared = dict(self.settings.scenarios if scenarios is None else scenarios)
         self.request(
             "/nodes/register",
             {
                 "name": self.settings.node_name or self.settings.node_id,
                 "instanceId": self.instance,
-                "scenarios": self.settings.scenarios,
+                "scenarios": declared,
                 "taskSpecVersions": ["2.1"],
             },
         )
 
-    def report(self, item: Assignment, state: str, reason: str | None = None) -> None:
-        self.request(
-            item.address + "/receipts",
-            {
-                "state": state,
-                "assignmentEpoch": item.assignmentEpoch,
-                "sha256": item.sha256,
-                "reasonCode": reason,
-                "runId": None,
-            },
-        )
+    def offline(self) -> None:
+        headers = {**self._headers, "Connection": "close"}
+        current_trace = trace_id.get()
+        if TRACE_PATTERN.fullmatch(current_trace):
+            headers["X-Trace-Id"] = current_trace
+        with closing(self._make_connection(timeout=2.0)) as conn:
+            conn.request("POST", self._path + "/nodes/offline", b"{}", headers)
+            with conn.getresponse() as response:
+                response.read(256)
+                if response.status not in (200, 404):
+                    raise RejectedRequest(response.status, "/nodes/offline")
+
+    def report(
+        self,
+        item: Assignment,
+        state: str,
+        reason: str | None = None,
+        *,
+        run_id: str | None = None,
+        observed_at: str | None = None,
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "state": state,
+            "assignmentEpoch": item.assignmentEpoch,
+            "sha256": item.sha256,
+            "reasonCode": reason,
+            "runId": run_id,
+        }
+        if observed_at is not None:
+            payload["observedAt"] = observed_at
+        raw = self.request(item.address + "/receipts", payload)
+        if not raw:
+            return {}
+        try:
+            parsed = json.loads(raw)
+        except ValueError:
+            return {}
+        if isinstance(parsed, dict) and isinstance(parsed.get("data"), dict):
+            return dict(parsed["data"])
+        return parsed if isinstance(parsed, dict) else {}
+
+    def fetch_windows(self, item: Assignment) -> tuple[str | None, list[dict[str, str]]]:
+        raw = self.request(item.address + "/windows")
+        parsed = json.loads(raw)
+        data = parsed.get("data") if isinstance(parsed, dict) else None
+        if not isinstance(data, dict):
+            return None, []
+        valid_until = data.get("validUntil") if isinstance(data.get("validUntil"), str) else None
+        windows = data.get("windows")
+        if not isinstance(windows, list):
+            return valid_until, []
+        result: list[dict[str, str]] = []
+        for entry in windows:
+            if (
+                isinstance(entry, dict)
+                and isinstance(entry.get("start"), str)
+                and isinstance(entry.get("end"), str)
+            ):
+                result.append({"start": entry["start"], "end": entry["end"]})
+        return valid_until, result
+
+    def fetch_stream(self, item: Assignment) -> str:
+        # Ephemeral stream URL must stay in memory only and never be logged or written to SQLite.
+        raw = self.request(item.address + "/stream", {})
+        parsed = json.loads(raw)
+        data = parsed.get("data") if isinstance(parsed, dict) else None
+        url = data.get("url") if isinstance(data, dict) else None
+        if not isinstance(url, str) or not url.strip():
+            raise ValueError("platform returned empty stream url")
+        return url

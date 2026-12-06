@@ -26,4 +26,5 @@ INSERT INTO django_migrations (app, name, applied) VALUES
   ('admin', '0001_initial', UTC_TIMESTAMP(6)),
   ('admin', '0002_logentry_remove_auto_add', UTC_TIMESTAMP(6)),
   ('admin', '0003_logentry_add_action_flag_choices', UTC_TIMESTAMP(6)),
-  ('sessions', '0001_initial', UTC_TIMESTAMP(6));
+  ('sessions', '0001_initial', UTC_TIMESTAMP(6)),
+  ('tasks', '0001_initial', UTC_TIMESTAMP(6));
