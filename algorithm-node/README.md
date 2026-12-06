@@ -1,6 +1,21 @@
 # 算法节点
 
-准备 Python 3.12、uv 和可用的 MySQL 8 节点库。管理页面由 Django 提供，随 Agent 安装。[数据库表清单与初始化 SQL](sql/README.md)
+管理页面由 Django 提供，随 Agent 安装。节点使用独立的 MySQL 8 数据库。[数据库表清单与初始化 SQL](sql/README.md)
+
+## 整机初始化
+
+在 `algorithm-node` 目录运行。Ubuntu/Debian 服务器由初始化脚本准备依赖，使用 systemd。Windows 本地先安装 uv。
+
+| 环境 | 命令 | 后台运行方式 |
+|---|---|---|
+| Linux 服务器 | `sudo ./init.sh --env prod` | 独立的 systemd 服务，开机自启 |
+| Windows 本地 | `.\init.ps1 -Env local` | 当前用户的计划任务，登录后自启 |
+
+首次安装准备可访问的 MySQL 节点库。已有配置从所选环境文件读取。新环境会提示输入 MySQL 连接信息，并在库中还没有管理员时创建账号。初始化最后输出实测可访问的管理地址，例如 `http://192.168.1.20:8100/node/`。已有配置使用回环地址时，可在该环境的 Agent 文件中设置 `SF_AGENT_HOST=0.0.0.0`，并向局域网开放实际管理端口。
+
+初始化优先复用已确认的 ZLM、SeaweedFS、Agent 和 Runtime，打印服务地址。不同程序占用所需端口时会报出冲突。FFmpeg 和 GStreamer 按任务调用。只查看服务发现结果，在已准备环境的机器上加 `--check` 或 `-Check`。[软件包、服务启停与故障定位](deploy/bootstrap/README.md)
+
+## 分别启动开发进程
 
 | 服务 | 本机地址 |
 |---|---|
@@ -17,7 +32,7 @@ uv run --locked python -m app
 
 前两条用于首次安装。日常启动只需最后一条。需要运行算法进程时，在另一个终端进入 `runtime` 并执行 `uv run --locked python -m app`。[局域网、HTTPS 和环境选择](node-agent/README.md)
 
-## Linux 后台运行
+## 手动安装 Linux 后台服务
 
 使用随项目提供的 [systemd 服务](deploy/systemd/README.md)。安装一次后，在服务器上执行：
 

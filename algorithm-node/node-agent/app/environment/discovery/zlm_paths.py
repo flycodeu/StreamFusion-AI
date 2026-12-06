@@ -4,6 +4,8 @@ from pathlib import Path
 
 import psutil
 
+from app.config.profile import PROJECT_DIR
+
 
 def linux_instances() -> list[Path]:
     files: list[Path] = []
@@ -64,6 +66,8 @@ def candidates(root: Path | None) -> list[Path]:
         paths = windows_instances() if os.name == "nt" else linux_instances()
         if not paths:
             paths = [
+                PROJECT_DIR.parent / "software/zlm/config.ini",
+                PROJECT_DIR.parent / "software/zlm/bin/config.ini",
                 Path("/opt/zlmediakit/config.ini"),
                 Path("/opt/media/config.ini"),
                 Path("/etc/zlmediakit/config.ini"),

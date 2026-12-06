@@ -64,6 +64,11 @@ class Settings(ProfileSettings):
     s3_bucket: str = ""
     runtime_port: int = Field(default=8101, ge=1, le=65535)
 
+    @field_validator("ffmpeg_bin", "gstreamer_bin", "zlm_ini", "zlm_root")
+    @classmethod
+    def node_software_path(cls, value: Path | None) -> Path | None:
+        return (PROJECT_DIR.parent / value).resolve() if value else None
+
     @field_validator("tls_cert", "tls_key", mode="before")
     @classmethod
     def optional_tls_path(cls, value: object) -> object:

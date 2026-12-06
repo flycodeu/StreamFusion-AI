@@ -1,0 +1,38 @@
+{
+  "zlm.tar.gz": {
+    "url": "https://codeload.github.com/ZLMediaKit/ZLMediaKit/tar.gz/08329b39bf36c141b0a12c2bcceb819456632d9b",
+    "sha256": "ddcb127280a4cc90d4dba65c18823093572510d4387f5aaa1c3617cc2dbbcd38"
+  },
+  "toolkit.tar.gz": {
+    "url": "https://codeload.github.com/ZLMediaKit/ZLToolKit/tar.gz/d7d601200f65f3111dbf9d20ed7f14d2654bbd6e",
+    "sha256": "0650a9af5a8ad71cdf6fbc1383cb5335eaaa1e8aa5b6b66dd37a2f82f20d148d"
+  },
+  "jsoncpp.tar.gz": {
+    "url": "https://codeload.github.com/open-source-parsers/jsoncpp/tar.gz/ca98c98457b1163cca1f7d8db62827c115fec6d1",
+    "sha256": "ed9259c30e450a1e86087f351eb84d85b5393e21cd5bfa9313b1dceed71ec7c8"
+  },
+  "media-server.tar.gz": {
+    "url": "https://codeload.github.com/ireader/media-server/tar.gz/21c4451ff2e4c4bb1c817e606c8b4e5deac1e719",
+    "sha256": "ac91fbd9f815e8869a889f809ff4a68a21fe1c5251b1bb100ffac6d793d26151"
+  },
+  "weed-linux-x64.tar.gz": {
+    "url": "https://github.com/seaweedfs/seaweedfs/releases/download/4.48/linux_amd64.tar.gz",
+    "sha256": "4a7d108384d044d95212d1342cdda9533fa55842c1c9b41f606ca3c8a9561124"
+  },
+  "weed-linux-arm64.tar.gz": {
+    "url": "https://github.com/seaweedfs/seaweedfs/releases/download/4.48/linux_arm64.tar.gz",
+    "sha256": "557e92c38c5c7d180748eb8e2b2b45e426f8e5282a4caca8e098a90d09f03a07"
+  },
+  "weed-windows-x64.zip": {
+    "url": "https://github.com/seaweedfs/seaweedfs/releases/download/4.48/windows_amd64.zip",
+    "sha256": "fe90c04c0620ad1a1c756f86cd5e1443773f56a446688077a4bb5ec04c3cc874"
+  },
+  "ffmpeg-9.1-essentials_build.zip": {
+    "url": "https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.zip",
+    "sha256": "b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd"
+  },
+  "gstreamer-1.0-msvc-x86_64-1.28.9.exe": {
+    "url": "https://gstreamer.freedesktop.org/data/pkg/windows/1.28.9/msvc/gstreamer-1.0-msvc-x86_64-1.28.9.exe",
+    "sha256": "ce4008705e8c6fe92803535b82fb3d6551e183f438e6ef26682ac4d0aca61076"
+  }
+}

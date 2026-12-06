@@ -9,7 +9,7 @@ def probe(config: Settings) -> Observation:
     template = (
         f"SF_AGENT_S3_HOST={config.s3_host or '127.0.0.1'}\n"
         f"SF_AGENT_S3_PORT={config.s3_port}\n"
-        f"SF_AGENT_S3_BUCKET={config.s3_bucket or 'streamfusion-node'}"
+        f"SF_AGENT_S3_BUCKET={config.s3_bucket or 'node-evidence'}"
     )
     keys = ["SF_AGENT_S3_HOST", "SF_AGENT_S3_PORT", "SF_AGENT_S3_BUCKET"]
     if not config.s3_host:
@@ -18,7 +18,7 @@ def probe(config: Settings) -> Observation:
         if local_ok:
             return Observation(
                 "SeaweedFS S3",
-                "本机已启动（未配置）",
+                "本机端口已监听（待确认服务）",
                 "本机默认端口探测",
                 dict(host="127.0.0.1", port=config.s3_port, bucket=config.s3_bucket),
                 key="seaweedfs",

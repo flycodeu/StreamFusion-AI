@@ -1,9 +1,11 @@
+import os
 import re
 import shutil
 import subprocess
 import time
 from pathlib import Path
 
+from app.config.profile import PROJECT_DIR
 from app.environment.discovery.records import Observation
 
 _VERSION_RE = re.compile(r"\b(\d+\.\d+(?:\.\d+)?(?:-[A-Za-z0-9._]+)?)")
@@ -11,16 +13,24 @@ _VERSION_RE = re.compile(r"\b(\d+\.\d+(?:\.\d+)?(?:-[A-Za-z0-9._]+)?)")
 
 def probe(name: str, binary: str, configured: Path | None, flag: str) -> Observation:
     started = time.perf_counter()
-    path = str(configured) if configured else shutil.which(binary)
     key = binary.split("-")[0].lower()
     env_var = "SF_AGENT_GST_BIN" if key == "gst" else f"SF_AGENT_{key.upper()}_BIN"
     if key == "gst":
         key = "gstreamer"
         env_var = "SF_AGENT_GSTREAMER_BIN"
+    software = PROJECT_DIR.parent / "software"
+    suffix = ".exe" if os.name == "nt" else ""
+    candidates = (base / (binary + suffix) for base in (software / key / "bin", software / key))
+    bundled = next((candidate for candidate in candidates if candidate.is_file()), None)
+    path = (
+        str(PROJECT_DIR.parent / configured)
+        if configured
+        else (str(bundled) if bundled else shutil.which(binary))
+    )
     result = Observation(
         name,
         "未发现",
-        "指定路径" if configured else "Agent 进程 PATH",
+        "指定路径" if configured else ("节点 software 目录" if bundled else "Agent 进程 PATH"),
         key=key,
         category="media",
         level="warn",

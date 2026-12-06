@@ -189,7 +189,7 @@ def test_seaweedfs_local_auto_discovery(monkeypatch: pytest.MonkeyPatch) -> None
         seaweedfs, "reachable", lambda host, port: (host, port) == ("127.0.0.1", 8333)
     )
     detected = seaweedfs.probe(config)
-    assert detected.state == "本机已启动（未配置）"
+    assert detected.state == "本机端口已监听（待确认服务）"
     assert detected.level == "warn"
     assert detected.endpoint == "127.0.0.1:8333"
 
