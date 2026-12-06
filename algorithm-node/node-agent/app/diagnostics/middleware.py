@@ -3,6 +3,7 @@ from collections.abc import Callable
 from time import monotonic
 from uuid import uuid4
 
+from django.conf import settings
 from django.http import HttpRequest, HttpResponse
 
 from app.diagnostics.logging import TRACE_PATTERN, trace_id
@@ -20,7 +21,13 @@ class RequestLog:
         try:
             response = self.get_response(request)
             response["X-Trace-Id"] = current
-            route = request.resolver_match.route if request.resolver_match else "<unmatched>"
+            static_url = settings.STATIC_URL or ""
+            if request.resolver_match:
+                route = request.resolver_match.route
+            elif static_url and request.path.startswith(static_url):
+                route = "<static>"
+            else:
+                route = "<unmatched>"
             logging.getLogger("streamfusion.request").info(
                 "method=%s route=%s status=%s durationMs=%.2f",
                 request.method,

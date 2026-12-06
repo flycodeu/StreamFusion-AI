@@ -80,13 +80,18 @@ def test_add_reset_disable_and_lock(client):
     assert not other.login(username="reader", password="changed123")
 
 
-def test_csrf_static_and_password_policy():
+def test_csrf_static_and_password_policy(caplog):
+    import logging
+
     strict = Client(enforce_csrf_checks=True)
     login = reverse("admin:login")
     rejected = strict.post(login, {"username": "admin", "password": "nodePass123"})
     assert rejected.status_code == 403
     assert f'href="{login}"' in rejected.content.decode()
-    assert strict.get("/node/static/console/node.css").status_code == 200
+    with caplog.at_level(logging.INFO, logger="streamfusion.request"):
+        assert strict.get("/node/static/console/node.css").status_code == 200
+    assert any("route=<static>" in rec.getMessage() for rec in caplog.records)
+    assert all("node.css" not in rec.getMessage() for rec in caplog.records)
     for value in ["1234567", "a" * 13]:
         with pytest.raises(ValidationError):
             NodePasswordPolicy().validate(value)
