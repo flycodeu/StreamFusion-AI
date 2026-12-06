@@ -26,6 +26,8 @@
 
 新装服务的配置位于 Linux 的 `/var/lib/streamfusion/bootstrap/` 或 Windows 的 `.run/services/bootstrap/`。其中 `zlm.ini` 和 `s3.json` 保存本机生成的凭据，备份时一并保护。SeaweedFS 数据位于同级 `seaweedfs/`，更新代码或软件包时保留该目录。
 
+无人值守首次创建管理员时，通过进程环境提供 `DJANGO_SUPERUSER_PASSWORD`（8–12 位）。已安装节点丢失 `s3.json` 时，恢复备份或填写原 S3 密钥对后重新初始化。
+
 ## 启停与诊断
 
 Linux 可按实例操作。新装四个组件的实例名为 `zlm`、`seaweedfs`、`runtime` 和 `node-agent`。

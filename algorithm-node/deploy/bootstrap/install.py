@@ -73,24 +73,38 @@ def database(environment: dict[str, str]) -> None:
         cmd = ["runuser", "-u", "streamfusion", "--", *cmd]
     env = dict(os.environ, **environment)
     subprocess.run([*cmd, "migrate", "--noinput"], cwd=AGENT, env=env, check=True, timeout=180)
-    exists = subprocess.check_output(
-        [
-            *cmd,
-            "shell",
-            "-c",
-            "from django.contrib.auth import get_user_model; "
-            "print(get_user_model().objects.filter(is_superuser=True).exists())",
-        ],
-        cwd=AGENT,
-        env=env,
-        text=True,
-        timeout=30,
-    ).splitlines()[-1]
-    if exists == "False":
+
+    def has_admin() -> bool:
+        result = subprocess.check_output(
+            [
+                *cmd,
+                "shell",
+                "--verbosity",
+                "0",
+                "-c",
+                "from django.contrib.auth import get_user_model; "
+                "print(get_user_model().objects.filter(is_superuser=True).exists())",
+            ],
+            cwd=AGENT,
+            env=env,
+            text=True,
+            timeout=30,
+        ).strip()
+        if result not in {"True", "False"}:
+            raise ValueError("未能确认节点管理员状态")
+        return result == "True"
+
+    if not has_admin():
         args = ["createsuperuser", "--username", env.get("DJANGO_SUPERUSER_USERNAME", "admin")]
         if env.get("DJANGO_SUPERUSER_PASSWORD"):
             args.append("--noinput")
+        elif not sys.stdin.isatty():
+            raise ValueError(
+                "首次创建管理员请使用交互终端，或设置 DJANGO_SUPERUSER_PASSWORD 后重试"
+            )
         subprocess.run([*cmd, *args], cwd=AGENT, env=env, check=True, timeout=300)
+        if not has_admin():
+            raise ValueError("管理员尚未创建，请重新初始化")
 
 
 def run(environment: str, check: bool) -> None:
@@ -123,7 +137,7 @@ def run(environment: str, check: bool) -> None:
         (Endpoint("zlm", cfg.zlm_host, zport or 8088, cfg.zlm_https), bool(zport), "0.0.0.0"),
         (
             Endpoint("seaweedfs", local_host(cfg.s3_host or "0.0.0.0"), cfg.s3_port),
-            bool(cfg.s3_host),
+            bool(cfg.s3_host) or "s3_port" in cfg.model_fields_set,
             cfg.s3_host or "0.0.0.0",
         ),
         (Endpoint("runtime", local_host(rt[0]), rt[1]), True, rt[0]),

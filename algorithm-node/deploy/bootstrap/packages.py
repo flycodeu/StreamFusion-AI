@@ -29,11 +29,11 @@ def install_offline(folder: str, name: str) -> None:
     dest = SOFTWARE / folder
     if dest.exists() and (not dest.is_dir() or any(dest.iterdir())):
         raise ValueError(f"{dest} 中没有可执行的 {name}，请修复当前安装后重试")
-    expected = Path(str(archive) + ".sha256").read_text(encoding="ascii").split()[0]
+    checksums = Path(str(archive) + ".sha256").read_text(encoding="ascii").split()
+    if not checksums or not re.fullmatch("[a-fA-F0-9]{64}", checksums[0]):
+        raise ValueError(f"离线包缺少有效的 SHA256: {archive}")
     with archive.open("rb") as stream:
-        if not re.fullmatch("[a-fA-F0-9]{64}", expected) or (
-            hashlib.file_digest(stream, "sha256").hexdigest() != expected.lower()
-        ):
+        if hashlib.file_digest(stream, "sha256").hexdigest() != checksums[0].lower():
             raise ValueError(f"离线包 SHA256 不匹配: {archive}")
     with tempfile.TemporaryDirectory(dir=SOFTWARE) as tmp:
         staged = Path(tmp) / folder
@@ -157,7 +157,8 @@ def media(ffmpeg: Path | None, gst: Path | None) -> tuple[Path, Path]:
         if not ff:
             archive = fetch("ffmpeg-9.1-essentials_build.zip")
             with zipfile.ZipFile(archive) as z:
-                for name in ("ffmpeg.exe", "ffprobe.exe"):
+                # Discovery uses ffmpeg.exe; publish it only after its companion is ready.
+                for name in ("ffprobe.exe", "ffmpeg.exe"):
                     member = next(n for n in z.namelist() if n.endswith("/bin/" + name))
                     target = SOFTWARE / "ffmpeg/bin" / name
                     target.parent.mkdir(parents=True, exist_ok=True)

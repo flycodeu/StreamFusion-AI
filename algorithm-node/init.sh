@@ -10,6 +10,10 @@ while [ "$#" -gt 0 ]; do
         *) echo "Usage: ./init.sh [--env prod] [--check]" >&2; exit 2 ;;
     esac
 done
+case "$env_name" in
+    local|dev|test|staging|prod) ;;
+    *) echo 'Environment must be local, dev, test, staging or prod.' >&2; exit 2 ;;
+esac
 if [ -z "$check" ]; then
     if [ "$(id -u)" -ne 0 ]; then echo 'Run sudo ./init.sh to install system services.' >&2; exit 1; fi
     if [ ! -d /run/systemd/system ]; then echo 'This server requires systemd.' >&2; exit 1; fi

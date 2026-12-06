@@ -47,13 +47,42 @@ def zlm_config(directory: Path, port: int) -> Path:
     return ini
 
 
+def validate_weed_config(path: Path) -> None:
+    """Check the private node identity before starting a LAN-facing managed gateway."""
+    try:
+        config = json.loads(path.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError) as exc:
+        raise ValueError(f"SeaweedFS 凭据文件无法读取或解析，请修复 {path}") from exc
+    identities = config.get("identities") if isinstance(config, dict) else None
+    if not isinstance(identities, list) or not all(isinstance(row, dict) for row in identities):
+        raise ValueError(f"SeaweedFS 凭据文件缺少 identities 列表：{path}")
+    for row in identities:
+        if row.get("name") == "anonymous" and row.get("actions"):
+            raise ValueError(f"节点私有图床的配置包含匿名授权，请检查 {path}")
+    node = next((row for row in identities if row.get("name") == "node"), {})
+    keys = node.get("credentials")
+    error = f"SeaweedFS 配置缺少有效的 node 密钥对，请检查 {path}"
+    if not isinstance(keys, list) or not keys:
+        raise ValueError(error)
+    for pair in keys:
+        if not isinstance(pair, dict):
+            raise ValueError(error)
+        for field in ("accessKey", "secretKey"):
+            value = pair.get(field)
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(error)
+
+
 def weed_config(
     directory: Path, access_key: SecretStr | None, secret_key: SecretStr | None
 ) -> Path:
     path = directory / "s3.json"
     if path.exists():
+        validate_weed_config(path)
         print(f"[凭据] 沿用 SeaweedFS 已保存的密钥：{path}", flush=True)
         return path
+    if (directory / "seaweedfs.json").is_file() and not (access_key and secret_key):
+        raise ValueError(f"此节点已安装过 SeaweedFS，请恢复 {path} 或在环境文件中填写原密钥对")
     if access_key and secret_key:
         credentials = {
             "accessKey": access_key.get_secret_value(),
@@ -135,8 +164,6 @@ def native_command(
 def ensure_owned_bucket(target: Endpoint, state: Path, bucket: str) -> bool:
     """Only administer the local weed process using this installation's credential file."""
     config_arg = "-s3.config=" + str(state / "s3.json")
-    if not (state / "s3.json").is_file():
-        return False
     if target.host not in local_hosts():
         return False
     for proc in psutil.process_iter(["name"]):
@@ -155,6 +182,7 @@ def ensure_owned_bucket(target: Endpoint, state: Path, bucket: str) -> bool:
             binary = proc.exe()
         except (psutil.NoSuchProcess, psutil.AccessDenied):
             continue
+        validate_weed_config(state / "s3.json")
         if not re.fullmatch("[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]", bucket):
             raise ValueError("请配置有效的 SF_AGENT_S3_BUCKET")
         command = [binary, "shell", "-master=127.0.0.1:9333", "-filer=127.0.0.1:8888"]

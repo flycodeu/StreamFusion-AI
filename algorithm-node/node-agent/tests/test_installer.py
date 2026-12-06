@@ -57,9 +57,59 @@ def test_reject_incomplete_s3_key_pair(field: str) -> None:
     assert "only-one-private-value" not in str(error.value)
 
 
-@pytest.mark.parametrize("s3_host", ["", "127.0.0.1"])
+@pytest.mark.parametrize(
+    "content",
+    [
+        "{",
+        "{}",
+        '{"identities":[{"name":"node","credentials":'
+        '[{"accessKey":"secret-test-value","secretKey":" "}]}]}',
+        '{"identities":[{"name":"anonymous","actions":["Read"]}]}',
+    ],
+)
+def test_invalid_persisted_credentials_are_preserved_and_block_start(
+    tmp_path: Path, content: str
+) -> None:
+    import native_services
+
+    path = tmp_path / "s3.json"
+    path.write_text(content, encoding="utf-8")
+    with pytest.raises(ValueError) as exc:
+        native_services.weed_config(tmp_path, None, None)
+    assert str(path) in str(exc.value) and "secret-test-value" not in str(exc.value)
+    assert path.read_text(encoding="utf-8") == content
+
+
+def test_missing_installed_s3_keys_are_not_replaced(tmp_path: Path) -> None:
+    from native_services import weed_config
+
+    (tmp_path / "seaweedfs.json").write_text("{}")
+    with pytest.raises(ValueError, match="请恢复"):
+        weed_config(tmp_path, None, None)
+    assert not (tmp_path / "s3.json").exists()
+
+
+def test_unattended_setup_requires_a_first_admin(monkeypatch: pytest.MonkeyPatch) -> None:
+    import install
+
+    monkeypatch.delenv("DJANGO_SUPERUSER_PASSWORD", raising=False)
+    monkeypatch.setattr(install.sys.stdin, "isatty", lambda: False)
+    commands = []
+    monkeypatch.setattr(install.subprocess, "run", lambda cmd, **_: commands.append(cmd))
+    monkeypatch.setattr(install.subprocess, "check_output", lambda *a, **kw: "False\n")
+    with pytest.raises(ValueError, match="DJANGO_SUPERUSER_PASSWORD"):
+        install.database({})
+    assert len(commands) == 1 and "migrate" in commands[0]
+    with pytest.raises(ValueError, match="管理员尚未创建"):
+        install.database({"DJANGO_SUPERUSER_PASSWORD": "fixture-only"})
+    assert "--noinput" in commands[-1] and "createsuperuser" in commands[-1]
+
+
+@pytest.mark.parametrize(
+    "s3_host,port_override", [("", {}), ("127.0.0.1", {}), ("", {"s3_port": 18335})]
+)
 def test_fresh_install_bind_addresses(
-    s3_host: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    s3_host: str, port_override: dict[str, int], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     import configparser
 
@@ -68,7 +118,7 @@ def test_fresh_install_bind_addresses(
     from services import Endpoint
     from supervision import atomic
 
-    settings = Settings(_env_file=None, s3_host=s3_host)
+    settings = Settings(_env_file=None, s3_host=s3_host, **port_override)
     monkeypatch.setattr(install, "Settings", lambda **_: settings)
     monkeypatch.setattr(
         install.subprocess, "check_output", lambda *a, **kw: '["127.0.0.1",8101,".run"]'
@@ -77,6 +127,9 @@ def test_fresh_install_bind_addresses(
 
     def discover(target: Endpoint, explicit: bool, bind: str) -> None:
         bindings[target.name] = bind
+        if target.name == "seaweedfs":
+            assert explicit == bool(s3_host or port_override)
+            assert target.port == settings.s3_port
 
     monkeypatch.setattr(install, "discover", discover)
     monkeypatch.setattr(install, "check_free", lambda *_: None)
@@ -184,6 +237,9 @@ def test_offline_package_hash_and_relative_binary(
     with zipfile.ZipFile(package, "w") as archive:
         archive.writestr("bin/" + name, b"fixture")
     digest = Path(str(package) + ".sha256")
+    digest.write_text("")
+    with pytest.raises(ValueError, match="SHA256"):
+        packages.service_binary("zlm")
     digest.write_text("0" * 64)
     with pytest.raises(ValueError, match="SHA256"):
         packages.service_binary("zlm")
@@ -217,7 +273,10 @@ def test_owned_existing_bucket_is_idempotent(
     import native_services
 
     config = tmp_path / "s3.json"
-    config.touch()
+    from supervision import atomic
+
+    monkeypatch.setattr(native_services, "service_file", atomic)
+    native_services.weed_config(tmp_path, None, None)
     process = SimpleNamespace(
         info={"name": "weed"},
         cmdline=lambda: ["weed", "server", "-s3.config=" + str(config)],

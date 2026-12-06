@@ -8,6 +8,7 @@ import sys
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
+from native_services import validate_weed_config
 from services import Endpoint, check_free, discover, reuse_message
 
 
@@ -35,6 +36,8 @@ def launch(spec_file: Path) -> int:
         return 0
     env = dict(os.environ, **spec["env"])
     command = spec["command"]
+    if target.name == "seaweedfs":
+        validate_weed_config(spec_file.parent / "s3.json")
     os.chdir(spec["cwd"])
     if os.name != "nt":
         os.execve(command[0], command, env)
