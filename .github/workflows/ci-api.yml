@@ -53,7 +53,12 @@ jobs:
           distribution: temurin
           java-version: '21'
           cache: maven
-      - run: sh mvnw -B -ntp verify
+      - name: Verify API build and smoke tests
+        if: ${{ !inputs.full }}
+        run: sh mvnw -B -ntp -Dtest=PlatformApplicationTest,SecurityConfigurationTest,TaskFlowTest verify
+      - name: Verify API build and full test suite
+        if: inputs.full
+        run: sh mvnw -B -ntp verify
       - name: Check generated SQL aggregate
         shell: pwsh
         run: ../scripts/export-sql.ps1 -Check

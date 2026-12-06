@@ -75,13 +75,13 @@ PR 和推送到 `main` 时按改动目录运行检查。仅修改 Markdown 文�
 | 改动 | 日常检查 |
 | --- | --- |
 | `algorithm-node/` | Linux 上分别验证 Agent 和 Runtime，并检查公共协议 |
-| `platform-api/` | Windows 上执行 Maven 验证、SQL 汇总核对和启动脚本测试 |
+| `platform-api/` | Windows 上编译、打包并检查格式，测试 API 启动与健康、鉴权和算法任务主流程，同时核对 SQL 汇总和启动脚本 |
 | `platform-web/` | Windows 上执行静态检查、测试和构建 |
 | `operations/` | Linux 上测试并构建前端，执行 Go 格式检查、vet、构建和快速测试 |
 
 公共协议 `contracts/` 的改动触发 API 和算法检查。共用的 Node 版本文件 `platform-web/.nvmrc` 触发 Web 和 Ops 检查。
 
-Ops 快速测试覆盖 controller 之外的 Go 包，并在 controller 中验证存储锁与初始账号、鉴权与写保护、并发配置写入。需要完整回归时，在 **Actions → Foundation checks → Run workflow** 启动 Windows 和 Linux 全部测试，包括完整 controller 套件和 Linux 特权执行器用例。
+Ops 快速测试覆盖 controller 之外的 Go 包，并在 controller 中验证存储锁与初始账号、鉴权与写保护、并发配置写入。需要完整回归时，在 **Actions → Foundation checks → Run workflow** 启动 Windows 和 Linux 全部测试，包括 API 完整 Maven 回归、Ops 完整 controller 套件和 Linux 特权执行器用例。
 
 ## 验证命令
 
