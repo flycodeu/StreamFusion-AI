@@ -68,6 +68,21 @@ add_header Referrer-Policy "strict-origin-when-cross-origin" always;
 | 网页预览目录、收藏、播放器或节点状态 | [预览维护入口](platform-web/src/features/preview/README.md)按行为列出页面和状态归属。 |
 | Jenkins 构建、项目环境、发布、服务检查与日志 | [Ops 维护入口](operations/project-delivery.md#维护入口)区分仓库识别、项目规则、控制端作业和目标端执行。 |
 
+## GitHub Actions
+
+PR 和推送到 `main` 时按改动目录运行检查。仅修改 Markdown 文档会跳过自动检查。
+
+| 改动 | 日常检查 |
+| --- | --- |
+| `algorithm-node/` | Linux 上分别验证 Agent 和 Runtime，并检查公共协议 |
+| `platform-api/` | Windows 上执行 Maven 验证、SQL 汇总核对和启动脚本测试 |
+| `platform-web/` | Windows 上执行静态检查、测试和构建 |
+| `operations/` | Linux 上测试并构建前端，执行 Go 格式检查、vet、构建和快速测试 |
+
+公共协议 `contracts/` 的改动触发 API 和算法检查。共用的 Node 版本文件 `platform-web/.nvmrc` 触发 Web 和 Ops 检查。
+
+Ops 快速测试覆盖 controller 之外的 Go 包，并在 controller 中验证存储锁与初始账号、鉴权与写保护、并发配置写入。需要完整回归时，在 **Actions → Foundation checks → Run workflow** 启动 Windows 和 Linux 全部测试，包括完整 controller 套件和 Linux 特权执行器用例。
+
 ## 验证命令
 
 | 工作目录 | 命令 |

@@ -1,0 +1,67 @@
+name: Platform API checks
+on:
+  push:
+    branches: [main]
+    paths: &paths
+      - 'platform-api/**'
+      - 'contracts/**'
+      - 'scripts/start.ps1'
+      - 'scripts/tests/api-start.test.ps1'
+      - 'scripts/export-sql.ps1'
+      - 'scripts/export-task-upgrade.py'
+      - 'scripts/prepare-platform-upgrade.py'
+      - 'scripts/install-ip-region.ps1'
+      - 'scripts/ip-region.manifest.json'
+      - 'scripts/verify-inspection-online-load.ps1'
+      - '.editorconfig'
+      - '.gitattributes'
+      - '.github/workflows/ci-api.yml'
+      - '!**/*.md'
+  pull_request:
+    paths: *paths
+  workflow_call:
+    inputs:
+      full:
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-api-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  api:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(inputs.full && '["ubuntu-latest","windows-latest"]' || '["windows-latest"]') }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: platform-api
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - run: sh mvnw -B -ntp verify
+      - name: Check generated SQL aggregate
+        shell: pwsh
+        run: ../scripts/export-sql.ps1 -Check
+      - name: Check SQL export in Windows PowerShell
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: powershell.exe -NoProfile -NonInteractive -File ../scripts/export-sql.ps1 -Check
+      - name: Check Windows API startup script
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ../scripts/tests/api-start.test.ps1
