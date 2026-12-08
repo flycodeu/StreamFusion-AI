@@ -202,7 +202,7 @@ public class NodeDirectory {
 
     @Transactional
     public void register(String node, NodeRegistrationDto input) {
-        if (!input.taskSpecVersions().contains("2.1")) throw TaskRules.invalid("taskSpecVersions");
+        if (!input.taskSpecVersions().contains("2.2")) throw TaskRules.invalid("taskSpecVersions");
         var now = PlatformTime.nowMicros(clock);
         var instances = nodeMapper.lockNode(node);
         String instance = input.instanceId().toString();

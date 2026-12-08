@@ -5,7 +5,10 @@ from uuid import uuid4
 
 from django.conf import settings
 from django.http import HttpRequest, HttpResponse
+from pydantic import ValidationError as PydanticValidationError
 
+from app.core.enums import ErrorCode
+from app.core.errors import NodeApiError, to_error_response
 from app.diagnostics.logging import TRACE_PATTERN, trace_id
 
 ACCESS_LOG = logging.getLogger("streamfusion.request")
@@ -110,3 +113,29 @@ class RequestLog:
             return response
         finally:
             trace_id.reset(context)
+
+
+class ApiExceptionMiddleware:
+    """Translate NodeApiError / Pydantic ValidationError into uniform JSON error responses."""
+
+    def __init__(self, get_response: Callable[[HttpRequest], HttpResponse]) -> None:
+        self.get_response = get_response
+
+    def __call__(self, request: HttpRequest) -> HttpResponse:
+        return self.get_response(request)
+
+    def process_exception(
+        self, _request: HttpRequest, exception: Exception
+    ) -> HttpResponse | None:
+        if isinstance(exception, NodeApiError):
+            return to_error_response(exception)
+        if isinstance(exception, PydanticValidationError):
+            first_msg = "请求参数格式无效"
+            errors = exception.errors()
+            if errors:
+                raw_msg = str(errors[0].get("msg") or "")
+                first_msg = raw_msg.removeprefix("Value error, ").strip() or first_msg
+            return to_error_response(
+                NodeApiError(ErrorCode.INVALID_PARAMS, first_msg, status=400)
+            )
+        return None

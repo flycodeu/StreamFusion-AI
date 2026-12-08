@@ -12,7 +12,9 @@ from django.http import FileResponse, Http404, HttpRequest, HttpResponse, HttpRe
 from django.views.decorators.http import require_GET
 
 from app.config.profile import PROJECT_DIR
-from app.console.api import json_error, json_response, require_node_auth
+from app.console.api import json_response, require_node_auth
+from app.core.enums import ErrorCode
+from app.core.errors import BadRequestError, NotFoundError, ServiceUnavailableError
 from app.logs.reader import BLOCK_SIZE, LogFile, list_files, read_page
 
 SERVICES = {"node-agent": "Node Agent", "algorithm-runtime": "Algorithm Runtime"}
@@ -58,15 +60,17 @@ def logs_api(request: HttpRequest) -> HttpResponse:
             raise ValueError("筛选条件无效")
         rows, cursor = read_page(selected, before, level, search) if selected else ([], None)
     except ValueError:
-        return json_error("VALIDATION_ERROR", "请检查服务、日期和筛选条件。", status=400)
+        raise BadRequestError(
+            "请检查服务、日期和筛选条件。",
+            code=ErrorCode.VALIDATION_ERROR,
+        ) from None
     except FileNotFoundError:
-        return json_error("NOT_FOUND", "日志已轮换，请重新选择文件。", status=404)
+        raise NotFoundError("日志已轮换，请重新选择文件。") from None
     except OSError:
-        return json_error(
-            "SERVICE_UNAVAILABLE",
+        raise ServiceUnavailableError(
             "无法读取日志，请检查节点服务账号的目录读取权限。",
-            status=503,
-        )
+            code=ErrorCode.SERVICE_UNAVAILABLE,
+        ) from None
     return json_response(
         {
             "service": service,

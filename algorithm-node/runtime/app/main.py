@@ -12,6 +12,9 @@ from starlette.exceptions import HTTPException
 from starlette.responses import JSONResponse
 
 from app.capabilities import router as capabilities_router
+from app.core.enums import RuntimeErrorCode
+from app.core.errors import RuntimeDomainError
+from app.diagnostics.logging import redact
 from app.observability import (
     RequestLoggingMiddleware,
     configure_logging,
@@ -83,27 +86,42 @@ def create_app(
     application.include_router(capabilities_router)
     application.include_router(worker_router)
 
+    @application.exception_handler(RuntimeDomainError)
+    async def domain_error(_request: Request, exc: RuntimeDomainError) -> JSONResponse:
+        return JSONResponse(
+            error_body(exc.code.value, redact(exc.message)),
+            status_code=exc.status_code,
+            headers=exc.headers,
+        )
+
     @application.exception_handler(HTTPException)
     async def http_error(request: Request, exc: HTTPException) -> JSONResponse:
         codes = {
-            401: "UNAUTHORIZED",
-            404: "NOT_FOUND",
-            405: "METHOD_NOT_ALLOWED",
-            409: "CONFLICT",
-            503: "CAPACITY_EXCEEDED",
+            400: RuntimeErrorCode.BAD_REQUEST,
+            401: RuntimeErrorCode.UNAUTHORIZED,
+            403: RuntimeErrorCode.FORBIDDEN,
+            404: RuntimeErrorCode.NOT_FOUND,
+            405: RuntimeErrorCode.METHOD_NOT_ALLOWED,
+            409: RuntimeErrorCode.CONFLICT,
+            502: RuntimeErrorCode.BAD_GATEWAY,
+            503: RuntimeErrorCode.CAPACITY_EXCEEDED,
         }
-        messages = {
+        defaults = {
+            400: "Invalid request",
             401: "Unauthorized",
+            403: "Forbidden",
             404: "Resource not found",
             405: "Method not allowed",
             409: "Conflict",
+            502: "Upstream failure",
             503: "Capacity exceeded",
         }
+        detail_msg = str(exc.detail).strip() if isinstance(exc.detail, str) and exc.detail else ""
+        default_msg = defaults.get(exc.status_code, "Request rejected")
+        message = redact(detail_msg) if detail_msg else default_msg
+        code = codes.get(exc.status_code, RuntimeErrorCode.INTERNAL_ERROR).value
         return JSONResponse(
-            error_body(
-                codes.get(exc.status_code, "HTTP_ERROR"),
-                messages.get(exc.status_code, "Request rejected"),
-            ),
+            error_body(code, message),
             status_code=exc.status_code,
             headers=exc.headers,
         )
@@ -111,7 +129,8 @@ def create_app(
     @application.exception_handler(RequestValidationError)
     async def validation_error(request: Request, exc: RequestValidationError) -> JSONResponse:
         return JSONResponse(
-            error_body("VALIDATION_ERROR", "Request validation failed"), status_code=422
+            error_body(RuntimeErrorCode.VALIDATION_ERROR.value, "Request validation failed"),
+            status_code=422,
         )
 
     @application.get("/health", response_model=HealthResponse, tags=["Health"])

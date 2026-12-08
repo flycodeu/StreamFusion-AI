@@ -4,9 +4,13 @@ version = "0.1.0"
 description = "P0-W01 algorithm-runtime skeleton"
 requires-python = ">=3.12,<3.13"
 dependencies = [
+    "av>=14,<17",
     "fastapi==0.141.1",
-    "uvicorn==0.53.0",
+    "numpy>=2.0,<3",
+    "onnxruntime-gpu>=1.20,<2",
+    "pillow>=11,<13",
     "pydantic-settings==2.15.0",
+    "uvicorn==0.53.0",
 ]
 
 [dependency-groups]

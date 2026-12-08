@@ -320,7 +320,9 @@ class TaskPublication {
     ObjectNode spec(ObjectNode config, long taskId, long version, long assignment, long epoch) {
         var spec = config.deepCopy();
         spec.remove(List.of("targetNodeId", "parameterOverrides", "parameterSelections"));
-        spec.put("schemaVersion", "2.1");
+        spec.put("schemaVersion", "2.2");
+        spec.put("sourceOrigin", "PLATFORM");
+        spec.putNull("localSource");
         spec.put("taskId", Long.toString(taskId));
         spec.put("taskVersion", version);
         spec.put("assignmentId", Long.toString(assignment));

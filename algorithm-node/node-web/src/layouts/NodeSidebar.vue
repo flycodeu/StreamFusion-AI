@@ -3,6 +3,7 @@ import { computed } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElIcon, ElMenu, ElMenuItem, ElSubMenu } from 'element-plus'
 import {
+  Bell,
   Connection,
   Document,
   Link,
@@ -57,6 +58,11 @@ const runtimeStatusText = computed(() => {
         <ElMenuItem index="/tasks">
           <ElIcon><Tickets /></ElIcon>
           <template #title><span>节点任务</span></template>
+        </ElMenuItem>
+
+        <ElMenuItem index="/events">
+          <ElIcon><Bell /></ElIcon>
+          <template #title><span>告警记录</span></template>
         </ElMenuItem>
 
         <ElSubMenu index="node-group">

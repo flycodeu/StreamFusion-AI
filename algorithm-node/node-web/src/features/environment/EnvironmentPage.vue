@@ -163,7 +163,7 @@ onMounted(() => void load(false))
       <div class="service-grid">
         <article v-for="svc in group.services" :key="svc.key" class="svc-card">
           <div class="svc-head">
-            <div>
+            <div class="svc-head__meta">
               <strong class="svc-name">{{ svc.key === 'node' ? '本机环境' : svc.name }}</strong>
               <div v-if="svc.endpoint || svc.versionShort" class="svc-sub sf-mono">
                 {{ [svc.endpoint, svc.versionShort].filter(Boolean).join(' · ') }}
@@ -238,6 +238,7 @@ onMounted(() => void load(false))
 }
 
 .svc-card {
+  min-width: 0;
   padding: 12px 14px;
   border-radius: var(--sf-radius-md);
   border: 1px solid var(--sf-border);
@@ -252,6 +253,12 @@ onMounted(() => void load(false))
   align-items: flex-start;
   justify-content: space-between;
   gap: 10px;
+  min-width: 0;
+}
+
+.svc-head__meta {
+  min-width: 0;
+  flex: 1;
 }
 
 .svc-name {
@@ -262,6 +269,9 @@ onMounted(() => void load(false))
 .svc-sub {
   margin-top: 2px;
   color: var(--sf-text-secondary);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  word-break: break-all;
 }
 
 .svc-actions {

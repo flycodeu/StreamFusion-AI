@@ -150,7 +150,7 @@ class PlatformClient:
                 "name": self.settings.node_name or self.settings.node_id,
                 "instanceId": self.instance,
                 "scenarios": declared,
-                "taskSpecVersions": ["2.1"],
+                "taskSpecVersions": ["2.2"],
             },
         )
 

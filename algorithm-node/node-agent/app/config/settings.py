@@ -58,6 +58,7 @@ class Settings(ProfileSettings):
     zlm_https: bool = False
     zlm_secret: SecretStr | None = None
     zlm_http_port: int | None = Field(default=None, ge=1, le=65535)
+    zlm_rtsp_port: int | None = Field(default=None, ge=1, le=65535)
     gstreamer_bin: Path | None = None
     ffmpeg_bin: Path | None = None
     s3_host: str = ""
@@ -68,6 +69,12 @@ class Settings(ProfileSettings):
     runtime_port: int = Field(default=8101, ge=1, le=65535)
     runtime_token: SecretStr | None = None
     runtime_log_dir: Path | None = None
+    runtime_staging_dir: Path | None = None
+    evidence_staging_max_bytes: int = Field(
+        default=2 * 1024 * 1024 * 1024,
+        ge=1024 * 1024,
+        le=1024 * 1024 * 1024 * 1024,
+    )
     lease_renew_interval_seconds: int = Field(default=15, ge=5, le=25)
     max_tasks: int | None = Field(default=None, ge=1, le=10000)
     min_free_mem_mb: int = Field(default=256, ge=0, le=1048576)
@@ -79,12 +86,27 @@ class Settings(ProfileSettings):
     def nonblank_s3_key(cls, value: SecretStr | None) -> SecretStr | None:
         return value if value and value.get_secret_value().strip() else None
 
-    @field_validator("ffmpeg_bin", "gstreamer_bin", "zlm_ini", "zlm_root", "runtime_log_dir")
+    @field_validator(
+        "ffmpeg_bin",
+        "gstreamer_bin",
+        "zlm_ini",
+        "zlm_root",
+        "runtime_log_dir",
+        "runtime_staging_dir",
+    )
     @classmethod
     def node_software_path(cls, value: Path | None) -> Path | None:
         return (PROJECT_DIR.parent / value).resolve() if value else None
 
-    @field_validator("tls_cert", "tls_key", "max_tasks", "runtime_token", mode="before")
+    @field_validator(
+        "tls_cert",
+        "tls_key",
+        "max_tasks",
+        "runtime_token",
+        "zlm_http_port",
+        "zlm_rtsp_port",
+        mode="before",
+    )
     @classmethod
     def optional_blank_none(cls, value: object) -> object:
         return None if isinstance(value, str) and value.strip() == "" else value

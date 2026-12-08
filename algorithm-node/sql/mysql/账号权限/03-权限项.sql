@@ -49,4 +49,16 @@ INSERT INTO auth_permission (id, content_type_id, codename, name) VALUES
   (37, 10, 'add_taskhistoryrecord', 'Can add 平台任务执行记录'),
   (38, 10, 'change_taskhistoryrecord', 'Can change 平台任务执行记录'),
   (39, 10, 'delete_taskhistoryrecord', 'Can delete 平台任务执行记录'),
-  (40, 10, 'view_taskhistoryrecord', 'Can view 平台任务执行记录');
+  (40, 10, 'view_taskhistoryrecord', 'Can view 平台任务执行记录'),
+  (41, 11, 'add_nodeeventrecord', 'Can add 节点事件记录'),
+  (42, 11, 'change_nodeeventrecord', 'Can change 节点事件记录'),
+  (43, 11, 'delete_nodeeventrecord', 'Can delete 节点事件记录'),
+  (44, 11, 'view_nodeeventrecord', 'Can view 节点事件记录'),
+  (45, 12, 'add_nodeeventimage', 'Can add 节点事件图片'),
+  (46, 12, 'change_nodeeventimage', 'Can change 节点事件图片'),
+  (47, 12, 'delete_nodeeventimage', 'Can delete 节点事件图片'),
+  (48, 12, 'view_nodeeventimage', 'Can view 节点事件图片'),
+  (49, 13, 'add_localtask', 'Can add 本地任务'),
+  (50, 13, 'change_localtask', 'Can change 本地任务'),
+  (51, 13, 'delete_localtask', 'Can delete 本地任务'),
+  (52, 13, 'view_localtask', 'Can view 本地任务');

@@ -1,6 +1,6 @@
 # 算法节点 SQL
 
-节点 MySQL 有 **14 张表**，统一持久化保存管理账号、权限、会话、审计、迁移记录以及平台来源、活动任务收件箱、本地运行态与长期任务历史记录。
+节点 MySQL 有 **17 张表**，统一持久化保存管理账号、权限、会话、审计、迁移记录以及平台来源、活动任务收件箱、本地任务、本地运行态、长期任务历史记录与节点事件双图台账。
 
 | 存储 | 表 | 用途 |
 |---|---|---|
@@ -18,12 +18,15 @@
 | MySQL | [task_config](mysql/任务运行/12-任务收件箱.sql) | 保存已接收的平台任务快照、SHA-256 摘要和 Agent 实例标识。分配 ID 与任务版本联合唯一，用于接单去重和回执重发。 |
 | MySQL | [task_run](mysql/任务运行/13-任务运行状态.sql) | 保存本地 worker 运行标识、阶段、PID、租约截止时间、失败原因及平台回执进度。 |
 | MySQL | [task_history](mysql/任务运行/14-平台任务执行记录.sql) | 以来源、分配及版本联合唯一，长期留存原始快照、摘要、接收时间和撤销时间，便于故障排查与审计追踪。 |
+| MySQL | [node_event_record](mysql/任务运行/15-节点事件记录.sql) | 节点事件台账与平台幂等发件箱，冻结首次出站报文并跟踪 `evidence_ref` 与重放状态。 |
+| MySQL | [node_event_image](mysql/任务运行/16-节点事件图片.sql) | 节点触发帧原图/标注图逐图索引、SHA-256、SeaweedFS 上传核验与暂存回收时间戳。 |
+| MySQL | [local_task](mysql/任务运行/17-本地任务.sql) | 节点本地独立创建的任务名称、加密视频源、配置快照与期望启停状态。 |
 
 ## 初始化
 
 日常安装和升级，从 `node-agent` 目录执行 `uv run --locked python manage.py migrate --env prod`。首次安装随后执行 `uv run --locked python manage.py createsuperuser --username admin --env prod`。
 
-需要通过 SQL 交付**全新空库**时，从 `algorithm-node` 目录打开 MySQL 客户端执行以下命令。汇总脚本包含 14 张表、外键、索引及 Django 初始元数据，完成后直接创建管理员。已有库继续用 Django 迁移。[完整 MySQL SQL](streamfusion-node-mysql.sql)
+需要通过 SQL 交付**全新空库**时，从 `algorithm-node` 目录打开 MySQL 客户端执行以下命令。汇总脚本包含 17 张表、外键、索引及 Django 初始元数据，完成后直接创建管理员。已有库继续用 Django 迁移。[完整 MySQL SQL](streamfusion-node-mysql.sql)
 
 ```sql
 SOURCE node-agent/sql/00-create-database.sql;

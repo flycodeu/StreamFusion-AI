@@ -5,7 +5,8 @@ from django.conf import settings
 from django.http import HttpRequest, HttpResponse
 from django.views.decorators.http import require_GET
 
-from app.console.api import json_error, json_response, require_node_auth
+from app.console.api import json_response, require_node_auth
+from app.core.errors import NotFoundError
 from app.nodes import sources
 from app.nodes.reporting import platform_snapshot
 from app.nodes.runtime import collect
@@ -142,7 +143,7 @@ def history_api(request: HttpRequest) -> HttpResponse:
 def spec_api(request: HttpRequest, source: str, assignment: str, version: int) -> HttpResponse:
     content = TaskHistory(source).spec(assignment, version)
     if content is None:
-        return json_error("NOT_FOUND", "未找到任务快照记录。", status=404)
+        raise NotFoundError("未找到任务快照记录。")
     response = HttpResponse(content, content_type="text/plain; charset=utf-8")
     response["Cache-Control"] = "no-store"
     return response

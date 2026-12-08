@@ -4,7 +4,9 @@ from django.conf import settings
 from django.http import HttpRequest, HttpResponse
 from django.views.decorators.http import require_http_methods
 
-from app.console.api import json_error, json_response, require_node_auth
+from app.console.api import json_response, require_node_auth
+from app.core.enums import ErrorCode
+from app.core.errors import BadRequestError
 from app.environment.service import Environment, UnknownService
 
 discovery = Environment(settings.NODE)
@@ -19,7 +21,7 @@ def probe_api(request: HttpRequest) -> HttpResponse:
     try:
         report = discovery.sample(force=force, only=service)
     except UnknownService:
-        return json_error("UNKNOWN_SERVICE", "未知的探测组件名称。", status=400)
+        raise BadRequestError("未知的探测组件名称。", code=ErrorCode.UNKNOWN_SERVICE) from None
     summary = report.get("summary") or {}
     actor = str(getattr(getattr(request, "user", None), "username", "") or "-")
     AUDIT.info(

@@ -46,6 +46,7 @@ class ScenarioSettings(BaseModel):
     model_config = ConfigDict(strict=True)
 
     scenarioCode: str
+    modelCode: str | None = None
     parameterRevision: Literal["standard-1", "standard-2", "none-1", "mock-1"]
     params: dict[str, object]
     hitRule: Literal["CENTER", "BOTTOM_CENTER", "OVERLAP"]
@@ -81,13 +82,27 @@ class ScenarioSettings(BaseModel):
 class TaskSettings(BaseModel):
     model_config = ConfigDict(strict=True)
 
-    schemaVersion: Literal["2.1"]
+    schemaVersion: Literal["2.1", "2.2"]
+    sourceOrigin: Literal["PLATFORM", "LOCAL_RTSP", "LOCAL_FILE"] | None = None
     runMode: Literal["PRODUCTION", "SHADOW"]
     assignmentId: str
     taskId: str
     taskVersion: int
     assignmentEpoch: int
     desiredState: Literal["RUNNING"]
+    camera: dict[str, object] | None = None
+    localSource: dict[str, object] | None = None
 
     inferenceResolution: InferenceResolution | None
     scenarios: list[ScenarioSettings] = Field(min_length=1, max_length=32)
+
+    @model_validator(mode="after")
+    def validate_origin_blocks(self) -> "TaskSettings":
+        if self.schemaVersion == "2.2":
+            if (
+                self.sourceOrigin != "PLATFORM"
+                or not isinstance(self.camera, dict)
+                or self.localSource is not None
+            ):
+                raise ValueError("TaskSpec 2.2 platform assignment requires sourceOrigin=PLATFORM")
+        return self

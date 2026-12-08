@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, Mock
 
 from django.test import Client
 
+from app.config.settings import Settings
 from app.console import asgi
 from app.diagnostics.logging import trace_id
 from app.supervision.instance import AgentAlreadyRunning
@@ -94,3 +95,48 @@ def test_asgi_cold_import_initializes_django_before_models() -> None:
         check=True,
         env=env,
     )
+
+
+def test_lifespan_cancelled_shutdown_completes_cleanup_without_error(
+    monkeypatch, tmp_path
+) -> None:
+    config = Settings(_env_file=None, work_dir=tmp_path, platform_url="", s3_host="")
+    monkeypatch.setattr(asgi.settings, "NODE", config)
+    monkeypatch.setattr(asgi, "claim_work_directory", Mock())
+    sampler_stop = Mock()
+    monkeypatch.setattr(asgi.sampler, "start", Mock())
+    monkeypatch.setattr(asgi.sampler, "stop", sampler_stop)
+    bg_entered = asyncio.Event()
+    bg_cancelled = asyncio.Event()
+
+    async def local_bg(_node):
+        bg_entered.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            bg_cancelled.set()
+            raise
+
+    monkeypatch.setattr(asgi, "supervise_local", local_bg)
+    monkeypatch.setattr(asgi, "synchronize", Mock())
+
+    async def run():
+        first = True
+
+        async def receive():
+            nonlocal first
+            if first:
+                first = False
+                return {"type": "lifespan.startup"}
+            await asyncio.wait_for(bg_entered.wait(), 2)
+            raise asyncio.CancelledError
+
+        sent = AsyncMock()
+        await asgi.application({"type": "lifespan"}, receive, sent)
+        assert [call.args[0]["type"] for call in sent.await_args_list] == [
+            "lifespan.startup.complete"
+        ]
+        assert bg_cancelled.is_set()
+
+    asyncio.run(run())
+    sampler_stop.assert_called_once()

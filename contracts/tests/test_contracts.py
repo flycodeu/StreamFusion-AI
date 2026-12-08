@@ -8,7 +8,7 @@ import pytest
 from jsonschema import Draft202012Validator, FormatChecker
 
 ROOT = Path(__file__).resolve().parents[1]
-NAMES = ["task-spec", "task-spec-v2", "task-spec-v2.1", "task-admission", "runtime-event", "agent-sync-request", "agent-sync-response", "agent-sync-response-v1.1"]
+NAMES = ["task-spec", "task-spec-v2", "task-spec-v2.1", "task-spec-v2.2", "task-admission", "runtime-event", "agent-sync-request", "agent-sync-response", "agent-sync-response-v1.1"]
 
 
 @pytest.mark.parametrize("name", NAMES)
@@ -125,3 +125,50 @@ def test_task_spec_v2_1_inference_resolution() -> None:
     invalid_bounds = copy.deepcopy(task)
     invalid_bounds["inferenceResolution"] = {"width": 100, "height": 720}
     assert not validator.is_valid(invalid_bounds)
+
+
+def test_task_spec_v2_2_source_origin_symmetry() -> None:
+    validator = Draft202012Validator(load_contract("schemas", "task-spec-v2.2.schema"), format_checker=FormatChecker())
+    platform_task = load_contract("examples", "task-spec-v2.2.example")
+    local_task = load_contract("examples", "task-spec-v2.2-local.example")
+    validator.validate(platform_task)
+    validator.validate(local_task)
+
+    rtsp_task = copy.deepcopy(local_task)
+    rtsp_task["sourceOrigin"] = "LOCAL_RTSP"
+    rtsp_task["localSource"]["loopPlayback"] = False
+    validator.validate(rtsp_task)
+
+    # Mismatched origin vs camera/localSource must fail.
+    bad_platform = copy.deepcopy(platform_task)
+    bad_platform["localSource"] = copy.deepcopy(local_task["localSource"])
+    assert not validator.is_valid(bad_platform)
+
+    bad_local = copy.deepcopy(local_task)
+    bad_local["camera"] = copy.deepcopy(platform_task["camera"])
+    assert not validator.is_valid(bad_local)
+
+    # Raw filesystem paths must not leak into streamRef.
+    bad_ref = copy.deepcopy(local_task)
+    bad_ref["localSource"]["streamRef"] = r"D:\videos\sample.mp4"
+    assert not validator.is_valid(bad_ref)
+
+    # scenarios[].modelCode can be null or omitted on either origin.
+    null_model = copy.deepcopy(local_task)
+    null_model["scenarios"][0]["modelCode"] = None
+    validator.validate(null_model)
+
+
+def test_node_registration_requires_task_spec_2_2() -> None:
+    schema = load_contract("schemas", "node-task-requests.schema")
+    Draft202012Validator.check_schema(schema)
+    validator = Draft202012Validator(schema, format_checker=FormatChecker())
+    base = {
+        "name": "Edge-01",
+        "instanceId": "11111111-1111-4111-8111-111111111111",
+        "scenarios": {"helmet_missing": "standard-2"},
+    }
+    validator.validate({**base, "taskSpecVersions": ["2.2"]})
+    validator.validate({**base, "taskSpecVersions": ["2.1", "2.2"]})
+    assert not validator.is_valid({**base, "taskSpecVersions": ["2.1"]})
+    assert not validator.is_valid({**base, "taskSpecVersions": []})

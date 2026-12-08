@@ -1,0 +1,82 @@
+{
+  "schemaVersion": "2.2",
+  "sourceOrigin": "LOCAL_FILE",
+  "taskId": "local-1",
+  "taskVersion": 1,
+  "assignmentId": "local-1",
+  "assignmentEpoch": 1,
+  "desiredState": "RUNNING",
+  "taskName": "东门样片-烟火检测",
+  "runMode": "PRODUCTION",
+  "timezone": "Asia/Shanghai",
+  "camera": null,
+  "localSource": {
+    "sourceName": "东门样片-烟火检测",
+    "streamRef": "local-source-1",
+    "loopPlayback": false,
+    "referenceFrame": {
+      "width": 1920,
+      "height": 1080
+    },
+    "sourceResolution": {
+      "width": 1920,
+      "height": 1080
+    }
+  },
+  "schedule": {
+    "mode": "CONTINUOUS",
+    "intervalSeconds": null,
+    "observeSeconds": null,
+    "observeFrames": null,
+    "timeoutSeconds": null,
+    "times": [],
+    "shifts": [],
+    "shutdowns": []
+  },
+  "defaultRegions": [],
+  "inferenceResolution": {
+    "width": 1280,
+    "height": 720
+  },
+  "runtime": {
+    "preview": {
+      "rawEnabled": false,
+      "annotatedMode": "OFF",
+      "width": 1280,
+      "height": 720,
+      "outputFps": 10
+    },
+    "evidence": {
+      "saveRawImage": false,
+      "saveAnnotatedImage": true,
+      "preRecordSeconds": 0,
+      "postRecordSeconds": 0
+    }
+  },
+  "scenarios": [
+    {
+      "taskScenarioId": "bind-01",
+      "scenarioCode": "fire_detect",
+      "scenarioName": "火焰检测",
+      "modelCode": "fire_smoke_detect_v3",
+      "parameterRevision": "standard-1",
+      "inferFps": 1,
+      "trackFps": 1,
+      "params": {
+        "confidence": 0.6,
+        "holdSeconds": 2,
+        "cooldownSeconds": 60
+      },
+      "hitRule": "BOTTOM_CENTER",
+      "overlapFraction": null,
+      "regions": [],
+      "evidence": {
+        "saveRawImage": false,
+        "saveAnnotatedImage": true,
+        "preRecordSeconds": 0,
+        "postRecordSeconds": 0
+      }
+    }
+  ],
+  "scheduleAnchor": "2026-12-07T10:00:00Z"
+}

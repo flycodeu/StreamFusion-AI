@@ -15,6 +15,7 @@ from app.diagnostics.logging import configure_logging, restore_logging  # noqa: 
 from app.platform.task_sync.service import synchronize  # noqa: E402
 from app.resources.instance import sampler  # noqa: E402
 from app.supervision.instance import AgentAlreadyRunning, claim_work_directory  # noqa: E402
+from app.tasks.local.supervisor import supervise_local  # noqa: E402
 
 
 async def application(scope: Scope, receive: ASGIReceiveCallable, send: ASGISendCallable) -> None:
@@ -51,20 +52,27 @@ async def application(scope: Scope, receive: ASGIReceiveCallable, send: ASGISend
         node.log_retention_days,
     )
     sampler.start()
+    local_sync = asyncio.create_task(supervise_local(node))
     sync = asyncio.create_task(synchronize(node)) if node.platform_url else None
+    cancelled = False
     try:
         logging.getLogger("streamfusion.lifecycle").info(
             "Django node started environment=%s port=%s", node.environment, node.port
         )
         scope.setdefault("state", {})["node_agent_ready"] = True
         await send({"type": "lifespan.startup.complete"})
-        await receive()
+        try:
+            await receive()
+        except asyncio.CancelledError:
+            cancelled = True
     finally:
         sampler.stop()
-        if sync is not None:
-            sync.cancel()
-            with suppress(asyncio.CancelledError):
-                await sync
+        for bg in (local_sync, sync):
+            if bg is not None:
+                bg.cancel()
+                with suppress(asyncio.CancelledError):
+                    await bg
         logging.getLogger("streamfusion.lifecycle").info("Django node stopping")
         restore_logging(previous)
-    await send({"type": "lifespan.shutdown.complete"})
+    if not cancelled:
+        await send({"type": "lifespan.shutdown.complete"})

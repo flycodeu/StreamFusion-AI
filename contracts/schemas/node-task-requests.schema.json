@@ -38,7 +38,7 @@
         "taskSpecVersions": {
           "type": "array",
           "contains": {
-            "const": "2.1"
+            "const": "2.2"
           },
           "maxItems": 8,
           "items": {

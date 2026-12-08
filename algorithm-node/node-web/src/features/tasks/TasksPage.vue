@@ -1,120 +1,202 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import {
   ElAlert,
   ElButton,
-  ElDescriptions,
-  ElDescriptionsItem,
-  ElDrawer,
+  ElDialog,
   ElEmpty,
+  ElMessage,
+  ElMessageBox,
+  ElRadioButton,
+  ElRadioGroup,
   ElTable,
   ElTableColumn,
   ElTag,
   vLoading,
 } from 'element-plus'
-import { CopyDocument, Refresh } from '@element-plus/icons-vue'
+import { Plus, Refresh, VideoPlay } from '@element-plus/icons-vue'
 import { errorText, requestJson } from '../../api/client'
-import { copyValue } from '../resources/format'
+import { sessionState } from '../../session/state'
+import LivePreviewDialog, { type LivePreviewTarget } from './LivePreviewDialog.vue'
+import LocalTaskWorkbench from './LocalTaskWorkbench.vue'
+import TaskDetailDrawer from './TaskDetailDrawer.vue'
+import type { CatalogResponse, LocalTaskItem } from './localTypes'
+import {
+  ACTIVE_PREVIEW_STATES,
+  runStateLabel,
+  runStateTone,
+  type PlatformTaskItem,
+  type UnifiedRow,
+} from './taskStates'
 
-interface LocalTaskItem {
-  assignmentId: string
-  version: number
-  taskId: string
-  instance: string
-  digest: string
-  digestShort: string
-  scenario: string
-  desiredState: string
-  actualState: string
-  phase?: string
-  runId?: string | null
-  workerPid?: number | null
-  leaseUntil?: string | null
-  reasonCode?: string | null
-  message?: string | null
-  specJson: string
-}
-
-const items = ref<LocalTaskItem[]>([])
-const total = ref(0)
+const localItems = ref<LocalTaskItem[]>([])
+const platformItems = ref<PlatformTaskItem[]>([])
+const catalog = ref<CatalogResponse>({
+  runtimeOnline: false,
+  models: [],
+  scenarios: [],
+  runningTasks: null,
+  maxTasks: null,
+  availableSlots: null,
+})
+const filterOrigin = ref<'ALL' | 'LOCAL' | 'PLATFORM'>('ALL')
 const loading = ref(false)
 const error = ref('')
-const selected = ref<LocalTaskItem | null>(null)
+const selected = ref<UnifiedRow | null>(null)
+const workbenchVisible = ref(false)
+const editingTask = ref<LocalTaskItem | null>(null)
+const livePreviewVisible = ref(false)
+const livePreviewTarget = ref<LivePreviewTarget | null>(null)
+const busyKey = ref<string | null>(null)
 let seq = 0
 
-function runStateLabel(state: string): string {
-  switch (state) {
-    case 'RUNNING':
-      return '运行中'
-    case 'CONNECTING':
-      return '连接中'
-    case 'PREPARING':
-      return '启动中'
-    case 'RECONNECTING':
-      return '重试恢复'
-    case 'DEGRADED':
-      return '降级运行'
-    case 'STOPPING':
-      return '停止中'
-    case 'STOPPED':
-      return '已停止'
-    case 'FAILED':
-      return '运行异常'
-    default:
-      return state || '待启动'
-  }
-}
+const isAdmin = computed(() => Boolean(sessionState.user?.isSuperuser))
 
-function runStateTone(state: string): 'success' | 'primary' | 'warning' | 'danger' | 'info' {
-  switch (state) {
-    case 'RUNNING':
-      return 'success'
-    case 'CONNECTING':
-    case 'PREPARING':
-      return 'primary'
-    case 'RECONNECTING':
-    case 'DEGRADED':
-      return 'warning'
-    case 'FAILED':
-      return 'danger'
-    default:
-      return 'info'
-  }
-}
-
-function failureAdvice(reasonCode: string | null | undefined): string {
-  switch (reasonCode) {
-    case 'STREAM_FORBIDDEN':
-      return '节点未获平台允许接收含鉴权码流，请在平台节点编辑页启用或移除摄像头账密后重试。'
-    case 'CAPACITY_EXCEEDED':
-      return '节点已达并发软上限或 CPU/内存水位阈值，请停止空闲任务或扩容并发上限。'
-    case 'INSUFFICIENT_VRAM':
-      return '节点显卡可用显存低于安全阈值，请释放显存占用或调整最小剩余显存参数。'
-    case 'WORKER_STALLED':
-      return 'Worker 心跳超时已被看门狗熔断，请查看运行日志定位解码或推理阻塞。'
-    case 'INVALID_SPEC':
-      return '任务参数或快照校验未通过，请在平台侧检查场景配置后重新发布。'
-    default:
-      return 'Worker 进程异常退出且超过重试次数，请查看节点与 Runtime 运行日志。'
-  }
-}
+const rows = computed<UnifiedRow[]>(() => {
+  const localRows: UnifiedRow[] = localItems.value.map((t) => ({
+    rowKey: `local-${t.id}`,
+    origin: 'LOCAL',
+    localId: t.id,
+    name: t.name,
+    taskId: t.taskId,
+    sourceDisplay: t.sourceDisplay,
+    version: t.version,
+    scenario: t.scenario,
+    desiredState: t.desiredState === 'RUNNING' ? '运行中 (期望)' : '已停止 (期望)',
+    actualState: t.actualState,
+    phase: t.phase,
+    runId: t.runId,
+    workerPid: t.workerPid,
+    previewMode: t.previewMode,
+    previewRawEnabled: t.previewRawEnabled,
+    reasonCode: t.reasonCode,
+    message: t.message,
+    digestShort: t.digestShort,
+    specJson: t.specJson,
+    rawLocal: t,
+  }))
+  const platformRows: UnifiedRow[] = platformItems.value.map((p) => ({
+    rowKey: `plat-${p.assignmentId}-${p.version}`,
+    origin: 'PLATFORM',
+    name: p.taskId,
+    taskId: p.taskId,
+    sourceDisplay: `分配 ${p.assignmentId}`,
+    version: p.version,
+    scenario: p.scenario,
+    desiredState: p.desiredState,
+    actualState: p.actualState,
+    phase: p.phase,
+    runId: p.runId,
+    workerPid: p.workerPid,
+    previewMode: p.previewMode,
+    previewRawEnabled: p.previewRawEnabled,
+    leaseUntil: p.leaseUntil,
+    reasonCode: p.reasonCode,
+    message: p.message,
+    digestShort: p.digestShort,
+    specJson: p.specJson,
+  }))
+  const combined = [...localRows, ...platformRows]
+  if (filterOrigin.value === 'ALL') return combined
+  return combined.filter((r) => r.origin === filterOrigin.value)
+})
 
 async function load(): Promise<void> {
   const token = ++seq
   loading.value = true
   error.value = ''
   try {
-    const res = await requestJson<{ items: LocalTaskItem[]; total: number }>('/node/api/tasks/')
+    const [platRes, localRes, catRes] = await Promise.all([
+      requestJson<{ items: PlatformTaskItem[]; total: number }>('/node/api/tasks/'),
+      requestJson<{ items: LocalTaskItem[]; total: number }>('/node/api/local-tasks/'),
+      requestJson<CatalogResponse>('/node/api/local-tasks/catalog/'),
+    ])
     if (token !== seq) return
-    items.value = res.items
-    total.value = res.total
+    platformItems.value = platRes.items
+    localItems.value = localRes.items
+    catalog.value = catRes
   } catch (err) {
     if (token !== seq) return
     error.value = errorText(err, '读取节点任务失败')
   } finally {
-    if (token === seq) {
-      loading.value = false
-    }
+    if (token === seq) loading.value = false
+  }
+}
+
+function canLivePreview(row: UnifiedRow): boolean {
+  return Boolean(
+    row.runId &&
+      ACTIVE_PREVIEW_STATES.has(row.actualState) &&
+      row.previewMode !== 'OFF',
+  )
+}
+
+function openLivePreview(row: UnifiedRow): void {
+  if (!row.runId) return
+  livePreviewTarget.value = {
+    taskId: row.taskId,
+    name: row.name,
+    runId: row.runId,
+    origin: row.origin,
+    previewMode: row.previewMode,
+    previewRawEnabled: row.previewRawEnabled,
+  }
+  livePreviewVisible.value = true
+}
+
+function openCreate(): void {
+  editingTask.value = null
+  workbenchVisible.value = true
+}
+
+async function openEdit(row: UnifiedRow): Promise<void> {
+  if (!row.localId) return
+  try {
+    const res = await requestJson<{ item: LocalTaskItem }>(`/node/api/local-tasks/${row.localId}/`)
+    editingTask.value = res.item
+    workbenchVisible.value = true
+  } catch (err) {
+    error.value = errorText(err, '读取任务详情失败')
+  }
+}
+
+async function toggleRun(row: UnifiedRow, start: boolean): Promise<void> {
+  if (!row.localId) return
+  busyKey.value = row.rowKey
+  error.value = ''
+  try {
+    await requestJson(`/node/api/local-tasks/${row.localId}/${start ? 'start' : 'stop'}/`, {
+      method: 'POST',
+    })
+    ElMessage.success(start ? '任务已下发启动' : '任务已停止')
+    await load()
+  } catch (err) {
+    error.value = errorText(err, start ? '启动任务失败' : '停止任务失败')
+  } finally {
+    busyKey.value = null
+  }
+}
+
+async function removeTask(row: UnifiedRow): Promise<void> {
+  if (!row.localId) return
+  try {
+    await ElMessageBox.confirm(`确认删除本地任务「${row.name}」？已产生的历史事件仍会保留。`, '删除确认', {
+      type: 'warning',
+      confirmButtonText: '删除',
+      cancelButtonText: '取消',
+    })
+  } catch {
+    return
+  }
+  busyKey.value = row.rowKey
+  try {
+    await requestJson(`/node/api/local-tasks/${row.localId}/`, { method: 'DELETE' })
+    ElMessage.success('本地任务已删除')
+    await load()
+  } catch (err) {
+    error.value = errorText(err, '删除本地任务失败')
+  } finally {
+    busyKey.value = null
   }
 }
 
@@ -125,11 +207,22 @@ onMounted(() => void load())
   <div class="content-page">
     <div class="sf-toolbar-card">
       <div class="sf-toolbar-group">
-        <span class="sf-section-title">本地任务收件箱</span>
-        <span class="sf-count-pill">共 {{ total }} 条</span>
+        <span class="sf-section-title">节点任务管理</span>
+        <span class="sf-count-pill">共 {{ rows.length }} 条</span>
+        <span v-if="catalog.runtimeOnline" class="sf-count-pill">
+          并发 {{ catalog.runningTasks ?? 0 }} / {{ catalog.maxTasks ?? '—' }}
+        </span>
+        <ElRadioGroup v-model="filterOrigin" size="small">
+          <ElRadioButton value="ALL">全部</ElRadioButton>
+          <ElRadioButton value="LOCAL">本地任务</ElRadioButton>
+          <ElRadioButton value="PLATFORM">平台任务</ElRadioButton>
+        </ElRadioGroup>
       </div>
       <div class="sf-toolbar-group">
         <ElButton size="small" :icon="Refresh" :loading="loading" @click="load">刷新</ElButton>
+        <ElButton v-if="isAdmin" type="primary" size="small" :icon="Plus" @click="openCreate">
+          新建本地任务
+        </ElButton>
       </div>
     </div>
 
@@ -138,134 +231,127 @@ onMounted(() => void load())
     <section class="sf-card">
       <ElTable
         v-loading="loading"
-        :data="items"
+        :data="rows"
         border
-        :row-key="(r: LocalTaskItem) => `${r.assignmentId}-${r.version}`"
+        :row-key="(r: UnifiedRow) => r.rowKey"
         style="width: 100%"
       >
         <template #empty>
-          <ElEmpty :image-size="64" description="当前节点收件箱暂无已落库任务" />
+          <ElEmpty :image-size="64" description="暂无任务，可点击右上角「新建本地任务」直接添加 RTSP 或视频文件任务" />
         </template>
-        <ElTableColumn label="任务 ID" min-width="160" show-overflow-tooltip>
+        <ElTableColumn label="来源" width="84" align="center">
           <template #default="{ row }">
-            <span class="sf-mono">{{ (row as LocalTaskItem).taskId }}</span>
+            <ElTag
+              size="small"
+              :type="(row as UnifiedRow).origin === 'LOCAL' ? 'success' : 'info'"
+              effect="plain"
+            >
+              {{ (row as UnifiedRow).origin === 'LOCAL' ? '本地' : '平台' }}
+            </ElTag>
           </template>
         </ElTableColumn>
-        <ElTableColumn label="分配 ID" min-width="145" show-overflow-tooltip>
+        <ElTableColumn label="任务名称 / ID" min-width="160" show-overflow-tooltip>
           <template #default="{ row }">
-            <span class="sf-mono">{{ (row as LocalTaskItem).assignmentId }}</span>
+            <div class="run-state-cell">
+              <span>{{ (row as UnifiedRow).name }}</span>
+              <span class="run-sub sf-mono">{{ (row as UnifiedRow).taskId }} · v{{ (row as UnifiedRow).version }}</span>
+            </div>
           </template>
         </ElTableColumn>
-        <ElTableColumn label="版本" width="76" align="center">
+        <ElTableColumn label="视频源" min-width="190" show-overflow-tooltip>
           <template #default="{ row }">
-            <span class="sf-mono">v{{ (row as LocalTaskItem).version }}</span>
+            <span class="sf-mono">{{ (row as UnifiedRow).sourceDisplay }}</span>
           </template>
         </ElTableColumn>
-        <ElTableColumn label="分析场景" min-width="150" show-overflow-tooltip>
+        <ElTableColumn label="场景 / 模型" min-width="160" show-overflow-tooltip>
           <template #default="{ row }">
-            <ElTag size="small" effect="plain">{{ (row as LocalTaskItem).scenario }}</ElTag>
+            <ElTag size="small" effect="plain">{{ (row as UnifiedRow).scenario }}</ElTag>
           </template>
         </ElTableColumn>
-        <ElTableColumn prop="desiredState" label="期望状态" min-width="136" />
+        <ElTableColumn prop="desiredState" label="期望状态" min-width="120" />
         <ElTableColumn label="执行状态" min-width="145">
           <template #default="{ row }">
             <div class="run-state-cell">
               <ElTag
                 size="small"
-                :type="runStateTone((row as LocalTaskItem).actualState)"
+                :type="runStateTone((row as UnifiedRow).actualState)"
                 effect="plain"
               >
-                {{ runStateLabel((row as LocalTaskItem).actualState) }}
+                {{ runStateLabel((row as UnifiedRow).actualState, (row as UnifiedRow).phase) }}
               </ElTag>
-              <span v-if="(row as LocalTaskItem).phase" class="run-sub sf-mono">
-                {{ (row as LocalTaskItem).phase }}
-                <template v-if="(row as LocalTaskItem).workerPid">
-                  · PID {{ (row as LocalTaskItem).workerPid }}
+              <span v-if="(row as UnifiedRow).phase" class="run-sub sf-mono">
+                {{ (row as UnifiedRow).phase }}
+                <template v-if="(row as UnifiedRow).workerPid">
+                  · PID {{ (row as UnifiedRow).workerPid }}
                 </template>
               </span>
             </div>
           </template>
         </ElTableColumn>
-        <ElTableColumn label="运行 ID" min-width="126" show-overflow-tooltip>
+        <ElTableColumn label="操作" width="260" fixed="right" align="center">
           <template #default="{ row }">
-            <span class="sf-mono">{{
-              (row as LocalTaskItem).runId ? (row as LocalTaskItem).runId!.slice(0, 8) : '—'
-            }}</span>
-          </template>
-        </ElTableColumn>
-        <ElTableColumn label="操作" width="108" fixed="right" align="center">
-          <template #default="{ row }">
-            <ElButton link type="primary" @click="selected = row as LocalTaskItem">
-              查看详情
+            <ElButton
+              v-if="canLivePreview(row as UnifiedRow)"
+              link
+              type="primary"
+              :icon="VideoPlay"
+              @click="openLivePreview(row as UnifiedRow)"
+            >
+              实时预览
             </ElButton>
+            <template v-if="(row as UnifiedRow).origin === 'LOCAL' && isAdmin">
+              <ElButton
+                v-if="(row as UnifiedRow).rawLocal?.desiredState !== 'RUNNING'"
+                link
+                type="success"
+                :loading="busyKey === (row as UnifiedRow).rowKey"
+                @click="toggleRun(row as UnifiedRow, true)"
+              >
+                启动
+              </ElButton>
+              <ElButton
+                v-else
+                link
+                type="warning"
+                :loading="busyKey === (row as UnifiedRow).rowKey"
+                @click="toggleRun(row as UnifiedRow, false)"
+              >
+                停止
+              </ElButton>
+              <ElButton link type="primary" @click="openEdit(row as UnifiedRow)">编辑</ElButton>
+              <ElButton link type="danger" @click="removeTask(row as UnifiedRow)">删除</ElButton>
+            </template>
+            <ElButton link type="primary" @click="selected = row as UnifiedRow">详情</ElButton>
           </template>
         </ElTableColumn>
       </ElTable>
     </section>
 
-    <ElDrawer
-      :model-value="Boolean(selected)"
-      :title="`任务配置与运行状态 · ${selected?.taskId ?? ''}`"
-      size="min(660px, 94vw)"
+    <ElDialog
+      v-model="workbenchVisible"
+      fullscreen
+      append-to-body
       destroy-on-close
-      @close="selected = null"
+      :show-close="false"
+      class="task-workbench-dialog"
     >
-      <div v-if="selected" class="spec-drawer">
-        <ElAlert
-          v-if="selected.reasonCode"
-          type="error"
-          show-icon
-          :closable="false"
-          :title="`运行异常（${selected.reasonCode}）`"
-          :description="`${selected.message ? `${selected.message}。` : ''}${failureAdvice(selected.reasonCode)}`"
-        />
-        <ElDescriptions :column="2" border size="small">
-          <ElDescriptionsItem label="分配 ID">
-            <span class="sf-mono">{{ selected.assignmentId }}</span>
-          </ElDescriptionsItem>
-          <ElDescriptionsItem label="发布版本">
-            <span class="sf-mono">v{{ selected.version }}</span>
-          </ElDescriptionsItem>
-          <ElDescriptionsItem label="期望状态">
-            {{ selected.desiredState }}
-          </ElDescriptionsItem>
-          <ElDescriptionsItem label="运行状态">
-            <ElTag size="small" :type="runStateTone(selected.actualState)" effect="plain">
-              {{ runStateLabel(selected.actualState) }}
-            </ElTag>
-          </ElDescriptionsItem>
-          <ElDescriptionsItem label="运行阶段 / PID">
-            <span class="sf-mono">
-              {{ selected.phase || '—' }}
-              <template v-if="selected.workerPid"> · PID {{ selected.workerPid }}</template>
-            </span>
-          </ElDescriptionsItem>
-          <ElDescriptionsItem label="租约截止">
-            <span class="sf-mono">{{ selected.leaseUntil || '—' }}</span>
-          </ElDescriptionsItem>
-          <ElDescriptionsItem label="运行 ID" :span="2">
-            <span class="sf-mono">{{ selected.runId || '—' }}</span>
-          </ElDescriptionsItem>
-          <ElDescriptionsItem v-if="selected.reasonCode || selected.message" label="异常详情" :span="2">
-            <span class="sf-mono">
-              {{ selected.reasonCode || '—' }}
-              <template v-if="selected.message"> · {{ selected.message }}</template>
-            </span>
-          </ElDescriptionsItem>
-        </ElDescriptions>
-        <div class="spec-meta">
-          <span>配置摘要：<strong class="sf-mono">{{ selected.digestShort }}</strong></span>
-          <ElButton
-            size="small"
-            :icon="CopyDocument"
-            @click="copyValue(selected.specJson, '已复制脱敏配置')"
-          >
-            复制 JSON
-          </ElButton>
-        </div>
-        <pre class="sf-code-pre">{{ selected.specJson }}</pre>
-      </div>
-    </ElDrawer>
+      <LocalTaskWorkbench
+        v-if="workbenchVisible"
+        :editing-task="editingTask"
+        :catalog="catalog"
+        @close="workbenchVisible = false"
+        @saved="load"
+      />
+    </ElDialog>
+
+    <LivePreviewDialog v-model:visible="livePreviewVisible" :target="livePreviewTarget" />
+
+    <TaskDetailDrawer
+      :row="selected"
+      :can-preview="Boolean(selected && canLivePreview(selected))"
+      @close="selected = null"
+      @open-preview="openLivePreview"
+    />
   </div>
 </template>
 
@@ -281,18 +367,31 @@ onMounted(() => void load())
   font-size: 11px;
   color: var(--sf-text-secondary);
 }
+</style>
 
-.spec-drawer {
+<style>
+.task-workbench-dialog {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  width: 100vw !important;
+  height: 100dvh !important;
+  max-width: none !important;
+  max-height: none !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border-radius: 0 !important;
+  overflow: hidden !important;
 }
 
-.spec-meta {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  font-size: 13px;
+.task-workbench-dialog .el-dialog__header {
+  display: none !important;
+}
+
+.task-workbench-dialog .el-dialog__body {
+  flex: 1 1 0 !important;
+  height: 0 !important;
+  min-height: 0 !important;
+  padding: 0 !important;
+  overflow: hidden !important;
 }
 </style>

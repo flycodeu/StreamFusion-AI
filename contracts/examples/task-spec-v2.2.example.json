@@ -1,0 +1,81 @@
+{
+  "schemaVersion": "2.2",
+  "sourceOrigin": "PLATFORM",
+  "taskId": "1001",
+  "taskVersion": 2,
+  "assignmentId": "9001",
+  "assignmentEpoch": 1,
+  "desiredState": "RUNNING",
+  "taskName": "东门-未戴安全帽",
+  "runMode": "SHADOW",
+  "timezone": "Asia/Shanghai",
+  "camera": {
+    "deviceId": "2000",
+    "deviceName": "东门设备",
+    "cameraId": "2001",
+    "cameraName": "东门",
+    "streamProfileId": "3001",
+    "streamUsage": "SUB",
+    "streamRef": "profile-3001",
+    "referenceFrame": null,
+    "sourceResolution": {
+      "width": 1280,
+      "height": 720
+    }
+  },
+  "localSource": null,
+  "schedule": {
+    "mode": "INTERVAL",
+    "intervalSeconds": 7200,
+    "observeSeconds": 30,
+    "timeoutSeconds": 10,
+    "times": [],
+    "shifts": [],
+    "shutdowns": []
+  },
+  "defaultRegions": [],
+  "inferenceResolution": {
+    "width": 1280,
+    "height": 720
+  },
+  "runtime": {
+    "preview": {
+      "rawEnabled": false,
+      "annotatedMode": "ON_DEMAND",
+      "width": 1280,
+      "height": 720,
+      "outputFps": 10
+    },
+    "evidence": {
+      "saveRawImage": false,
+      "saveAnnotatedImage": false,
+      "preRecordSeconds": 0,
+      "postRecordSeconds": 0
+    }
+  },
+  "scenarios": [
+    {
+      "taskScenarioId": "bind-01",
+      "scenarioCode": "helmet_missing",
+      "scenarioName": "未戴安全帽",
+      "parameterRevision": "standard-1",
+      "inferFps": 1,
+      "trackFps": 1,
+      "params": {
+        "confidence": 0.65,
+        "holdSeconds": 2,
+        "cooldownSeconds": 60
+      },
+      "hitRule": "BOTTOM_CENTER",
+      "overlapFraction": null,
+      "regions": [],
+      "evidence": {
+        "saveRawImage": false,
+        "saveAnnotatedImage": false,
+        "preRecordSeconds": 0,
+        "postRecordSeconds": 0
+      }
+    }
+  ],
+  "scheduleAnchor": "2026-12-03T00:00:00Z"
+}

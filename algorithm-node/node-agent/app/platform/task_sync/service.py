@@ -7,9 +7,12 @@ from uuid import uuid4
 from django.db import DatabaseError, transaction
 
 from app.config.settings import Settings
+from app.core.enums import TERMINAL_RUNTIME_STATES
 from app.diagnostics.logging import trace_id
+from app.event_records.harvester import harvest_runtime_events
 from app.nodes import sources
 from app.nodes.runtime import collect
+from app.platform.reporting.sender import process_pending_reports
 from app.platform.task_sync.exchange import sync_assignments
 from app.platform.task_sync.status import update_sync_status
 from app.platform.transport.client import PlatformClient, RejectedRequest
@@ -21,15 +24,61 @@ from app.tasks.runs.repository import RunRepository
 LOG = logging.getLogger("streamfusion.task_sync")
 
 
+async def _event_delivery_loop(
+    client: PlatformClient,
+    runtime_client: RuntimeClient,
+    registered_ref: list[bool],
+) -> None:
+    """Deliver staged events and S3 evidence independently of assignment/lease renewal."""
+    interval = max(1.0, min(5.0, float(client.settings.lease_renew_interval_seconds) / 2.0))
+    while True:
+        await asyncio.sleep(interval)
+        if not registered_ref[0]:
+            continue
+        trace_token = trace_id.set(uuid4().hex)
+        try:
+            await asyncio.to_thread(_sync_events_step, client, runtime_client)
+        except (
+            OSError,
+            http.client.HTTPException,
+            RejectedRequest,
+            DatabaseError,
+            ValueError,
+        ) as exc:
+            LOG.warning(
+                "Event delivery loop iteration failed node=%s error=%s",
+                client.settings.node_id,
+                type(exc).__name__,
+            )
+        finally:
+            trace_id.reset(trace_token)
+
+
 async def synchronize(settings: Settings) -> None:
     client = PlatformClient(settings)
     inbox = TaskInbox(sources.source_key(settings))
     runs = RunRepository()
     runtime = RuntimeClient(settings)
     registered_ref = [False]
+    delivery_task = asyncio.create_task(
+        _event_delivery_loop(client, runtime, registered_ref),
+        name="platform-event-delivery",
+    )
     try:
-        await _sync_loop(client, inbox, runs, runtime, registered_ref=registered_ref)
+        await _sync_loop(
+            client,
+            inbox,
+            runs,
+            runtime,
+            registered_ref=registered_ref,
+            external_event_delivery=True,
+        )
     finally:
+        delivery_task.cancel()
+        try:
+            await delivery_task
+        except asyncio.CancelledError:
+            pass
         # Best-effort stop of workers owned by this agent instance on clean shutdown.
         if registered_ref[0]:
             await asyncio.to_thread(_stop_owned_runs, runtime, client.instance)
@@ -40,7 +89,7 @@ async def synchronize(settings: Settings) -> None:
 
 def _fence_runtime(runtime: RuntimeClient, instance: str) -> None:
     try:
-        runtime.fence(instance)
+        runtime.fence(instance, scope="PLATFORM")
     except RuntimeUnavailable:
         pass
 
@@ -48,10 +97,11 @@ def _fence_runtime(runtime: RuntimeClient, instance: str) -> None:
 def _stop_owned_runs(runtime: RuntimeClient, instance: str) -> None:
     try:
         for run in runtime.list_runs():
-            if run.get("agentInstanceId") == instance and run.get("actualState") not in {
-                "FAILED",
-                "STOPPED",
-            }:
+            if (
+                run.get("agentInstanceId") == instance
+                and not str(run.get("assignmentId") or "").startswith("local-")
+                and run.get("actualState") not in TERMINAL_RUNTIME_STATES
+            ):
                 runtime.stop_run(str(run["runId"]))
     except RuntimeUnavailable:
         pass
@@ -78,6 +128,7 @@ async def _sync_loop(
     runtime: RuntimeClient | None = None,
     *,
     registered_ref: list[bool] | None = None,
+    external_event_delivery: bool = False,
 ) -> None:
     tz = datetime.strptime(client.settings.log_timezone, "%z").tzinfo
     run_store = runs if runs is not None else RunRepository()
@@ -121,6 +172,8 @@ async def _sync_loop(
                 discovered,
                 windows_expiry,
             )
+            if not external_event_delivery:
+                await asyncio.to_thread(_sync_events_step, client, runtime_client)
             await asyncio.to_thread(sources.synced, client.settings)
             update_sync_status(
                 revision=revision,
@@ -212,3 +265,8 @@ def _publish_capability(client: PlatformClient, report: dict[str, object]) -> No
         )
     else:
         update_sync_status(reportError=None)
+
+
+def _sync_events_step(client: PlatformClient, runtime_client: RuntimeClient) -> None:
+    harvest_runtime_events(client.settings, runtime_client)
+    process_pending_reports(client)

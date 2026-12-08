@@ -52,7 +52,7 @@ def test_tasks_page_and_spec_redaction(client, settings, tmp_path: Path) -> None
     assert item["taskId"] == "task-cam-01"
     assert "helmet_missing" in item["scenario"]
     assert item["desiredState"] == "已接收（期望运行）"
-    assert item["actualState"] == "待启动"
+    assert item["actualState"] == "PENDING_START"
     assert item["phase"] == "PENDING_START"
     assert "hidden-rtsp-pass" not in body
 

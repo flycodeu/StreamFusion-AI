@@ -21,7 +21,7 @@ def _sample_run_payload(
     assignment_id: str = "9001",
     task_id: str = "1001",
     version: int = 1,
-    stream_url: str | None = "rtsp://admin:supersecret@192.168.1.10/stream",
+    stream_url: str | None = None,
     name: str = "安全帽检测-东门",
     windows: list[dict[str, str]] | None = None,
 ) -> dict[str, object]:
@@ -150,11 +150,12 @@ def test_worker_lifecycle_idempotency_capabilities_and_auth(tmp_path: Path) -> N
         assert isinstance(running["pid"], int) and running["pid"] > 0
         assert running["lastHealthyAt"] is not None
 
-        # /capabilities reflects live runningTasks count.
+        # /capabilities reflects live runningTasks count without fake fallback models.
         caps = client.get("/capabilities").json()
         assert caps["mode"] == "worker"
         assert caps["runningTasks"] == 1
-        assert caps["scenarioRevisions"]["helmet_missing"] == "standard-1"
+        assert caps["models"] == []
+        assert caps["scenarioRevisions"] == {}
 
         # Graceful stop terminates worker and updates runningTasks back to 0.
         stopped = client.delete(f"/internal/runtime/v1/runs/{run_id}", headers=headers)
@@ -208,7 +209,11 @@ def test_crash_circuit_breaker_and_stderr_secret_redaction(tmp_path: Path) -> No
         max_restarts=1,
         restart_window_seconds=60,
     )
-    payload = _sample_run_payload(assignment_id="9020", task_id="1020")
+    payload = _sample_run_payload(
+        assignment_id="9020",
+        task_id="1020",
+        stream_url="rtsp://admin:supersecret@192.168.1.10/stream",
+    )
     run_id = str(payload["runId"])
 
     app = create_app(

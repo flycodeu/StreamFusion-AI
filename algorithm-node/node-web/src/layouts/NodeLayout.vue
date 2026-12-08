@@ -47,7 +47,9 @@ watch(
 .node-shell {
   --header-height: 56px;
   display: flex;
+  width: 100%;
   min-height: 100dvh;
+  overflow-x: clip;
 }
 
 .node-workspace {

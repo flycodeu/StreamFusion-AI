@@ -1,0 +1,563 @@
+"""Single-assignment state transition handlers and orphan cleanup for platform reconciler."""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Callable
+from datetime import UTC, datetime
+from time import monotonic
+from typing import Any
+from uuid import uuid4
+
+from app.config.settings import Settings
+from app.core.enums import (
+    ACTIVE_RUNTIME_STATES,
+    RENEWABLE_RUNTIME_STATES,
+    STARTING_RUNTIME_STATES,
+    AssignmentSyncState,
+    ReasonCode,
+    RunPhase,
+    RunState,
+)
+from app.core.time_utils import parse_iso_utc, safe_pid
+from app.platform.task_sync.models import Assignment
+from app.platform.transport.client import PlatformClient, RejectedRequest
+from app.supervision.run_helpers import (
+    log_runtime_error,
+    make_run_record,
+    safe_non_empty_str,
+    safe_reason_code,
+)
+from app.supervision.runtime_client import RuntimeClient, RuntimeRejected, RuntimeUnavailable
+from app.tasks.inbox.repository import TaskInbox
+from app.tasks.runs.repository import RunRecord, RunRepository
+from app.tasks.zlm_bridge import MediaBridgeError, resolve_local_media_runtime
+
+LOG = logging.getLogger("streamfusion.task_sync.reconciler")
+
+WINDOW_REFRESH_MARGIN_SECONDS = 15.0
+
+
+def should_refresh_windows(
+    run_id: str,
+    windows_expiry: dict[str, str | None],
+) -> bool:
+    valid_until_str = windows_expiry.get(run_id)
+    if not valid_until_str:
+        return False
+    valid_until = parse_iso_utc(valid_until_str)
+    if valid_until is None:
+        return False
+    return (valid_until - datetime.now(UTC)).total_seconds() <= WINDOW_REFRESH_MARGIN_SECONDS
+
+
+def handle_stopping_run(
+    *,
+    item: Assignment,
+    local: RunRecord | None,
+    live: dict[str, Any],
+    live_phase: str,
+    live_pid: int | None,
+    instance: str,
+    runs: RunRepository,
+) -> None:
+    runs.upsert(
+        make_run_record(
+            assignment_id=item.assignmentId,
+            version=item.taskVersion,
+            task_id=item.taskId,
+            epoch=item.assignmentEpoch,
+            sha256=item.sha256,
+            instance=instance,
+            run_id=str(live["runId"]),
+            actual_state=RunState.STOPPING,
+            phase=live_phase,
+            worker_pid=live_pid,
+            lease_until=local.lease_until if local else None,
+            last_renewed_at=local.last_renewed_at if local else 0.0,
+            reason_code=local.reason_code if local else None,
+            message=safe_non_empty_str(live.get("message")),
+            reported_running=local.reported_running if local else bool(item.runId),
+            reported_terminal=local.reported_terminal if local else False,
+        )
+    )
+
+
+def handle_stopped_run(
+    *,
+    client: PlatformClient,
+    runs: RunRepository,
+    item: Assignment,
+    local: RunRecord | None,
+    live: dict[str, Any],
+) -> bool:
+    """Handle live STOPPED run; return True if handled terminally, False to restart."""
+    if item.runId is None and not (local is not None and local.reported_running):
+        runs.delete(item.assignmentId, item.taskVersion)
+        return False
+
+    platform_run_id = item.runId or (local.run_id if local else None)
+    already_reported = local.reported_terminal if local else False
+    reason = safe_reason_code(live.get("reasonCode"), ReasonCode.WORKER_CRASHED.value)
+    if not already_reported:
+        try:
+            client.report(item, RunState.FAILED.value, reason, run_id=platform_run_id)
+            already_reported = True
+        except RejectedRequest as exc:
+            if exc.status in (404, 409):
+                already_reported = True
+            else:
+                raise
+    runs.upsert(
+        make_run_record(
+            assignment_id=item.assignmentId,
+            version=item.taskVersion,
+            task_id=item.taskId,
+            epoch=item.assignmentEpoch,
+            sha256=item.sha256,
+            instance=client.instance,
+            run_id=str(live["runId"]),
+            actual_state=RunState.FAILED,
+            phase=RunPhase.STOPPED_UNEXPECTEDLY,
+            lease_until=local.lease_until if local else None,
+            last_renewed_at=local.last_renewed_at if local else 0.0,
+            reason_code=reason,
+            message=safe_non_empty_str(live.get("message")) or "worker stopped unexpectedly",
+            reported_running=True,
+            reported_terminal=already_reported,
+        )
+    )
+    return True
+
+
+def handle_failed_run(
+    *,
+    client: PlatformClient,
+    runs: RunRepository,
+    item: Assignment,
+    local: RunRecord | None,
+    live: dict[str, Any],
+    live_phase: str,
+    live_pid: int | None,
+) -> None:
+    reason = safe_reason_code(live.get("reasonCode"), ReasonCode.WORKER_CRASHED.value)
+    platform_run_id = item.runId or (local.run_id if local and local.reported_running else None)
+    already_reported = local.reported_terminal if local else False
+    if not already_reported:
+        try:
+            client.report(item, RunState.FAILED.value, reason, run_id=platform_run_id)
+            already_reported = True
+        except RejectedRequest as exc:
+            if exc.status in (404, 409):
+                already_reported = True
+            else:
+                raise
+    runs.upsert(
+        make_run_record(
+            assignment_id=item.assignmentId,
+            version=item.taskVersion,
+            task_id=item.taskId,
+            epoch=item.assignmentEpoch,
+            sha256=item.sha256,
+            instance=client.instance,
+            run_id=str(live["runId"]),
+            actual_state=RunState.FAILED,
+            phase=live_phase,
+            worker_pid=live_pid,
+            lease_until=local.lease_until if local else None,
+            last_renewed_at=local.last_renewed_at if local else 0.0,
+            reason_code=reason,
+            message=safe_non_empty_str(live.get("message")),
+            reported_running=local.reported_running if local else bool(item.runId),
+            reported_terminal=already_reported,
+        )
+    )
+
+
+def handle_active_run(
+    *,
+    client: PlatformClient,
+    runs: RunRepository,
+    runtime: RuntimeClient,
+    item: Assignment,
+    local: RunRecord | None,
+    live: dict[str, Any],
+    run_id: str,
+    live_state: str,
+    live_phase: str,
+    live_pid: int | None,
+    accepted_until: str | None,
+    expiry_cache: dict[str, str | None],
+    already_stopped: set[str],
+    desired_active_run_ids: set[str],
+    release_upgrade_fn: Callable[[tuple[str, int]], None],
+    clock_fn: Callable[[], float] = monotonic,
+) -> bool:
+    """Handle active Runtime worker: report lease, push windows, persist RunRecord.
+
+    Returns True if worker is still in STARTING state.
+    """
+    is_starting = live_state in STARTING_RUNTIME_STATES
+    reported_running = bool(item.runId) or (local.reported_running if local else False)
+    last_renewed = local.last_renewed_at if local else 0.0
+    previous_lease = local.lease_until if local else None
+    lease_until = accepted_until or previous_lease
+    now_mono = clock_fn()
+    need_report = live_state in RENEWABLE_RUNTIME_STATES and (
+        not reported_running
+        or item.state != AssignmentSyncState.RUNNING
+        or (now_mono - last_renewed) >= client.settings.lease_renew_interval_seconds
+    )
+    if need_report:
+        try:
+            observed_at = safe_non_empty_str(live.get("lastResultAt"))
+            if not reported_running and observed_at is not None:
+                receipt = client.report(
+                    item,
+                    RunState.RUNNING.value,
+                    run_id=run_id,
+                    observed_at=observed_at,
+                )
+            else:
+                receipt = client.report(item, RunState.RUNNING.value, run_id=run_id)
+            reported_running = True
+            last_renewed = now_mono
+            lease_until = (
+                safe_non_empty_str(receipt.get("leaseExpiresAt"))
+                or safe_non_empty_str(receipt.get("leaseUntil"))
+                or lease_until
+            )
+        except RejectedRequest as exc:
+            if exc.status in (404, 409):
+                LOG.warning(
+                    "RUNNING receipt conflict; stopping stale worker taskId=%s runId=%s status=%d",
+                    item.taskId,
+                    run_id,
+                    exc.status,
+                )
+                try:
+                    runtime.stop_run(run_id)
+                    already_stopped.add(run_id)
+                except (RuntimeUnavailable, RuntimeRejected):
+                    pass
+                expiry_cache.pop(run_id, None)
+                runs.delete(item.assignmentId, item.taskVersion)
+                return is_starting
+            raise
+
+    if lease_until and lease_until != previous_lease:
+        try:
+            runtime.renew_lease(run_id, lease_until)
+        except (RuntimeUnavailable, RuntimeRejected) as exc:
+            log_runtime_error(LOG, "Runtime lease update failed", exc, runId=run_id)
+
+    if live_state in RENEWABLE_RUNTIME_STATES and reported_running:
+        release_upgrade_fn((item.assignmentId, item.taskVersion))
+
+    if should_refresh_windows(run_id, expiry_cache):
+        try:
+            new_valid_until, new_windows = client.fetch_windows(item)
+        except RejectedRequest as exc:
+            if exc.status not in (404, 409):
+                raise
+        else:
+            expiry_cache[run_id] = new_valid_until
+            try:
+                runtime.update_windows(run_id, new_windows)
+            except (RuntimeUnavailable, RuntimeRejected) as exc:
+                log_runtime_error(
+                    LOG,
+                    "Failed to push refreshed observation windows",
+                    exc,
+                    taskId=item.taskId,
+                    runId=run_id,
+                )
+
+    desired_active_run_ids.add(run_id)
+    runs.upsert(
+        make_run_record(
+            assignment_id=item.assignmentId,
+            version=item.taskVersion,
+            task_id=item.taskId,
+            epoch=item.assignmentEpoch,
+            sha256=item.sha256,
+            instance=client.instance,
+            run_id=run_id,
+            actual_state=live_state,
+            phase=live_phase,
+            worker_pid=live_pid,
+            lease_until=lease_until,
+            last_renewed_at=last_renewed,
+            message=safe_non_empty_str(live.get("message")),
+            reported_running=reported_running,
+            reported_terminal=False,
+        )
+    )
+    return is_starting
+
+
+def start_new_run(
+    *,
+    client: PlatformClient,
+    runs: RunRepository,
+    runtime: RuntimeClient,
+    item: Assignment,
+    local: RunRecord | None,
+    run_id: str | None,
+    spec_obj: dict[str, Any],
+    windows: list[dict[str, Any]],
+    valid_until: str | None,
+    started_lease_until: str | None,
+    expiry_cache: dict[str, str | None],
+    already_stopped: set[str],
+    desired_active_run_ids: set[str],
+    release_upgrade_fn: Callable[[tuple[str, int]], None],
+    clock_fn: Callable[[], float] = monotonic,
+) -> bool:
+    """Fetch streamUrl, start worker on Runtime, persist RunRecord, and report RUNNING."""
+    try:
+        stream_url: str | None = client.fetch_stream(item)
+    except RejectedRequest as exc:
+        if exc.status == 403:
+            platform_run_id = item.runId or (
+                local.run_id if local and local.reported_running else None
+            )
+            try:
+                client.report(
+                    item,
+                    RunState.FAILED.value,
+                    ReasonCode.STREAM_FORBIDDEN.value,
+                    run_id=platform_run_id,
+                )
+            except RejectedRequest as report_exc:
+                if report_exc.status not in (404, 409):
+                    raise
+            runs.upsert(
+                make_run_record(
+                    assignment_id=item.assignmentId,
+                    version=item.taskVersion,
+                    task_id=item.taskId,
+                    epoch=item.assignmentEpoch,
+                    sha256=item.sha256,
+                    instance=client.instance,
+                    run_id=run_id or str(uuid4()),
+                    actual_state=RunState.FAILED,
+                    phase=RunPhase.STREAM_FORBIDDEN,
+                    reason_code=ReasonCode.STREAM_FORBIDDEN,
+                    message="node is not authorized for credentialed stream delivery",
+                    reported_running=bool(platform_run_id),
+                    reported_terminal=True,
+                )
+            )
+            return False
+        if exc.status in (404, 409):
+            return False
+        raise
+    except ValueError:
+        LOG.warning("Platform returned empty streamUrl taskId=%s", item.taskId)
+        return False
+
+    next_run_id = item.runId or str(uuid4())
+    start_payload: dict[str, Any] = {
+        "runId": next_run_id,
+        "agentInstanceId": client.instance,
+        "assignmentId": item.assignmentId,
+        "taskId": item.taskId,
+        "taskVersion": item.taskVersion,
+        "assignmentEpoch": item.assignmentEpoch,
+        "sha256": item.sha256,
+        "spec": spec_obj,
+        "streamUrl": stream_url,
+        "windows": windows,
+        "leaseExpiresAt": started_lease_until,
+    }
+    if isinstance(client.settings, Settings):
+        try:
+            media = resolve_local_media_runtime(client.settings)
+        except MediaBridgeError:
+            media = None
+        if media is not None:
+            start_payload["previewTarget"] = {
+                "pushBaseUrl": media.push_base_url,
+                "ffmpegBin": media.ffmpeg_bin,
+            }
+    try:
+        started = runtime.start_run(start_payload)
+    except RuntimeRejected as exc:
+        if exc.status == 503:
+            platform_run_id = item.runId or (
+                local.run_id if local and local.reported_running else None
+            )
+            try:
+                client.report(
+                    item,
+                    RunState.FAILED.value,
+                    ReasonCode.CAPACITY_EXCEEDED.value,
+                    run_id=platform_run_id,
+                )
+            except RejectedRequest as report_exc:
+                if report_exc.status not in (404, 409):
+                    raise
+            runs.upsert(
+                make_run_record(
+                    assignment_id=item.assignmentId,
+                    version=item.taskVersion,
+                    task_id=item.taskId,
+                    epoch=item.assignmentEpoch,
+                    sha256=item.sha256,
+                    instance=client.instance,
+                    run_id=next_run_id,
+                    actual_state=RunState.FAILED,
+                    phase=RunPhase.CAPACITY_EXCEEDED,
+                    reason_code=ReasonCode.CAPACITY_EXCEEDED,
+                    message="runtime worker capacity reached",
+                    reported_running=bool(platform_run_id),
+                    reported_terminal=True,
+                )
+            )
+        else:
+            log_runtime_error(
+                LOG, "Runtime rejected start_run", exc, taskId=item.taskId, runId=next_run_id
+            )
+        return False
+    except RuntimeUnavailable as exc:
+        log_runtime_error(
+            LOG, "Runtime unavailable starting worker", exc, taskId=item.taskId, runId=next_run_id
+        )
+        return False
+    finally:
+        stream_url = None
+
+    started_state = str(started.get("actualState") or RunState.PREPARING.value)
+    started_phase = str(started.get("phase") or RunPhase.STARTING.value)
+    started_pid = safe_pid(started.get("pid"))
+    is_starting = started_state in STARTING_RUNTIME_STATES
+    desired_active_run_ids.add(next_run_id)
+    if valid_until:
+        expiry_cache[next_run_id] = valid_until
+
+    reported_running = bool(item.runId)
+    last_renewed = 0.0
+    record_msg = safe_non_empty_str(started.get("message"))
+
+    # Persist run_id BEFORE reporting RUNNING to Platform so crashes never lose the run_id.
+    runs.upsert(
+        make_run_record(
+            assignment_id=item.assignmentId,
+            version=item.taskVersion,
+            task_id=item.taskId,
+            epoch=item.assignmentEpoch,
+            sha256=item.sha256,
+            instance=client.instance,
+            run_id=next_run_id,
+            actual_state=started_state,
+            phase=started_phase,
+            worker_pid=started_pid,
+            lease_until=started_lease_until,
+            last_renewed_at=last_renewed,
+            message=record_msg,
+            reported_running=reported_running,
+            reported_terminal=False,
+        )
+    )
+
+    if started_state in RENEWABLE_RUNTIME_STATES:
+        try:
+            receipt = client.report(item, RunState.RUNNING.value, run_id=next_run_id)
+            reported_running = True
+            last_renewed = clock_fn()
+            started_lease_until = (
+                safe_non_empty_str(receipt.get("leaseExpiresAt"))
+                or safe_non_empty_str(receipt.get("leaseUntil"))
+                or started_lease_until
+            )
+            if started_lease_until:
+                try:
+                    runtime.renew_lease(next_run_id, started_lease_until)
+                except (RuntimeUnavailable, RuntimeRejected) as exc:
+                    log_runtime_error(
+                        LOG, "Runtime lease update failed", exc, runId=next_run_id
+                    )
+            runs.upsert(
+                make_run_record(
+                    assignment_id=item.assignmentId,
+                    version=item.taskVersion,
+                    task_id=item.taskId,
+                    epoch=item.assignmentEpoch,
+                    sha256=item.sha256,
+                    instance=client.instance,
+                    run_id=next_run_id,
+                    actual_state=started_state,
+                    phase=started_phase,
+                    worker_pid=started_pid,
+                    lease_until=started_lease_until,
+                    last_renewed_at=last_renewed,
+                    message=record_msg,
+                    reported_running=reported_running,
+                    reported_terminal=False,
+                )
+            )
+            release_upgrade_fn((item.assignmentId, item.taskVersion))
+        except RejectedRequest as exc:
+            if exc.status in (404, 409):
+                try:
+                    runtime.stop_run(next_run_id)
+                    already_stopped.add(next_run_id)
+                except (RuntimeUnavailable, RuntimeRejected):
+                    pass
+                desired_active_run_ids.discard(next_run_id)
+                expiry_cache.pop(next_run_id, None)
+                runs.delete(item.assignmentId, item.taskVersion)
+            else:
+                raise
+    return is_starting
+
+
+def stop_orphaned_and_retired(
+    *,
+    live_list: list[dict[str, Any]],
+    instance: str,
+    runtime: RuntimeClient,
+    runs: RunRepository,
+    inbox: TaskInbox,
+    inventory_keys: set[tuple[str, int]],
+    desired_active_run_ids: set[str],
+    already_stopped: set[str],
+    upgrade_protected_run_ids: set[str],
+    upgrade_protected_keys: set[tuple[str, int]],
+    expiry_cache: dict[str, str | None],
+) -> None:
+    for live_entry in live_list:
+        live_run_id = live_entry.get("runId")
+        live_entry_state = live_entry.get("actualState")
+        if (
+            isinstance(live_run_id, str)
+            and live_entry.get("agentInstanceId") == instance
+            and live_entry_state in ACTIVE_RUNTIME_STATES
+            and live_run_id not in desired_active_run_ids
+            and live_run_id not in already_stopped
+            and live_run_id not in upgrade_protected_run_ids
+        ):
+            LOG.info("Stopping orphaned runtime worker runId=%s", live_run_id)
+            try:
+                runtime.stop_run(live_run_id)
+                already_stopped.add(live_run_id)
+            except (RuntimeUnavailable, RuntimeRejected) as exc:
+                log_runtime_error(LOG, "Failed to stop orphaned worker", exc, runId=live_run_id)
+                continue
+            expiry_cache.pop(live_run_id, None)
+            runs.delete_by_run_id(live_run_id)
+            live_aid = live_entry.get("assignmentId")
+            live_ver = live_entry.get("taskVersion")
+            if isinstance(live_aid, str) and isinstance(live_ver, int):
+                inbox.discard(live_aid, live_ver)
+
+    for aid, ver in inbox.list_keys():
+        key = (aid, ver)
+        if key not in inventory_keys and key not in upgrade_protected_keys:
+            runs.delete(aid, ver)
+            inbox.discard(aid, ver)
+
+    for run_id in list(expiry_cache):
+        if run_id not in desired_active_run_ids and run_id not in upgrade_protected_run_ids:
+            expiry_cache.pop(run_id, None)

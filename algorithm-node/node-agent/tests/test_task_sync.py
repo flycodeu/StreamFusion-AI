@@ -123,6 +123,19 @@ def test_failed_receipt_replays_committed_digest_without_rejection() -> None:
     client.report.assert_called_with(item, "REJECTED", "INVALID_SPEC")
 
 
+def test_task_settings_accepts_v22_platform_and_rejects_local_origin_mismatch() -> None:
+    from app.platform.task_sync.models import TaskSettings
+
+    v22_raw = (CONTRACTS / "examples/task-spec-v2.2.example.json").read_bytes()
+    parsed = TaskSettings.model_validate_json(v22_raw)
+    assert parsed.schemaVersion == "2.2"
+    assert parsed.sourceOrigin == "PLATFORM"
+
+    v22_local_raw = (CONTRACTS / "examples/task-spec-v2.2-local.example.json").read_bytes()
+    with pytest.raises(ValueError):
+        TaskSettings.model_validate_json(v22_local_raw)
+
+
 @pytest.mark.django_db
 def test_hard_admission_gate_rejects_on_soft_cap_and_low_vram(tmp_path: Path, monkeypatch) -> None:
     from app.config.settings import Settings
@@ -404,3 +417,21 @@ def test_rejected_request_includes_endpoint_and_code(tmp_path: Path) -> None:
     client._make_connection = lambda *, timeout: _FakeConn()  # type: ignore[assignment,method-assign]
     client.offline()
     assert seen == [("POST", "/internal/algo/v1/nodes/offline", b"{}")]
+
+
+def test_register_payload_declares_task_spec_2_2_only(tmp_path: Path) -> None:
+    from app.config.settings import Settings
+
+    settings = Settings(
+        _env_file=None,
+        work_dir=tmp_path,
+        platform_url="http://127.0.0.1:8070",
+        node_id="edge-02",
+        platform_token="x" * 32,
+        scenarios={"fire_detect": "standard-2"},
+    )
+    client = PlatformClient(settings)
+    sent: list[dict[str, object]] = []
+    client.request = lambda _path, body=None: (sent.append(body), b"{}")[1]  # type: ignore[arg-type,method-assign]
+    client.register()
+    assert sent[0]["taskSpecVersions"] == ["2.2"]

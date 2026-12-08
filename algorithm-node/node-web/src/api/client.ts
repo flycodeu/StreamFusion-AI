@@ -135,6 +135,59 @@ export async function requestJson<T>(path: string, options: RequestParams = {}):
   return payload as T
 }
 
+export async function uploadFormFile<T>(
+  path: string,
+  file: File,
+  fieldName = 'file',
+): Promise<T> {
+  const formData = new FormData()
+  formData.append(fieldName, file)
+  const headers: Record<string, string> = {
+    Accept: 'application/json',
+    'X-CSRFToken': await ensureCsrfToken(),
+  }
+
+  let response: Response
+  try {
+    response = await fetch(path, {
+      method: 'POST',
+      headers,
+      body: formData,
+      credentials: 'same-origin',
+    })
+  } catch {
+    throw new ApiError(0, 'NETWORK_ERROR', '无法连接到节点服务，请确认 node-agent 正在运行')
+  }
+
+  const traceId = response.headers.get('X-Trace-Id')
+  let payload: unknown = null
+  const contentType = response.headers.get('Content-Type') ?? ''
+  if (contentType.includes('application/json')) {
+    try {
+      payload = await response.json()
+    } catch {
+      payload = null
+    }
+  }
+
+  if (!response.ok) {
+    const obj = (typeof payload === 'object' && payload !== null ? payload : {}) as {
+      code?: string
+      message?: string
+    }
+    const code = obj.code || `HTTP_${response.status}`
+    const message = obj.message || `上传失败（HTTP ${response.status}）`
+    if (response.status === 401) unauthorizedHook?.()
+    if (code === 'CSRF_INVALID') {
+      csrfCache = null
+      csrfDirty = true
+    }
+    throw new ApiError(response.status, code, message, traceId)
+  }
+
+  return payload as T
+}
+
 export async function requestText(path: string, signal?: AbortSignal): Promise<string> {
   let response: Response
   try {

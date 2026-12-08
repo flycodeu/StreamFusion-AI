@@ -54,7 +54,15 @@ class RunRecord:
 class RunRepository:
     def initialize(self, instance: str) -> None:
         with db_session():
-            TaskRun.objects.exclude(instance=instance).delete()
+            TaskRun.objects.exclude(instance=instance).exclude(
+                assignment_id__startswith="local-"
+            ).delete()
+
+    def initialize_local(self, instance: str) -> None:
+        with db_session():
+            TaskRun.objects.filter(assignment_id__startswith="local-").exclude(
+                instance=instance
+            ).delete()
 
     def get(self, assignment_id: str, version: int) -> RunRecord | None:
         with db_session():

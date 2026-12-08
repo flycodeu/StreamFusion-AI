@@ -24,6 +24,12 @@ export const router = createRouter({
       meta: { title: '节点任务', breadcrumbs: ['节点任务'] },
     },
     {
+      path: '/events',
+      name: 'events',
+      component: () => import('../features/events/EventsPage.vue'),
+      meta: { title: '告警记录', breadcrumbs: ['告警记录'] },
+    },
+    {
       path: '/registry',
       name: 'registry',
       component: () => import('../features/nodes/RegistryPage.vue'),

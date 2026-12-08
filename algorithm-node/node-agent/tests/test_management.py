@@ -189,6 +189,32 @@ def test_seaweedfs_local_auto_discovery(monkeypatch: pytest.MonkeyPatch) -> None
     assert unconfigured.level == "muted"
 
 
+def test_seaweedfs_probe_detects_403_and_200_auth(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.environment.discovery import seaweedfs
+
+    config = Settings(_env_file=None, s3_host="127.0.0.1", s3_port=8333, s3_bucket="node-evidence")
+    monkeypatch.setattr(seaweedfs, "reachable", lambda _h, _p: True)
+
+    class _FakeClient:
+        def __init__(self, *_args: object, **_kwargs: object) -> None:
+            self.status = status_box["code"]
+
+        def check_bucket_access(self) -> int:
+            return self.status
+
+    status_box = {"code": 403}
+    monkeypatch.setattr(seaweedfs, "SeaweedFsClient", _FakeClient)
+    denied = seaweedfs.probe(config)
+    assert denied.level == "error"
+    assert "403" in denied.state
+    assert "SF_AGENT_S3_SECRET_KEY" in denied.advice
+
+    status_box["code"] = 200
+    ok = seaweedfs.probe(config)
+    assert ok.level == "ok"
+    assert ok.state == "服务正常"
+
+
 def test_tls_pair_validation(tmp_path: Path) -> None:
     from pydantic import ValidationError
 

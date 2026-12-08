@@ -2,27 +2,37 @@
 
 from __future__ import annotations
 
+import asyncio
 import hmac
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response, status
+from fastapi import APIRouter, Depends, Header, Query, Request, Response, status
 
 from app.config.settings import Settings
+from app.core.enums import RuntimeErrorCode
+from app.core.errors import (
+    BadRequestError,
+    NotFoundError,
+    UnauthorizedError,
+    UpstreamError,
+)
+from app.diagnostics.logging import redact
+from app.sources.probe import probe_source
 from app.worker.protocol import (
     FenceRequest,
     FenceResponse,
+    PreviewLeaseRequest,
+    PreviewLeaseResponse,
+    ProbeSourceRequest,
+    ProbeSourceResponse,
     RenewLeaseRequest,
     RunListResponse,
     RunStatus,
     StartRunRequest,
     UpdateWindowsRequest,
 )
-from app.worker.supervisor import (
-    SupervisorCapacityError,
-    SupervisorConflict,
-    WorkerSupervisor,
-)
+from app.worker.supervisor import WorkerSupervisor
 
 
 def _get_settings(request: Request) -> Settings:
@@ -44,7 +54,7 @@ def _require_control_token(
         return
     expected = settings.control_token.get_secret_value()
     if not x_runtime_token or not hmac.compare_digest(x_runtime_token, expected):
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Unauthorized")
+        raise UnauthorizedError("Unauthorized")
 
 
 router = APIRouter(
@@ -67,14 +77,7 @@ async def start_run(
     response: Response,
     supervisor: Annotated[WorkerSupervisor, Depends(_get_supervisor)],
 ) -> RunStatus:
-    try:
-        run_status, created = await supervisor.start_run(payload)
-    except SupervisorConflict as exc:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from None
-    except SupervisorCapacityError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
-        ) from None
+    run_status, created = await supervisor.start_run(payload)
     response.status_code = status.HTTP_201_CREATED if created else status.HTTP_200_OK
     return run_status
 
@@ -86,7 +89,7 @@ async def get_run(
 ) -> RunStatus:
     run_status = supervisor.get_run(str(run_id))
     if run_status is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Run not found")
+        raise NotFoundError("Run not found", code=RuntimeErrorCode.RUN_NOT_FOUND)
     return run_status
 
 
@@ -98,7 +101,7 @@ async def update_run_windows(
 ) -> RunStatus:
     run_status = await supervisor.update_windows(str(run_id), payload.windows)
     if run_status is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Run not found")
+        raise NotFoundError("Run not found", code=RuntimeErrorCode.RUN_NOT_FOUND)
     return run_status
 
 
@@ -108,12 +111,9 @@ async def renew_run_lease(
     payload: RenewLeaseRequest,
     supervisor: Annotated[WorkerSupervisor, Depends(_get_supervisor)],
 ) -> RunStatus:
-    try:
-        result = supervisor.renew_lease(str(run_id), payload.leaseExpiresAt)
-    except SupervisorConflict as exc:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    result = supervisor.renew_lease(str(run_id), payload.leaseExpiresAt)
     if result is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Run not found")
+        raise NotFoundError("Run not found", code=RuntimeErrorCode.RUN_NOT_FOUND)
     return result
 
 
@@ -124,7 +124,7 @@ async def stop_run(
 ) -> RunStatus:
     run_status = await supervisor.stop_run(str(run_id))
     if run_status is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Run not found")
+        raise NotFoundError("Run not found", code=RuntimeErrorCode.RUN_NOT_FOUND)
     return run_status
 
 
@@ -133,5 +133,67 @@ async def fence_runs(
     payload: FenceRequest,
     supervisor: Annotated[WorkerSupervisor, Depends(_get_supervisor)],
 ) -> FenceResponse:
-    fenced = await supervisor.fence(payload.agentInstanceId)
+    fenced = await supervisor.fence(payload.agentInstanceId, scope=payload.scope)
     return FenceResponse(fenced=fenced)
+
+
+@router.post("/sources/probe", response_model=ProbeSourceResponse)
+async def probe_media_source(payload: ProbeSourceRequest) -> ProbeSourceResponse:
+    try:
+        return await asyncio.to_thread(
+            probe_source,
+            payload.sourceUrl.get_secret_value(),
+            payload.timeoutSeconds,
+        )
+    except ValueError as exc:
+        raise BadRequestError(redact(str(exc))) from None
+    except (RuntimeError, OSError) as exc:
+        raise UpstreamError(redact(str(exc))) from None
+
+
+@router.get("/events/pending")
+async def list_pending_events(
+    supervisor: Annotated[WorkerSupervisor, Depends(_get_supervisor)],
+    limit: Annotated[int, Query(ge=1, le=512)] = 100,
+) -> dict[str, list[dict[str, object]]]:
+    items = await asyncio.to_thread(supervisor.list_pending_events, limit=limit)
+    return {"items": items}
+
+
+@router.post("/events/{event_id}/ack")
+async def ack_pending_event(
+    event_id: UUID,
+    supervisor: Annotated[WorkerSupervisor, Depends(_get_supervisor)],
+) -> dict[str, bool]:
+    acked = await asyncio.to_thread(supervisor.ack_event, str(event_id))
+    return {"acked": acked}
+
+
+@router.post("/runs/{run_id}/preview/lease", response_model=PreviewLeaseResponse)
+async def acquire_run_preview_lease(
+    run_id: UUID,
+    payload: PreviewLeaseRequest,
+    supervisor: Annotated[WorkerSupervisor, Depends(_get_supervisor)],
+) -> PreviewLeaseResponse:
+    lease = await supervisor.acquire_preview_lease(
+        str(run_id),
+        viewer_id=payload.viewerId,
+        ttl_seconds=payload.ttlSeconds,
+        push_base_url=payload.pushBaseUrl,
+        ffmpeg_bin=payload.ffmpegBin,
+    )
+    if lease is None:
+        raise NotFoundError("run not found", code=RuntimeErrorCode.RUN_NOT_FOUND)
+    return lease
+
+
+@router.delete("/runs/{run_id}/preview/lease/{viewer_id}")
+async def release_run_preview_lease(
+    run_id: UUID,
+    viewer_id: str,
+    supervisor: Annotated[WorkerSupervisor, Depends(_get_supervisor)],
+) -> dict[str, object]:
+    remaining = await supervisor.release_preview_lease(str(run_id), viewer_id)
+    if remaining is None:
+        raise NotFoundError("run not found", code=RuntimeErrorCode.RUN_NOT_FOUND)
+    return {"runId": str(run_id), "viewerId": viewer_id, "activeViewers": remaining}

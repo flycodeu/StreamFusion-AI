@@ -54,6 +54,28 @@ class Settings(ProfileSettings):
     stall_timeout_seconds: float = Field(default=30.0, ge=0.5, le=300.0)
     stop_grace_seconds: float = Field(default=5.0, ge=0.5, le=60.0)
     worker_heartbeat_seconds: float = Field(default=2.0, ge=0.1, le=30.0)
+    models_dir: Path | None = None
+    evidence_staging_dir: Path | None = None
+    evidence_max_bytes: int = Field(
+        default=512 * 1024 * 1024, ge=1024 * 1024, le=100 * 1024 * 1024 * 1024
+    )
+    inference_device: Literal["auto", "cuda", "cpu"] = "auto"
+    onnx_intra_threads: int = Field(default=0, ge=0, le=64)
+    onnx_inter_threads: int = Field(default=1, ge=1, le=16)
+    helmet_infer_missing_from_person: bool = True
+    helmet_min_person_height_px: int = Field(default=60, ge=16, le=2000)
+
+    def effective_models_dir(self) -> Path:
+        if self.models_dir is None:
+            return self.work_dir / "models"
+        path = self.models_dir.expanduser()
+        return (PROJECT_DIR / path if not path.is_absolute() else path).resolve()
+
+    def effective_staging_dir(self) -> Path:
+        if self.evidence_staging_dir is None:
+            return self.work_dir / "evidence-staging"
+        path = self.evidence_staging_dir.expanduser()
+        return (PROJECT_DIR / path if not path.is_absolute() else path).resolve()
 
     @field_validator("control_token", mode="before")
     @classmethod

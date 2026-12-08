@@ -27,6 +27,7 @@ INSTALLED_APPS = [
     "app.accounts.apps.AccountsConfig",
     "app.console",
     "app.environment",
+    "app.event_records.apps.EventRecordsConfig",
     "app.logs",
     "app.nodes",
     "app.resources",
@@ -34,6 +35,7 @@ INSTALLED_APPS = [
 ]
 MIDDLEWARE = [
     "app.diagnostics.middleware.RequestLog",
+    "app.diagnostics.middleware.ApiExceptionMiddleware",
     "django.middleware.security.SecurityMiddleware",
     "whitenoise.middleware.WhiteNoiseMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",

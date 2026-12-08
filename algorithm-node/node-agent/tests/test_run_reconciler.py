@@ -561,7 +561,7 @@ def test_discover_scenarios_cap_and_401_fences_runtime(tmp_path: Path, monkeypat
         )
         with pytest.raises(asyncio.CancelledError):
             await _sync_loop(client, inbox, runs, runtime)
-        runtime.fence.assert_called_once_with(client.instance)
+        runtime.fence.assert_called_once_with(client.instance, scope="PLATFORM")
         runtime.stop_run.assert_called_once_with("owned")
 
     asyncio.run(_run_until_fenced())
@@ -624,3 +624,127 @@ def test_synchronize_calls_offline_and_logs_409_conflict_context(
         asyncio.run(_run_conflict())
     assert "节点实例冲突" in str(get_sync_status()["lastError"])
     assert any("path=/nodes/register" in rec.getMessage() for rec in caplog.records)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_synchronize_runs_event_delivery_independently_of_lease_sync(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import threading
+    import time
+
+    from app.platform.task_sync.service import synchronize
+
+    settings = _settings(tmp_path).model_copy(update={"lease_renew_interval_seconds": 2})
+    delivery_started = threading.Event()
+    delivery_release = threading.Event()
+    sync_iterations = 0
+
+    def slow_events_step(_client, _rt) -> None:
+        delivery_started.set()
+        delivery_release.wait(timeout=2.0)
+
+    def make_client(_s: Settings) -> Mock:
+        c = Mock(spec=PlatformClient)
+        c.instance = str(uuid4())
+        c.settings = settings
+        c.register.return_value = None
+
+        def request(path: str, _body: object = None) -> bytes:
+            nonlocal sync_iterations
+            if path == "/nodes/sync":
+                sync_iterations += 1
+                return json.dumps(
+                    {
+                        "schemaVersion": "1.1",
+                        "assignmentRevision": sync_iterations,
+                        "assignments": [],
+                        "hasMore": False,
+                    }
+                ).encode()
+            return b"{}"
+
+        def watch(_rev: int, _timeout: int) -> None:
+            if sync_iterations >= 2 and delivery_started.is_set():
+                raise asyncio.CancelledError
+            time.sleep(0.05)
+
+        c.request.side_effect = request
+        c.watch.side_effect = watch
+        return c
+
+    monkeypatch.setattr("app.platform.task_sync.service.PlatformClient", make_client)
+    monkeypatch.setattr(
+        "app.platform.task_sync.service.RuntimeClient",
+        lambda _s: Mock(spec=RuntimeClient, **{"list_runs.return_value": []}),
+    )
+    monkeypatch.setattr(
+        "app.platform.task_sync.service.collect",
+        lambda _s: ({"helmet_missing": "standard-2"}, {}),
+    )
+    monkeypatch.setattr("app.platform.task_sync.service._sync_events_step", slow_events_step)
+
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(synchronize(settings))
+    delivery_release.set()
+    assert sync_iterations >= 2
+
+
+@pytest.mark.django_db
+def test_reconciler_persists_reported_running_even_when_runtime_renew_lease_fails_409(
+    tmp_path: Path,
+) -> None:
+    item, raw = _item_and_raw()
+    inbox = TaskInbox()
+    runs = RunRepository()
+    instance = str(uuid4())
+    run_id = str(uuid4())
+    inbox.initialize(instance)
+    runs.initialize(instance)
+    inbox.store(item.assignmentId, item.taskVersion, item.taskId, instance, item.sha256, raw)
+
+    client = Mock(spec=PlatformClient)
+    client.instance = instance
+    client.settings = _settings(tmp_path)
+    client.report.return_value = {
+        "leaseExpiresAt": (datetime.now(UTC) + timedelta(seconds=45))
+        .isoformat()
+        .replace("+00:00", "Z")
+    }
+    runtime = Mock(spec=RuntimeClient)
+    runtime.list_runs.return_value = [
+        {
+            "runId": run_id,
+            "agentInstanceId": instance,
+            "assignmentId": item.assignmentId,
+            "taskVersion": item.taskVersion,
+            "actualState": "RUNNING",
+            "phase": "OBSERVING",
+            "pid": 1234,
+        }
+    ]
+    runtime.renew_lease.side_effect = RuntimeRejected(409, "run already stopping")
+
+    # Save prior RunRecord matching active run_id with reported_running=False.
+    from app.supervision.run_helpers import make_run_record
+
+    runs.upsert(
+        make_run_record(
+            assignment_id=item.assignmentId,
+            version=item.taskVersion,
+            task_id=item.taskId,
+            epoch=item.assignmentEpoch,
+            sha256=item.sha256,
+            instance=instance,
+            run_id=run_id,
+            actual_state="RUNNING",
+            phase="OBSERVING",
+            reported_running=False,
+        )
+    )
+
+    reconcile_runs(client, inbox, runs, runtime, [item], accepted_leases=_grant(item))
+    persisted = runs.get(item.assignmentId, item.taskVersion)
+    assert persisted is not None
+    assert persisted.reported_running is True
+    assert persisted.last_renewed_at > 0.0

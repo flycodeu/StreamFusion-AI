@@ -4,6 +4,16 @@ from __future__ import annotations
 
 from django.db import models
 
+from app.tasks.local.models import LocalTask
+
+__all__ = [
+    "LocalTask",
+    "PlatformSource",
+    "TaskConfig",
+    "TaskHistoryRecord",
+    "TaskRun",
+]
+
 
 class PlatformSource(models.Model):
     source_key = models.CharField(max_length=64, primary_key=True)

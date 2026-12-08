@@ -6,6 +6,7 @@ from typing import Any
 
 from django.db import DatabaseError, transaction
 
+from app.core.enums import RunPhase, RunState
 from app.diagnostics.logging import redact
 from app.tasks.db import db_session
 from app.tasks.history import TaskHistory
@@ -153,7 +154,16 @@ class TaskInbox:
                 parsed = {"raw": raw_text}
             safe_spec = _redact_obj(parsed)
             scenario = "—"
+            preview_mode = "OFF"
+            preview_raw_enabled = False
             if isinstance(safe_spec, dict):
+                raw_runtime = safe_spec.get("runtime")
+                raw_preview = raw_runtime.get("preview") if isinstance(raw_runtime, dict) else None
+                if isinstance(raw_preview, dict):
+                    mode_candidate = str(raw_preview.get("annotatedMode") or "OFF")
+                    if mode_candidate in {"OFF", "ON_DEMAND", "ALWAYS"}:
+                        preview_mode = mode_candidate
+                    preview_raw_enabled = bool(raw_preview.get("rawEnabled", False))
                 scenarios = safe_spec.get("scenarios")
                 if isinstance(scenarios, list) and scenarios:
                     codes = [
@@ -179,10 +189,12 @@ class TaskInbox:
                     "digestShort": digest_str[:12],
                     "scenario": scenario,
                     "desiredState": "已接收（期望运行）",
-                    "actualState": run.actual_state if run else "待启动",
-                    "phase": run.phase if run else "PENDING_START",
+                    "actualState": run.actual_state if run else RunState.PENDING_START.value,
+                    "phase": run.phase if run else RunPhase.PENDING_START.value,
                     "runId": run.run_id if run else None,
                     "workerPid": run.worker_pid if run else None,
+                    "previewMode": preview_mode,
+                    "previewRawEnabled": preview_raw_enabled,
                     "leaseUntil": _format_iso_tz(run.lease_until, log_timezone) if run else None,
                     "reasonCode": run.reason_code if run else None,
                     "message": run.message if run else None,

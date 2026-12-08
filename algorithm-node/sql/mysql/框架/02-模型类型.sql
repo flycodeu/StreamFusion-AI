@@ -17,4 +17,7 @@ INSERT INTO django_content_type (id, app_label, model) VALUES
   (7, 'tasks', 'platformsource'),
   (8, 'tasks', 'taskconfig'),
   (9, 'tasks', 'taskrun'),
-  (10, 'tasks', 'taskhistoryrecord');
+  (10, 'tasks', 'taskhistoryrecord'),
+  (11, 'event_records', 'nodeeventrecord'),
+  (12, 'event_records', 'nodeeventimage'),
+  (13, 'tasks', 'localtask');

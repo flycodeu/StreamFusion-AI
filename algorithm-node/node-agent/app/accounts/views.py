@@ -19,11 +19,19 @@ from django.views.decorators.http import require_GET, require_http_methods, requ
 
 from app.accounts.models import NodePasswordPolicy, NodeUser, username_rule
 from app.console.api import (
-    json_error,
     json_response,
     parse_json_body,
     require_node_admin,
     require_node_auth,
+)
+from app.core.enums import ErrorCode
+from app.core.errors import (
+    BadRequestError,
+    ConflictError,
+    ForbiddenError,
+    NodeApiError,
+    NotFoundError,
+    UnauthorizedError,
 )
 from app.resources.instance import sampler
 
@@ -125,22 +133,25 @@ def api_auth_login(request: HttpRequest) -> HttpResponse:
     key = f"node-login:{ip}:{int(monotonic()) // 60}"
     cache.add(key, 0, timeout=120)
     if cache.incr(key) > 60:
-        return json_error("RATE_LIMITED", "登录请求过多，请稍后重试。", status=429)
+        raise NodeApiError(ErrorCode.RATE_LIMITED, "登录请求过多，请稍后重试。", status=429)
     try:
         body = parse_json_body(request, max_bytes=4096)
     except ValueError:
-        return json_error("INVALID_REQUEST", "请求格式不正确。", status=400)
+        raise BadRequestError("请求格式不正确。", code=ErrorCode.INVALID_REQUEST) from None
     username = body.get("username")
     password = body.get("password")
     if not isinstance(username, str) or not isinstance(password, str):
-        return json_error("VALIDATION_ERROR", "请输入账号和密码。", status=400)
+        raise BadRequestError("请输入账号和密码。", code=ErrorCode.VALIDATION_ERROR)
     username = username.strip()
     if not username or not password:
-        return json_error("VALIDATION_ERROR", "请输入账号和密码。", status=400)
+        raise BadRequestError("请输入账号和密码。", code=ErrorCode.VALIDATION_ERROR)
 
     user = authenticate(request, username=username, password=password)
     if not isinstance(user, NodeUser) or not user.is_active or not user.is_staff:
-        return json_error("LOGIN_FAILED", "账号或密码错误，或账号已被锁定/禁用。", status=401)
+        raise UnauthorizedError(
+            "账号或密码错误，或账号已被锁定/禁用。",
+            code=ErrorCode.LOGIN_FAILED,
+        )
 
     login(request, user)
     return json_response(_session_payload(request, user))
@@ -161,7 +172,7 @@ def api_auth_password(request: HttpRequest) -> HttpResponse:
     try:
         body = parse_json_body(request, max_bytes=4096)
     except ValueError:
-        return json_error("INVALID_REQUEST", "请求格式不正确。", status=400)
+        raise BadRequestError("请求格式不正确。", code=ErrorCode.INVALID_REQUEST) from None
     current = body.get("currentPassword")
     new_password = body.get("newPassword")
     confirm = body.get("confirmPassword")
@@ -170,15 +181,15 @@ def api_auth_password(request: HttpRequest) -> HttpResponse:
         or not isinstance(new_password, str)
         or not isinstance(confirm, str)
     ):
-        return json_error("VALIDATION_ERROR", "请完整填写密码信息。", status=400)
+        raise BadRequestError("请完整填写密码信息。", code=ErrorCode.VALIDATION_ERROR)
     if not user.check_password(current):
-        return json_error("INVALID_PASSWORD", "当前密码不正确。", status=400)
+        raise BadRequestError("当前密码不正确。", code=ErrorCode.INVALID_PASSWORD)
     if new_password != confirm:
-        return json_error("VALIDATION_ERROR", "两次输入的新密码不一致。", status=400)
+        raise BadRequestError("两次输入的新密码不一致。", code=ErrorCode.VALIDATION_ERROR)
     try:
         NodePasswordPolicy().validate(new_password, user)
     except ValidationError as exc:
-        return json_error("VALIDATION_ERROR", " ".join(exc.messages), status=400)
+        raise BadRequestError(" ".join(exc.messages), code=ErrorCode.VALIDATION_ERROR) from None
 
     user.set_password(new_password)
     user.save(update_fields=["password", "failed_count", "locked_until"])
@@ -228,7 +239,7 @@ def api_accounts(request: HttpRequest) -> HttpResponse:
     try:
         body = parse_json_body(request, max_bytes=4096)
     except ValueError:
-        return json_error("INVALID_REQUEST", "请求格式不正确。", status=400)
+        raise BadRequestError("请求格式不正确。", code=ErrorCode.INVALID_REQUEST) from None
     username = body.get("username")
     password = body.get("password")
     confirm = body.get("confirmPassword")
@@ -239,20 +250,20 @@ def api_accounts(request: HttpRequest) -> HttpResponse:
         or not isinstance(confirm, str)
         or not isinstance(is_superuser, bool)
     ):
-        return json_error("VALIDATION_ERROR", "账号参数格式不正确。", status=400)
+        raise BadRequestError("账号参数格式不正确。", code=ErrorCode.VALIDATION_ERROR)
     username = username.strip()
     try:
         username_rule(username)
     except ValidationError as exc:
-        return json_error("VALIDATION_ERROR", " ".join(exc.messages), status=400)
+        raise BadRequestError(" ".join(exc.messages), code=ErrorCode.VALIDATION_ERROR) from None
     if password != confirm:
-        return json_error("VALIDATION_ERROR", "两次输入的密码不一致。", status=400)
+        raise BadRequestError("两次输入的密码不一致。", code=ErrorCode.VALIDATION_ERROR)
     try:
         NodePasswordPolicy().validate(password)
     except ValidationError as exc:
-        return json_error("VALIDATION_ERROR", " ".join(exc.messages), status=400)
+        raise BadRequestError(" ".join(exc.messages), code=ErrorCode.VALIDATION_ERROR) from None
     if NodeUser.objects.filter(username=username).exists():
-        return json_error("USERNAME_TAKEN", "账号名已存在。", status=409)
+        raise ConflictError("账号名已存在。", code=ErrorCode.USERNAME_TAKEN)
 
     try:
         with transaction.atomic():
@@ -264,7 +275,7 @@ def api_accounts(request: HttpRequest) -> HttpResponse:
             )
             LogEntry.objects.log_actions(actor.pk, [created], ADDITION, "新建节点账号")
     except IntegrityError:
-        return json_error("USERNAME_TAKEN", "账号名已存在。", status=409)
+        raise ConflictError("账号名已存在。", code=ErrorCode.USERNAME_TAKEN) from None
 
     AUDIT.info(
         "action=account.create actor=%s target=%s role=%s result=ok",
@@ -284,29 +295,32 @@ def api_account_detail(request: HttpRequest, user_id: int) -> HttpResponse:
     actor = request.user
     assert isinstance(actor, NodeUser)
     if actor.pk == user_id:
-        return json_error("SELF_PROTECTED", "不能修改当前登录账号状态或权限。", status=403)
+        raise ForbiddenError(
+            "不能修改当前登录账号状态或权限。",
+            code=ErrorCode.SELF_PROTECTED,
+        )
     target = NodeUser.objects.filter(pk=user_id).first()
     if target is None:
-        return json_error("NOT_FOUND", "账号不存在。", status=404)
+        raise NotFoundError("账号不存在。")
 
     try:
         body = parse_json_body(request, max_bytes=4096)
     except ValueError:
-        return json_error("INVALID_REQUEST", "请求格式不正确。", status=400)
+        raise BadRequestError("请求格式不正确。", code=ErrorCode.INVALID_REQUEST) from None
 
     changed: list[str] = []
     if "username" in body:
         username = body.get("username")
         if not isinstance(username, str):
-            return json_error("VALIDATION_ERROR", "账号格式不正确。", status=400)
+            raise BadRequestError("账号格式不正确。", code=ErrorCode.VALIDATION_ERROR)
         username = username.strip()
         try:
             username_rule(username)
         except ValidationError as exc:
-            return json_error("VALIDATION_ERROR", " ".join(exc.messages), status=400)
+            raise BadRequestError(" ".join(exc.messages), code=ErrorCode.VALIDATION_ERROR) from None
         if username != target.username:
             if NodeUser.objects.filter(username=username).exclude(pk=target.pk).exists():
-                return json_error("USERNAME_TAKEN", "账号名已存在。", status=409)
+                raise ConflictError("账号名已存在。", code=ErrorCode.USERNAME_TAKEN)
             target.username = username
             changed.append("username")
 
@@ -314,7 +328,7 @@ def api_account_detail(request: HttpRequest, user_id: int) -> HttpResponse:
     if "isActive" in body:
         is_active = body.get("isActive")
         if not isinstance(is_active, bool):
-            return json_error("VALIDATION_ERROR", "启用状态参数不正确。", status=400)
+            raise BadRequestError("启用状态参数不正确。", code=ErrorCode.VALIDATION_ERROR)
         if is_active != target.is_active:
             target.is_active = is_active
             changed.append("is_active")
@@ -323,7 +337,7 @@ def api_account_detail(request: HttpRequest, user_id: int) -> HttpResponse:
     if "isSuperuser" in body:
         is_superuser = body.get("isSuperuser")
         if not isinstance(is_superuser, bool):
-            return json_error("VALIDATION_ERROR", "角色参数不正确。", status=400)
+            raise BadRequestError("角色参数不正确。", code=ErrorCode.VALIDATION_ERROR)
         if is_superuser != target.is_superuser:
             target.is_superuser = is_superuser
             changed.append("is_superuser")
@@ -342,7 +356,7 @@ def api_account_detail(request: HttpRequest, user_id: int) -> HttpResponse:
                 target.save(update_fields=update_fields)
                 LogEntry.objects.log_actions(actor.pk, [target], CHANGE, "修改节点账号")
         except IntegrityError:
-            return json_error("USERNAME_TAKEN", "账号名已存在。", status=409)
+            raise ConflictError("账号名已存在。", code=ErrorCode.USERNAME_TAKEN) from None
         AUDIT.info(
             "action=account.update actor=%s target=%s fields=%s result=ok",
             actor.username,
@@ -365,25 +379,28 @@ def api_account_password(request: HttpRequest, user_id: int) -> HttpResponse:
     actor = request.user
     assert isinstance(actor, NodeUser)
     if actor.pk == user_id:
-        return json_error("SELF_PROTECTED", "请通过右上角修改本人密码。", status=403)
+        raise ForbiddenError(
+            "请通过右上角修改本人密码。",
+            code=ErrorCode.SELF_PROTECTED,
+        )
     target = NodeUser.objects.filter(pk=user_id).first()
     if target is None:
-        return json_error("NOT_FOUND", "账号不存在。", status=404)
+        raise NotFoundError("账号不存在。")
 
     try:
         body = parse_json_body(request, max_bytes=4096)
     except ValueError:
-        return json_error("INVALID_REQUEST", "请求格式不正确。", status=400)
+        raise BadRequestError("请求格式不正确。", code=ErrorCode.INVALID_REQUEST) from None
     password = body.get("password")
     confirm = body.get("confirmPassword")
     if not isinstance(password, str) or not isinstance(confirm, str):
-        return json_error("VALIDATION_ERROR", "请完整填写密码信息。", status=400)
+        raise BadRequestError("请完整填写密码信息。", code=ErrorCode.VALIDATION_ERROR)
     if password != confirm:
-        return json_error("VALIDATION_ERROR", "两次输入的密码不一致。", status=400)
+        raise BadRequestError("两次输入的密码不一致。", code=ErrorCode.VALIDATION_ERROR)
     try:
         NodePasswordPolicy().validate(password, target)
     except ValidationError as exc:
-        return json_error("VALIDATION_ERROR", " ".join(exc.messages), status=400)
+        raise BadRequestError(" ".join(exc.messages), code=ErrorCode.VALIDATION_ERROR) from None
 
     with transaction.atomic():
         NodePasswordPolicy().password_changed(password, target)
@@ -420,7 +437,10 @@ def api_accounts_revoke(request: HttpRequest) -> HttpResponse:
     try:
         ids = _parse_ids(request)
     except ValueError:
-        return json_error("VALIDATION_ERROR", "请选择需要撤销会话的账号。", status=400)
+        raise BadRequestError(
+            "请选择需要撤销会话的账号。",
+            code=ErrorCode.VALIDATION_ERROR,
+        ) from None
 
     with transaction.atomic():
         targets = list(NodeUser.objects.filter(pk__in=ids).exclude(pk=actor.pk))
@@ -442,7 +462,10 @@ def api_accounts_unlock(request: HttpRequest) -> HttpResponse:
     try:
         ids = _parse_ids(request)
     except ValueError:
-        return json_error("VALIDATION_ERROR", "请选择需要解除锁定的账号。", status=400)
+        raise BadRequestError(
+            "请选择需要解除锁定的账号。",
+            code=ErrorCode.VALIDATION_ERROR,
+        ) from None
 
     with transaction.atomic():
         targets = list(NodeUser.objects.filter(pk__in=ids))

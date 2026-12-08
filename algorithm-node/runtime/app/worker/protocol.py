@@ -9,16 +9,7 @@ from uuid import UUID
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, SecretStr, field_validator
 
-RunState = Literal[
-    "PREPARING",
-    "CONNECTING",
-    "RUNNING",
-    "DEGRADED",
-    "RECONNECTING",
-    "STOPPING",
-    "STOPPED",
-    "FAILED",
-]
+from app.core.enums import RunState
 
 MAX_SPEC_JSON_BYTES = 256 * 1024
 
@@ -41,13 +32,20 @@ class ObservationWindow(BaseModel):
         return value
 
 
+class PreviewTarget(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    pushBaseUrl: str = Field(min_length=1, max_length=512)
+    ffmpegBin: str | None = Field(default=None, max_length=512)
+
+
 class StartRunRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     runId: UUID
     agentInstanceId: str = Field(min_length=1, max_length=64)
-    assignmentId: str = Field(pattern=r"^[1-9][0-9]{0,18}$")
-    taskId: str = Field(pattern=r"^[1-9][0-9]{0,18}$")
+    assignmentId: str = Field(pattern=r"^(?:[1-9][0-9]{0,18}|local-[1-9][0-9]{0,18})$")
+    taskId: str = Field(pattern=r"^(?:[1-9][0-9]{0,18}|local-[1-9][0-9]{0,18})$")
     taskVersion: int = Field(gt=0)
     assignmentEpoch: int = Field(gt=0)
     sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
@@ -55,6 +53,7 @@ class StartRunRequest(BaseModel):
     streamUrl: SecretStr | None = None
     leaseExpiresAt: AwareDatetime | None = None
     windows: list[ObservationWindow] = Field(default_factory=list, max_length=128)
+    previewTarget: PreviewTarget | None = None
 
     @field_validator("streamUrl")
     @classmethod
@@ -88,6 +87,33 @@ class FenceRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     agentInstanceId: str = Field(min_length=1, max_length=64)
+    scope: Literal["ALL", "PLATFORM", "LOCAL"] = "ALL"
+
+
+class ProbeSourceRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    sourceUrl: SecretStr
+    timeoutSeconds: float = Field(default=5.0, ge=1.0, le=15.0)
+
+    @field_validator("sourceUrl")
+    @classmethod
+    def bounded_source_url(cls, value: SecretStr) -> SecretStr:
+        raw = value.get_secret_value().strip()
+        if not raw:
+            raise ValueError("sourceUrl must not be blank")
+        if len(raw) > 2048:
+            raise ValueError("sourceUrl exceeds 2048 characters")
+        return value
+
+
+class ProbeSourceResponse(BaseModel):
+    width: int
+    height: int
+    codec: str
+    fps: float | None = None
+    isFile: bool
+    imageDataUrl: str
 
 
 class RunStatus(BaseModel):
@@ -122,3 +148,22 @@ class RunListResponse(BaseModel):
 
 class FenceResponse(BaseModel):
     fenced: int
+
+
+class PreviewLeaseRequest(BaseModel):
+    viewerId: str | None = Field(default=None, min_length=1, max_length=64)
+    ttlSeconds: float = Field(default=30.0, ge=5.0, le=120.0)
+    pushBaseUrl: str | None = Field(default=None, max_length=512)
+    ffmpegBin: str | None = Field(default=None, max_length=512)
+
+
+class PreviewLeaseResponse(BaseModel):
+    runId: UUID
+    viewerId: str
+    mode: str
+    rawEnabled: bool
+    activeViewers: int
+    expiresAt: str
+    app: str
+    streamId: str
+    rawStreamId: str | None = None

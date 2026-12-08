@@ -4,7 +4,8 @@
 
 | 消息 | 使用方式 |
 |---|---|
-| [任务 TaskSpec 2.1](schemas/task-spec-v2.1.schema.json) · [样例](examples/task-spec-v2.1.example.json) | 任务管理与节点同步使用的扩展版本。记录源通道与码流、发布名称、按编码展开的参数、原帧归一化区域、观察计划及分绑定取证。 |
+| [任务 TaskSpec 2.2](schemas/task-spec-v2.2.schema.json) · [平台样例](examples/task-spec-v2.2.example.json) · [节点本地样例](examples/task-spec-v2.2-local.example.json) | 现行统一任务契约。新增 `sourceOrigin`（`PLATFORM` / `LOCAL_RTSP` / `LOCAL_FILE`）、本地任务专用的 `localSource`（平台任务为 `null`；节点本地任务 `camera` 为 `null` 且支持 `loopPlayback`）以及可选 `scenarios[].modelCode`；其余调度、采样、推理分辨率、区域、取证与预览结构与平台完全对称。 |
+| [任务 TaskSpec 2.1](schemas/task-spec-v2.1.schema.json) · [样例](examples/task-spec-v2.1.example.json) | 兼容历史版本。记录源通道与码流、发布名称、按编码展开的参数、原帧归一化区域、观察计划及分绑定取证。 |
 | [TaskSpec 2.0](schemas/task-spec-v2.schema.json) · [下发样例](examples/task-spec-v2.example.json) | 新任务以 `taskScenarioId` 区分绑定，`scenarioCode` 标识双方约定的业务能力。相机、授权码流引用及任务配置在任务内；算法服务解析执行实现。 |
 | [任务接单 1.0](schemas/task-admission.schema.json) · [接受](examples/task-admission.example.json) · [拒绝](examples/task-admission-rejected.example.json) | 整份任务检查通过后答复 ACCEPTED。拒绝时返回具体绑定、原编码和原因。回执按任务版本和分配身份匹配，首次有效观察另报实际运行。 |
 | [Runtime Event 1.0](schemas/runtime-event.schema.json) | 事件保留原编码、taskScenarioId、taskId、runId、代次和修订，支持同一场景在不同点位独立布控。 |

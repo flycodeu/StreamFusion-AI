@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import http.client
 import json
+import urllib.parse
 from contextlib import closing
 from typing import Any
 
 from app.config.settings import Settings
 from app.diagnostics.logging import TRACE_PATTERN, trace_id
 
-MAX_RESPONSE_BYTES = 1024 * 1024
+MAX_RESPONSE_BYTES = 4 * 1024 * 1024
 CONTROL_STOP_TIMEOUT_SECONDS = 15.0
 
 
@@ -19,8 +20,10 @@ class RuntimeUnavailable(Exception):
 
 
 class RuntimeRejected(RuntimeUnavailable):
-    def __init__(self, status: int, detail: str = "") -> None:
+    def __init__(self, status: int, detail: str = "", *, code: str | None = None) -> None:
         self.status = status
+        self.detail = detail
+        self.code = code
         super().__init__(f"runtime returned HTTP {status}" + (f": {detail}" if detail else ""))
 
 
@@ -66,7 +69,20 @@ class RuntimeClient:
                     if len(data) > MAX_RESPONSE_BYTES:
                         raise RuntimeUnavailable("runtime response exceeded size limit")
                     if response.status not in expected:
-                        raise RuntimeRejected(response.status)
+                        detail = ""
+                        err_code: str | None = None
+                        try:
+                            err_body = json.loads(data)
+                            if isinstance(err_body, dict):
+                                raw_code = err_body.get("code")
+                                if isinstance(raw_code, str) and raw_code:
+                                    err_code = raw_code
+                                raw_msg = err_body.get("message") or err_body.get("detail")
+                                if raw_msg:
+                                    detail = str(raw_msg)
+                        except ValueError:
+                            pass
+                        raise RuntimeRejected(response.status, detail, code=err_code)
         except RuntimeRejected:
             raise
         except (OSError, http.client.HTTPException) as exc:
@@ -124,13 +140,67 @@ class RuntimeClient:
                 return None
             raise
 
-    def fence(self, agent_instance_id: str) -> int:
+    def fence(self, agent_instance_id: str, scope: str = "ALL") -> int:
         data = self._request(
             "POST",
             "/internal/runtime/v1/fence",
-            {"agentInstanceId": agent_instance_id},
+            {"agentInstanceId": agent_instance_id, "scope": scope},
             expected=(200,),
             timeout=CONTROL_STOP_TIMEOUT_SECONDS,
         )
         fenced = data.get("fenced", 0)
         return int(fenced) if isinstance(fenced, int) and not isinstance(fenced, bool) else 0
+
+    def probe_source(self, source_url: str, timeout_seconds: float = 5.0) -> dict[str, Any]:
+        return self._request(
+            "POST",
+            "/internal/runtime/v1/sources/probe",
+            {"sourceUrl": source_url, "timeoutSeconds": timeout_seconds},
+            expected=(200,),
+            timeout=timeout_seconds + 5.0,
+        )
+
+    def acquire_preview_lease(
+        self,
+        run_id: str,
+        *,
+        viewer_id: str | None = None,
+        ttl_seconds: float = 30.0,
+        push_base_url: str | None = None,
+        ffmpeg_bin: str | None = None,
+    ) -> dict[str, Any]:
+        body: dict[str, Any] = {"ttlSeconds": float(ttl_seconds)}
+        if viewer_id:
+            body["viewerId"] = viewer_id
+        if push_base_url:
+            body["pushBaseUrl"] = push_base_url
+        if ffmpeg_bin:
+            body["ffmpegBin"] = ffmpeg_bin
+        return self._request(
+            "POST",
+            f"/internal/runtime/v1/runs/{run_id}/preview/lease",
+            body,
+            expected=(200,),
+        )
+
+    def release_preview_lease(self, run_id: str, viewer_id: str) -> dict[str, Any]:
+        safe_viewer = urllib.parse.quote(viewer_id, safe="")
+        return self._request(
+            "DELETE",
+            f"/internal/runtime/v1/runs/{run_id}/preview/lease/{safe_viewer}",
+            expected=(200,),
+        )
+
+    def list_pending_events(self, *, limit: int = 100) -> list[dict[str, Any]]:
+        bounded = max(1, min(512, int(limit)))
+        data = self._request(
+            "GET", f"/internal/runtime/v1/events/pending?limit={bounded}", expected=(200,)
+        )
+        items = data.get("items")
+        if not isinstance(items, list):
+            return []
+        return [item for item in items if isinstance(item, dict)]
+
+    def ack_event(self, event_id: str) -> bool:
+        data = self._request("POST", f"/internal/runtime/v1/events/{event_id}/ack", expected=(200,))
+        return bool(data.get("acked", False))

@@ -8,10 +8,13 @@ from app.accounts import views as account_views
 from app.console.views import spa_entry
 from app.diagnostics import bundle as diagnostic_bundle
 from app.environment import views as env_views
+from app.event_records import views as event_views
 from app.logs import views as log_views
 from app.nodes import views as node_views
 from app.resources import views as resource_views
+from app.tasks import preview_views
 from app.tasks import views as task_views
+from app.tasks.local import views as local_task_views
 
 
 @require_safe
@@ -39,6 +42,78 @@ urlpatterns = [
         name="api_resources_snapshot",
     ),
     path("node/api/tasks/", task_views.tasks_api, name="api_tasks"),
+    path("node/api/local-tasks/", local_task_views.local_tasks_api, name="api_local_tasks"),
+    path(
+        "node/api/local-tasks/catalog/",
+        local_task_views.catalog_api,
+        name="api_local_tasks_catalog",
+    ),
+    path(
+        "node/api/local-tasks/probe/",
+        local_task_views.probe_api,
+        name="api_local_tasks_probe",
+    ),
+    path(
+        "node/api/local-tasks/upload/",
+        local_task_views.upload_video_api,
+        name="api_local_tasks_upload",
+    ),
+    path(
+        "node/api/local-tasks/media/<str:file_token>/",
+        local_task_views.local_media_stream_api,
+        name="api_local_tasks_media",
+    ),
+    path(
+        "node/api/local-tasks/<int:task_id>/",
+        local_task_views.local_task_detail_api,
+        name="api_local_task_detail",
+    ),
+    path(
+        "node/api/local-tasks/<int:task_id>/video/",
+        local_task_views.local_task_video_api,
+        name="api_local_task_video",
+    ),
+    path(
+        "node/api/local-tasks/<int:task_id>/start/",
+        local_task_views.local_task_start_api,
+        name="api_local_task_start",
+    ),
+    path(
+        "node/api/local-tasks/<int:task_id>/stop/",
+        local_task_views.local_task_stop_api,
+        name="api_local_task_stop",
+    ),
+    path(
+        "node/api/runs/<uuid:run_id>/preview/lease/",
+        preview_views.preview_lease_api,
+        name="api_run_preview_lease",
+    ),
+    path(
+        "node/api/runs/<uuid:run_id>/preview/lease/<str:viewer_id>/",
+        preview_views.preview_lease_release_api,
+        name="api_run_preview_release",
+    ),
+    path(
+        "node/api/runs/<uuid:run_id>/preview/webrtc/",
+        preview_views.preview_webrtc_api,
+        name="api_run_preview_webrtc",
+    ),
+    path("node/api/events/", event_views.events_api, name="api_events"),
+    path(
+        "node/api/events/images/retry-failed/",
+        event_views.retry_failed_images_api,
+        name="api_event_images_retry_failed",
+    ),
+    path(
+        "node/api/events/images/<uuid:image_id>/",
+        event_views.event_image_api,
+        name="api_event_image",
+    ),
+    path(
+        "node/api/events/images/<uuid:image_id>/retry/",
+        event_views.retry_event_image_api,
+        name="api_event_image_retry",
+    ),
     path("node/api/nodes/registry/", node_views.registry_api, name="api_node_registry"),
     path("node/api/nodes/history/", node_views.history_api, name="api_node_history"),
     path(

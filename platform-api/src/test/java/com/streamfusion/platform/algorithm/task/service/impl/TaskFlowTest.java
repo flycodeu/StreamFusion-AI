@@ -231,7 +231,7 @@ class TaskFlowTest extends CameraTestSupport {
                         "scenarios",
                         Map.of("water_pool", "standard-1"),
                         "taskSpecVersions",
-                        List.of("2.1"));
+                        List.of("2.1", "2.2"));
         mvc.perform(
                         post("/internal/algo/v1/nodes/register")
                                 .secure(true)
@@ -267,6 +267,10 @@ class TaskFlowTest extends CameraTestSupport {
                                 .asText())
                 .isEqualTo(profile);
         var wire = json.readTree(data.getContentAsByteArray());
+        assertThat(wire.path("schemaVersion").asText()).isEqualTo("2.2");
+        assertThat(wire.path("sourceOrigin").asText()).isEqualTo("PLATFORM");
+        assertThat(wire.path("localSource").isNull()).isTrue();
+        assertThat(wire.path("camera").isObject()).isTrue();
         assertThat(wire.has("parameterOverrides")).isFalse();
         assertThat(wire.has("parameterSelections")).isFalse();
         assertThat(wire.at("/scenarios/0/scenarioCode").asText()).isEqualTo("water_pool");
@@ -531,7 +535,7 @@ class TaskFlowTest extends CameraTestSupport {
                         "scenarios",
                         Map.of("water_ext", "standard-2", "removed_scene", "standard-1"),
                         "taskSpecVersions",
-                        List.of("2.1"));
+                        List.of("2.1", "2.2"));
         node(post("/nodes/register"), instance, registration);
         assertThat(
                         node(post("/nodes/sync"), instance, Map.of("instanceId", instance))

@@ -4,6 +4,10 @@ from functools import wraps
 from typing import Any
 
 from django.http import HttpRequest, HttpResponseBase, JsonResponse
+from pydantic import BaseModel
+
+from app.core.enums import ErrorCode
+from app.core.errors import BadRequestError
 
 
 def json_response(data: dict[str, Any], status: int = 200) -> JsonResponse:
@@ -12,8 +16,8 @@ def json_response(data: dict[str, Any], status: int = 200) -> JsonResponse:
     return response
 
 
-def json_error(code: str, message: str, status: int) -> JsonResponse:
-    return json_response({"code": code, "message": message}, status=status)
+def json_error(code: ErrorCode | str, message: str, status: int) -> JsonResponse:
+    return json_response({"code": str(code), "message": message}, status=status)
 
 
 def parse_json_body(request: HttpRequest, max_bytes: int = 65536) -> dict[str, Any]:
@@ -29,8 +33,27 @@ def parse_json_body(request: HttpRequest, max_bytes: int = 65536) -> dict[str, A
     return parsed
 
 
+def parse_json_model[ModelT: BaseModel](
+    request: HttpRequest,
+    model_cls: type[ModelT],
+    *,
+    max_bytes: int = 65536,
+    allow_empty: bool = False,
+) -> ModelT:
+    """Parse JSON request body into a Pydantic v2 model, raising NodeApiError on failure."""
+    if not request.body and allow_empty:
+        return model_cls.model_validate({})
+    try:
+        raw_obj = parse_json_body(request, max_bytes=max_bytes)
+    except ValueError as exc:
+        raise BadRequestError(str(exc), code=ErrorCode.BAD_JSON) from None
+    return model_cls.model_validate(raw_obj)
+
+
 def csrf_failure(request: HttpRequest, reason: str = "") -> JsonResponse:
-    return json_error("CSRF_INVALID", "请求安全校验已失效，请刷新页面后重试。", status=403)
+    return json_error(
+        ErrorCode.CSRF_INVALID, "请求安全校验已失效，请刷新页面后重试。", status=403
+    )
 
 
 def require_node_auth[**P](
@@ -42,7 +65,7 @@ def require_node_auth[**P](
         assert isinstance(request, HttpRequest)
         user = request.user
         if not user.is_authenticated or not user.is_active or not user.is_staff:
-            return json_error("UNAUTHORIZED", "请先登录节点控制台。", status=401)
+            return json_error(ErrorCode.UNAUTHORIZED, "请先登录节点控制台。", status=401)
         return view(*args, **kwargs)
 
     return wrapped
@@ -57,9 +80,9 @@ def require_node_admin[**P](
         assert isinstance(request, HttpRequest)
         user = request.user
         if not user.is_authenticated or not user.is_active or not user.is_staff:
-            return json_error("UNAUTHORIZED", "请先登录节点控制台。", status=401)
+            return json_error(ErrorCode.UNAUTHORIZED, "请先登录节点控制台。", status=401)
         if not user.is_superuser:
-            return json_error("FORBIDDEN", "需要节点管理员权限。", status=403)
+            return json_error(ErrorCode.FORBIDDEN, "需要节点管理员权限。", status=403)
         return view(*args, **kwargs)
 
     return wrapped

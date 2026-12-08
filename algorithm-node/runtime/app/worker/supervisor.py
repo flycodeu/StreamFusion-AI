@@ -3,212 +3,91 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
-import os
-import signal
 import subprocess
-import sys
 from collections import deque
 from collections.abc import Callable
-from dataclasses import dataclass, field
-from datetime import UTC, datetime
-from pathlib import Path
+from datetime import datetime
 from time import monotonic
-from typing import Any
+from typing import Any, Literal
 
-from app.config.profile import PROJECT_DIR
 from app.config.settings import Settings
+from app.core.enums import (
+    ACTIVE_RUN_STATES,
+    NON_TERMINAL_RUN_STATES,
+    TERMINAL_RUN_STATES,
+    FenceScope,
+    PreviewMode,
+    ReasonCode,
+    RunPhase,
+    RunState,
+    RuntimeErrorCode,
+)
+from app.core.errors import CapacityError, ConflictError
+from app.core.time_utils import utc_now_iso
 from app.diagnostics.logging import redact
-from app.worker.protocol import ObservationWindow, RunState, RunStatus, StartRunRequest
+from app.worker.event_codec import (
+    apply_worker_event,
+    classify_worker_exit,
+    collect_stalled_runs,
+    read_stderr_loop,
+    read_stdout_loop,
+)
+from app.worker.event_queue import PendingEventQueue
+from app.worker.lease_manager import (
+    acquire_preview_for_entry,
+    cancel_run_timers,
+    expire_lease_entry,
+    expire_preview_viewer_for_entry,
+    release_preview_for_entry,
+    schedule_lease_expiry,
+)
+from app.worker.preview_leases import parse_preview_config
+from app.worker.process_io import (
+    ManagedRun,
+    cleanup_run_resources,
+    default_command_factory,
+    drain_run_readers,
+    send_bootstrap_payload,
+    send_stdin_command,
+    signal_name,
+    terminate_process,
+    worker_env,
+)
+from app.worker.protocol import (
+    ObservationWindow,
+    PreviewLeaseResponse,
+    RunStatus,
+    StartRunRequest,
+)
 
 LOG = logging.getLogger("streamfusion.worker.supervisor")
 
-ACTIVE_STATES: frozenset[RunState] = frozenset(
-    {"PREPARING", "CONNECTING", "RUNNING", "DEGRADED", "RECONNECTING"}
-)
-NON_TERMINAL_STATES: frozenset[RunState] = ACTIVE_STATES | {"STOPPING"}
-# Workers may only report operational states; control/terminal states belong to the supervisor.
-VALID_WORKER_STATES: frozenset[str] = frozenset(
-    {"PREPARING", "CONNECTING", "RUNNING", "DEGRADED", "RECONNECTING"}
-)
+ACTIVE_STATES = ACTIVE_RUN_STATES
+NON_TERMINAL_STATES = NON_TERMINAL_RUN_STATES
 MAX_RETAINED_TERMINATED = 128
 MAX_FENCED_INSTANCES = 256
-MAX_STDERR_LINES = 32
-MAX_STDERR_LINE_CHARS = 256
-MAX_STDERR_TAIL_CHARS = 1024
-MAX_STDOUT_LINE_BYTES = 65536
-MAX_STDERR_LINE_BYTES = 65536
-
-WORKER_ENV_ALLOWLIST: frozenset[str] = frozenset(
-    {
-        "PATH",
-        "PATHEXT",
-        "SYSTEMROOT",
-        "COMSPEC",
-        "WINDIR",
-        "TEMP",
-        "TMP",
-        "HOME",
-        "USERPROFILE",
-        "LOCALAPPDATA",
-        "APPDATA",
-        "PROGRAMFILES",
-        "PROGRAMFILES(X86)",
-        "LANG",
-        "LC_ALL",
-        "LC_CTYPE",
-        "LD_LIBRARY_PATH",
-        "CUDA_VISIBLE_DEVICES",
-        "NVIDIA_VISIBLE_DEVICES",
-        "VIRTUAL_ENV",
-        "CONDA_PREFIX",
-    }
-)
+_ManagedRun = ManagedRun
+_signal_name = signal_name
+_worker_env = worker_env
 
 
-class SupervisorConflict(Exception):
-    def __init__(self, message: str) -> None:
-        super().__init__(message)
+class SupervisorConflict(ConflictError):
+    def __init__(
+        self,
+        message: str,
+        *,
+        code: RuntimeErrorCode = RuntimeErrorCode.CONFLICT,
+    ) -> None:
+        super().__init__(message, code=code)
 
 
-class SupervisorCapacityError(Exception):
-    def __init__(self, message: str) -> None:
-        super().__init__(message)
+class SupervisorCapacityError(CapacityError):
+    pass
 
 
 def _utc_now() -> str:
-    return datetime.now(UTC).isoformat().replace("+00:00", "Z")
-
-
-def _signal_name(returncode: int | None) -> str | None:
-    if returncode is None or returncode >= 0:
-        return None
-    signum = -returncode
-    try:
-        return signal.Signals(signum).name
-    except ValueError:
-        return f"SIG{signum}"
-
-
-def _worker_env() -> dict[str, str]:
-    # Strict allowlist so host/agent/platform/control secrets never leak into worker subprocesses.
-    env: dict[str, str] = {k: v for k, v in os.environ.items() if k.upper() in WORKER_ENV_ALLOWLIST}
-    existing_py = env.get("PYTHONPATH", "")
-    project_str = str(Path(PROJECT_DIR).resolve())
-    env["PYTHONPATH"] = f"{project_str}{os.pathsep}{existing_py}" if existing_py else project_str
-    env["PYTHONUNBUFFERED"] = "1"
-    env["PYTHONUTF8"] = "1"
-    env["PYTHONIOENCODING"] = "utf-8"
-    return env
-
-
-def default_command_factory(_request: StartRunRequest) -> list[str]:
-    return [sys.executable, "-m", "app.worker.runner"]
-
-
-@dataclass
-class _ManagedRun:
-    request: StartRunRequest
-    run_id: str
-    stream_url: str | None
-    windows: list[ObservationWindow]
-    actual_state: RunState
-    phase: str
-    started_at: str
-    updated_at: str
-    last_healthy_at: str | None = None
-    last_healthy_mono: float = field(default_factory=monotonic)
-    last_frame_at: str | None = None
-    last_inference_at: str | None = None
-    last_result_at: str | None = None
-    pid: int | None = None
-    restart_count: int = 0
-    restart_timestamps: deque[float] = field(default_factory=deque)
-    exit_code: int | None = None
-    signal_name: str | None = None
-    stderr_lines: deque[str] = field(default_factory=lambda: deque(maxlen=MAX_STDERR_LINES))
-    reason_code: str | None = None
-    message: str | None = None
-    stop_requested: bool = False
-    stalled: bool = False
-    process: asyncio.subprocess.Process | None = None
-    runner_task: asyncio.Task[None] | None = None
-    stdout_task: asyncio.Task[None] | None = None
-    stderr_task: asyncio.Task[None] | None = None
-    stop_event: asyncio.Event = field(default_factory=asyncio.Event)
-    lease_timer: asyncio.TimerHandle | None = None
-
-    def stderr_tail(self) -> str:
-        joined = "\n".join(self.stderr_lines)
-        if len(joined) > MAX_STDERR_TAIL_CHARS:
-            return joined[-MAX_STDERR_TAIL_CHARS:]
-        return joined
-
-    def to_status(self) -> RunStatus:
-        return RunStatus(
-            runId=self.run_id,
-            agentInstanceId=self.request.agentInstanceId,
-            assignmentId=self.request.assignmentId,
-            taskId=self.request.taskId,
-            taskVersion=self.request.taskVersion,
-            assignmentEpoch=self.request.assignmentEpoch,
-            sha256=self.request.sha256,
-            actualState=self.actual_state,
-            phase=self.phase,
-            pid=self.pid,
-            startedAt=self.started_at,
-            updatedAt=self.updated_at,
-            lastHealthyAt=self.last_healthy_at,
-            lastFrameAt=self.last_frame_at,
-            lastInferenceAt=self.last_inference_at,
-            lastResultAt=self.last_result_at,
-            restartCount=self.restart_count,
-            exitCode=self.exit_code,
-            signal=self.signal_name,
-            stderrTail=self.stderr_tail(),
-            reasonCode=self.reason_code,
-            message=self.message,
-        )
-
-
-async def _iter_bounded_lines(
-    stream: asyncio.StreamReader,
-    *,
-    max_line_bytes: int,
-) -> Any:
-    """Yield complete UTF-8 lines up to max_line_bytes, discarding overlong lines cleanly."""
-    buf = bytearray()
-    discarding = False
-    while True:
-        chunk = await stream.read(4096)
-        if not chunk:
-            if buf and not discarding:
-                yield bytes(buf).decode("utf-8", errors="replace")
-            break
-        start = 0
-        while start < len(chunk):
-            nl = chunk.find(b"\n", start)
-            if discarding:
-                if nl == -1:
-                    break
-                discarding = False
-                start = nl + 1
-                continue
-            end = len(chunk) if nl == -1 else nl
-            if len(buf) + (end - start) > max_line_bytes:
-                buf.clear()
-                if nl == -1:
-                    discarding = True
-                    break
-                start = nl + 1
-                continue
-            buf.extend(chunk[start:end])
-            if nl == -1:
-                break
-            yield bytes(buf).decode("utf-8", errors="replace")
-            buf.clear()
-            start = nl + 1
+    return utc_now_iso()
 
 
 class WorkerSupervisor:
@@ -224,6 +103,7 @@ class WorkerSupervisor:
         self._backoff_base = max(0.05, backoff_base_seconds)
         self._runs: dict[str, _ManagedRun] = {}
         self._terminated_order: deque[str] = deque()
+        self._event_queue = PendingEventQueue(settings.effective_staging_dir())
         self._seen_instances: set[str] = set()
         self._fenced_instances: deque[str] = deque(maxlen=MAX_FENCED_INSTANCES)
         self._lock = asyncio.Lock()
@@ -233,7 +113,17 @@ class WorkerSupervisor:
     def start(self) -> None:
         if self._watchdog_task is None or self._watchdog_task.done():
             self._closing = False
+            self._event_queue.load_initial()
             self._watchdog_task = asyncio.create_task(self._watchdog_loop(), name="worker-watchdog")
+
+    def _enqueue_event(self, delivery: dict[str, Any]) -> None:
+        self._event_queue.enqueue(delivery)
+
+    def list_pending_events(self, *, limit: int | None = None) -> list[dict[str, Any]]:
+        return self._event_queue.list_pending(limit=limit)
+
+    def ack_event(self, event_id: str) -> bool:
+        return self._event_queue.ack(event_id)
 
     async def shutdown(self) -> None:
         self._closing = True
@@ -311,10 +201,18 @@ class WorkerSupervisor:
                 run_id=run_id,
                 stream_url=stream_url,
                 windows=list(request.windows),
-                actual_state="PREPARING",
-                phase="STARTING",
+                actual_state=RunState.PREPARING,
+                phase=RunPhase.STARTING.value,
                 started_at=now_str,
                 updated_at=now_str,
+                preview_push_base_url=(
+                    request.previewTarget.pushBaseUrl.strip() if request.previewTarget else None
+                ),
+                preview_ffmpeg_bin=(
+                    request.previewTarget.ffmpegBin.strip()
+                    if request.previewTarget and request.previewTarget.ffmpegBin
+                    else None
+                ),
             )
             if request.leaseExpiresAt is not None:
                 self._schedule_expiry(entry, request.leaseExpiresAt)
@@ -328,34 +226,75 @@ class WorkerSupervisor:
         entry = self._runs.get(run_id)
         if entry is None:
             return None
-        if entry.actual_state not in ACTIVE_STATES:
+        if entry.stop_requested or entry.actual_state not in ACTIVE_STATES:
             raise SupervisorConflict("run is no longer active")
         self._schedule_expiry(entry, deadline)
         return entry.to_status()
 
     def _schedule_expiry(self, entry: _ManagedRun, deadline: datetime) -> None:
-        loop = asyncio.get_running_loop()
-        remaining = (deadline - datetime.now(UTC)).total_seconds()
-        if remaining <= 0 or (entry.lease_timer and entry.lease_timer.when() <= loop.time()):
-            raise SupervisorConflict("run lease expired")
-        if entry.lease_timer:
-            entry.lease_timer.cancel()
-        entry.lease_timer = loop.call_later(remaining, self._expire_lease, entry)
+        schedule_lease_expiry(
+            entry, deadline, on_expire=self._expire_lease, conflict_cls=SupervisorConflict
+        )
 
     def _expire_lease(self, entry: _ManagedRun) -> None:
-        if entry.actual_state not in ACTIVE_STATES:
+        expire_lease_entry(entry)
+
+    @staticmethod
+    def _preview_config(entry: _ManagedRun) -> tuple[str, bool, float]:
+        return parse_preview_config(entry.request.spec)
+
+    async def _send_stdin_command(
+        self, proc: asyncio.subprocess.Process | None, payload: dict[str, Any]
+    ) -> None:
+        await send_stdin_command(proc, payload)
+
+    async def acquire_preview_lease(
+        self,
+        run_id: str,
+        viewer_id: str | None = None,
+        ttl_seconds: float = 30.0,
+        *,
+        push_base_url: str | None = None,
+        ffmpeg_bin: str | None = None,
+    ) -> PreviewLeaseResponse | None:
+        async with self._lock:
+            entry = self._runs.get(run_id)
+            if entry is None:
+                return None
+            lease, should_send_cmd, cmd_payload, proc = acquire_preview_for_entry(
+                entry,
+                viewer_id=viewer_id,
+                ttl_seconds=ttl_seconds,
+                push_base_url=push_base_url,
+                ffmpeg_bin=ffmpeg_bin,
+                on_expire=self._expire_preview_viewer,
+                conflict_cls=SupervisorConflict,
+            )
+        if should_send_cmd and proc is not None:
+            await self._send_stdin_command(proc, cmd_payload)
+        return lease
+
+    async def release_preview_lease(self, run_id: str, viewer_id: str) -> int | None:
+        async with self._lock:
+            entry = self._runs.get(run_id)
+            if entry is None:
+                return None
+            remaining, should_disable, proc = release_preview_for_entry(
+                entry, viewer_id=viewer_id
+            )
+        if should_disable and proc is not None:
+            await self._send_stdin_command(proc, {"type": "preview", "enabled": False})
+        return remaining
+
+    def _expire_preview_viewer(self, run_id: str, viewer_id: str) -> None:
+        entry = self._runs.get(run_id)
+        if entry is None:
             return
-        entry.stop_requested = True
-        entry.stop_event.set()
-        entry.actual_state = "STOPPING"
-        entry.reason_code = "LEASE_EXPIRED"
-        entry.updated_at = _utc_now()
-        LOG.warning("Worker lease expired taskId=%s runId=%s", entry.request.taskId, entry.run_id)
-        if entry.process is not None and entry.process.returncode is None:
-            try:
-                entry.process.kill()
-            except ProcessLookupError:
-                pass
+        proc = expire_preview_viewer_for_entry(entry, viewer_id=viewer_id)
+        if proc is not None:
+            asyncio.create_task(
+                self._send_stdin_command(proc, {"type": "preview", "enabled": False})
+            )
 
     async def update_windows(
         self, run_id: str, windows: list[ObservationWindow]
@@ -369,19 +308,10 @@ class WorkerSupervisor:
             proc = entry.process
             status_snapshot = entry.to_status()
 
-        if proc is not None and proc.returncode is None and proc.stdin is not None:
-            line = (
-                json.dumps(
-                    {"type": "windows", "windows": [w.model_dump() for w in windows]},
-                    ensure_ascii=False,
-                )
-                + "\n"
-            ).encode("utf-8")
-            try:
-                proc.stdin.write(line)
-                await asyncio.wait_for(proc.stdin.drain(), timeout=2.0)
-            except (BrokenPipeError, ConnectionResetError, OSError, TimeoutError):
-                pass
+        await self._send_stdin_command(
+            proc,
+            {"type": "windows", "windows": [w.model_dump() for w in windows]},
+        )
         return status_snapshot
 
     async def stop_run(self, run_id: str) -> RunStatus | None:
@@ -389,13 +319,11 @@ class WorkerSupervisor:
             entry = self._runs.get(run_id)
             if entry is None:
                 return None
-            if entry.actual_state in {"STOPPED", "FAILED"}:
+            if entry.actual_state in TERMINAL_RUN_STATES:
                 return entry.to_status()
             entry.stop_requested = True
             entry.stop_event.set()
-            entry.actual_state = "STOPPING"
-            entry.phase = "STOPPING"
-            entry.updated_at = _utc_now()
+            entry.transition(RunState.STOPPING, RunPhase.STOPPING)
             proc = entry.process
             task = entry.runner_task
 
@@ -413,16 +341,30 @@ class WorkerSupervisor:
                 except asyncio.CancelledError:
                     pass
             except asyncio.CancelledError:
-                # Another concurrent caller may have timed out and cancelled runner_task.
                 pass
         return entry.to_status()
 
-    async def fence(self, agent_instance_id: str) -> int:
+    async def fence(
+        self, agent_instance_id: str, scope: Literal["ALL", "PLATFORM", "LOCAL"] = "ALL"
+    ) -> int:
+        def _in_scope(identifier: str) -> bool:
+            if scope == FenceScope.ALL:
+                return True
+            if scope == FenceScope.LOCAL:
+                return identifier.startswith("local-")
+            return not identifier.startswith("local-")
+
         async with self._lock:
             for inst in self._seen_instances:
-                if inst != agent_instance_id and inst not in self._fenced_instances:
+                if (
+                    _in_scope(inst)
+                    and inst != agent_instance_id
+                    and inst not in self._fenced_instances
+                ):
                     self._fenced_instances.append(inst)
-            self._seen_instances = {agent_instance_id}
+            self._seen_instances = {
+                inst for inst in self._seen_instances if not _in_scope(inst)
+            } | {agent_instance_id}
             if agent_instance_id in self._fenced_instances:
                 self._fenced_instances = deque(
                     (i for i in self._fenced_instances if i != agent_instance_id),
@@ -431,7 +373,8 @@ class WorkerSupervisor:
             stale_ids = [
                 run_id
                 for run_id, entry in self._runs.items()
-                if entry.request.agentInstanceId != agent_instance_id
+                if _in_scope(entry.request.assignmentId)
+                and entry.request.agentInstanceId != agent_instance_id
                 and entry.actual_state in NON_TERMINAL_STATES
             ]
         if not stale_ids:
@@ -449,61 +392,41 @@ class WorkerSupervisor:
         )
 
     async def _terminate_process(self, proc: asyncio.subprocess.Process) -> None:
-        if proc.returncode is not None:
-            return
-        if proc.stdin is not None and not proc.stdin.is_closing():
-            try:
-                proc.stdin.write(b'{"type":"stop"}\n')
-                await asyncio.wait_for(proc.stdin.drain(), timeout=0.3)
-            except (BrokenPipeError, ConnectionResetError, OSError, TimeoutError):
-                pass
-        try:
-            proc.terminate()
-        except OSError:
-            if proc.returncode is not None:
-                return
-        try:
-            await asyncio.wait_for(proc.wait(), timeout=self._settings.stop_grace_seconds)
-        except TimeoutError:
-            if proc.returncode is None:
-                try:
-                    proc.kill()
-                except OSError:
-                    if proc.returncode is not None:
-                        return
-                try:
-                    await asyncio.wait_for(proc.wait(), timeout=2.0)
-                except TimeoutError:
-                    pass
+        await terminate_process(proc, grace_seconds=self._settings.stop_grace_seconds)
 
     def _record_terminated(self, run_id: str) -> None:
         entry = self._runs.get(run_id)
-        if entry and entry.lease_timer:
-            entry.lease_timer.cancel()
-            entry.lease_timer = None
+        if entry:
+            cancel_run_timers(entry)
         if run_id in self._terminated_order:
             return
         self._terminated_order.append(run_id)
         while len(self._terminated_order) > MAX_RETAINED_TERMINATED:
             oldest = self._terminated_order.popleft()
             existing = self._runs.get(oldest)
-            if existing is not None and existing.actual_state in {"STOPPED", "FAILED"}:
+            if existing is not None and existing.actual_state in TERMINAL_RUN_STATES:
                 self._runs.pop(oldest, None)
 
     async def _drain_readers(self, entry: _ManagedRun) -> None:
-        tasks = [t for t in (entry.stdout_task, entry.stderr_task) if t is not None]
-        if not tasks:
-            return
-        try:
-            await asyncio.wait_for(asyncio.gather(*tasks, return_exceptions=True), timeout=2.0)
-        except TimeoutError:
-            for t in tasks:
-                if not t.done():
-                    t.cancel()
-            await asyncio.gather(*tasks, return_exceptions=True)
-        finally:
-            entry.stdout_task = None
-            entry.stderr_task = None
+        await drain_run_readers(entry)
+
+    def _classify_terminal_exit(
+        self,
+        entry: _ManagedRun,
+        *,
+        returncode: int,
+        bootstrap_ok: bool,
+    ) -> float | None:
+        return classify_worker_exit(
+            entry,
+            returncode=returncode,
+            bootstrap_ok=bootstrap_ok,
+            closing=self._closing,
+            restart_window_seconds=float(self._settings.restart_window_seconds),
+            max_restarts=self._settings.max_restarts,
+            backoff_base=self._backoff_base,
+            now_mono=monotonic(),
+        )
 
     async def _supervise_run(self, entry: _ManagedRun) -> None:
         try:
@@ -524,11 +447,12 @@ class WorkerSupervisor:
                         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
                     )
                 except OSError as exc:
-                    entry.actual_state = "FAILED"
-                    entry.phase = "SPAWN_FAILED"
-                    entry.reason_code = "WORKER_CRASHED"
-                    entry.message = redact(str(exc))[:256]
-                    entry.updated_at = _utc_now()
+                    entry.transition(
+                        RunState.FAILED,
+                        RunPhase.SPAWN_FAILED,
+                        reason_code=ReasonCode.WORKER_CRASHED,
+                        message=redact(str(exc)),
+                    )
                     LOG.error(
                         "Worker spawn failed taskId=%s runId=%s error=%s",
                         entry.request.taskId,
@@ -539,26 +463,18 @@ class WorkerSupervisor:
                     return
 
                 async with self._lock:
-                    if entry.stop_requested or self._closing:
-                        entry.process = proc
-                        entry.pid = proc.pid
-                        should_abort = True
-                    else:
-                        entry.process = proc
-                        entry.pid = proc.pid
-                        entry.actual_state = "CONNECTING"
-                        entry.phase = "SPAWNED"
-                        entry.updated_at = _utc_now()
-                        should_abort = False
+                    entry.process = proc
+                    entry.pid = proc.pid
+                    should_abort = entry.stop_requested or self._closing
+                    if not should_abort:
+                        entry.transition(RunState.CONNECTING, RunPhase.SPAWNED)
 
                 if should_abort:
                     await self._terminate_process(proc)
                     await self._drain_readers(entry)
                     entry.process = None
                     entry.pid = None
-                    entry.actual_state = "STOPPED"
-                    entry.phase = "STOPPED"
-                    entry.updated_at = _utc_now()
+                    entry.transition(RunState.STOPPED, RunPhase.STOPPED)
                     self._record_terminated(entry.run_id)
                     return
 
@@ -569,98 +485,41 @@ class WorkerSupervisor:
                     entry.request.assignmentId,
                     proc.pid,
                 )
-
-                # Start pipe readers BEFORE writing bootstrap to eliminate pipe buffer deadlocks.
                 entry.stdout_task = asyncio.create_task(self._read_stdout(entry, proc.stdout))
                 entry.stderr_task = asyncio.create_task(self._read_stderr(entry, proc.stderr))
 
                 bootstrap_ok = await self._send_bootstrap(entry, proc)
                 if not bootstrap_ok:
                     await self._terminate_process(proc)
+                else:
+                    mode, _raw_enabled, _fps = self._preview_config(entry)
+                    if entry.preview_viewers and (
+                        mode == PreviewMode.ON_DEMAND or entry.preview_push_base_url
+                    ):
+                        await self._send_stdin_command(
+                            proc,
+                            {
+                                "type": "preview",
+                                "enabled": True,
+                                "pushBaseUrl": entry.preview_push_base_url,
+                                "ffmpegBin": entry.preview_ffmpeg_bin,
+                            },
+                        )
 
                 returncode = await proc.wait()
                 await self._drain_readers(entry)
-
                 entry.process = None
                 entry.pid = None
                 entry.exit_code = returncode
                 entry.signal_name = _signal_name(returncode)
                 entry.updated_at = _utc_now()
 
-                if entry.stop_requested or self._closing:
-                    entry.actual_state = "STOPPED"
-                    entry.phase = "STOPPED"
-                    entry.message = None
-                    LOG.info(
-                        "Worker stopped cleanly taskId=%s runId=%s exitCode=%s signal=%s",
-                        entry.request.taskId,
-                        entry.run_id,
-                        entry.exit_code,
-                        entry.signal_name or "-",
-                    )
-                    self._record_terminated(entry.run_id)
-                    return
-
-                stderr_summary = entry.stderr_tail().replace("\n", " | ")[:256]
-                LOG.warning(
-                    "Worker exited unexpectedly taskId=%s runId=%s exitCode=%s signal=%s "
-                    "phase=%s lastHealthyAt=%s stderr=%s",
-                    entry.request.taskId,
-                    entry.run_id,
-                    entry.exit_code,
-                    entry.signal_name or "-",
-                    entry.phase,
-                    entry.last_healthy_at or "-",
-                    stderr_summary or "-",
+                backoff = self._classify_terminal_exit(
+                    entry, returncode=returncode, bootstrap_ok=bootstrap_ok
                 )
-
-                if not bootstrap_ok:
-                    entry.actual_state = "FAILED"
-                    entry.phase = "BOOTSTRAP_TIMEOUT"
-                    entry.reason_code = "WORKER_CRASHED"
-                    entry.message = stderr_summary or "worker failed to read bootstrap payload"
+                if backoff is None:
                     self._record_terminated(entry.run_id)
                     return
-
-                # Exit code 2 denotes non-retryable specification error.
-                if returncode == 2:
-                    entry.actual_state = "FAILED"
-                    entry.phase = "INVALID_SPEC"
-                    entry.reason_code = "INVALID_SPEC"
-                    entry.message = stderr_summary or "worker rejected task spec"
-                    self._record_terminated(entry.run_id)
-                    return
-
-                now_mono = monotonic()
-                window = float(self._settings.restart_window_seconds)
-                while entry.restart_timestamps and now_mono - entry.restart_timestamps[0] > window:
-                    entry.restart_timestamps.popleft()
-
-                if len(entry.restart_timestamps) >= self._settings.max_restarts:
-                    entry.actual_state = "FAILED"
-                    entry.phase = "CIRCUIT_OPEN"
-                    entry.reason_code = "WORKER_STALLED" if entry.stalled else "WORKER_CRASHED"
-                    entry.message = (
-                        stderr_summary
-                        or f"worker exceeded max restarts ({self._settings.max_restarts})"
-                    )
-                    LOG.error(
-                        "Worker circuit breaker opened taskId=%s runId=%s "
-                        "reasonCode=%s restarts=%d",
-                        entry.request.taskId,
-                        entry.run_id,
-                        entry.reason_code,
-                        entry.restart_count,
-                    )
-                    self._record_terminated(entry.run_id)
-                    return
-
-                entry.restart_timestamps.append(now_mono)
-                entry.restart_count += 1
-                entry.actual_state = "RECONNECTING"
-                entry.phase = "BACKOFF"
-                entry.updated_at = _utc_now()
-                backoff = min(10.0, self._backoff_base * (2 ** (len(entry.restart_timestamps) - 1)))
                 try:
                     await asyncio.wait_for(entry.stop_event.wait(), timeout=backoff)
                 except TimeoutError:
@@ -668,150 +527,50 @@ class WorkerSupervisor:
         except asyncio.CancelledError:
             raise
         except Exception as exc:
-            entry.actual_state = "FAILED"
-            entry.phase = "SUPERVISOR_ERROR"
-            entry.reason_code = "WORKER_CRASHED"
-            entry.message = redact(str(exc))[:256]
-            entry.updated_at = _utc_now()
+            entry.transition(
+                RunState.FAILED,
+                RunPhase.SUPERVISOR_ERROR,
+                reason_code=ReasonCode.WORKER_CRASHED,
+                message=redact(str(exc)),
+            )
             LOG.exception(
                 "Unexpected supervisor error taskId=%s runId=%s", entry.request.taskId, entry.run_id
             )
         finally:
-            if entry.stdout_task is not None or entry.stderr_task is not None:
-                for task in (entry.stdout_task, entry.stderr_task):
-                    if task is not None and not task.done():
-                        task.cancel()
-                await asyncio.gather(
-                    *(t for t in (entry.stdout_task, entry.stderr_task) if t is not None),
-                    return_exceptions=True,
-                )
-                entry.stdout_task = None
-                entry.stderr_task = None
-            leftover_proc = entry.process
-            if leftover_proc is not None and leftover_proc.returncode is None:
-                try:
-                    leftover_proc.kill()
-                except OSError:
-                    pass
-                try:
-                    await asyncio.wait_for(leftover_proc.wait(), timeout=1.0)
-                except (TimeoutError, OSError):
-                    pass
-            entry.process = None
-            entry.pid = None
-            entry.stream_url = None
-            if entry.actual_state not in {"STOPPED", "FAILED"}:
-                entry.actual_state = (
-                    "STOPPED" if (entry.stop_requested or self._closing) else "FAILED"
-                )
-                entry.phase = "STOPPED" if entry.actual_state == "STOPPED" else "SUPERVISOR_ERROR"
-                entry.updated_at = _utc_now()
-            self._record_terminated(entry.run_id)
+            await self._cleanup_supervise_finally(entry)
+
+    async def _cleanup_supervise_finally(self, entry: _ManagedRun) -> None:
+        await cleanup_run_resources(entry, closing=self._closing)
+        self._record_terminated(entry.run_id)
 
     async def _send_bootstrap(self, entry: _ManagedRun, proc: asyncio.subprocess.Process) -> bool:
-        if proc.stdin is None:
-            return True
-        payload = {
-            "runId": entry.run_id,
-            "taskId": entry.request.taskId,
-            "assignmentId": entry.request.assignmentId,
-            "taskVersion": entry.request.taskVersion,
-            "assignmentEpoch": entry.request.assignmentEpoch,
-            "spec": entry.request.spec,
-            "streamUrl": entry.stream_url,
-            "windows": [w.model_dump() for w in entry.windows],
-            "heartbeatSeconds": self._settings.worker_heartbeat_seconds,
-        }
-        raw = (json.dumps(payload, ensure_ascii=False) + "\n").encode("utf-8")
-        try:
-            proc.stdin.write(raw)
-            await asyncio.wait_for(proc.stdin.drain(), timeout=3.0)
-            return True
-        except TimeoutError:
-            transport = getattr(proc.stdin, "transport", None)
-            if transport is not None:
-                transport.abort()
-            return False
-        except (BrokenPipeError, ConnectionResetError, OSError):
-            return False
+        return await send_bootstrap_payload(entry, proc, self._settings)
 
     async def _read_stdout(self, entry: _ManagedRun, stream: asyncio.StreamReader | None) -> None:
-        if stream is None:
-            return
-        async for line in _iter_bounded_lines(stream, max_line_bytes=MAX_STDOUT_LINE_BYTES):
-            text = line.strip()
-            if not text:
-                continue
-            try:
-                msg = json.loads(text)
-            except ValueError:
-                continue
-            if not isinstance(msg, dict):
-                continue
-            self._apply_worker_event(entry, msg)
+        await read_stdout_loop(entry, stream, on_message=self._apply_worker_event)
 
     def _apply_worker_event(self, entry: _ManagedRun, msg: dict[str, Any]) -> None:
-        if entry.stop_requested or self._closing or entry.stalled:
-            return
-        state_raw = msg.get("state")
-        if isinstance(state_raw, str) and state_raw in VALID_WORKER_STATES:
-            entry.actual_state = state_raw  # type: ignore[assignment]
-        phase_raw = msg.get("phase")
-        if isinstance(phase_raw, str) and phase_raw:
-            entry.phase = phase_raw[:64]
-        now_str = _utc_now()
-        entry.updated_at = now_str
-        entry.last_healthy_mono = monotonic()
-        if isinstance(msg.get("lastHealthyAt"), str):
-            entry.last_healthy_at = str(msg["lastHealthyAt"])[:64]
-        elif entry.actual_state == "RUNNING":
-            entry.last_healthy_at = now_str
-        if isinstance(msg.get("lastFrameAt"), str):
-            entry.last_frame_at = str(msg["lastFrameAt"])[:64]
-        if isinstance(msg.get("lastInferenceAt"), str):
-            entry.last_inference_at = str(msg["lastInferenceAt"])[:64]
-        if isinstance(msg.get("lastResultAt"), str):
-            entry.last_result_at = str(msg["lastResultAt"])[:64]
+        apply_worker_event(
+            entry,
+            msg,
+            on_event_delivery=self._enqueue_event,
+            closing=self._closing,
+        )
 
     async def _read_stderr(self, entry: _ManagedRun, stream: asyncio.StreamReader | None) -> None:
-        if stream is None:
-            return
-        async for raw_line in _iter_bounded_lines(stream, max_line_bytes=MAX_STDERR_LINE_BYTES):
-            line = redact(raw_line.strip())[:MAX_STDERR_LINE_CHARS]
-            if line:
-                entry.stderr_lines.append(line)
+        await read_stderr_loop(entry, stream)
 
     async def _watchdog_loop(self) -> None:
         interval = max(0.1, min(1.0, self._settings.stall_timeout_seconds / 4.0))
         while not self._closing:
             try:
                 await asyncio.sleep(interval)
-                now_mono = monotonic()
-                timeout = self._settings.stall_timeout_seconds
-                stalled_procs: list[tuple[_ManagedRun, asyncio.subprocess.Process]] = []
-                for entry in list(self._runs.values()):
-                    if (
-                        entry.stop_requested
-                        or entry.process is None
-                        or entry.process.returncode is not None
-                        or entry.actual_state not in ACTIVE_STATES
-                    ):
-                        continue
-                    if now_mono - entry.last_healthy_mono > timeout:
-                        entry.stalled = True
-                        entry.phase = "STALLED"
-                        entry.updated_at = _utc_now()
-                        stalled_procs.append((entry, entry.process))
+                stalled_procs = collect_stalled_runs(
+                    list(self._runs.values()),
+                    timeout_seconds=self._settings.stall_timeout_seconds,
+                    now_mono=monotonic(),
+                )
                 if stalled_procs:
-                    for entry, proc in stalled_procs:
-                        LOG.warning(
-                            "Worker stalled past timeout taskId=%s runId=%s "
-                            "pid=%s lastHealthyAt=%s",
-                            entry.request.taskId,
-                            entry.run_id,
-                            proc.pid,
-                            entry.last_healthy_at or "-",
-                        )
                     await asyncio.gather(
                         *(self._terminate_process(proc) for _, proc in stalled_procs),
                         return_exceptions=True,
