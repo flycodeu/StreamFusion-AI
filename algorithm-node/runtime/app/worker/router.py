@@ -153,10 +153,15 @@ async def probe_media_source(payload: ProbeSourceRequest) -> ProbeSourceResponse
 
 @router.get("/events/pending")
 async def list_pending_events(
+    request: Request,
     supervisor: Annotated[WorkerSupervisor, Depends(_get_supervisor)],
     limit: Annotated[int, Query(ge=1, le=512)] = 100,
+    includeIntents: bool = False,
 ) -> dict[str, list[dict[str, object]]]:
-    items = await asyncio.to_thread(supervisor.list_pending_events, limit=limit)
+    items = await asyncio.to_thread(
+        supervisor.list_pending_events, limit=limit, include_intents=includeIntents
+    )
+    request.state.empty_event_poll = not items
     return {"items": items}
 
 

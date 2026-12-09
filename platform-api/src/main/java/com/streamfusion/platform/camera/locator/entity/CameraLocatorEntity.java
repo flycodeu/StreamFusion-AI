@@ -15,6 +15,11 @@ public class CameraLocatorEntity {
     private Long sourceId;
     private String locatorKind;
     private String endpointPurpose;
+
+    @TableField(exist = false)
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private String externalProfileKey;
+
     private byte[] configCiphertext;
     private byte[] configNonce;
     private byte[] configTag;

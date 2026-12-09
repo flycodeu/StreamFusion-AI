@@ -4,7 +4,7 @@ Python 3.12、uv、MySQL 8。Linux 安装 mysqlclient 需要系统开发头文�
 
 ## 配置
 
-首次复制 [.env.example](.env.example) 为 `.env`。填写 `SF_AGENT_MYSQL_HOST`、`SF_AGENT_MYSQL_PORT`、`SF_AGENT_MYSQL_DATABASE`、`SF_AGENT_MYSQL_USER`、`SF_AGENT_MYSQL_PASSWORD`。库需已存在。[建库 SQL](sql/00-create-database.sql) · [14 张 MySQL 表的用途说明](../sql/README.md)
+首次复制 [.env.example](.env.example) 为 `.env`。填写 `SF_AGENT_MYSQL_HOST`、`SF_AGENT_MYSQL_PORT`、`SF_AGENT_MYSQL_DATABASE`、`SF_AGENT_MYSQL_USER`、`SF_AGENT_MYSQL_PASSWORD`。库需已存在。[建库 SQL](sql/00-create-database.sql) · [节点 MySQL 表及升级说明](../sql/README.md)
 
 | 访问 | 配置 |
 |---|---|

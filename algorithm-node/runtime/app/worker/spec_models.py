@@ -34,9 +34,14 @@ class EvidenceConfigModel(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     saveRawImage: bool = False
-    saveAnnotatedImage: bool = False
+    saveAnnotatedImage: bool = True
     preRecordSeconds: int = Field(default=0, ge=0, le=3600)
     postRecordSeconds: int = Field(default=0, ge=0, le=3600)
+
+    @field_validator("saveAnnotatedImage", mode="before")
+    @classmethod
+    def _require_annotated_image(cls, _value: object) -> bool:
+        return True
 
 
 class ScenarioBindingSpec(BaseModel):

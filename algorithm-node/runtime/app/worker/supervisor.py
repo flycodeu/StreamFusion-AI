@@ -119,8 +119,10 @@ class WorkerSupervisor:
     def _enqueue_event(self, delivery: dict[str, Any]) -> None:
         self._event_queue.enqueue(delivery)
 
-    def list_pending_events(self, *, limit: int | None = None) -> list[dict[str, Any]]:
-        return self._event_queue.list_pending(limit=limit)
+    def list_pending_events(
+        self, *, limit: int | None = None, include_intents: bool = False
+    ) -> list[dict[str, Any]]:
+        return self._event_queue.list_pending(limit=limit, include_intents=include_intents)
 
     def ack_event(self, event_id: str) -> bool:
         return self._event_queue.ack(event_id)
@@ -279,12 +281,17 @@ class WorkerSupervisor:
             entry = self._runs.get(run_id)
             if entry is None:
                 return None
-            remaining, should_disable, proc = release_preview_for_entry(
-                entry, viewer_id=viewer_id
-            )
+            remaining, should_disable, proc = release_preview_for_entry(entry, viewer_id=viewer_id)
         if should_disable and proc is not None:
-            await self._send_stdin_command(proc, {"type": "preview", "enabled": False})
+            await self._disable_preview_if_idle(entry, proc)
         return remaining
+
+    async def _disable_preview_if_idle(
+        self, entry: _ManagedRun, proc: asyncio.subprocess.Process
+    ) -> None:
+        # An expiration callback can be delayed until after a new viewer has joined.
+        if entry.process is proc and not entry.preview_viewers:
+            await self._send_stdin_command(proc, {"type": "preview", "enabled": False})
 
     def _expire_preview_viewer(self, run_id: str, viewer_id: str) -> None:
         entry = self._runs.get(run_id)
@@ -292,9 +299,7 @@ class WorkerSupervisor:
             return
         proc = expire_preview_viewer_for_entry(entry, viewer_id=viewer_id)
         if proc is not None:
-            asyncio.create_task(
-                self._send_stdin_command(proc, {"type": "preview", "enabled": False})
-            )
+            asyncio.create_task(self._disable_preview_if_idle(entry, proc))
 
     async def update_windows(
         self, run_id: str, windows: list[ObservationWindow]
@@ -493,9 +498,7 @@ class WorkerSupervisor:
                     await self._terminate_process(proc)
                 else:
                     mode, _raw_enabled, _fps = self._preview_config(entry)
-                    if entry.preview_viewers and (
-                        mode == PreviewMode.ON_DEMAND or entry.preview_push_base_url
-                    ):
+                    if entry.preview_viewers and mode == PreviewMode.ON_DEMAND:
                         await self._send_stdin_command(
                             proc,
                             {
@@ -508,6 +511,7 @@ class WorkerSupervisor:
 
                 returncode = await proc.wait()
                 await self._drain_readers(entry)
+                await asyncio.to_thread(self._event_queue.recover_finished_run, entry.run_id)
                 entry.process = None
                 entry.pid = None
                 entry.exit_code = returncode

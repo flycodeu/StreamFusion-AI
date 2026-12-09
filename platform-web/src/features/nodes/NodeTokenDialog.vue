@@ -22,7 +22,6 @@ const envSnippet = computed(() =>
     `SF_AGENT_NODE_ID=${props.provision.node.nodeId}`,
     `SF_AGENT_NODE_NAME=${props.provision.node.name}`,
     `SF_AGENT_PLATFORM_TOKEN=${props.provision.accessToken}`,
-    `SF_AGENT_SCENARIOS={"helmet_missing":"standard-1"}`,
   ].join('\n'),
 )
 

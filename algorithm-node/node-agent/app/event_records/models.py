@@ -11,6 +11,10 @@ class NodeEventRecord(models.Model):
     assignment_id = models.CharField(max_length=64)
     task_version = models.BigIntegerField()
     run_id = models.CharField(max_length=128, db_index=True)
+    origin_key = models.CharField(max_length=64, default="", blank=True)
+    result_protocol = models.PositiveSmallIntegerField(default=1)
+    result_revision = models.PositiveSmallIntegerField(default=1)
+    result_metadata = models.JSONField(default=dict, blank=True)
     binding_id = models.CharField(max_length=64)
     scenario_code = models.CharField(max_length=64)
     subject_key = models.CharField(max_length=64, blank=True, default="")
@@ -37,7 +41,30 @@ class NodeEventRecord(models.Model):
             models.Index(fields=["platform_state", "next_retry_at"], name="idx_evt_rec_outbox"),
             models.Index(fields=["assignment_id", "task_version"], name="idx_evt_rec_assign"),
             models.Index(fields=["-observed_at"], name="idx_evt_rec_obs"),
+            models.Index(
+                fields=["origin_key", "result_protocol", "platform_state", "next_retry_at"],
+                name="idx_evt_rec_destination",
+            ),
         ]
+
+
+class ResultRunOrigin(models.Model):
+    """Immutable route and protocol of a platform run; survives fencing and inbox cleanup."""
+
+    run_id = models.CharField(max_length=128, primary_key=True)
+    source_key = models.CharField(max_length=64)
+    instance = models.CharField(max_length=64)
+    assignment_id = models.CharField(max_length=64)
+    task_version = models.BigIntegerField()
+    task_id = models.CharField(max_length=64)
+    camera_id = models.CharField(max_length=64)
+    epoch = models.BigIntegerField()
+    protocol = models.PositiveSmallIntegerField()
+    running_confirmed = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "node_result_run_origin"
 
 
 class NodeEventImage(models.Model):

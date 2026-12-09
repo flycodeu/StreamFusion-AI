@@ -244,6 +244,14 @@ function bindFileInput(el: unknown): void {
               <span>检测场景（{{ config.scenarios.length }}）</span>
             </template>
             <div class="tab-stack">
+              <ElAlert
+                v-if="!catalog.scenarios.length"
+                :title="catalog.runtimeOnline
+                  ? 'Runtime 未发现可用模型，可先保存草稿，启动前请安装对应模型。'
+                  : 'Runtime 离线，可先保存草稿，启动前请确认模型可用。'"
+                type="info"
+                :closable="false"
+              />
               <div class="tab-toolbar tab-toolbar--end">
                 <ElButton size="small" :icon="Plus" @click="addBinding">添加场景</ElButton>
               </div>

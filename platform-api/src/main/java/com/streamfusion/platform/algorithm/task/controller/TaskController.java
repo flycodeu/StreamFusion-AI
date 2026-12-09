@@ -1,5 +1,6 @@
 package com.streamfusion.platform.algorithm.task.controller;
 
+import com.streamfusion.platform.algorithm.task.mapper.TaskListMapper.CameraOption;
 import com.streamfusion.platform.algorithm.task.pojo.dto.TaskConfigDto;
 import com.streamfusion.platform.algorithm.task.pojo.dto.TaskEditDto;
 import com.streamfusion.platform.algorithm.task.pojo.dto.TaskPublishDto;
@@ -9,14 +10,16 @@ import com.streamfusion.platform.algorithm.task.pojo.vo.TaskDetailVo;
 import com.streamfusion.platform.algorithm.task.pojo.vo.TaskNodeOptionVo;
 import com.streamfusion.platform.algorithm.task.pojo.vo.TaskOperationReceiptVo;
 import com.streamfusion.platform.algorithm.task.pojo.vo.TaskOperationVo;
+import com.streamfusion.platform.algorithm.task.pojo.vo.TaskPageVo;
 import com.streamfusion.platform.algorithm.task.pojo.vo.TaskPublishedVersionVo;
 import com.streamfusion.platform.algorithm.task.pojo.vo.TaskResultVo;
 import com.streamfusion.platform.algorithm.task.pojo.vo.TaskRunVo;
 import com.streamfusion.platform.algorithm.task.pojo.vo.TaskScenarioOptionVo;
-import com.streamfusion.platform.algorithm.task.pojo.vo.TaskSummaryVo;
 import com.streamfusion.platform.algorithm.task.pojo.vo.TaskValidationVo;
 import com.streamfusion.platform.algorithm.task.service.TaskService;
+import com.streamfusion.platform.algorithm.task.service.TaskService.CameraOptionKind;
 import com.streamfusion.platform.audit.pojo.dto.AuditContextDto;
+import com.streamfusion.platform.common.pojo.dto.PageQueryDto;
 import com.streamfusion.platform.common.pojo.vo.PageResultVo;
 import com.streamfusion.platform.common.response.R;
 import com.streamfusion.platform.common.security.ModuleAccess;
@@ -55,9 +58,18 @@ public class TaskController {
 
     @Operation(summary = "分页查询")
     @GetMapping("/tasks")
-    public R<PageResultVo<TaskSummaryVo>> list(
-            @ParameterObject @Valid @ModelAttribute TaskQueryDto filter) {
+    public R<TaskPageVo> list(@ParameterObject @Valid @ModelAttribute TaskQueryDto filter) {
         return R.success(service.list(filter));
+    }
+
+    @Operation(summary = "查询有任务的相机和分组及其任务数量")
+    @GetMapping("/tasks/camera-options")
+    public R<PageResultVo<CameraOption>> cameraOptions(
+            @RequestParam CameraOptionKind kind,
+            @RequestParam(required = false) String parentId,
+            @RequestParam(required = false) String keyword,
+            @ParameterObject @Valid @ModelAttribute PageQueryDto page) {
+        return R.success(service.cameraOptions(kind, parentId, keyword, page));
     }
 
     @Operation(summary = "查询可选场景")

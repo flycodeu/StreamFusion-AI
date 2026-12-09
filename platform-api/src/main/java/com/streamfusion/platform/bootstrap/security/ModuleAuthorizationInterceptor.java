@@ -1,5 +1,7 @@
 package com.streamfusion.platform.bootstrap.security;
 
+import com.streamfusion.platform.algorithm.task.controller.AlgorithmNodeController;
+import com.streamfusion.platform.algorithm.task.controller.NodeResultController;
 import com.streamfusion.platform.algorithm.task.security.AlgorithmNodeAuthentication;
 import com.streamfusion.platform.common.exception.BusinessException;
 import com.streamfusion.platform.common.exception.ErrorCode;
@@ -7,6 +9,7 @@ import com.streamfusion.platform.common.security.ModuleRegistry;
 import com.streamfusion.platform.common.web.ApiErrorWriter;
 import com.streamfusion.platform.inspection.evidence.config.InspectionNodeAuthentication;
 import com.streamfusion.platform.monitor.home.controller.HomeSummaryController;
+import com.streamfusion.platform.nodes.NodeReportingController;
 import com.streamfusion.platform.system.auth.controller.AuthController;
 import com.streamfusion.platform.system.auth.security.ModuleAuthorizationService;
 import com.streamfusion.platform.system.auth.service.CurrentUserService;
@@ -39,12 +42,9 @@ public final class ModuleAuthorizationInterceptor implements HandlerInterceptor 
                 return true;
             }
             if (request.getAttribute(InspectionNodeAuthentication.NODE_ID) != null) return true;
-            if ((method.getBeanType()
-                                    == com.streamfusion.platform.algorithm.task.controller
-                                            .AlgorithmNodeController.class
-                            || method.getBeanType()
-                                    == com.streamfusion.platform.nodes.NodeReportingController
-                                            .class)
+            if ((method.getBeanType() == AlgorithmNodeController.class
+                            || method.getBeanType() == NodeResultController.class
+                            || method.getBeanType() == NodeReportingController.class)
                     && (request.isUserInRole("ALGORITHM_NODE")
                             || (request.getDispatcherType() == DispatcherType.ASYNC
                                     && request.getAttribute(AlgorithmNodeAuthentication.NODE_ID)

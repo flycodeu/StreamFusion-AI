@@ -193,6 +193,20 @@ def test_events_list_filtering_and_image_proxy_rbac(
         assert body["canViewRaw"] is False
         assert body["scenarios"] == ["fire_detect", "helmet_missing"]
 
+        # Matching rows with identical timestamps are paged by event ID.
+        for _ in range(10):
+            ev_plat.pk = str(uuid4())
+            ev_plat.save(force_insert=True)
+        params = {"source": "PLATFORM", "scenario": "fire_detect", "pageSize": 10}
+        first = client.get(events_url, params).json()
+        second = client.get(events_url, {**params, "page": 2}).json()
+        assert (first["total"], first["pageSize"], first["hasNext"]) == (11, 10, True)
+        assert (second["page"], second["hasPrevious"], second["hasNext"]) == (2, True, False)
+        ids = [item["eventId"] for item in first["items"] + second["items"]]
+        assert len(set(ids)) == 11
+        assert ids == sorted(ids, reverse=True)
+        assert client.get(events_url, {**params, "page": 50000}).json()["items"] == second["items"]
+
         local_only = client.get(
             events_url, {"source": "LOCAL", "scenario": "helmet_missing"}
         ).json()
@@ -224,7 +238,10 @@ def test_events_list_filtering_and_image_proxy_rbac(
 
 
 @pytest.mark.django_db
-def test_event_image_retry_single_and_batch(client, settings, tmp_path: Path) -> None:
+@pytest.mark.parametrize("platform_state", ["LOCAL_ONLY", "PENDING_EVIDENCE", "ACKED"])
+def test_event_image_retry_single_and_batch(
+    client, settings, tmp_path: Path, platform_state
+) -> None:
     NodeUser.objects.create_user("viewer", password="viewPass123")
     NodeUser.objects.create_superuser("admin", password="adminPass123")
 
@@ -235,9 +252,21 @@ def test_event_image_retry_single_and_batch(client, settings, tmp_path: Path) ->
     staged_file.parent.mkdir(parents=True, exist_ok=True)
     staged_file.write_bytes(payload)
 
+    event_id = str(uuid4())
+    frozen = json.dumps(
+        {
+            "eventId": event_id,
+            "operation": "EVIDENCE_UPDATE",
+            "revision": 2,
+            "evidence": {"annotated": {"state": "MISSING", "evidenceId": failed_id}},
+        }
+    )
     ev = NodeEventRecord.objects.create(
-        event_id=str(uuid4()),
-        source_type="LOCAL",
+        event_id=event_id,
+        source_type="LOCAL" if platform_state == "LOCAL_ONLY" else "PLATFORM",
+        result_protocol=2,
+        result_revision=2,
+        frozen_payload=frozen,
         assignment_id="local-1",
         task_version=1,
         run_id=str(uuid4()),
@@ -248,7 +277,7 @@ def test_event_image_retry_single_and_batch(client, settings, tmp_path: Path) ->
         reason_code="FIRE_DETECTED",
         save_raw_image=True,
         save_annotated_image=True,
-        platform_state="LOCAL_ONLY",
+        platform_state=platform_state,
     )
     NodeEventImage.objects.create(
         image_id=failed_id,
@@ -297,6 +326,13 @@ def test_event_image_retry_single_and_batch(client, settings, tmp_path: Path) ->
         assert body["image"]["storageState"] == "VERIFIED"
         assert s3.objects[f"node-evidence/annotated/{failed_id}.jpg"] == payload
         assert not staged_file.exists()
+        assert client.post(single_url).json()["alreadyVerified"] is True
+        ev.refresh_from_db()
+        assert (ev.platform_state, ev.result_revision, ev.frozen_payload) == (
+            platform_state,
+            2,
+            frozen,
+        )
 
         # Re-create staged file as FAILED on a second event to verify batch retry endpoint.
         batch_id = str(uuid4())

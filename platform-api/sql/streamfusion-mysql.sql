@@ -11,6 +11,7 @@ PREPARE camera_drop_statement FROM @camera_drop_sql;
 EXECUTE camera_drop_statement;
 DEALLOCATE PREPARE camera_drop_statement;
 -- END MYSQL DEFERRED DROP
+DROP TABLE IF EXISTS `algo_task_result_receipt`;
 DROP TABLE IF EXISTS `algo_task_result`;
 DROP TABLE IF EXISTS `algo_node_capability`;
 DROP TABLE IF EXISTS `algo_node_profile`;
@@ -218,6 +219,7 @@ INSERT INTO sys_menu (id, parent_id, name, type, icon, sort_order, visible, enab
 VALUES (1200, NULL, '算法管理', 'DIRECTORY', 'analysis', 10, TRUE, TRUE);
 INSERT INTO sys_menu (id, parent_id, name, type, route_name, path, component_key, module_key, icon, sort_order, visible, enabled)
 VALUES
+    (1203, 1200, '识别结果', 'PAGE', 'AlgorithmResults', '/algorithm/recognition-results', '/algorithm/Results', 'algorithm_result', 'picture', 3, TRUE, TRUE),
     (1202, 1200, '任务管理', 'PAGE', 'AlgorithmTasks', '/algorithm/tasks', '/algorithm/Tasks', 'algorithm_task', 'operation', 0, TRUE, TRUE),
     (1107, 1200, '场景管理', 'PAGE', 'AlgorithmScenarios', '/algorithm/scenarios', '/algorithm/Scenarios', 'algorithm_catalog', 'grid', 1, TRUE, TRUE),
     (1201, 1200, '分类管理', 'PAGE', 'AlgorithmCategories', '/algorithm/categories', '/algorithm/Categories', 'algorithm_category', 'folder', 2, TRUE, TRUE);
@@ -1398,6 +1400,10 @@ CREATE TABLE algo_scenario (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='算法场景目录';
 CREATE INDEX ix_algo_scenario_updated ON algo_scenario(updated_at, id);
 
+-- System preset for new installations. Parameter defaults are resolved by the scenario contract.
+INSERT INTO algo_scenario (id, scenario_code, name, category, created_by, updated_by)
+SELECT 30001, 'fire_detect', '火焰检测', code, 0, 0 FROM algo_scenario_category WHERE code='ENVIRONMENT';
+
 -- 算法任务/算法任务表.sql
 CREATE TABLE algo_task (
     id BIGINT NOT NULL PRIMARY KEY,
@@ -1453,6 +1459,7 @@ CREATE TABLE algo_task_assignment (
     task_version BIGINT NOT NULL,
     epoch BIGINT NOT NULL,
     node_id VARCHAR(64) CHARACTER SET ascii NOT NULL,
+    node_name_snapshot VARCHAR(96),
     instance_id CHAR(36) CHARACTER SET ascii NOT NULL,
     spec_text MEDIUMTEXT NOT NULL,
     spec_sha256 CHAR(64) CHARACTER SET ascii NOT NULL,
@@ -1548,7 +1555,49 @@ CREATE TABLE algo_task_result (
     run_mode VARCHAR(16) NOT NULL,
     evidence_ref CHAR(36) CHARACTER SET ascii,
     observed_at DATETIME(6) NOT NULL,
+    task_id BIGINT NULL,
+    camera_id BIGINT NULL,
+    run_id VARCHAR(64) NULL,
+    assignment_epoch BIGINT NULL,
+    source_node_id VARCHAR(64) CHARACTER SET ascii NULL,
+    source_node_name VARCHAR(96) NULL,
+    source_instance_id CHAR(36) CHARACTER SET ascii NULL,
+    reason_code VARCHAR(64) NULL,
+    subject_key VARCHAR(128) NULL,
+    confidence DECIMAL(7,6) NULL,
+    model_code VARCHAR(128) NULL,
+    model_sha256 CHAR(64) CHARACTER SET ascii NULL,
+    source_width INT NULL,
+    source_height INT NULL,
+    total_box_count INT NULL,
+    boxes_json JSON NULL,
+    received_at DATETIME(6) NULL,
+    time_source VARCHAR(24) NULL,
+    last_revision INT NULL,
+    annotated_state VARCHAR(24) CHARACTER SET ascii NULL,
+    image_error_code VARCHAR(64) NULL,
+    storage_instance_id BIGINT NULL,
+    bucket VARCHAR(63) NULL,
+    object_key VARCHAR(1024) NULL,
+    image_size_bytes BIGINT NULL,
+    image_sha256 CHAR(64) CHARACTER SET ascii NULL,
+    KEY ix_result_observed (observed_at DESC, event_id ASC),
+    KEY ix_result_camera_observed (camera_id, observed_at DESC, event_id ASC),
+    CONSTRAINT ck_algo_result_confidence CHECK (confidence BETWEEN 0 AND 1),
     CONSTRAINT fk_algo_result_assignment FOREIGN KEY(assignment_id,task_version) REFERENCES algo_task_assignment(id,task_version)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='算法节点上报的检测结果';
+
+-- 算法任务/算法结果修订回执表.sql
+CREATE TABLE IF NOT EXISTS algo_task_result_receipt (
+    event_id CHAR(36) CHARACTER SET ascii NOT NULL,
+    revision INT NOT NULL,
+    operation VARCHAR(24) CHARACTER SET ascii NOT NULL,
+    payload_sha256 CHAR(64) CHARACTER SET ascii NOT NULL,
+    accepted_at DATETIME(6) NOT NULL,
+    PRIMARY KEY (event_id, revision),
+    CONSTRAINT fk_algo_result_receipt_event
+        FOREIGN KEY (event_id) REFERENCES algo_task_result(event_id),
+    CONSTRAINT ck_algo_result_receipt_revision CHECK (revision >= 1)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 ALTER TABLE camera_channel ADD CONSTRAINT fk_camera_default_profile FOREIGN KEY (id,default_preview_profile_id) REFERENCES camera_stream_profile(channel_id,id);

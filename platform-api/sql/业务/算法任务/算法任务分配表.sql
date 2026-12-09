@@ -4,6 +4,7 @@ CREATE TABLE algo_task_assignment (
     task_version BIGINT NOT NULL,
     epoch BIGINT NOT NULL,
     node_id VARCHAR(64) CHARACTER SET ascii NOT NULL,
+    node_name_snapshot VARCHAR(96),
     instance_id CHAR(36) CHARACTER SET ascii NOT NULL,
     spec_text MEDIUMTEXT NOT NULL,
     spec_sha256 CHAR(64) CHARACTER SET ascii NOT NULL,

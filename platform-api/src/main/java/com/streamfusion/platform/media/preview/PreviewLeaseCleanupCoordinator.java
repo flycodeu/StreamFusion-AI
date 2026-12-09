@@ -84,6 +84,19 @@ final class PreviewLeaseCleanupCoordinator {
     }
 
     void release(Lease lease, boolean manual) {
+        release(lease, manual, PreviewDeadline.after(CLEANUP_TIMEOUT));
+    }
+
+    void releaseRejectedOpen(Lease lease) {
+        try {
+            // Finish fast cleanup before the user can retry, within the original create budget.
+            release(lease, false, lease.createDeadline.within(Duration.ofSeconds(2)));
+        } catch (PreviewFailure expired) {
+            closeLater(lease);
+        }
+    }
+
+    private void release(Lease lease, boolean manual, PreviewDeadline deadline) {
         synchronized (lease) {
             lease.closing = true;
             lease.ready = false;
@@ -97,7 +110,6 @@ final class PreviewLeaseCleanupCoordinator {
             lease.cleanupAttempts = Math.min(MAX_CLEANUP_ATTEMPTS, lease.cleanupAttempts + 1);
         }
         try {
-            var deadline = PreviewDeadline.after(CLEANUP_TIMEOUT);
             executor.close(lease.id, deadline);
             synchronized (lease) {
                 lease.cleanupComplete = true;

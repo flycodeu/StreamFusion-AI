@@ -5,6 +5,9 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.streamfusion.platform.camera.config.CameraProperties;
+import com.streamfusion.platform.camera.locator.CameraLocatorConfiguration;
+import com.streamfusion.platform.camera.locator.mapper.CameraLocatorMapper;
+import com.streamfusion.platform.camera.source.CameraCryptoService;
 import com.streamfusion.platform.support.CameraTestSupport;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -15,6 +18,81 @@ import org.springframework.beans.factory.annotation.Autowired;
 
 class CameraSourceIntegrationTest extends CameraTestSupport {
     @Autowired CameraProperties properties;
+    @Autowired CameraCryptoService crypto;
+    @Autowired CameraLocatorMapper locators;
+
+    @Test
+    void portOnlyChangeRebindsLegacyMatchingUrlAndKeepsAnExplicitOverride() throws Exception {
+        var auth = admin();
+        String source = source(auth).path("sourceId").asText();
+        var asset = camera(auth, source, "模拟相机");
+        var rows = asset.path("profiles");
+        var legacy = locators.selectById(rows.get(0).path("streamProfileId").asLong());
+        CameraLocatorConfiguration.write(
+                crypto,
+                legacy,
+                Map.of(
+                        "hostMode",
+                        "EXPLICIT",
+                        "host",
+                        "10.0.1.5",
+                        "port",
+                        554,
+                        "transport",
+                        "TCP",
+                        "encodedPath",
+                        "/legacy%2Fmain",
+                        "rawQuery",
+                        "signature=a%2Bb"));
+        assertThat(locators.updateById(legacy)).isOne();
+        String cameraPath = "/cameras/" + asset.path("cameraId").asText();
+        var fixed = new LinkedHashMap<>(locatorBody("/sub"));
+        fixed.put("hostMode", "EXPLICIT");
+        fixed.put("host", "10.0.1.5");
+        fixed.put("port", 554);
+        write(
+                put(cameraPath + "/profiles/" + rows.get(1).path("streamProfileId").asText()),
+                auth,
+                Map.of("version", "0", "locator", fixed),
+                200);
+        var next =
+                Map.of(
+                        "purpose",
+                        "RTSP",
+                        "scheme",
+                        "rtsp",
+                        "host",
+                        "10.0.1.5",
+                        "port",
+                        8554,
+                        "basePath",
+                        "",
+                        "tlsPolicy",
+                        "SYSTEM_CA",
+                        "authMode",
+                        "NONE");
+        var update = new LinkedHashMap<String, Object>();
+        update.put("version", read("/camera-sources/" + source, auth).path("version").asText());
+        update.put("endpointsUpsert", List.of(next));
+        var rejected = new LinkedHashMap<>(next);
+        rejected.put("scheme", "https");
+        write(
+                put("/camera-sources/" + source),
+                auth,
+                Map.of("version", update.get("version"), "endpointsUpsert", List.of(rejected)),
+                400);
+        assertThat(locators.selectById(legacy.getProfileId()).getConfigCiphertext())
+                .isEqualTo(legacy.getConfigCiphertext());
+        write(put("/camera-sources/" + source), auth, update, 200);
+        var rebound =
+                CameraLocatorConfiguration.read(crypto, locators.selectById(legacy.getProfileId()));
+        assertThat(rebound.path("hostMode").asText()).isEqualTo("SOURCE");
+        assertThat(rebound.path("encodedPath").asText()).isEqualTo("/legacy%2Fmain");
+        assertThat(rebound.path("rawQuery").asText()).isEqualTo("signature=a%2Bb");
+        var sub = read(cameraPath, auth).path("profiles").get(1).path("locatorSummary");
+        assertThat(sub.path("hostMode").asText()).isEqualTo("EXPLICIT");
+        assertThat(sub.path("port").asInt()).isEqualTo(554);
+    }
 
     @Test
     void credentialsAreEncryptedAndOnlyExplicitKeepOrReplacementCanChangeThem() throws Exception {

@@ -608,7 +608,7 @@ class ZlmPreviewRealMediaTest {
         Path journal = directory.resolve("pull-registry-" + owned.id());
         try (var before = new PreviewPullRegistry(journal, json)) {
             before.register(owned, false);
-            before.started(owned);
+            before.settleOpen(owned);
         }
         // An unrelated tuple in the SAME app must survive. Prefix-wide deletion is forbidden.
         var unrelated =

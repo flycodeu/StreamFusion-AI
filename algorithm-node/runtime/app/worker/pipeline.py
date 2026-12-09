@@ -27,7 +27,8 @@ if TYPE_CHECKING:
     import numpy as np
     from numpy.typing import NDArray
 
-    from app.events.engine import EventEngine
+    from app.events.engine import EventEngine, TriggeredEvent
+    from app.evidence.capture_worker import CaptureWorker
     from app.evidence.packager import EvidencePackager
     from app.inference.backends.onnx import OnnxDetectorBackend
     from app.inference.types import DrawPrimitive
@@ -80,6 +81,7 @@ def _process_due_frame(
     tracked_labels_by_model: dict[str, frozenset[str]],
     engine: EventEngine,
     packager: EvidencePackager,
+    capture: CaptureWorker,
     emit_fn: Callable[[dict[str, Any]], None],
     reported_first_running: bool,
     consecutive_infer_errors: dict[str, int] | None = None,
@@ -146,8 +148,7 @@ def _process_due_frame(
             continue
         labels = tracked_labels_by_model.get(mkey, frozenset())
         wants_track_update = any(
-            bindings[bid].model_key == mkey and bid in track_due_set
-            for bid in track_due_bindings
+            bindings[bid].model_key == mkey and bid in track_due_set for bid in track_due_bindings
         )
         if wants_track_update:
             track_maps[mkey] = trackers[mkey].update(
@@ -204,22 +205,6 @@ def _process_due_frame(
         overlays_by_binding[binding_id] = binding_overlays
 
         sample_interval = 1.0 / max(binding.infer_fps, 1e-4)
-        triggered = engine.process(
-            binding_id=binding_id,
-            scenario_code=binding.scenario_code,
-            source_session_id=source_session_id,
-            frame_index=frame_index,
-            pts_sec=pts_sec,
-            observed_at_utc=captured_at_utc,
-            hold_seconds=float(binding.params.get("holdSeconds", 2.0) or 0.0),
-            cooldown_seconds=float(binding.params.get("cooldownSeconds", 60.0) or 0.0),
-            model_code=inf_res.model_code,
-            model_sha256=inf_res.model_sha256,
-            judgments=judgments,
-            evidence_policy=binding.evidence_policy,
-            max_gap_seconds=max(3.0, 2.5 * sample_interval),
-            clear_seconds=max(3.0, 2.0 * sample_interval),
-        )
         if not reported_first_running and inf_res.status == "OK":
             reported_first_running = True
             now_str = utc_now_iso()
@@ -235,23 +220,44 @@ def _process_due_frame(
                     "lastResultAt": frame_ts,
                 }
             )
-        for event in triggered:
+
+        def handover(event: TriggeredEvent) -> bool:
             try:
-                delivery = packager.stage_event(
+                packager.stage_event(
                     event,
                     frame_rgb=infer_rgb,
                     raw_frame_rgb=raw_rgb,
-                    regions=binding.regions,
+                    regions=bindings[event.binding_id].regions,
+                    capture=capture,
+                    on_delivery=lambda delivery: emit_fn({"type": "event", "delivery": delivery}),
                 )
             except Exception as exc:
                 LOG.warning(
-                    "Evidence staging skipped eventId=%s bindingId=%s error=%s",
+                    "Trigger handover failed eventId=%s bindingId=%s error=%s",
                     event.event_id,
-                    binding_id,
+                    event.binding_id,
                     type(exc).__name__,
                 )
-                continue
-            emit_fn({"type": "event", "delivery": delivery})
+                return False
+            return True
+
+        engine.process(
+            binding_id=binding_id,
+            scenario_code=binding.scenario_code,
+            source_session_id=source_session_id,
+            frame_index=frame_index,
+            pts_sec=pts_sec,
+            observed_at_utc=captured_at_utc,
+            hold_seconds=float(binding.params.get("holdSeconds", 2.0) or 0.0),
+            cooldown_seconds=float(binding.params.get("cooldownSeconds", 60.0) or 0.0),
+            model_code=inf_res.model_code,
+            model_sha256=inf_res.model_sha256,
+            judgments=judgments,
+            on_open=handover,
+            evidence_policy=binding.evidence_policy,
+            max_gap_seconds=max(3.0, 2.5 * sample_interval),
+            clear_seconds=max(3.0, 2.0 * sample_interval),
+        )
 
     return overlays_by_binding, reported_first_running, fatal_infer_error
 
@@ -297,10 +303,23 @@ def run_media_pipeline(
         return emit_spec_error(emit_fn, reason, message)
 
     from app.events.engine import EventEngine
+    from app.evidence.capture_worker import CaptureWorker
     from app.evidence.packager import EvidencePackager
     from app.sampling.scheduler import BindingSchedule, SamplingScheduler
+    from app.scenes.registry import requires_subject_tracking
     from app.sources.media import PyAvMediaSource, is_file_source
     from app.tracking.iou_tracker import IoUTracker
+
+    for b in bindings.values():
+        hold_val = float(b.params.get("holdSeconds", 2.0) or 0.0)
+        if requires_subject_tracking(b.scenario_code) and b.track_fps <= 0.0 and hold_val > 0.0:
+            LOG.warning(
+                "Tracking disabled (trackFps=0) on bindingId=%s scenario=%s with holdSeconds=%.2f; "
+                "untracked detections will draw overlays without cross-frame alarm accumulation",
+                b.binding_id,
+                b.scenario_code,
+                hold_val,
+            )
 
     schedules = [
         BindingSchedule(binding_id=b.binding_id, infer_fps=b.infer_fps, track_fps=b.track_fps)
@@ -318,6 +337,7 @@ def run_media_pipeline(
         max_bytes=int(cfg.get("evidenceMaxBytes", 512 * 1024 * 1024)),
     )
 
+    capture = CaptureWorker()
     is_file = is_file_source(stream_url)
     infer_res = parsed_spec.inferenceResolution
     loop_playback = bool(parsed_spec.localSource and parsed_spec.localSource.loopPlayback)
@@ -413,6 +433,7 @@ def run_media_pipeline(
                                 tracked_labels_by_model=tracked_labels_by_model,
                                 engine=engine,
                                 packager=packager,
+                                capture=capture,
                                 emit_fn=emit_fn,
                                 reported_first_running=reported_first_running,
                                 consecutive_infer_errors=consecutive_infer_errors,
@@ -436,9 +457,7 @@ def run_media_pipeline(
 
                         if decision.due_bindings:
                             for bid, b_overlays in overlays_by_binding.items():
-                                b_ttl = max(
-                                    0.6, min(3.0, 1.5 / max(bindings[bid].infer_fps, 0.5))
-                                )
+                                b_ttl = max(0.6, min(3.0, 1.5 / max(bindings[bid].infer_fps, 0.5)))
                                 latest_overlays_by_binding[bid] = (
                                     decoded.pts_sec,
                                     b_overlays,
@@ -452,9 +471,7 @@ def run_media_pipeline(
                                     infer_rgb, merged_overlays, initial_regions, force=True
                                 )
                         elif (
-                            decision.in_window
-                            and preview_pub is not None
-                            and preview_pub.is_due()
+                            decision.in_window and preview_pub is not None and preview_pub.is_due()
                         ):
                             overlays_fresh = merge_fresh_overlays(
                                 latest_overlays_by_binding, decoded.pts_sec
@@ -556,6 +573,7 @@ def run_media_pipeline(
             finally:
                 source.close()
     finally:
+        capture.close()
         if preview_pub is not None:
             if preview_lock is not None and preview_state is not None:
                 with preview_lock:

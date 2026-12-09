@@ -106,26 +106,38 @@ describe('native WebRTC preview adapter', () => {
     expect(callbacks.stream).toHaveBeenCalledTimes(2)
     expect(api.exchangeWebRtc).toHaveBeenCalledOnce()
   })
-  it('preserves diagnostics from HTTP success with an unavailable lease without starting WebRTC', async () => {
-    vi.mocked(api.createPreviewLease).mockResolvedValueOnce({
-      ...lease,
-      leaseId: null,
-      state: 'UNAVAILABLE',
-      reasonCode: 'SOURCE_UNAVAILABLE',
-      receipt: { status: 201, traceId: 'a'.repeat(32), timestamp: '2026-10-17T02:00:00Z' },
-    })
-    await expect(
-      createPreviewPlayer(events()).connect({ channelId: '1', profileId: '2', usage: 'MAIN' }),
-    ).rejects.toMatchObject({
-      code: 'SOURCE_UNAVAILABLE',
-      traceId: 'a'.repeat(32),
-      timestamp: '2026-10-17T02:00:00Z',
-      status: 201,
-    })
-    expect(MockPeer.instances).toHaveLength(0)
-    expect(api.createPreviewLease).toHaveBeenCalledOnce()
-    expect(api.deletePreviewLease).not.toHaveBeenCalled()
-  })
+  it.each([
+    ['SOURCE_UNAVAILABLE', '暂时无法获取相机视频'],
+    ['STREAM_URI_AUTH_REJECTED', '相机拒绝了 RTSP 认证，请核对这台设备的取流账号和密码'],
+    [
+      'SOURCE_CONNECTION_REFUSED',
+      '视频源端口拒绝连接，请确认相机或模拟流已启动，并核对取流地址和端口',
+    ],
+    ['CLEANUP_PENDING', '上一次预览正在后台释放，请稍后重试'],
+  ])(
+    'shows the reason for unavailable %s without starting or closing a lease',
+    async (code, message) => {
+      vi.mocked(api.createPreviewLease).mockResolvedValueOnce({
+        ...lease,
+        leaseId: null,
+        state: 'UNAVAILABLE',
+        reasonCode: code,
+        receipt: { status: 201, traceId: 'a'.repeat(32), timestamp: '2026-10-17T02:00:00Z' },
+      })
+      await expect(
+        createPreviewPlayer(events()).connect({ channelId: '1', profileId: '2', usage: 'MAIN' }),
+      ).rejects.toMatchObject({
+        code,
+        message,
+        traceId: 'a'.repeat(32),
+        timestamp: '2026-10-17T02:00:00Z',
+        status: 201,
+      })
+      expect(MockPeer.instances).toHaveLength(0)
+      expect(api.createPreviewLease).toHaveBeenCalledOnce()
+      expect(api.deletePreviewLease).not.toHaveBeenCalled()
+    },
+  )
   it('keeps unavailable renewal receipt diagnostics and closes the original lease', async () => {
     const callbacks = events(),
       player = createPreviewPlayer(callbacks)

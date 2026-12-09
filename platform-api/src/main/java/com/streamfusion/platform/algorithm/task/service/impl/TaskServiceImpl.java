@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.streamfusion.platform.algorithm.task.mapper.AlgorithmTaskMapper;
 import com.streamfusion.platform.algorithm.task.mapper.TaskAssignmentMapper;
 import com.streamfusion.platform.algorithm.task.mapper.TaskListMapper;
+import com.streamfusion.platform.algorithm.task.mapper.TaskListMapper.CameraOption;
 import com.streamfusion.platform.algorithm.task.mapper.TaskOperationMapper;
 import com.streamfusion.platform.algorithm.task.mapper.TaskVersionMapper;
 import com.streamfusion.platform.algorithm.task.pojo.dto.TaskConfigDto;
@@ -19,15 +20,17 @@ import com.streamfusion.platform.algorithm.task.pojo.vo.TaskDetailVo;
 import com.streamfusion.platform.algorithm.task.pojo.vo.TaskNodeOptionVo;
 import com.streamfusion.platform.algorithm.task.pojo.vo.TaskOperationReceiptVo;
 import com.streamfusion.platform.algorithm.task.pojo.vo.TaskOperationVo;
+import com.streamfusion.platform.algorithm.task.pojo.vo.TaskPageVo;
 import com.streamfusion.platform.algorithm.task.pojo.vo.TaskPublishedVersionVo;
 import com.streamfusion.platform.algorithm.task.pojo.vo.TaskResultVo;
 import com.streamfusion.platform.algorithm.task.pojo.vo.TaskRunVo;
 import com.streamfusion.platform.algorithm.task.pojo.vo.TaskScenarioOptionVo;
-import com.streamfusion.platform.algorithm.task.pojo.vo.TaskSummaryVo;
 import com.streamfusion.platform.algorithm.task.pojo.vo.TaskValidationVo;
 import com.streamfusion.platform.algorithm.task.service.TaskService;
 import com.streamfusion.platform.audit.pojo.dto.AuditContextDto;
 import com.streamfusion.platform.audit.service.AuditService;
+import com.streamfusion.platform.camera.group.CameraGroupTree;
+import com.streamfusion.platform.camera.group.mapper.CameraGroupMapper;
 import com.streamfusion.platform.common.exception.BusinessException;
 import com.streamfusion.platform.common.exception.ErrorCode;
 import com.streamfusion.platform.common.pojo.dto.PageQueryDto;
@@ -37,6 +40,7 @@ import com.streamfusion.platform.common.util.SqlPatterns;
 import com.streamfusion.platform.common.validation.DecimalInput;
 import java.time.Clock;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -61,6 +65,7 @@ public class TaskServiceImpl implements TaskService {
 
     private final TaskLookupService lookup;
     private final TaskListMapper lists;
+    private final CameraGroupMapper cameraGroups;
     private final TaskPublication publication;
     private final TaskAssignments nodes;
     private final AuditService audit;
@@ -72,13 +77,26 @@ public class TaskServiceImpl implements TaskService {
     }
 
     @Override
-    public PageResultVo<TaskSummaryVo> list(TaskQueryDto filter) {
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public TaskPageVo list(TaskQueryDto filter) {
         var p = filter.toPage();
-        var visible = access.cameras().visibility(access.actor(false));
+        var actor = access.actor(false);
+        var tree =
+                filter.getGroupId() == null ? null : new CameraGroupTree(cameraGroups.allBounded());
+        var visible =
+                tree == null
+                        ? access.cameras().visibility(actor)
+                        : access.cameras().visibility(actor, tree);
+        var groupIds =
+                tree == null
+                        ? null
+                        : tree.descendants(
+                                List.of(DecimalInput.id(filter.getGroupId(), "groupId")));
         var f =
                 new TaskQueryDto(
                         search(filter.getKeyword()),
                         filter.getCameraId(),
+                        null,
                         filter.getScenarioId(),
                         search(filter.getCameraName()),
                         search(filter.getScenarioName()),
@@ -86,11 +104,69 @@ public class TaskServiceImpl implements TaskService {
                         filter.getActual(),
                         filter.getNodeId());
         var now = PlatformTime.nowMicros(clock);
-        return new PageResultVo<>(
-                lookup.enrich(lists.list(visible, f, now, filter.getSize(), p.offset())),
+        var count = lists.count(visible, f, groupIds, now);
+        return new TaskPageVo(
+                lookup.enrich(lists.list(visible, f, groupIds, now, filter.getSize(), p.offset())),
                 filter.getPage(),
                 filter.getSize(),
-                lists.count(visible, f, now));
+                count.taskCount(),
+                count.runningCount());
+    }
+
+    @Override
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public PageResultVo<CameraOption> cameraOptions(
+            CameraOptionKind kind, String parentId, String keyword, PageQueryDto page) {
+        var actor = access.actor(false);
+        var window = page.toPage();
+        var now = PlatformTime.nowMicros(clock);
+        var query = keyword == null ? "" : keyword.strip().toLowerCase(Locale.ROOT);
+        if (query.length() > 160) throw TaskRules.invalid("keyword");
+        if (kind == CameraOptionKind.CAMERA) {
+            var visible = access.cameras().visibility(actor);
+            Long parent =
+                    parentId == null
+                            ? null
+                            : "0".equals(parentId)
+                                    ? Long.valueOf(0)
+                                    : Long.valueOf(DecimalInput.id(parentId, "parentId"));
+            var pattern = query.isEmpty() ? null : SqlPatterns.containsPattern(query);
+            return new PageResultVo<>(
+                    lists.cameraOptions(
+                            visible, now, parent, pattern, page.getSize(), window.offset()),
+                    page.getPage(),
+                    page.getSize(),
+                    lists.cameraCount(visible, parent, pattern));
+        }
+        var tree = new CameraGroupTree(cameraGroups.allBounded());
+        var counts = new HashMap<Long, long[]>();
+        for (var group : lists.groupCounts(access.cameras().visibility(actor, tree), now)) {
+            for (long ancestor : tree.ancestors(group.groupId())) {
+                var count = counts.computeIfAbsent(ancestor, ignored -> new long[2]);
+                count[0] += group.taskCount();
+                count[1] += group.runningCount();
+            }
+        }
+        var options =
+                tree.all().stream()
+                        .filter(g -> counts.containsKey(g.getId()))
+                        .filter(g -> g.getName().toLowerCase(Locale.ROOT).contains(query))
+                        .map(
+                                g -> {
+                                    var count = counts.get(g.getId());
+                                    return new CameraOption(
+                                            g.getId().toString(),
+                                            g.getName(),
+                                            Objects.toString(g.getParentId(), null),
+                                            count[0],
+                                            count[1]);
+                                })
+                        .toList();
+        return new PageResultVo<>(
+                options.stream().skip(window.offset()).limit(page.getSize()).toList(),
+                page.getPage(),
+                page.getSize(),
+                options.size());
     }
 
     @Override
@@ -265,7 +341,7 @@ public class TaskServiceImpl implements TaskService {
                 task.setCameraId(camera);
                 task.setStreamProfileId(profileId);
                 task.setName(draft.name());
-                task.setDraftJson(docs.encode(draft));
+                task.setDraftJson(docs.encodeDraft(draft));
                 task.setDesiredState("DRAFT");
                 task.setActualState("STOPPED");
                 task.setCreatedBy(actor.userId());
@@ -279,7 +355,7 @@ public class TaskServiceImpl implements TaskService {
                                 .set(AlgorithmTaskEntity::getCameraId, camera)
                                 .set(AlgorithmTaskEntity::getStreamProfileId, profileId)
                                 .set(AlgorithmTaskEntity::getName, draft.name())
-                                .set(AlgorithmTaskEntity::getDraftJson, docs.encode(draft)));
+                                .set(AlgorithmTaskEntity::getDraftJson, docs.encodeDraft(draft)));
             }
             replaceScenarioReferences(id, 0, draft);
         } else {

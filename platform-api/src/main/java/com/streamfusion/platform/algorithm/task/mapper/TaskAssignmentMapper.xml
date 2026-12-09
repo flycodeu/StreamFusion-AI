@@ -1,12 +1,15 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.streamfusion.platform.algorithm.task.mapper.TaskAssignmentMapper">
-  <select id="eventOwner" resultType="long">
-    SELECT task_id
-    FROM algo_task_assignment
-    WHERE id = #{id} AND task_version = #{version} AND node_id = #{node} AND instance_id = #{instance}
+  <select id="previewRun" resultType="com.streamfusion.platform.algorithm.task.mapper.TaskAssignmentMapper$PreviewRun">
+    SELECT a.node_id,a.run_id,a.spec_text AS spec
+      FROM algo_task t
+      JOIN algo_task_assignment a ON a.task_id=t.id AND a.id=t.active_assignment_id
+        AND a.task_version=t.applied_version
+      JOIN algo_node n ON n.node_id=a.node_id AND n.instance_id=a.instance_id
+      WHERE t.id=#{taskId} AND t.desired_state='RUNNING' AND t.actual_state='RUNNING'
+        AND a.state='RUNNING' AND a.run_id IS NOT NULL AND a.lease_until&gt;#{now}
   </select>
-
   <select id="eventAuthority" resultType="com.streamfusion.platform.algorithm.task.mapper.TaskAssignmentMapper$EventAuthority">
     SELECT started_at AS started, stopped_at AS stopped, lease_until, spec_text AS spec
     FROM algo_task_assignment
@@ -125,9 +128,12 @@
   </update>
 
   <insert id="createAllocation">
-    INSERT INTO algo_task_assignment (id, task_id, task_version, epoch, node_id, instance_id, spec_text,
+    INSERT INTO algo_task_assignment (id, task_id, task_version, epoch, node_id, node_name_snapshot, instance_id, spec_text,
         spec_sha256, state)
-    VALUES (#{id}, #{taskId}, #{version}, #{epoch}, #{node}, #{instance}, #{spec}, #{digest},
+    VALUES (#{id}, #{taskId}, #{version}, #{epoch}, #{node},
+        COALESCE((SELECT display_name FROM algo_node_profile WHERE node_id=#{node}),
+                 (SELECT name FROM algo_node WHERE node_id=#{node})),
+        #{instance}, #{spec}, #{digest},
         'PENDING_SYNC')
   </insert>
 

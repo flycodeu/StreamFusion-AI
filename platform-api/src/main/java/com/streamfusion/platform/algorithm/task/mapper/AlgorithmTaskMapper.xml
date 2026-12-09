@@ -21,6 +21,7 @@
     WHERE id = #{taskId}
       AND active_assignment_id = #{assignmentId}
       AND applied_version = #{version}
+      AND (observed_at IS NULL OR observed_at &lt; #{observed})
       AND desired_state = 'RUNNING'
       AND (observed_at IS NULL OR observed_at&lt;#{observed})
   </update>

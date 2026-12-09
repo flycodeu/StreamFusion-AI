@@ -55,10 +55,13 @@ final class PreviewSharedTranscodes {
             try {
                 pulls.register(entry.input, true);
                 entry.openAttempted = true;
+                var pending = entry.input;
                 entry.input =
-                        media.openTranscodeInput(
-                                upstream, upstream.app(), entry.input.id(), deadline);
-                pulls.started(entry.input);
+                        pulls.openRegistered(
+                                pending,
+                                () ->
+                                        media.openTranscodeInput(
+                                                upstream, upstream.app(), pending.id(), deadline));
                 deadline.check();
                 entry.output =
                         media.transcode(

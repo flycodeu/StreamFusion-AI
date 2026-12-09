@@ -36,7 +36,12 @@ public final class AlgorithmNodeAuthentication extends OncePerRequestFilter {
             errors.write(request, response, ErrorCode.UNAUTHORIZED);
             return;
         }
-        if (request.getContentLengthLong() > 65536
+        boolean resultBatch =
+                request.getRequestURI()
+                        .equals(request.getContextPath() + "/internal/algo/v2/events/batch");
+        long length = request.getContentLengthLong();
+        if ((resultBatch && length < 0)
+                || length > (resultBatch ? 131072 : 65536)
                 || request.getHeader("Transfer-Encoding") != null) {
             errors.write(request, response, ErrorCode.PAYLOAD_TOO_LARGE);
             return;

@@ -77,9 +77,11 @@ public class ScenarioParameterService {
     private ScenarioParameters transportDefaults(String code) {
         boolean phone = "phone_playing".equals(code);
         var rule =
-                !phone && contracts.getScenarioContracts().containsKey(code)
-                        ? HitRule.BOTTOM_CENTER
-                        : HitRule.CENTER;
+                phone
+                                || "fire_detect".equals(code)
+                                || !contracts.getScenarioContracts().containsKey(code)
+                        ? HitRule.CENTER
+                        : HitRule.BOTTOM_CENTER;
         return new ScenarioParameters(0.60, phone ? 180 : 2, 60, rule, null, List.of());
     }
 

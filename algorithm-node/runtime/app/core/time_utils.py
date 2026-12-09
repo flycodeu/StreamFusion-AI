@@ -9,8 +9,10 @@ from typing import Any
 
 def utc_now_iso(dt: datetime | None = None) -> str:
     """Format an aware UTC timestamp in canonical Z-suffixed ISO-8601 form."""
-    target = dt.astimezone(UTC) if dt is not None and dt.tzinfo else (
-        dt.replace(tzinfo=UTC) if dt is not None else datetime.now(UTC)
+    target = (
+        dt.astimezone(UTC)
+        if dt is not None and dt.tzinfo
+        else (dt.replace(tzinfo=UTC) if dt is not None else datetime.now(UTC))
     )
     return target.isoformat().replace("+00:00", "Z")
 

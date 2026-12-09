@@ -6,6 +6,7 @@ import {
   ElEmpty,
   ElInput,
   ElOption,
+  ElPagination,
   ElRadioButton,
   ElRadioGroup,
   ElSelect,
@@ -32,8 +33,10 @@ const data = ref<EventsPayload | null>(null)
 const source = ref<'ALL' | 'LOCAL' | 'PLATFORM'>('ALL')
 const scenario = ref('')
 const taskQuery = ref('')
+const appliedTaskQuery = ref('')
 const page = ref(1)
-const pageSize = 20
+const pageSize = ref(20)
+const pageSizes = [20, 50, 100]
 const loading = ref(false)
 const retryingImageId = ref<string | null>(null)
 const retryingAll = ref(false)
@@ -65,12 +68,12 @@ const hasFailedImages = computed(() =>
   ),
 )
 
-const totalPages = computed(() => {
-  const total = data.value?.total ?? 0
-  return Math.max(1, Math.ceil(total / pageSize))
-})
+function searchTask() {
+  appliedTaskQuery.value = taskQuery.value.trim()
+  void load(1)
+}
 
-async function load(targetPage = page.value): Promise<void> {
+async function load(targetPage = page.value, targetSize = pageSize.value): Promise<void> {
   const token = ++seq
   loading.value = true
   error.value = ''
@@ -79,14 +82,15 @@ async function load(targetPage = page.value): Promise<void> {
       params: {
         source: source.value,
         scenario: scenario.value || undefined,
-        taskId: taskQuery.value.trim() || undefined,
+        taskId: appliedTaskQuery.value || undefined,
         page: targetPage,
-        pageSize,
+        pageSize: targetSize,
       },
     })
     if (token !== seq) return
     data.value = res
     page.value = res.page
+    pageSize.value = res.pageSize
     if (selected.value) {
       const updated = res.items.find((it) => it.eventId === selected.value?.eventId)
       if (updated) selected.value = updated
@@ -193,11 +197,11 @@ onMounted(() => void load(1))
           size="small"
           placeholder="按任务标识筛选"
           style="width: 170px"
-          @keyup.enter="load(1)"
-          @clear="load(1)"
+          @keyup.enter="searchTask"
+          @clear="searchTask"
         >
           <template #append>
-            <ElButton :icon="Search" @click="load(1)" />
+            <ElButton :icon="Search" @click="searchTask" />
           </template>
         </ElInput>
       </div>
@@ -226,7 +230,14 @@ onMounted(() => void load(1))
     />
 
     <section class="sf-card">
-      <ElTable v-loading="loading" :data="data?.items ?? []" border row-key="eventId" style="width: 100%">
+      <ElTable
+        v-loading="loading"
+        :data="data?.items ?? []"
+        border
+        row-key="eventId"
+        max-height="max(280px, calc(100dvh - 290px))"
+        style="width: 100%"
+      >
         <template #empty>
           <ElEmpty :image-size="64" description="暂无节点告警事件记录" />
         </template>
@@ -330,15 +341,19 @@ onMounted(() => void load(1))
         </ElTableColumn>
       </ElTable>
 
-      <div v-if="data && (data.hasPrevious || data.hasNext)" class="sf-pager-row">
-        <ElButton size="small" :disabled="!data.hasPrevious || loading" @click="load(page - 1)">
-          上一页
-        </ElButton>
-        <span class="sf-section-sub">第 {{ page }} / {{ totalPages }} 页</span>
-        <ElButton size="small" :disabled="!data.hasNext || loading" @click="load(page + 1)">
-          下一页
-        </ElButton>
-      </div>
+      <ElPagination
+        v-if="data"
+        class="sf-pager-row"
+        size="small"
+        layout="total, sizes, prev, pager, next, jumper"
+        :current-page="page"
+        :page-size="pageSize"
+        :page-sizes="pageSizes"
+        :total="data.total"
+        :disabled="loading"
+        @update:current-page="(next) => load(next)"
+        @update:page-size="(next) => load(1, next)"
+      />
     </section>
 
     <EventDetailDrawer
@@ -352,6 +367,10 @@ onMounted(() => void load(1))
 </template>
 
 <style scoped>
+.sf-pager-row {
+  flex-wrap: wrap;
+}
+
 .cell-stack {
   display: flex;
   flex-direction: column;

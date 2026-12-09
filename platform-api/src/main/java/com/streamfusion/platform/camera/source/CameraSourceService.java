@@ -11,7 +11,6 @@ import com.streamfusion.platform.camera.driver.registry.CameraAccessAdapterRegis
 import com.streamfusion.platform.camera.driver.registry.StreamLocatorAdapterRegistry;
 import com.streamfusion.platform.camera.driver.spi.CameraAdapterException;
 import com.streamfusion.platform.camera.locator.CameraLocatorConfiguration;
-import com.streamfusion.platform.camera.locator.entity.CameraLocatorEntity;
 import com.streamfusion.platform.camera.locator.mapper.CameraLocatorMapper;
 import com.streamfusion.platform.camera.network.CameraNetworkPolicy;
 import com.streamfusion.platform.camera.protocol.CameraStreamProtocol;
@@ -158,11 +157,19 @@ public class CameraSourceService {
         boolean needsBinding =
                 source.getNetworkPolicyKey() == null
                         && (enabling || upserts != null && !upserts.isEmpty());
-        if (input.getNetworkPolicyKey() != null || !offlineArchive && (moved || needsBinding)) {
-            String key = rules.resolvePolicy(input.getNetworkPolicyKey(), List.of(host));
-            validateLocatorPolicy(sourceId, key);
-            source.setNetworkPolicyKey(key);
-        }
+        boolean resolvePolicy =
+                input.getNetworkPolicyKey() != null || !offlineArchive && (moved || needsBinding);
+        if (resolvePolicy)
+            source.setNetworkPolicyKey(
+                    rules.resolvePolicy(input.getNetworkPolicyKey(), List.of(host)));
+        boolean rtspEndpointMoved =
+                "RTSP".equals(purpose)
+                        && upserts != null
+                        && !upserts.isEmpty()
+                        && (moved
+                                || !Objects.equals(upserts.getFirst().port(), endpoint.getPort()));
+        if (resolvePolicy || rtspEndpointMoved)
+            checkSourceLocators(source, endpoint, rtspEndpointMoved, resolvePolicy);
         var credChange = applyCredentialChanges(sourceId, input, purpose);
         applyEndpointChanges(
                 source,
@@ -238,19 +245,33 @@ public class CameraSourceService {
         return enabling;
     }
 
-    private void validateLocatorPolicy(long sourceId, String policy) {
-        var sourceLocators =
-                locators.selectList(
-                        new LambdaQueryWrapper<CameraLocatorEntity>()
-                                .eq(CameraLocatorEntity::getSourceId, sourceId));
-        for (var locator : sourceLocators) {
+    private void checkSourceLocators(
+            CameraSourceEntity source,
+            CameraEndpointEntity oldEndpoint,
+            boolean rtspEndpointMoved,
+            boolean validatePolicy) {
+        for (var locator : locators.lockSourceLocators(source.getId())) {
             if (!drivers.supports(locator.getLocatorKind())) continue;
             var driver = drivers.required(locator.getLocatorKind());
             if (!driver.requiresLocatorPolicyCheck()) continue;
             try {
-                driver.validateNetworkPolicy(
-                        CameraLocatorConfiguration.read(crypto, locator),
-                        host -> rules.host(host, policy));
+                var config = CameraLocatorConfiguration.read(crypto, locator);
+                // A legacy full URL entered by hand has no import fingerprint. Bind it only
+                // when its entire authority still matches the endpoint being replaced.
+                if (rtspEndpointMoved
+                        && "RTSP".equals(locator.getLocatorKind())
+                        && CameraLocatorConfiguration.legacyExplicit(config)
+                        && oldEndpoint.getHost().equals(config.path("host").textValue())
+                        && oldEndpoint.getPort().equals(config.path("port").intValue())) {
+                    CameraLocatorConfiguration.inheritEndpoint(config);
+                    CameraLocatorConfiguration.write(crypto, locator, config);
+                    locator.setUpdatedAt(now());
+                    if (locators.updateById(locator) != 1)
+                        throw BusinessException.error(ErrorCode.VERSION_CONFLICT);
+                }
+                if (validatePolicy)
+                    driver.validateNetworkPolicy(
+                            config, host -> rules.host(host, source.getNetworkPolicyKey()));
             } catch (CameraAdapterException ex) {
                 throw BusinessException.error(ErrorCode.CONFLICT);
             }

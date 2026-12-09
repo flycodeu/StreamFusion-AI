@@ -12,6 +12,7 @@ os.environ.setdefault("DJANGO_SETTINGS_MODULE", "app.console.settings")
 web = cast(ASGI3Application, get_asgi_application())
 
 from app.diagnostics.logging import configure_logging, restore_logging  # noqa: E402
+from app.event_records.harvester import collect_runtime_events  # noqa: E402
 from app.platform.task_sync.service import synchronize  # noqa: E402
 from app.resources.instance import sampler  # noqa: E402
 from app.supervision.instance import AgentAlreadyRunning, claim_work_directory  # noqa: E402
@@ -52,8 +53,10 @@ async def application(scope: Scope, receive: ASGIReceiveCallable, send: ASGISend
         node.log_retention_days,
     )
     sampler.start()
+    open_ready = asyncio.Event()
+    collector = asyncio.create_task(collect_runtime_events(node, open_ready.set))
     local_sync = asyncio.create_task(supervise_local(node))
-    sync = asyncio.create_task(synchronize(node)) if node.platform_url else None
+    sync = asyncio.create_task(synchronize(node, open_ready)) if node.platform_url else None
     cancelled = False
     try:
         logging.getLogger("streamfusion.lifecycle").info(
@@ -67,7 +70,7 @@ async def application(scope: Scope, receive: ASGIReceiveCallable, send: ASGISend
             cancelled = True
     finally:
         sampler.stop()
-        for bg in (local_sync, sync):
+        for bg in (collector, local_sync, sync):
             if bg is not None:
                 bg.cancel()
                 with suppress(asyncio.CancelledError):

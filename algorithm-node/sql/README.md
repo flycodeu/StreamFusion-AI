@@ -1,6 +1,6 @@
 # 算法节点 SQL
 
-节点 MySQL 有 **17 张表**，统一持久化保存管理账号、权限、会话、审计、迁移记录以及平台来源、活动任务收件箱、本地任务、本地运行态、长期任务历史记录与节点事件双图台账。
+节点 MySQL 有 **18 张表**，统一持久化保存管理账号、权限、会话、审计、迁移记录以及平台来源、活动任务收件箱、本地任务、本地运行态、长期任务历史记录与节点事件双图台账。
 
 | 存储 | 表 | 用途 |
 |---|---|---|
@@ -21,12 +21,17 @@
 | MySQL | [node_event_record](mysql/任务运行/15-节点事件记录.sql) | 节点事件台账与平台幂等发件箱，冻结首次出站报文并跟踪 `evidence_ref` 与重放状态。 |
 | MySQL | [node_event_image](mysql/任务运行/16-节点事件图片.sql) | 节点触发帧原图/标注图逐图索引、SHA-256、SeaweedFS 上传核验与暂存回收时间戳。 |
 | MySQL | [local_task](mysql/任务运行/17-本地任务.sql) | 节点本地独立创建的任务名称、加密视频源、配置快照与期望启停状态。 |
+| MySQL | [node_result_run_origin](mysql/任务运行/18-回传运行归属.sql) | 在启动平台 Worker 前冻结原平台来源、节点实例、配置版本、通道和协商的结果版本，持久记录 RUNNING 回执。 |
+
+## 结果回传升级
+
+已有节点库用 `uv run --locked python manage.py migrate --env prod` 增量升级。平台 v1 注册响应声明 `resultProtocolVersions` 包含 `2.0` 后，新运行按批次先发事件，图片核验后用原事件 ID 发修订 2。升级前待发事件按原 v1 正文重试，只绑定能从旧任务历史唯一核实的原平台；无法核实的记录标记 `ORIGINAL_PLATFORM_UNKNOWN`。补报超过 72 小时标记 `RESULT_REPLAY_EXPIRED`，保留事件与原有图片索引。节点改绑后旧平台的积压不会发送至新平台。
 
 ## 初始化
 
 日常安装和升级，从 `node-agent` 目录执行 `uv run --locked python manage.py migrate --env prod`。首次安装随后执行 `uv run --locked python manage.py createsuperuser --username admin --env prod`。
 
-需要通过 SQL 交付**全新空库**时，从 `algorithm-node` 目录打开 MySQL 客户端执行以下命令。汇总脚本包含 17 张表、外键、索引及 Django 初始元数据，完成后直接创建管理员。已有库继续用 Django 迁移。[完整 MySQL SQL](streamfusion-node-mysql.sql)
+需要通过 SQL 交付**全新空库**时，从 `algorithm-node` 目录打开 MySQL 客户端执行以下命令。汇总脚本包含 18 张表、外键、索引及 Django 初始元数据，完成后直接创建管理员。已有库继续用 Django 迁移。[完整 MySQL SQL](streamfusion-node-mysql.sql)
 
 ```sql
 SOURCE node-agent/sql/00-create-database.sql;

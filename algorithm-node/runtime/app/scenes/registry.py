@@ -37,6 +37,11 @@ def tracked_labels_for_scenario(scenario_code: str) -> frozenset[str]:
     return entry.tracked_labels if entry is not None else frozenset()
 
 
+def requires_subject_tracking(scenario_code: str) -> bool:
+    entry = _SCENARIO_REGISTRY.get(scenario_code)
+    return bool(entry.requires_subject_tracking) if entry is not None else False
+
+
 def validate_scenario_params(scenario_code: str, raw_params: Mapping[str, Any]) -> dict[str, Any]:
     """Validate and normalize binding params using the plugin's declared Pydantic schema."""
     entry = _SCENARIO_REGISTRY.get(scenario_code)

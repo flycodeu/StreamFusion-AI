@@ -123,10 +123,8 @@ class EvidenceModel(BaseModel):
             raise ValueError("取证配置格式无效")
         return {
             "saveRawImage": bool(raw.get("saveRawImage", False)),
-            "saveAnnotatedImage": bool(raw.get("saveAnnotatedImage", True)),
-            "preRecordSeconds": check_int(
-                raw.get("preRecordSeconds"), 0, 0, 300, "告警前录像秒数"
-            ),
+            "saveAnnotatedImage": True,
+            "preRecordSeconds": check_int(raw.get("preRecordSeconds"), 0, 0, 300, "告警前录像秒数"),
             "postRecordSeconds": check_int(
                 raw.get("postRecordSeconds"), 0, 0, 300, "告警后录像秒数"
             ),

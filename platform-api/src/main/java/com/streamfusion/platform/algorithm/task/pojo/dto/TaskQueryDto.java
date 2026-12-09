@@ -19,6 +19,9 @@ public class TaskQueryDto extends PageQueryDto {
     @Schema(description = "相机通道 ID")
     private String cameraId;
 
+    @Schema(description = "相机分组 ID，包含下级分组")
+    private String groupId;
+
     @Schema(description = "场景 ID")
     private String scenarioId;
 

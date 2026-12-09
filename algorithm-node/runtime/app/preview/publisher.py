@@ -442,9 +442,7 @@ class PreviewPublisher:
                         slot.primitives,
                         regions=slot.regions,
                     )
-                    last_annotated_bytes = _fit_rgb_bytes(
-                        annotated_img, self._width, self._height
-                    )
+                    last_annotated_bytes = _fit_rgb_bytes(annotated_img, self._width, self._height)
                     if self._raw_enabled:
                         raw_img = Image.fromarray(slot.frame_rgb, mode="RGB")
                         last_raw_bytes = _fit_rgb_bytes(raw_img, self._width, self._height)

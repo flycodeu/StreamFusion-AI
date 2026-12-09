@@ -152,6 +152,7 @@ class Settings(ProfileSettings):
         return path
 
     platform_token: SecretStr | None = None
+    platform_preview_token: SecretStr | None = None
     node_id: str = ""
     node_name: str = Field(default="", max_length=96)
     scenarios: dict[str, Literal["standard-1", "standard-2", "none-1"]] = Field(

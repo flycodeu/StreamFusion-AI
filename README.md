@@ -2,7 +2,7 @@
 
 StreamFusion AI 是视频接入与运维平台，支持用户与权限、相机档案、设备目录导入、状态巡检、ZLMediaKit WebRTC 预览和 S3 图床。
 
-在平台录入算法节点后，可查看节点上报的模型、场景、可用容量和运行任务。节点接收任务配置并保存到本地数据库，可在节点控制台查看接入来源和执行状态。当前安全帽模型用于联调占位，真实推理与自动告警尚未接入。[节点启动说明](algorithm-node/README.md)
+在平台录入算法节点并对接后，可查看节点上报的模型、场景、可用容量和运行任务，支持下发火焰检测与安全帽检测等算法任务、按相机分组管理任务并打开平台带框实时预览，同时支持识别结果与标注图回传及按相机权限查看。节点端亦支持本地视频/RTSP 任务调试与控制台事件查图。当前平台带框预览连接与节点图床映射通过平台外部配置登记，后续阶段将继续完善节点接入自动化。[节点启动说明](algorithm-node/README.md) · [识别结果与协议配置](contracts/README.md#recognition-results)
 
 [快速开始](#快速开始) · [开发指南](DEVELOPMENT.md) · [StreamFusion Ops](operations/README.md) · [问题反馈](https://github.com/flycodeu/StreamFusion-AI/issues)
 

@@ -105,7 +105,7 @@ public record TaskConfigDto(
 
     public record Evidence(
             @Schema(description = "是否保存原始图像") @NotNull Boolean saveRawImage,
-            @Schema(description = "是否保存标注图像") @NotNull Boolean saveAnnotatedImage,
+            @Schema(description = "标注图始终保存，此字段兼容已有配置") Boolean saveAnnotatedImage,
             @Schema(description = "事件前录像秒数") @NotNull @Min(0) @Max(300) Integer preRecordSeconds,
             @Schema(description = "事件后录像秒数") @NotNull @Min(0) @Max(300)
                     Integer postRecordSeconds) {}

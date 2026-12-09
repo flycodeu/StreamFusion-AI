@@ -29,6 +29,9 @@ class TaskDocumentsTest {
                 }
                 """;
         var draft = docs.readDraft(legacy);
+        assertThat(draft.evidence().saveAnnotatedImage()).isTrue();
+        assertThat(docs.readSnapshot(legacy).at("/evidence/saveAnnotatedImage").asBoolean())
+                .isFalse();
         assertThat(draft.inferenceResolution()).isNotNull();
         assertThat(draft.inferenceResolution().width()).isEqualTo(960);
         assertThat(draft.inferenceResolution().height()).isEqualTo(540);

@@ -18,6 +18,8 @@ import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.PositiveOrZero;
 import java.security.Principal;
+import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.CacheControl;
@@ -42,9 +44,10 @@ public class AlgorithmNodeController {
 
     @Operation(summary = "注册节点实例")
     @PostMapping("/nodes/register")
-    public R<Void> register(Principal node, @Valid @RequestBody NodeRegistrationDto request) {
+    public R<Map<String, List<String>>> register(
+            Principal node, @Valid @RequestBody NodeRegistrationDto request) {
         service.register(node.getName(), request);
-        return R.success();
+        return R.success(Map.of("resultProtocolVersions", List.of("2.0")));
     }
 
     @Operation(summary = "节点实例优雅下线")

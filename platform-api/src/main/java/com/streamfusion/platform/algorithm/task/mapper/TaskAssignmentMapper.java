@@ -10,18 +10,16 @@ import org.apache.ibatis.annotations.Param;
 
 @Mapper
 public interface TaskAssignmentMapper {
+    record PreviewRun(String nodeId, String runId, String spec) {}
+
+    PreviewRun previewRun(@Param("taskId") long taskId, @Param("now") LocalDateTime now);
+
     record LatestAssignment(long id, long epoch, String nodeId, String instanceId) {}
 
     record EventAuthority(
             LocalDateTime started, LocalDateTime stopped, LocalDateTime leaseUntil, String spec) {}
 
     LatestAssignment latest(@Param("taskId") long taskId);
-
-    List<Long> eventOwner(
-            @Param("id") long id,
-            @Param("version") long version,
-            @Param("node") String node,
-            @Param("instance") String instance);
 
     List<EventAuthority> eventAuthority(
             @Param("taskId") long taskId,

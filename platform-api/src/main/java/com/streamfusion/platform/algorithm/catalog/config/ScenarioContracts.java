@@ -14,7 +14,13 @@ import org.springframework.stereotype.Component;
 @Setter
 public class ScenarioContracts {
     private Map<String, String> scenarioContracts =
-            Map.of("helmet_missing", "standard-1", "phone_playing", "standard-1");
+            Map.of(
+                    "fire_detect",
+                    "standard-1",
+                    "helmet_missing",
+                    "standard-1",
+                    "phone_playing",
+                    "standard-1");
 
     @PostConstruct
     void validate() {

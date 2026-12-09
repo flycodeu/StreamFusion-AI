@@ -52,6 +52,7 @@ class EventPlatformState(StrEnum):
 
 
 class ImageStorageState(StrEnum):
+    CAPTURING = "CAPTURING"
     STAGED = "STAGED"
     VERIFIED = "VERIFIED"
     FAILED = "FAILED"

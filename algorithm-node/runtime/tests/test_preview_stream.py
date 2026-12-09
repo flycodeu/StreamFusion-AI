@@ -228,6 +228,33 @@ def test_preview_leases_propagate_zlm_target_and_handle_completed(tmp_path: Path
         )
         assert client.delete(f"/internal/runtime/v1/runs/{off_id}").status_code == 200
 
+        always_payload = _sample_run_payload(mode="ALWAYS")
+        always_id = str(always_payload["runId"])
+        always_payload["previewTarget"] = {
+            "pushBaseUrl": "rtsp://127.0.0.1:9554/startup-output",
+            "ffmpegBin": "ffmpeg",
+        }
+        assert client.post("/internal/runtime/v1/runs", json=always_payload).status_code == 201
+        _wait_running(client, always_id)
+        always = client.post(
+            f"/internal/runtime/v1/runs/{always_id}/preview/lease",
+            json={"viewerId": "viewer-always", "pushBaseUrl": "rtsp://127.0.0.1:8554/ignored"},
+        ).json()
+        assert always["publishBaseUrl"] == "rtsp://127.0.0.1:9554/startup-output"
+        assert always["app"] == "startup-output"
+        assert (
+            client.delete(
+                f"/internal/runtime/v1/runs/{always_id}/preview/lease/viewer-always"
+            ).status_code
+            == 200
+        )
+        assert client.delete(f"/internal/runtime/v1/runs/{always_id}").status_code == 200
+        if cmd_log.exists():
+            assert all(
+                json.loads(line).get("type") != "preview"
+                for line in cmd_log.read_text(encoding="utf8").splitlines()
+            )
+
         # 2. ON_DEMAND mode -> passes pushBaseUrl + ffmpegBin and returns ZLM app/stream ids
         od_payload = _sample_run_payload(mode="ON_DEMAND", raw_enabled=True)
         od_id = str(od_payload["runId"])
@@ -250,9 +277,19 @@ def test_preview_leases_propagate_zlm_target_and_handle_completed(tmp_path: Path
         assert body["app"] == "algo-preview"
         assert body["streamId"] == od_id
         assert body["rawStreamId"] == f"{od_id}_raw"
+        assert body["publishBaseUrl"] == "rtsp://127.0.0.1:8554/algo-preview"
+
+        l2 = client.post(
+            f"/internal/runtime/v1/runs/{od_id}/preview/lease",
+            json={"viewerId": "viewer-b", "pushBaseUrl": "rtsp://127.0.0.1:9554/ignored"},
+        )
+        assert l2.status_code == 200
+        assert l2.json()["publishBaseUrl"] == body["publishBaseUrl"]
 
         r1 = client.delete(f"/internal/runtime/v1/runs/{od_id}/preview/lease/viewer-a")
-        assert r1.status_code == 200 and r1.json()["activeViewers"] == 0
+        assert r1.status_code == 200 and r1.json()["activeViewers"] == 1
+        r2 = client.delete(f"/internal/runtime/v1/runs/{od_id}/preview/lease/viewer-b")
+        assert r2.status_code == 200 and r2.json()["activeViewers"] == 0
 
         deadline = time.monotonic() + 3.0
         preview_cmds: list[dict[str, object]] = []
@@ -270,4 +307,17 @@ def test_preview_leases_propagate_zlm_target_and_handle_completed(tmp_path: Path
         assert preview_cmds[0]["pushBaseUrl"] == "rtsp://127.0.0.1:8554/algo-preview"
         assert preview_cmds[0]["ffmpegBin"] == "ffmpeg"
         assert preview_cmds[-1]["enabled"] is False
+        assert len(preview_cmds) == 2
+        next_view = client.post(
+            f"/internal/runtime/v1/runs/{od_id}/preview/lease",
+            json={"viewerId": "viewer-next", "pushBaseUrl": "rtsp://127.0.0.1:9554/next-output"},
+        ).json()
+        assert next_view["publishBaseUrl"] == "rtsp://127.0.0.1:9554/next-output"
+        assert next_view["app"] == "next-output"
+        assert (
+            client.delete(
+                f"/internal/runtime/v1/runs/{od_id}/preview/lease/viewer-next"
+            ).status_code
+            == 200
+        )
         assert client.delete(f"/internal/runtime/v1/runs/{od_id}").status_code == 200

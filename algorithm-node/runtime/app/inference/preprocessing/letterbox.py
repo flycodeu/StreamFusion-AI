@@ -108,9 +108,7 @@ def letterbox_rgb(
     left = (dst_width - new_w) // 2
     top = (dst_height - new_h) // 2
 
-    canvas: NDArray[np.uint8] = np.full(
-        (dst_height, dst_width, 3), fill_value, dtype=np.uint8
-    )
+    canvas: NDArray[np.uint8] = np.full((dst_height, dst_width, 3), fill_value, dtype=np.uint8)
     if new_w == src_width and new_h == src_height:
         resized = image_rgb
     else:

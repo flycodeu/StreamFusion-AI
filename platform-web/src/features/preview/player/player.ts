@@ -63,7 +63,7 @@ export function offerExcludesH265(sdp: string): boolean {
   return names.includes('H264') && !names.includes('H265') && !names.includes('HEVC')
 }
 
-function gatherIce(peer: RTCPeerConnection): Promise<void> {
+export function gatherIce(peer: RTCPeerConnection): Promise<void> {
   if (peer.iceGatheringState === 'complete') return Promise.resolve()
   return new Promise((resolve) => {
     const finish = () => {

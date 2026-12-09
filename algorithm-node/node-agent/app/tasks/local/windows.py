@@ -225,14 +225,10 @@ def compute_windows(
                 continue
             try:
                 sd_s = (
-                    parse_shutdown_dt(str(sd.get("start") or ""))
-                    .replace(tzinfo=tz)
-                    .astimezone(UTC)
+                    parse_shutdown_dt(str(sd.get("start") or "")).replace(tzinfo=tz).astimezone(UTC)
                 )
                 sd_e = (
-                    parse_shutdown_dt(str(sd.get("end") or ""))
-                    .replace(tzinfo=tz)
-                    .astimezone(UTC)
+                    parse_shutdown_dt(str(sd.get("end") or "")).replace(tzinfo=tz).astimezone(UTC)
                 )
             except ValueError:
                 continue
@@ -289,6 +285,5 @@ def compute_windows(
         observations = allowed
 
     return [
-        {"start": utc_now_iso(s_dt), "end": utc_now_iso(e_dt)}
-        for s_dt, e_dt in observations[:128]
+        {"start": utc_now_iso(s_dt), "end": utc_now_iso(e_dt)} for s_dt, e_dt in observations[:128]
     ]

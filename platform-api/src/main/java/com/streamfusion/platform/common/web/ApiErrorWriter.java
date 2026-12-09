@@ -38,7 +38,8 @@ public final class ApiErrorWriter {
                 || matchesModule(uri, context + "/departments")
                 || matchesModule(uri, context + "/home")
                 || matchesModule(uri, context + "/inspection-nodes")
-                || matchesModule(uri, context + "/internal/algo/v1");
+                || matchesModule(uri, context + "/internal/algo/v1")
+                || matchesModule(uri, context + "/internal/algo/v2");
     }
 
     private static boolean matchesModule(String uri, String module) {

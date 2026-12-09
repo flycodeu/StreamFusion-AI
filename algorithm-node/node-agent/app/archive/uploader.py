@@ -131,9 +131,7 @@ def process_pending_images(
                 attempts = int(image.retry_count) + 1
                 terminal = attempts >= MAX_IMAGE_RETRIES
                 backoff_sec = min(120, 5 * (2 ** max(0, attempts - 1)))
-                next_at = (
-                    None if terminal else datetime.now(UTC) + timedelta(seconds=backoff_sec)
-                )
+                next_at = None if terminal else datetime.now(UTC) + timedelta(seconds=backoff_sec)
                 next_state = (
                     ImageStorageState.FAILED.value if terminal else ImageStorageState.STAGED.value
                 )

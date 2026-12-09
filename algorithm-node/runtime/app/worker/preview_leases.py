@@ -38,26 +38,21 @@ def register_preview_viewer(
 
     next_push = current_push_base_url
     next_ffmpeg = current_ffmpeg_bin
-    target_updated = False
-    if isinstance(push_base_url, str) and push_base_url.strip():
-        clean_push = push_base_url.strip()
-        if current_push_base_url != clean_push:
-            next_push = clean_push
-            target_updated = True
-    if isinstance(ffmpeg_bin, str) and ffmpeg_bin.strip():
-        clean_ffmpeg = ffmpeg_bin.strip()
-        if current_ffmpeg_bin != clean_ffmpeg:
-            next_ffmpeg = clean_ffmpeg
-            target_updated = True
-
     vid = (viewer_id or uuid4().hex[:16]).strip()
+    starts_on_demand = mode == "ON_DEMAND" and not viewers
+    if starts_on_demand:
+        if isinstance(push_base_url, str) and push_base_url.strip():
+            next_push = push_base_url.strip()
+        if isinstance(ffmpeg_bin, str) and ffmpeg_bin.strip():
+            next_ffmpeg = ffmpeg_bin.strip()
+    app_name = next_push.rstrip("/").rsplit("/", 1)[-1] if next_push else "algo-preview"
+
     existing_timer = viewers.pop(vid, None)
     if existing_timer is not None:
         existing_timer.cancel()
-    was_empty = len(viewers) == 0
     viewers[vid] = loop.call_later(ttl, on_expire, run_id, vid)
 
-    should_send_cmd = (mode == "ON_DEMAND" and was_empty) or target_updated
+    should_send_cmd = starts_on_demand
     cmd_payload: dict[str, Any] = {}
     if should_send_cmd:
         cmd_payload = {
@@ -75,9 +70,10 @@ def register_preview_viewer(
         rawEnabled=raw_enabled,
         activeViewers=len(viewers),
         expiresAt=expires_at,
-        app="algo-preview",
+        app=app_name,
         streamId=run_id,
         rawStreamId=f"{run_id}_raw" if raw_enabled else None,
+        publishBaseUrl=next_push,
     )
     return lease, should_send_cmd, cmd_payload, next_push, next_ffmpeg
 
@@ -93,4 +89,4 @@ def unregister_preview_viewer(
         timer.cancel()
     remaining = len(viewers)
     mode, _raw_enabled, _fps = parse_preview_config(spec)
-    return remaining, (mode == "ON_DEMAND" and remaining == 0)
+    return remaining, (timer is not None and mode == "ON_DEMAND" and remaining == 0)

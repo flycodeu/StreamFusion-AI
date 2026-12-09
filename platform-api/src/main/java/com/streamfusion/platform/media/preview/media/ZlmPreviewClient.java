@@ -87,12 +87,18 @@ final class ZlmPreviewClient {
             }
             if (response.statusCode() != 200) throw new PreviewFailure("ZLM_UNAVAILABLE");
             JsonNode value = json.readTree(response.body());
-            if (value == null || !value.has("code") || value.path("code").asInt(-1) != 0) {
+            if (value == null
+                    || !value.path("code").isIntegralNumber()
+                    || !value.path("code").canConvertToInt())
+                throw new PreviewFailure("ZLM_INVALID_RESPONSE");
+            if (value.path("code").intValue() != 0) {
+                String reason = rejectionReason(api, value.path("msg").asText().trim(), signal);
                 LOG.warn(
-                        "Preview media request rejected action={} responseCode={}",
+                        "Preview media request rejected action={} responseCode={} reasonCode={}",
                         api,
-                        value == null ? -1 : value.path("code").asInt(-1));
-                throw new PreviewFailure(signal ? "SIGNAL_REJECTED" : "ZLM_REQUEST_FAILED");
+                        value.path("code").intValue(),
+                        reason);
+                throw new PreviewFailure(reason);
             }
             return value;
         } catch (InterruptedException ex) {
@@ -107,6 +113,18 @@ final class ZlmPreviewClient {
         } finally {
             future.cancel(true);
         }
+    }
+
+    private static String rejectionReason(String api, String message, boolean signal) {
+        if ("addStreamProxy".equals(api)) {
+            if (message.equalsIgnoreCase("Unknown system error -10061")
+                    || message.equalsIgnoreCase("Connection refused"))
+                return "SOURCE_CONNECTION_REFUSED";
+            if (message.matches(
+                    "(?i)(?:(?:OPTIONS|DESCRIBE|SETUP|PLAY)\\s*:\\s*)?401\\s+Unauthorized"))
+                return "STREAM_URI_AUTH_REJECTED";
+        }
+        return signal ? "SIGNAL_REJECTED" : "ZLM_REQUEST_FAILED";
     }
 
     private static String form(Map<String, String> params) {

@@ -154,8 +154,11 @@ public final class LocalPreviewExecutor implements PreviewExecutor {
                 // Record the exact tuple before mutation, even for unknown network outcomes.
                 pulls.register(shared.stream, false);
                 shared.openAttempted = true;
-                shared.stream = media.open(runtime, app, shared.stream.id(), source, deadline);
-                pulls.started(shared.stream);
+                var pending = shared.stream;
+                shared.stream =
+                        pulls.openRegistered(
+                                pending,
+                                () -> media.open(runtime, app, pending.id(), source, deadline));
                 checkpoint.run();
                 shared.opened.complete(shared.stream);
             } catch (RuntimeException failure) {
@@ -212,8 +215,10 @@ public final class LocalPreviewExecutor implements PreviewExecutor {
             pulls.register(pending, true);
             viewer.stream = pending;
         }
-        var stream = media.openViewer(upstream, app, id, deadline);
-        pulls.started(stream);
+        var input = upstream;
+        var stream =
+                pulls.openRegistered(
+                        viewer.stream, () -> media.openViewer(input, app, id, deadline));
         synchronized (viewer) {
             viewer.stream = stream;
         }

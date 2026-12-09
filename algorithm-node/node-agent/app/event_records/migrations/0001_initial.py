@@ -5,7 +5,6 @@ from django.db import migrations, models
 
 
 class Migration(migrations.Migration):
-
     initial = True
 
     dependencies = []
@@ -113,9 +112,7 @@ class Migration(migrations.Migration):
                     )
                 ],
                 "constraints": [
-                    models.UniqueConstraint(
-                        fields=("event", "kind"), name="uq_node_evt_img_kind"
-                    )
+                    models.UniqueConstraint(fields=("event", "kind"), name="uq_node_evt_img_kind")
                 ],
             },
         ),

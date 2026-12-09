@@ -37,10 +37,31 @@ class TaskDocuments {
 
     TaskConfigDto readDraft(String value) {
         try {
-            return json.treeToValue(readSnapshot(value), TaskConfigDto.class);
+            var draft = readSnapshot(value);
+            requireDraftAnnotations(draft);
+            return json.treeToValue(draft, TaskConfigDto.class);
         } catch (JsonProcessingException ex) {
             throw new IllegalStateException(ex);
         }
+    }
+
+    String encodeDraft(TaskConfigDto config) {
+        var draft = json.valueToTree(config);
+        requireDraftAnnotations(draft);
+        return encode(draft);
+    }
+
+    private static void requireDraftAnnotations(JsonNode draft) {
+        requireAnnotatedImage(draft.path("evidence"));
+        draft.path("scenarios").forEach(scene -> requireAnnotatedImage(scene.path("evidence")));
+    }
+
+    private static void requireAnnotatedImage(JsonNode evidence) {
+        if (evidence instanceof ObjectNode policy) policy.put("saveAnnotatedImage", true);
+    }
+
+    ObjectNode evidence(TaskConfigDto.Evidence config) {
+        return json.<ObjectNode>valueToTree(config).put("saveAnnotatedImage", true);
     }
 
     JsonNode readSnapshot(String value) {

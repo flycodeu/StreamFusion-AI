@@ -148,8 +148,9 @@ describe('算法场景与任务页初始渲染', () => {
     expect(html).toContain('检测结果')
     expect(html).toContain('卡片')
     expect(html).toContain('列表')
-    expect(html).toContain('期望状态')
-    expect(html).toContain('实际状态')
+    expect(html).toContain('运行状态')
+    expect(html).not.toContain('版本同步')
+    expect(html).not.toContain('最近汇报')
   })
 
   it('扩展参数在场景定义态下渲染双行卡片与行内报错，在任务态下高亮自定义项', async () => {

@@ -92,10 +92,7 @@ class _MonotonicPtsNormalizer:
             self.last_pts_sec = 0.0
             return 0.0
 
-        if (
-            self.last_raw_pts is not None
-            and raw_pts < self.last_raw_pts - self._rollback_threshold
-        ):
+        if self.last_raw_pts is not None and raw_pts < self.last_raw_pts - self._rollback_threshold:
             LOG.warning(
                 "Media PTS reset/wrap detected (prev=%.3f next=%.3f); rebasing offset at %.3fs",
                 self.last_raw_pts,

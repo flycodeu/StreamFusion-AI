@@ -16,10 +16,10 @@ import {
   vLoading,
 } from 'element-plus'
 import {
-  CopyDocument,
   Document,
   Edit,
   Refresh,
+  VideoCamera,
   VideoPause,
   VideoPlay,
 } from '@element-plus/icons-vue'
@@ -60,6 +60,8 @@ const props = defineProps<{
   versions: PublishedVersion[]
   nodes: NodeOption[]
   loading?: boolean
+  canPreview?: boolean
+  canLivePreview?: boolean
   error?: unknown
 }>()
 
@@ -69,9 +71,10 @@ const emit = defineEmits<{
   edit: [task: Task]
   toggleRun: [task: Task, op: 'start' | 'stop']
   openResults: [task: Task]
+  preview: [task: Task]
 }>()
 
-const activeTab = ref<'runs' | 'config' | 'versions'>('runs')
+const activeTab = ref<'config' | 'advanced'>('config')
 const selectedVersion = ref<string>('')
 
 const nodeMap = computed(() => Object.fromEntries(props.nodes.map((n) => [n.id, n.name])))
@@ -104,7 +107,7 @@ watch(
 watch(
   () => props.modelValue,
   (open) => {
-    if (open) activeTab.value = 'runs'
+    if (open) activeTab.value = 'config'
   },
 )
 
@@ -172,18 +175,7 @@ async function copyText(text: string) {
           <div class="summary-card__identity">
             <h3>{{ info.task.name }}</h3>
             <div class="summary-card__meta">
-              <button
-                type="button"
-                class="copy-pill sf-mono"
-                title="点击复制任务 ID"
-                @click="copyText(info.task.id)"
-              >
-                <span>ID {{ info.task.id }}</span>
-                <CopyDocument class="copy-pill__icon" />
-              </button>
-              <span class="meta-dot">·</span>
               <span>{{ info.task.cameraName }}</span>
-              <span class="sf-mono meta-muted">({{ info.task.cameraId }})</span>
             </div>
           </div>
 
@@ -212,6 +204,14 @@ async function copyText(text: string) {
               启动
             </ElButton>
             <ElButton size="small" :icon="Edit" @click="emit('edit', info.task)">编辑</ElButton>
+            <ElButton
+              v-if="canPreview || canLivePreview"
+              size="small"
+              :icon="VideoCamera"
+              @click="emit('preview', info.task)"
+            >
+              {{ canLivePreview ? '带框预览' : '相机预览' }}
+            </ElButton>
             <ElButton size="small" :icon="Document" @click="emit('openResults', info.task)">
               检测结果
             </ElButton>
@@ -232,27 +232,6 @@ async function copyText(text: string) {
               {{ statusLabel(info.task.actualState) }}
             </ElTag>
           </div>
-
-          <div class="metric-item">
-            <span class="metric-item__label">发布 / 节点已生效</span>
-            <div class="metric-version">
-              <span class="sf-mono">
-                {{
-                  info.task.publishedVersion === '0' ? '未发布' : 'v' + info.task.publishedVersion
-                }}
-                /
-                {{ info.task.appliedVersion ? 'v' + info.task.appliedVersion : '—' }}
-              </span>
-              <ElTag v-if="hasPendingSync" size="small" type="warning" effect="plain">待同步</ElTag>
-            </div>
-          </div>
-
-          <div class="metric-item">
-            <span class="metric-item__label">最近有效汇报</span>
-            <span class="metric-time">
-              {{ info.task.observedAt ? formatDateTime(info.task.observedAt) : '暂无汇报' }}
-            </span>
-          </div>
         </div>
 
         <ElAlert
@@ -269,49 +248,7 @@ async function copyText(text: string) {
 
       <!-- Detail Tabs -->
       <ElTabs v-model="activeTab" class="detail-tabs">
-        <!-- Tab 1: 运行记录 -->
-        <ElTabPane label="运行记录" name="runs">
-          <ElTable v-loading="loading" :data="runs" border empty-text="暂无节点分配与运行记录">
-            <ElTableColumn label="算力节点" min-width="150">
-              <template #default="{ row }">
-                <div class="cell-primary">{{ nodeMap[row.nodeId] || row.nodeId }}</div>
-                <div v-if="nodeMap[row.nodeId]" class="table-secondary sf-mono">
-                  {{ row.nodeId }}
-                </div>
-              </template>
-            </ElTableColumn>
-            <ElTableColumn label="版本 / 序号" width="110">
-              <template #default="{ row }">
-                <span class="sf-mono">v{{ row.taskVersion }} · #{{ row.epoch }}</span>
-              </template>
-            </ElTableColumn>
-            <ElTableColumn label="节点回执" width="130">
-              <template #default="{ row }">
-                <ElTag :type="actualStatusTag(row.state)" effect="plain" size="small">
-                  {{ statusLabel(row.state) }}
-                </ElTag>
-              </template>
-            </ElTableColumn>
-            <ElTableColumn label="说明" min-width="140" show-overflow-tooltip>
-              <template #default="{ row }">{{ row.reasonCode || '—' }}</template>
-            </ElTableColumn>
-            <ElTableColumn label="开始 / 停止时间" min-width="165">
-              <template #default="{ row }">
-                <div>{{ row.startedAt ? formatDateTime(row.startedAt) : '—' }}</div>
-                <div v-if="row.stoppedAt" class="table-secondary">
-                  止 {{ formatDateTime(row.stoppedAt) }}
-                </div>
-              </template>
-            </ElTableColumn>
-            <ElTableColumn prop="runId" label="运行 ID" min-width="140" show-overflow-tooltip>
-              <template #default="{ row }">
-                <span class="sf-mono">{{ row.runId || '—' }}</span>
-              </template>
-            </ElTableColumn>
-          </ElTable>
-        </ElTabPane>
-
-        <ElTabPane label="草稿配置" name="config">
+        <ElTabPane label="任务配置" name="config">
           <ElDescriptions :column="2" border class="overview-desc">
             <ElDescriptionsItem label="运行方式">
               {{ info.draft.runMode === 'SHADOW' ? '试运行' : '正式运行' }}
@@ -352,7 +289,7 @@ async function copyText(text: string) {
               {{
                 [
                   info.draft.evidence.saveRawImage ? '原图' : null,
-                  info.draft.evidence.saveAnnotatedImage ? '标注图' : null,
+                  '标注图',
                   info.draft.evidence.preRecordSeconds
                     ? `前录 ${info.draft.evidence.preRecordSeconds}s`
                     : null,
@@ -437,8 +374,78 @@ async function copyText(text: string) {
           </ElTable>
         </ElTabPane>
 
-        <!-- Tab 3: 历史发布版本 -->
-        <ElTabPane label="发布快照" name="versions">
+        <ElTabPane label="高级信息" name="advanced" lazy>
+          <ElDescriptions border :column="2">
+            <ElDescriptionsItem label="任务 ID">
+              {{ info.task.id }}
+              <ElButton link type="primary" @click="copyText(info.task.id)">复制</ElButton>
+            </ElDescriptionsItem>
+            <ElDescriptionsItem label="通道 ID">{{ info.task.cameraId }}</ElDescriptionsItem>
+          </ElDescriptions>
+          <div class="summary-metrics">
+            <div class="metric-item">
+              <span class="metric-item__label">发布 / 节点已生效</span>
+              <div class="metric-version">
+                <span class="sf-mono">
+                  {{
+                    info.task.publishedVersion === '0' ? '未发布' : 'v' + info.task.publishedVersion
+                  }}
+                  /
+                  {{ info.task.appliedVersion ? 'v' + info.task.appliedVersion : '—' }}
+                </span>
+                <ElTag v-if="hasPendingSync" size="small" type="warning" effect="plain"
+                  >待同步</ElTag
+                >
+              </div>
+            </div>
+
+            <div class="metric-item">
+              <span class="metric-item__label">最近有效汇报</span>
+              <span class="metric-time">
+                {{ info.task.observedAt ? formatDateTime(info.task.observedAt) : '暂无汇报' }}
+              </span>
+            </div>
+          </div>
+          <h3>运行记录</h3>
+          <ElTable v-loading="loading" :data="runs" border empty-text="暂无节点分配与运行记录">
+            <ElTableColumn label="算力节点" min-width="150">
+              <template #default="{ row }">
+                <div class="cell-primary">{{ nodeMap[row.nodeId] || row.nodeId }}</div>
+                <div v-if="nodeMap[row.nodeId]" class="table-secondary sf-mono">
+                  {{ row.nodeId }}
+                </div>
+              </template>
+            </ElTableColumn>
+            <ElTableColumn label="版本 / 序号" width="110">
+              <template #default="{ row }">
+                <span class="sf-mono">v{{ row.taskVersion }} · #{{ row.epoch }}</span>
+              </template>
+            </ElTableColumn>
+            <ElTableColumn label="节点回执" width="130">
+              <template #default="{ row }">
+                <ElTag :type="actualStatusTag(row.state)" effect="plain" size="small">
+                  {{ statusLabel(row.state) }}
+                </ElTag>
+              </template>
+            </ElTableColumn>
+            <ElTableColumn label="说明" min-width="140" show-overflow-tooltip>
+              <template #default="{ row }">{{ row.reasonCode || '—' }}</template>
+            </ElTableColumn>
+            <ElTableColumn label="开始 / 停止时间" min-width="165">
+              <template #default="{ row }">
+                <div>{{ row.startedAt ? formatDateTime(row.startedAt) : '—' }}</div>
+                <div v-if="row.stoppedAt" class="table-secondary">
+                  止 {{ formatDateTime(row.stoppedAt) }}
+                </div>
+              </template>
+            </ElTableColumn>
+            <ElTableColumn prop="runId" label="运行 ID" min-width="140" show-overflow-tooltip>
+              <template #default="{ row }">
+                <span class="sf-mono">{{ row.runId || '—' }}</span>
+              </template>
+            </ElTableColumn>
+          </ElTable>
+          <h3>发布快照</h3>
           <div v-if="versions.length" class="versions-pane">
             <div class="version-pills">
               <button
@@ -452,7 +459,11 @@ async function copyText(text: string) {
                 发布版本 v{{ v.taskVersion }}
               </button>
             </div>
-            <JsonInspector v-if="activeVersionObj" :value="activeVersionObj.configuration" />
+            <JsonInspector
+              v-if="activeVersionObj"
+              :value="activeVersionObj.configuration"
+              :initially-expanded="false"
+            />
           </div>
           <ElEmpty v-else :image-size="60" description="此任务尚未发布过版本" />
         </ElTabPane>
@@ -507,36 +518,6 @@ async function copyText(text: string) {
   gap: 6px;
   font-size: var(--sf-fs-sub);
   color: var(--sf-text-secondary);
-}
-
-.copy-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 2px 8px;
-  border-radius: var(--sf-radius-pill);
-  border: 1px solid var(--sf-border);
-  background: var(--sf-surface);
-  color: var(--sf-text-regular);
-  cursor: pointer;
-}
-
-.copy-pill:hover {
-  border-color: var(--sf-primary);
-  color: var(--sf-primary);
-}
-
-.copy-pill__icon {
-  width: 12px;
-  height: 12px;
-}
-
-.meta-dot {
-  color: var(--sf-text-muted);
-}
-
-.meta-muted {
-  color: var(--sf-text-muted);
 }
 
 .summary-card__actions {

@@ -13,6 +13,7 @@ from django.urls import reverse
 
 from app.accounts.models import NodeUser
 from app.config.settings import Settings
+from app.event_records.harvester import harvest_runtime_events
 from app.event_records.models import NodeEventRecord
 from app.platform.reporting.sender import process_pending_reports
 from app.platform.transport.client import PlatformClient
@@ -81,6 +82,17 @@ def test_spec_defaults_validation_and_windows() -> None:
     assert cfg["schedule"]["mode"] == "CONTINUOUS"
     assert cfg["evidence"]["saveAnnotatedImage"] is True
     assert cfg["evidence"]["saveRawImage"] is False
+    legacy = validate_and_normalize_config(
+        {
+            "evidence": {"saveAnnotatedImage": False, "saveRawImage": True},
+            "scenarios": [
+                {"scenarioCode": "helmet_missing", "evidence": {"saveAnnotatedImage": False}}
+            ],
+        }
+    )
+    assert legacy["evidence"]["saveAnnotatedImage"] is True
+    assert legacy["evidence"]["saveRawImage"] is True
+    assert legacy["scenarios"][0]["evidence"]["saveAnnotatedImage"] is True
     assert cfg["previewPolicy"] == "ON_DEMAND"
     assert cfg["preview"] == {
         "rawEnabled": False,
@@ -273,7 +285,7 @@ def test_local_task_capacity_protection_and_start_stop(
 
 
 @pytest.mark.django_db
-def test_reconcile_local_harvests_local_only_events_and_platform_init_preserves_local_runs(
+def test_local_collector_and_platform_init_preserve_local_event_and_run_isolation(
     tmp_path: Path,
 ) -> None:
     cfg = _settings(tmp_path)
@@ -363,6 +375,8 @@ def test_reconcile_local_harvests_local_only_events_and_platform_init_preserves_
     ]
 
     reconcile_local_once(cfg, runtime=fake_rt, runs=runs)
+    fake_rt.list_pending_events.assert_not_called()
+    assert harvest_runtime_events(cfg, fake_rt, upload_images=False) == 1
     fake_rt.ack_event.assert_called_once_with(event_id)
 
     rec = NodeEventRecord.objects.get(event_id=event_id)
@@ -875,7 +889,7 @@ def test_local_reconcile_reseeds_windows_after_restart_and_isolates_task_failure
     # Task t1 fails with RuntimeRejected(400), MUST NOT abort t2 window reseed or orphan stop!
     fake_rt.start_run.side_effect = RuntimeRejected(400, "invalid spec")
 
-    reconcile_local_once(cfg, runtime=fake_rt, runs=runs, upload_images=False)
+    reconcile_local_once(cfg, runtime=fake_rt, runs=runs)
     fake_rt.update_windows.assert_called_once()
     assert fake_rt.update_windows.call_args.args[0] == running_id
     assert running_id in local_sup._WINDOW_REFRESH_AFTER
@@ -885,8 +899,6 @@ def test_local_reconcile_reseeds_windows_after_restart_and_isolates_task_failure
 def test_harvester_skips_s3_uploads_when_upload_images_false(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from app.event_records.harvester import harvest_runtime_events
-
     cfg = _settings(tmp_path)
     fake_rt = Mock(spec=RuntimeClient)
     fake_rt.list_pending_events.return_value = []

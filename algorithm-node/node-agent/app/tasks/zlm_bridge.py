@@ -11,7 +11,7 @@ import time
 from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
-from urllib.parse import urlencode
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 from app.config.profile import PROJECT_DIR
 from app.config.settings import Settings
@@ -123,9 +123,7 @@ def resolve_local_media_runtime(settings: Settings) -> LocalMediaRuntime:
 
     rtsp_port = settings.zlm_rtsp_port or ports.get("rtsp") or 554
     secret = (
-        settings.zlm_secret.get_secret_value()
-        if settings.zlm_secret is not None
-        else ini_secret
+        settings.zlm_secret.get_secret_value() if settings.zlm_secret is not None else ini_secret
     )
     return LocalMediaRuntime(
         zlm_host=settings.zlm_host,
@@ -137,7 +135,7 @@ def resolve_local_media_runtime(settings: Settings) -> LocalMediaRuntime:
     )
 
 
-def _zlm_request(
+def _zlm_exchange(
     media: LocalMediaRuntime,
     method: str,
     path: str,
@@ -145,7 +143,8 @@ def _zlm_request(
     body: bytes | None = None,
     content_type: str | None = None,
     timeout: float = 4.0,
-) -> dict[str, object]:
+    accepted: tuple[int, ...] = (200,),
+) -> tuple[bytes, str | None]:
     client_cls = http.client.HTTPSConnection if media.https else http.client.HTTPConnection
     headers: dict[str, str] = {"Accept": "application/json"}
     if content_type:
@@ -157,12 +156,13 @@ def _zlm_request(
                 raw = resp.read(_MAX_ZLM_BYTES + 1)
                 if len(raw) > _MAX_ZLM_BYTES:
                     raise MediaBridgeError("ZLM_BAD_RESPONSE", "ZLM 响应体积超出上限", status=502)
-                if resp.status != 200:
+                if resp.status not in accepted:
                     raise MediaBridgeError(
                         "ZLM_UNAVAILABLE",
                         f"ZLM 服务返回异常状态 HTTP {resp.status}",
                         status=502,
                     )
+                location = resp.getheader("Location")
     except MediaBridgeError:
         raise
     except (OSError, http.client.HTTPException) as exc:
@@ -172,6 +172,21 @@ def _zlm_request(
             status=503,
         ) from None
 
+    return raw, location
+
+
+def _zlm_request(
+    media: LocalMediaRuntime,
+    method: str,
+    path: str,
+    *,
+    body: bytes | None = None,
+    content_type: str | None = None,
+    timeout: float = 4.0,
+) -> dict[str, object]:
+    raw, _ = _zlm_exchange(
+        media, method, path, body=body, content_type=content_type, timeout=timeout
+    )
     try:
         parsed = json.loads(raw)
     except ValueError:
@@ -179,6 +194,33 @@ def _zlm_request(
     if not isinstance(parsed, dict):
         raise MediaBridgeError("ZLM_BAD_RESPONSE", "ZLM 返回格式异常", status=502)
     return parsed
+
+
+def open_platform_viewer(
+    media: LocalMediaRuntime, app_name: str, stream_id: str, sdp: str
+) -> tuple[str, str]:
+    params = {"app": app_name, "stream": stream_id}
+    if media.secret:
+        params["secret"] = media.secret
+    raw, location = _zlm_exchange(
+        media,
+        "POST",
+        f"/index/api/whep?{urlencode(params)}",
+        body=sdp.encode(),
+        content_type="application/sdp",
+        timeout=6.0,
+        accepted=(201,),
+    )
+    if location and len(location) <= 2048:
+        resource = urlsplit(location)
+        query = parse_qs(resource.query)
+        if resource.path == "/index/api/delete_webrtc" and set(query) == {"id", "token"}:
+            return raw.decode("utf-8", errors="replace"), resource.path + "?" + resource.query
+    raise MediaBridgeError("ZLM_WHEP_UNAVAILABLE", "预览媒体服务未返回可关闭的观看会话")
+
+
+def close_platform_viewer(media: LocalMediaRuntime, resource: str) -> None:
+    _zlm_exchange(media, "DELETE", resource, timeout=3.0, accepted=(200, 404))
 
 
 def is_stream_online(

@@ -105,7 +105,6 @@ def events_api(request: HttpRequest) -> HttpResponseBase:
         source = "ALL"
     scenario = (request.GET.get("scenario") or "").strip()[:64]
     task_query = (request.GET.get("taskId") or "").strip()[:64]
-    page = _parse_int(request.GET.get("page"), 1, lo=1, hi=10000)
     page_size = _parse_int(request.GET.get("pageSize"), 20, lo=10, hi=100)
 
     qs = NodeEventRecord.objects.prefetch_related("images").order_by("-observed_at", "-event_id")
@@ -118,7 +117,7 @@ def events_api(request: HttpRequest) -> HttpResponseBase:
 
     total = qs.count()
     total_pages = max(1, math.ceil(total / page_size))
-    page = min(page, total_pages)
+    page = _parse_int(request.GET.get("page"), 1, lo=1, hi=total_pages)
     offset = (page - 1) * page_size
     records = list(qs[offset : offset + page_size])
 
@@ -265,9 +264,7 @@ def retry_event_image_api(request: HttpRequest, image_id: UUID) -> HttpResponseB
                 "image": _serialize_image(
                     img,
                     node_cfg,
-                    can_view=(
-                        img.kind != ImageKind.RAW_IMAGE or bool(request.user.is_superuser)
-                    ),
+                    can_view=(img.kind != ImageKind.RAW_IMAGE or bool(request.user.is_superuser)),
                 ),
                 "error": None,
             }
@@ -279,7 +276,9 @@ def retry_event_image_api(request: HttpRequest, image_id: UUID) -> HttpResponseB
             code=ErrorCode.STAGING_FILE_MISSING,
         )
 
-    NodeEventImage.objects.filter(image_id=img.image_id).update(
+    NodeEventImage.objects.filter(image_id=img.image_id).exclude(
+        storage_state=ImageStorageState.VERIFIED
+    ).update(
         storage_state=ImageStorageState.STAGED.value,
         retry_count=0,
         next_retry_at=None,
@@ -301,9 +300,7 @@ def retry_event_image_api(request: HttpRequest, image_id: UUID) -> HttpResponseB
             "image": _serialize_image(
                 refreshed,
                 node_cfg,
-                can_view=(
-                    refreshed.kind != ImageKind.RAW_IMAGE or bool(request.user.is_superuser)
-                ),
+                can_view=(refreshed.kind != ImageKind.RAW_IMAGE or bool(request.user.is_superuser)),
             ),
             "error": refreshed.last_error,
         }
@@ -339,7 +336,9 @@ def retry_failed_images_api(request: HttpRequest) -> HttpResponseBase:
             skipped_missing += 1
 
     if eligible_ids:
-        NodeEventImage.objects.filter(image_id__in=eligible_ids).update(
+        NodeEventImage.objects.filter(
+            image_id__in=eligible_ids, storage_state=ImageStorageState.FAILED
+        ).update(
             storage_state=ImageStorageState.STAGED.value,
             retry_count=0,
             next_retry_at=None,

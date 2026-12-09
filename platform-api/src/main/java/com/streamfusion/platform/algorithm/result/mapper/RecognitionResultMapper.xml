@@ -1,0 +1,100 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.streamfusion.platform.algorithm.result.mapper.RecognitionResultMapper">
+  <sql id="visibleCamera">
+    <include refid="com.streamfusion.platform.camera.scope.mapper.CameraScopeMapper.visibleCamera"/>
+  </sql>
+  <sql id="hasTask">
+    EXISTS(SELECT 1 FROM algo_task t WHERE t.camera_id=c.id AND t.desired_state!='DELETED')
+  </sql>
+  <sql id="visibleEvents">
+    FROM algo_task_result e
+      JOIN camera_channel c ON c.id=e.camera_id
+    WHERE (<include refid="visibleCamera"/>)
+  </sql>
+  <sql id="summary">
+    e.event_id, e.task_id, e.camera_id, e.task_name, e.camera_name, e.scenario_name,
+    e.scenario_code, e.reason_code,e.confidence,e.source_node_id,
+    e.source_node_name,e.run_mode,e.observed_at,e.received_at,
+    COALESCE(e.annotated_state,'LEGACY_UNKNOWN') AS annotated_state
+  </sql>
+  <sql id="search">
+    <include refid="visibleEvents"/>
+    AND e.observed_at &gt;= #{f.window.from} AND e.observed_at &lt; #{f.window.until}
+    <if test="f.selected">
+      AND (1=0
+        <if test="!f.cameras.isEmpty()"> OR e.camera_id IN
+          <foreach collection="f.cameras" item="id" open="(" separator="," close=")">#{id}</foreach>
+        </if>
+        <if test="!f.groups.isEmpty()"> OR EXISTS(
+           SELECT 1 FROM camera_device_group p WHERE p.device_id=c.device_id AND p.group_id IN
+           <foreach collection="f.groups" item="id" open="(" separator="," close=")">#{id}</foreach>)
+        </if>)
+    </if>
+    <if test="f.taskId != null">AND e.task_id=#{f.taskId}</if>
+    <if test="f.eventId != null">AND e.event_id=#{f.eventId}</if>
+    <if test="f.sourceNodeId != null">AND e.source_node_id=#{f.sourceNodeId}</if>
+    <if test="f.reasonCode != null">AND e.reason_code=#{f.reasonCode}</if>
+    <if test="f.runMode != null">AND e.run_mode=#{f.runMode}</if>
+    <if test="f.annotatedState != null">AND COALESCE(e.annotated_state,'LEGACY_UNKNOWN')=#{f.annotatedState}</if>
+  </sql>
+  <select id="list" resultType="com.streamfusion.platform.algorithm.result.RecognitionResult">
+    SELECT <include refid="summary"/> FROM algo_task_result e
+    JOIN (SELECT e.event_id <include refid="search"/>
+          ORDER BY e.observed_at DESC,e.event_id ASC LIMIT #{size} OFFSET #{offset}) page_ids
+      ON page_ids.event_id=e.event_id
+    ORDER BY e.observed_at DESC,e.event_id ASC
+  </select>
+  <select id="count" resultType="long">
+    SELECT COUNT(*) <include refid="search"/>
+  </select>
+  <select id="detail" resultType="com.streamfusion.platform.algorithm.result.RecognitionResult$Detail">
+    SELECT <include refid="summary"/>,e.task_version,e.assignment_id,
+      e.assignment_epoch,e.binding_id,e.run_id,
+      e.source_instance_id,e.subject_key,e.model_code,e.model_sha256,
+      e.source_width,e.source_height,e.total_box_count,e.boxes_json,e.group_path_json,e.last_revision,
+      e.evidence_ref,e.image_error_code,e.time_source <include refid="visibleEvents"/> AND e.event_id=#{id}
+  </select>
+  <select id="image" resultType="com.streamfusion.platform.algorithm.result.mapper.RecognitionResultMapper$ImageRow">
+    SELECT COALESCE(e.annotated_state,'LEGACY_UNKNOWN') AS annotated_state, e.evidence_ref, e.storage_instance_id,
+       e.bucket,e.object_key,e.image_size_bytes,e.image_sha256
+    <include refid="visibleEvents"/> AND e.event_id=#{id}
+  </select>
+  <select id="groupPlacements" resultType="long">
+    SELECT DISTINCT p.group_id FROM camera_device_group p JOIN camera_channel c ON c.device_id=p.device_id
+    WHERE (<include refid="visibleCamera"/>) AND <include refid="hasTask"/>
+  </select>
+  <sql id="optionRows">
+    <choose>
+      <when test="kind=='CAMERA'">
+        SELECT c.id,c.name,p.group_id AS parent_id FROM camera_channel c
+          LEFT JOIN camera_device_group p ON p.device_id=c.device_id
+          WHERE (<include refid="visibleCamera"/>) AND <include refid="hasTask"/>
+          <if test="parentId != null">
+            <choose><when test="parentId == 0">AND p.group_id IS NULL</when><otherwise>AND p.group_id=#{parentId}</otherwise></choose>
+          </if>
+          <if test="pattern!=null">AND LOWER(c.name) LIKE #{pattern} ESCAPE '!'</if>
+      </when>
+      <otherwise>
+        SELECT <choose>
+          <when test="kind=='TASK'">e.task_id AS id, MAX(e.task_name) AS name</when>
+          <when test="kind=='NODE'">e.source_node_id AS id,MAX(COALESCE(e.source_node_name,e.source_node_id)) AS name</when>
+          <otherwise>e.reason_code AS id,e.reason_code AS name</otherwise>
+        </choose>, NULL AS parent_id <include refid="visibleEvents"/>
+        AND e.observed_at &gt;= #{window.from} AND e.observed_at &lt; #{window.until}
+        <choose>
+          <when test="kind=='TASK'"><if test="pattern!=null">AND LOWER(e.task_name) LIKE #{pattern} ESCAPE '!'</if> GROUP BY e.task_id</when>
+          <when test="kind=='NODE'">AND e.source_node_id IS NOT NULL <if test="pattern!=null">AND (LOWER(COALESCE(e.source_node_name,e.source_node_id)) LIKE #{pattern} ESCAPE '!' OR LOWER(e.source_node_id) LIKE #{pattern} ESCAPE '!')</if>
+            GROUP BY e.source_node_id</when>
+          <otherwise>AND e.reason_code IS NOT NULL <if test="pattern!=null">AND LOWER(e.reason_code) LIKE #{pattern} ESCAPE '!'</if> GROUP BY e.reason_code</otherwise>
+        </choose>
+      </otherwise>
+    </choose>
+  </sql>
+  <select id="options" resultType="com.streamfusion.platform.algorithm.result.mapper.RecognitionResultMapper$Option">
+    SELECT id,name,parent_id FROM (<include refid="optionRows"/>) o ORDER BY name,id LIMIT #{size} OFFSET #{offset}
+  </select>
+  <select id="optionCount" resultType="long">
+    SELECT COUNT(*) FROM (<include refid="optionRows"/>) o
+  </select>
+</mapper>

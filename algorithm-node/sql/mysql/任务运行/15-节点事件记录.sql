@@ -5,6 +5,10 @@ CREATE TABLE `node_event_record` (
   `assignment_id` varchar(64) NOT NULL,
   `task_version` bigint NOT NULL,
   `run_id` varchar(128) NOT NULL,
+  `origin_key` varchar(64) NOT NULL,
+  `result_protocol` smallint unsigned NOT NULL,
+  `result_revision` smallint unsigned NOT NULL,
+  `result_metadata` json NOT NULL,
   `binding_id` varchar(64) NOT NULL,
   `scenario_code` varchar(64) NOT NULL,
   `subject_key` varchar(64) NOT NULL,
@@ -24,6 +28,7 @@ CREATE TABLE `node_event_record` (
   `acked_at` datetime(6) NULL,
   PRIMARY KEY (`event_id`),
   KEY `node_event_record_run_id_d1f01b4f` (`run_id`),
+  KEY `idx_evt_rec_destination` (origin_key, result_protocol, platform_state, next_retry_at),
   KEY `idx_evt_rec_outbox` (`platform_state`, `next_retry_at`),
   KEY `idx_evt_rec_assign` (`assignment_id`, `task_version`),
   KEY `idx_evt_rec_obs` (`observed_at` DESC)

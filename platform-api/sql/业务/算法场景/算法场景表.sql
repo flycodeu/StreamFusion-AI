@@ -17,3 +17,7 @@ CREATE TABLE algo_scenario (
     CONSTRAINT ck_algo_scenario_version CHECK (version >= 0)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='算法场景目录';
 CREATE INDEX ix_algo_scenario_updated ON algo_scenario(updated_at, id);
+
+-- System preset for new installations. Parameter defaults are resolved by the scenario contract.
+INSERT INTO algo_scenario (id, scenario_code, name, category, created_by, updated_by)
+SELECT 30001, 'fire_detect', '火焰检测', code, 0, 0 FROM algo_scenario_category WHERE code='ENVIRONMENT';

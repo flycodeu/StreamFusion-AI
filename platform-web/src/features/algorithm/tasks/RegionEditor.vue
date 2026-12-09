@@ -137,7 +137,7 @@ const statusHint = computed(() => {
   if (!props.regions.length && props.emptyHint) return props.emptyHint
   if (tool.value === 'SELECT') return '点击选中区域，拖拽顶点微调或拖动平移'
   if (tool.value === 'POLYGON') return '单击落点绘制多边形，右键退一步'
-  return '按住左键拖拽画矩形，点击标签可选中微调'
+  return ''
 })
 
 function currentFrame(): Frame | undefined {

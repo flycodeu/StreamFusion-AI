@@ -4,9 +4,11 @@ import static com.streamfusion.platform.algorithm.task.service.impl.TaskLookupSe
 
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.streamfusion.platform.algorithm.task.mapper.AlgorithmTaskMapper;
+import com.streamfusion.platform.algorithm.task.mapper.ResultRevisionMapper;
 import com.streamfusion.platform.algorithm.task.mapper.TaskAssignmentMapper;
 import com.streamfusion.platform.algorithm.task.mapper.TaskResultMapper;
 import com.streamfusion.platform.algorithm.task.pojo.dto.NodeDetectionDto;
+import com.streamfusion.platform.algorithm.task.pojo.dto.ResultBatch.Open;
 import com.streamfusion.platform.algorithm.task.pojo.dto.TaskConfigDto;
 import com.streamfusion.platform.algorithm.task.pojo.entity.TaskResultEntity;
 import com.streamfusion.platform.camera.group.CameraGroupHistory;
@@ -16,6 +18,7 @@ import com.streamfusion.platform.common.util.PlatformTime;
 import com.streamfusion.platform.common.validation.DecimalInput;
 import java.time.Clock;
 import java.time.Instant;
+import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.Objects;
 import java.util.UUID;
@@ -33,17 +36,27 @@ public class NodeTaskResults {
     private final AlgorithmTaskMapper taskMapper;
     private final TaskResultMapper resultMapper;
     private final TaskAssignmentMapper assignmentMapper;
+    private final ResultRevisionMapper revisions;
 
     private final TaskLookupService lookup;
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public void record(String node, UUID instance, NodeDetectionDto e) {
         long assignmentId = DecimalInput.id(e.assignmentId(), "assignmentId");
-        long task =
-                TaskLookupService.one(
-                        assignmentMapper.eventOwner(
-                                assignmentId, e.taskVersion(), node, instance.toString()));
-        lookup.task(task, true);
+        var origin = revisions.origin(assignmentId, e.taskVersion(), node);
+        if (origin == null || !instance.toString().equals(origin.instanceId()))
+            throw BusinessException.error(ErrorCode.NOT_FOUND);
+        lookup.task(origin.taskId(), true);
+        storeObservation(origin, e, null, PlatformTime.nowMicros(clock));
+    }
+
+    /** Both protocol versions lock the task before checking the observation window. */
+    void storeObservation(
+            ResultRevisionMapper.Origin origin,
+            NodeDetectionDto e,
+            Open open,
+            LocalDateTime receivedAt) {
+        long task = origin.taskId();
         var source =
                 one(
                         assignmentMapper.eventAuthority(
@@ -54,8 +67,7 @@ public class NodeTaskResults {
         if (source.stopped() != null && source.stopped().isBefore(until)) until = source.stopped();
         if (observed.isBefore(source.started())
                 || !observed.isBefore(until)
-                || observed.isAfter(PlatformTime.nowMicros(clock)))
-            throw TaskRules.invalid("observedAt");
+                || observed.isAfter(receivedAt)) throw TaskRules.invalid("observedAt");
         var spec = docs.read(source.spec(), ObjectNode.class);
         var plan = docs.json().convertValue(spec.get("schedule"), TaskConfigDto.Schedule.class);
         if (ObservationCalendar.observations(
@@ -71,7 +83,13 @@ public class NodeTaskResults {
                         .findFirst()
                         .orElseThrow(() -> TaskRules.invalid("bindingId"));
         var policy = binding.path("evidence");
-        if (e.evidenceRef() != null
+        if (open != null
+                && (!open.scenarioCode().equals(binding.path("scenarioCode").asText())
+                        || (policy.path("saveAnnotatedImage").asBoolean()
+                                && e.evidenceRef() == null))) throw TaskRules.invalid("bindingId");
+        // A current Runtime can produce annotated evidence for an older published snapshot.
+        if (open == null
+                && e.evidenceRef() != null
                 && !policy.path("saveRawImage").asBoolean()
                 && !policy.path("saveAnnotatedImage").asBoolean()
                 && policy.path("preRecordSeconds").asInt() == 0
@@ -81,8 +99,17 @@ public class NodeTaskResults {
         var previous = resultMapper.selectById(e.eventId().toString());
         if (previous == null) {
             var result = new TaskResultEntity();
+            result.setTaskId(task);
+            result.setCameraId(origin.cameraId());
+            result.setRunId(e.runId());
+            result.setAssignmentEpoch(origin.epoch());
+            result.setSourceNodeId(origin.nodeId());
+            result.setSourceInstanceId(origin.instanceId());
+            result.setSourceNodeName(origin.nodeNameSnapshot());
+            result.setReceivedAt(receivedAt);
+            result.setAnnotatedState("LEGACY_UNKNOWN");
             result.setEventId(e.eventId().toString());
-            result.setAssignmentId(assignmentId);
+            result.setAssignmentId(origin.assignmentId());
             result.setTaskVersion(e.taskVersion());
             result.setBindingId(e.bindingId());
             result.setObservedAt(observed);
@@ -99,7 +126,7 @@ public class NodeTaskResults {
                 result.setGroupPathJson(docs.encode(path.stream().map(String::valueOf).toList()));
             }
             resultMapper.insert(result);
-        } else if (previous.getAssignmentId() != assignmentId
+        } else if (previous.getAssignmentId() != origin.assignmentId()
                 || previous.getTaskVersion() != e.taskVersion()
                 || !previous.getBindingId().equals(e.bindingId())
                 || !Objects.equals(previous.getEvidenceRef(), evidence)

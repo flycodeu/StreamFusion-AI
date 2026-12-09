@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
+from math import isfinite
 from pathlib import Path
 from time import monotonic
 from typing import Any
@@ -15,8 +17,10 @@ import numpy as np
 from numpy.typing import NDArray
 
 from app.events.engine import TriggeredEvent
+from app.evidence.capture_worker import CaptureWorker
 from app.rendering.drawer import encode_annotated_jpeg, encode_rgb_jpeg
 
+LOG = logging.getLogger(__name__)
 _RESCAN_INTERVAL_SEC = 30.0
 
 
@@ -75,54 +79,24 @@ class EvidencePackager:
         frame_rgb: NDArray[np.uint8],
         raw_frame_rgb: NDArray[np.uint8] | None = None,
         regions: Sequence[dict[str, Any]] = (),
+        capture: CaptureWorker | None = None,
+        on_delivery: Callable[[dict[str, Any]], None] | None = None,
     ) -> dict[str, Any]:
-        self.staging_dir.mkdir(parents=True, exist_ok=True)
         policy = event.evidence_policy
         event_dir = (self.staging_dir / event.run_id / event.event_id).resolve()
-        images: list[dict[str, Any]] = []
-        image_errors: dict[str, str] = {}
-
-        if policy.save_raw_image or policy.save_annotated_image:
-            if policy.save_raw_image:
-                raw_source = raw_frame_rgb if raw_frame_rgb is not None else frame_rgb
-                raw_bytes = encode_rgb_jpeg(raw_source)
-                used_bytes = self._current_used_bytes(additional_bytes=len(raw_bytes))
-                if used_bytes + len(raw_bytes) <= self.max_bytes:
-                    raw_id = str(uuid4())
-                    raw_path = event_dir / f"{raw_id}.jpg"
-                    _atomic_write(raw_path, raw_bytes, sync=False)
-                    self._record_written_bytes(len(raw_bytes))
-                    images.append(
-                        {
-                            "imageId": raw_id,
-                            "kind": "RAW_IMAGE",
-                            "path": str(raw_path),
-                            "sizeBytes": len(raw_bytes),
-                            "sha256": hashlib.sha256(raw_bytes).hexdigest(),
-                        }
-                    )
-                else:
-                    image_errors["RAW_IMAGE"] = "STAGING_QUOTA_EXCEEDED"
-
-            if policy.save_annotated_image:
-                ann_bytes = encode_annotated_jpeg(frame_rgb, event.overlays, regions=regions)
-                used_bytes = self._current_used_bytes(additional_bytes=len(ann_bytes))
-                if used_bytes + len(ann_bytes) <= self.max_bytes:
-                    ann_id = str(uuid4())
-                    ann_path = event_dir / f"{ann_id}.jpg"
-                    _atomic_write(ann_path, ann_bytes, sync=False)
-                    self._record_written_bytes(len(ann_bytes))
-                    images.append(
-                        {
-                            "imageId": ann_id,
-                            "kind": "ANNOTATED_IMAGE",
-                            "path": str(ann_path),
-                            "sizeBytes": len(ann_bytes),
-                            "sha256": hashlib.sha256(ann_bytes).hexdigest(),
-                        }
-                    )
-                else:
-                    image_errors["ANNOTATED_IMAGE"] = "STAGING_QUOTA_EXCEEDED"
+        source = raw_frame_rgb if raw_frame_rgb is not None else frame_rgb
+        ih, iw = frame_rgb.shape[:2]
+        boxes = []
+        for det in sorted(
+            event.detections, key=lambda d: (-d.confidence, d.label, d.bbox.x1, d.bbox.y1)
+        ):
+            b = det.bbox
+            coords = [b.x1 / iw, b.y1 / ih, b.x2 / iw, b.y2 / ih]
+            if not all(isfinite(x) for x in coords):
+                continue
+            xyxy = [max(0.0, min(1.0, x)) for x in coords]
+            if xyxy[0] < xyxy[2] and xyxy[1] < xyxy[3]:
+                boxes.append({"labelCode": det.label, "confidence": det.confidence, "xyxy": xyxy})
 
         delivery: dict[str, Any] = {
             "eventId": event.event_id,
@@ -146,15 +120,125 @@ class EvidencePackager:
                 "preRecordSeconds": policy.pre_record_seconds,
                 "postRecordSeconds": policy.post_record_seconds,
             },
-            "images": images,
-            "imageErrors": image_errors,
+            "sourceWidth": int(source.shape[1]),
+            "sourceHeight": int(source.shape[0]),
+            "boxes": boxes[:16],
+            "totalBoxCount": len(boxes),
+            "images": [],
+            "imageErrors": {},
         }
-        event_dir.mkdir(parents=True, exist_ok=True)
-        _atomic_write(
-            event_dir / "delivery.json",
-            json.dumps(delivery, ensure_ascii=False, indent=2).encode("utf-8"),
-        )
-        return delivery
+        requests = [
+            (kind, str(uuid4()))
+            for kind, enabled in (
+                ("RAW_IMAGE", policy.save_raw_image),
+                ("ANNOTATED_IMAGE", policy.save_annotated_image),
+            )
+            if enabled
+        ]
+        delivery["reservedImages"] = dict(requests)
+        # A terminated encoder leaves a durable event with explicit per-image gaps.
+        intent_path = event_dir / "intent.json"
+        if requests:
+            delivery["imageErrors"] = {kind: "CAPTURE_INTERRUPTED" for kind, _ in requests}
+            try:
+                _atomic_write(intent_path, json.dumps(delivery).encode())
+            except OSError:
+                # Also offer the summary to the live Agent if the staging device is unavailable.
+                LOG.exception(
+                    "Cannot stage event intent eventId=%s runId=%s", event.event_id, event.run_id
+                )
+                delivery["imageErrors"] = {kind: "STAGING_IO_ERROR" for kind, _ in requests}
+                if on_delivery is not None:
+                    on_delivery(delivery)
+                return delivery
+
+        def finish(*, skipped: bool = False) -> dict[str, Any]:
+            self._write_images(
+                delivery, event_dir, event, frame_rgb, source, regions, skipped=skipped
+            )
+            if on_delivery is not None:
+                on_delivery(delivery)
+            return delivery
+
+        if not requests or capture is None or on_delivery is None:
+            return finish()
+        # Publish the durable metadata before allowing the background encoder to start.
+        summary = {**delivery, "images": [], "capturePending": True, "imageErrors": {}}
+        on_delivery(summary)
+
+        if not capture.submit(finish):
+            finish(skipped=True)
+        return summary
+
+    def _write_images(
+        self,
+        delivery: dict[str, Any],
+        event_dir: Path,
+        event: TriggeredEvent,
+        frame_rgb: NDArray[np.uint8],
+        source: NDArray[np.uint8],
+        regions: Sequence[dict[str, Any]],
+        *,
+        skipped: bool,
+    ) -> None:
+        errors: dict[str, str] = {}
+        for kind, image_id in delivery["reservedImages"].items():
+            if skipped:
+                errors[kind] = "EVIDENCE_QUEUE_FULL"
+                continue
+            try:
+                data = (
+                    encode_rgb_jpeg(source)
+                    if kind == "RAW_IMAGE"
+                    else encode_annotated_jpeg(frame_rgb, event.overlays, regions=regions)
+                )
+                if (
+                    self._current_used_bytes(additional_bytes=len(data)) + len(data)
+                    > self.max_bytes
+                ):
+                    errors[kind] = "STAGING_QUOTA_EXCEEDED"
+                    continue
+                path = event_dir / f"{image_id}.jpg"
+                _atomic_write(path, data, sync=False)
+                self._record_written_bytes(len(data))
+                delivery["images"].append(
+                    {
+                        "imageId": image_id,
+                        "kind": kind,
+                        "path": str(path),
+                        "sizeBytes": len(data),
+                        "sha256": hashlib.sha256(data).hexdigest(),
+                    }
+                )
+            except Exception as exc:
+                errors[kind] = "IMAGE_CAPTURE_FAILED"
+                LOG.warning(
+                    "Capture failed eventId=%s kind=%s error=%s",
+                    event.event_id,
+                    kind,
+                    type(exc).__name__,
+                )
+        delivery["imageErrors"] = errors
+        try:
+            _atomic_write(event_dir / "delivery.json", json.dumps(delivery).encode())
+            (event_dir / "intent.json").unlink(missing_ok=True)
+        except OSError:
+            LOG.exception(
+                "Cannot finalize delivery eventId=%s runId=%s", event.event_id, event.run_id
+            )
+
+    @staticmethod
+    def recover_intents(staging_dir: Path, run_id: str | None = None) -> None:
+        # Call only at supervisor startup or after the owning worker exits.
+        for intent in staging_dir.glob(f"{run_id or '*'}/*/intent.json"):
+            final = intent.with_name("delivery.json")
+            try:
+                if final.exists():
+                    intent.unlink(missing_ok=True)
+                else:
+                    intent.replace(final)
+            except FileNotFoundError:
+                continue
 
     @staticmethod
     def mark_acked(staging_dir: Path, event_id: str) -> None:
@@ -164,6 +248,7 @@ class EvidencePackager:
         for delivery_file in staging_root.glob(f"*/{event_id}/delivery.json"):
             try:
                 event_dir = delivery_file.parent
+                (event_dir / "intent.json").unlink(missing_ok=True)
                 delivery_file.unlink(missing_ok=True)
                 if event_dir.is_dir():
                     for orphan in list(event_dir.iterdir()):

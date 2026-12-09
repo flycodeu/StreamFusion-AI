@@ -38,6 +38,7 @@ class PreviewSharedTranscodesTest {
 
     @BeforeEach
     void setup() {
+        doCallRealMethod().when(pulls).openRegistered(any(), any());
         when(media.transcodeConfiguration(any(), any())).thenReturn("encoding-1");
         when(media.openTranscodeInput(any(), anyString(), anyString(), any()))
                 .thenAnswer(
@@ -88,7 +89,7 @@ class PreviewSharedTranscodesTest {
         var order = inOrder(media, pulls);
         order.verify(pulls).register(any(), eq(true));
         order.verify(media).openTranscodeInput(any(), anyString(), anyString(), any());
-        order.verify(pulls).started(any());
+        order.verify(pulls).settleOpen(any());
         order.verify(media).transcode(any(), anyString(), anyString(), any());
         order.verify(media).close(any(), any(), any());
         order.verify(pulls).exited(any());

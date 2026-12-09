@@ -2,6 +2,7 @@ import asyncio
 import http.client
 import logging
 from datetime import datetime
+from functools import partial
 from uuid import uuid4
 
 from django.db import DatabaseError, transaction
@@ -9,7 +10,7 @@ from django.db import DatabaseError, transaction
 from app.config.settings import Settings
 from app.core.enums import TERMINAL_RUNTIME_STATES
 from app.diagnostics.logging import trace_id
-from app.event_records.harvester import harvest_runtime_events
+from app.event_records.polling import poll_events
 from app.nodes import sources
 from app.nodes.runtime import collect
 from app.platform.reporting.sender import process_pending_reports
@@ -24,63 +25,42 @@ from app.tasks.runs.repository import RunRepository
 LOG = logging.getLogger("streamfusion.task_sync")
 
 
-async def _event_delivery_loop(
-    client: PlatformClient,
-    runtime_client: RuntimeClient,
-    registered_ref: list[bool],
-) -> None:
-    """Deliver staged events and S3 evidence independently of assignment/lease renewal."""
-    interval = max(1.0, min(5.0, float(client.settings.lease_renew_interval_seconds) / 2.0))
-    while True:
-        await asyncio.sleep(interval)
-        if not registered_ref[0]:
-            continue
-        trace_token = trace_id.set(uuid4().hex)
-        try:
-            await asyncio.to_thread(_sync_events_step, client, runtime_client)
-        except (
-            OSError,
-            http.client.HTTPException,
-            RejectedRequest,
-            DatabaseError,
-            ValueError,
-        ) as exc:
-            LOG.warning(
-                "Event delivery loop iteration failed node=%s error=%s",
-                client.settings.node_id,
-                type(exc).__name__,
-            )
-        finally:
-            trace_id.reset(trace_token)
-
-
-async def synchronize(settings: Settings) -> None:
+async def synchronize(settings: Settings, open_ready: asyncio.Event | None = None) -> None:
     client = PlatformClient(settings)
     inbox = TaskInbox(sources.source_key(settings))
     runs = RunRepository()
     runtime = RuntimeClient(settings)
-    registered_ref = [False]
-    delivery_task = asyncio.create_task(
-        _event_delivery_loop(client, runtime, registered_ref),
-        name="platform-event-delivery",
-    )
+    registered = asyncio.Event()
+    evidence_ready = asyncio.Event()
+    delivery_tasks = [
+        asyncio.create_task(
+            poll_events(
+                settings.node_id,
+                partial(process_pending_reports, client, revision=1),
+                registered=registered,
+                wake=open_ready,
+                on_progress=evidence_ready.set,
+            ),
+            name="platform-event-delivery",
+        ),
+        asyncio.create_task(
+            poll_events(
+                settings.node_id,
+                partial(process_pending_reports, client, revision=2),
+                registered=registered,
+                wake=evidence_ready,
+            ),
+            name="platform-evidence-delivery",
+        ),
+    ]
     try:
-        await _sync_loop(
-            client,
-            inbox,
-            runs,
-            runtime,
-            registered_ref=registered_ref,
-            external_event_delivery=True,
-        )
+        await _sync_loop(client, inbox, runs, runtime, registration=registered)
     finally:
-        delivery_task.cancel()
-        try:
-            await delivery_task
-        except asyncio.CancelledError:
-            pass
+        for task in delivery_tasks:
+            task.cancel()
+        await asyncio.gather(*delivery_tasks, return_exceptions=True)
         # Best-effort stop of workers owned by this agent instance on clean shutdown.
-        if registered_ref[0]:
+        if registered.is_set():
             await asyncio.to_thread(_stop_owned_runs, runtime, client.instance)
             await asyncio.to_thread(_notify_offline, client)
         # An in-flight to_thread request can outlive cancellation of its awaiter.
@@ -127,8 +107,7 @@ async def _sync_loop(
     runs: RunRepository | None = None,
     runtime: RuntimeClient | None = None,
     *,
-    registered_ref: list[bool] | None = None,
-    external_event_delivery: bool = False,
+    registration: asyncio.Event | None = None,
 ) -> None:
     tz = datetime.strptime(client.settings.log_timezone, "%z").tzinfo
     run_store = runs if runs is not None else RunRepository()
@@ -153,8 +132,8 @@ async def _sync_loop(
             if discovered != effective_scenarios:
                 await asyncio.to_thread(client.register, discovered)
                 effective_scenarios = discovered
-                if registered_ref is not None:
-                    registered_ref[0] = True
+                if registration is not None:
+                    registration.set()
                 update_sync_status(instanceId=client.instance)
             if not registered:
                 await asyncio.to_thread(_prepare_local, client, inbox, run_store)
@@ -172,8 +151,6 @@ async def _sync_loop(
                 discovered,
                 windows_expiry,
             )
-            if not external_event_delivery:
-                await asyncio.to_thread(_sync_events_step, client, runtime_client)
             await asyncio.to_thread(sources.synced, client.settings)
             update_sync_status(
                 revision=revision,
@@ -203,8 +180,8 @@ async def _sync_loop(
                     await asyncio.to_thread(_stop_owned_runs, runtime_client, client.instance)
                 effective_scenarios = None
                 registered = False
-                if registered_ref is not None:
-                    registered_ref[0] = False
+                if registration is not None:
+                    registration.clear()
                 windows_expiry.clear()
             status = getattr(exc, "status", "-")
             path = getattr(exc, "path", "-") or "-"
@@ -265,8 +242,3 @@ def _publish_capability(client: PlatformClient, report: dict[str, object]) -> No
         )
     else:
         update_sync_status(reportError=None)
-
-
-def _sync_events_step(client: PlatformClient, runtime_client: RuntimeClient) -> None:
-    harvest_runtime_events(client.settings, runtime_client)
-    process_pending_reports(client)

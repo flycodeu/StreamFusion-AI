@@ -23,6 +23,7 @@ class HelmetParams(BaseScenarioParams):
     minHeight: int = Field(default=60, ge=16, le=4096)
     inferMissingFromPerson: bool | None = None
 
+
 COLOR_COMPLIANT = (59, 130, 246)  # Blue
 COLOR_VIOLATION = (220, 38, 38)  # Red
 COLOR_UNDETERMINED = (245, 158, 11)  # Amber
@@ -75,6 +76,15 @@ def _helmet_matches_person(person_box: BoundingBox, helmet_box: BoundingBox) -> 
         return None
     iou = bbox_iou(zone, helmet_box)
     return float(iou + max(0.0, 0.5 - dx_norm))
+
+
+def _subject_identity(
+    ctx: EvaluationContext, det_idx: int, *, prefix: str = "track"
+) -> tuple[int | None, str, bool]:
+    tid = ctx.track_ids.get(det_idx)
+    if tid is not None:
+        return tid, f"{prefix}:{tid}", True
+    return None, f"untracked:{ctx.frame_index}:{det_idx}", False
 
 
 @dataclass
@@ -141,8 +151,7 @@ class HelmetMissingPlugin:
         if explicit_negatives:
             judgments: list[SubjectJudgment] = []
             for idx, det in explicit_negatives:
-                tid = ctx.track_ids.get(idx)
-                subject_key = f"track:{tid}" if tid is not None else f"det:{idx}"
+                _tid, subject_key, stable = _subject_identity(ctx, idx)
                 if det.bbox.y1 <= 4.0:
                     judgments.append(
                         SubjectJudgment(
@@ -151,6 +160,7 @@ class HelmetMissingPlugin:
                             reason_code=JudgmentReasonCode.EDGE_CLIPPED.value,
                             confidence=det.confidence,
                             bbox=det.bbox,
+                            identity_stable=stable,
                         )
                     )
                     continue
@@ -159,6 +169,7 @@ class HelmetMissingPlugin:
                         subject_key=subject_key,
                         verdict=JudgmentVerdict.VIOLATION.value,
                         reason_code=JudgmentReasonCode.NO_HELMET_DETECTED.value,
+                        detections=(det,),
                         confidence=det.confidence,
                         bbox=det.bbox,
                         overlays=(
@@ -170,6 +181,7 @@ class HelmetMissingPlugin:
                                 subject_key=subject_key,
                             ),
                         ),
+                        identity_stable=stable,
                     )
                 )
             for idx, det in helmets:
@@ -182,8 +194,7 @@ class HelmetMissingPlugin:
                     frame_height=ctx.frame_height,
                 ):
                     continue
-                tid = ctx.track_ids.get(idx)
-                subject_key = f"helmet:{tid if tid is not None else idx}"
+                _tid, subject_key, stable = _subject_identity(ctx, idx, prefix="helmet")
                 judgments.append(
                     SubjectJudgment(
                         subject_key=subject_key,
@@ -200,6 +211,7 @@ class HelmetMissingPlugin:
                                 subject_key=subject_key,
                             ),
                         ),
+                        identity_stable=stable,
                     )
                 )
             return judgments
@@ -237,8 +249,7 @@ class HelmetMissingPlugin:
 
         results: list[SubjectJudgment] = []
         for p_pos, (det_idx, person) in enumerate(roi_persons):
-            tid = ctx.track_ids.get(det_idx)
-            subject_key = f"track:{tid}" if tid is not None else f"det:{det_idx}"
+            tid, subject_key, stable = _subject_identity(ctx, det_idx)
             matched_helmet = matched_helmet_for_person.get(p_pos)
             if matched_helmet is not None:
                 results.append(
@@ -257,6 +268,7 @@ class HelmetMissingPlugin:
                                 subject_key=subject_key,
                             ),
                         ),
+                        identity_stable=stable,
                     )
                 )
                 continue
@@ -279,6 +291,7 @@ class HelmetMissingPlugin:
                                 subject_key=subject_key,
                             ),
                         ),
+                        identity_stable=stable,
                     )
                 )
                 continue
@@ -300,6 +313,7 @@ class HelmetMissingPlugin:
                                 subject_key=subject_key,
                             ),
                         ),
+                        identity_stable=stable,
                     )
                 )
                 continue
@@ -328,6 +342,7 @@ class HelmetMissingPlugin:
                                 subject_key=subject_key,
                             ),
                         ),
+                        identity_stable=stable,
                     )
                 )
                 continue
@@ -340,6 +355,7 @@ class HelmetMissingPlugin:
                         reason_code=JudgmentReasonCode.NO_EXPLICIT_NO_HELMET_CLASS.value,
                         confidence=person.confidence,
                         bbox=person.bbox,
+                        identity_stable=stable,
                     )
                 )
                 continue
@@ -352,6 +368,7 @@ class HelmetMissingPlugin:
                         reason_code=JudgmentReasonCode.LOW_CONFIDENCE.value,
                         confidence=person.confidence,
                         bbox=person.bbox,
+                        identity_stable=stable,
                     )
                 )
                 continue
@@ -361,6 +378,7 @@ class HelmetMissingPlugin:
                     subject_key=subject_key,
                     verdict=JudgmentVerdict.VIOLATION.value,
                     reason_code=JudgmentReasonCode.HELMET_NOT_WORN.value,
+                    detections=(person,),
                     confidence=person.confidence,
                     bbox=person.bbox,
                     overlays=(
@@ -376,6 +394,7 @@ class HelmetMissingPlugin:
                             subject_key=subject_key,
                         ),
                     ),
+                    identity_stable=stable,
                 )
             )
         return results
@@ -400,4 +419,5 @@ DESCRIPTOR = SceneDescriptor(
     tracked_labels=frozenset(PERSON_LABELS | HELMET_LABELS | NO_HELMET_LABELS),
     params_model=HelmetParams,
     factory=_build_helmet_plugin,
+    requires_subject_tracking=True,
 )

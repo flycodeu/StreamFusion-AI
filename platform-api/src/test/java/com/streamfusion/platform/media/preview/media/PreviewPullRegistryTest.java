@@ -3,9 +3,11 @@ package com.streamfusion.platform.media.preview.media;
 import static org.assertj.core.api.Assertions.*;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.streamfusion.platform.media.preview.PreviewFailure;
 import com.streamfusion.platform.media.runtime.service.MediaRuntimeService.ActiveZlm;
 import java.net.URI;
 import java.nio.file.*;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -26,9 +28,9 @@ class PreviewPullRegistryTest {
         var viewer = stream("1".repeat(32));
         try (var registry = new PreviewPullRegistry(directory, json)) {
             registry.register(root, false);
-            registry.started(root);
+            registry.settleOpen(root);
             registry.register(viewer, true);
-            registry.started(viewer);
+            registry.settleOpen(viewer);
             registry.requireRecovered();
             assertThat(registry.pending()).isEmpty();
         }
@@ -51,6 +53,42 @@ class PreviewPullRegistryTest {
             assertThatThrownBy(restarted::requireRecovered).hasMessage("PREVIEW_RECOVERY_REQUIRED");
             restarted.exited(root);
             restarted.requireRecovered();
+        }
+    }
+
+    @Test
+    void confirmedRejectionCanBeCleanedImmediatelyButAmbiguousOpenKeepsItsFence() {
+        var stream = stream("3".repeat(32));
+        try (var registry = new PreviewPullRegistry(directory, json)) {
+            for (var failure :
+                    List.of(
+                            new PreviewFailure("ZLM_REQUEST_FAILED"),
+                            new PreviewFailure("STREAM_URI_AUTH_REJECTED"),
+                            new PreviewFailure("ZLM_REQUEST_FAILED")
+                                    .withReason("HTTP_MEDIA_UPSTREAM_REJECTED"))) {
+                registry.register(stream, false);
+                assertThatThrownBy(
+                                () ->
+                                        registry.openRegistered(
+                                                stream,
+                                                () -> {
+                                                    throw failure;
+                                                }))
+                        .hasMessage(failure.reason());
+                registry.exited(stream);
+            }
+            registry.register(stream, false);
+            assertThatThrownBy(
+                            () ->
+                                    registry.openRegistered(
+                                            stream,
+                                            () -> {
+                                                throw new PreviewFailure("ZLM_INVALID_RESPONSE")
+                                                        .withReason("HTTP_MEDIA_UPSTREAM_REJECTED");
+                                            }))
+                    .hasMessage("HTTP_MEDIA_UPSTREAM_REJECTED");
+            assertThatThrownBy(() -> registry.exited(stream))
+                    .hasMessage("PREVIEW_RECOVERY_REQUIRED");
         }
     }
 

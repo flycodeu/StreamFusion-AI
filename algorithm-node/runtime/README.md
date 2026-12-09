@@ -6,7 +6,7 @@
 uv run --locked python -m app
 ```
 
-当前模型清单包含安全帽检测（`helmet_detector`，场景 `helmet_missing`）。它作为占位接入常规任务流程。运行数按 Worker 状态统计，帧和推理时间由实际处理记录提供。
+新建本地任务优先选择火焰检测（`fire_detect`）。将支持该场景的模型和清单安装到 Runtime 的模型目录后，节点会自动发现并匹配模型。烟雾检测（`smoke_detect`）、烟火检测（`fire_smoke`）和未戴安全帽（`helmet_missing`）可按已安装模型选择。
 
 健康地址为 [http://127.0.0.1:8101/health](http://127.0.0.1:8101/health)。管理页面由 [Node Agent](../node-agent/README.md) 提供。
 

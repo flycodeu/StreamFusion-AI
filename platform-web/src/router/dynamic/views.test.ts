@@ -9,6 +9,7 @@ describe('file-based business page resolution', () => {
   it('discovers business pages while fixed application pages remain outside the manifest', () => {
     expect(availablePagePaths).toEqual([
       '/algorithm/Categories',
+      '/algorithm/Results',
       '/algorithm/Scenarios',
       '/algorithm/Tasks',
       '/camera-group/Manage',

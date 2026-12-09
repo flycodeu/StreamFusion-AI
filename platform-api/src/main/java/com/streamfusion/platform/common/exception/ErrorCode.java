@@ -46,6 +46,10 @@ public enum ErrorCode {
     RATE_LIMITED(429, "请求过于频繁，请稍后重试"),
     INTERNAL_ERROR(500, "服务内部错误，请提供请求标识以便排查"),
     DEPENDENCY_UNAVAILABLE(503, "依赖服务暂不可用，请稍后重试"),
+    TASK_PREVIEW_NOT_RUNNING(409, "任务当前未在运行，请启动任务后重试"),
+    TASK_PREVIEW_DISABLED(409, "此任务的带框预览已关闭"),
+    TASK_PREVIEW_NODE_NOT_CONFIGURED(503, "执行节点尚未配置平台带框预览连接，请联系运维"),
+    TASK_PREVIEW_NODE_UNAVAILABLE(503, "无法打开节点检测画面，请检查节点、FFmpeg 和 ZLM"),
     HTTP_ERROR(400, "请求被拒绝");
 
     private final int httpStatus;

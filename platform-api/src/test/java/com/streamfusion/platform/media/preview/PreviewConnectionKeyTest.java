@@ -83,7 +83,7 @@ class PreviewConnectionKeyTest {
         credential.setSourceId(30L);
         credential.setPurpose("RTSP");
         setCredentialSecret("private-password");
-        when(locators.selectById(20L)).thenReturn(locator);
+        when(locators.withProfile(20L)).thenReturn(locator);
         when(sources.selectById(30L)).thenReturn(source);
         when(endpoints.selectOne(any())).thenReturn(endpoint);
         when(credentials.selectById(40L)).thenReturn(credential);
@@ -123,7 +123,7 @@ class PreviewConnectionKeyTest {
                         "private-camera-path",
                         "private-password",
                         "private-user");
-        verify(locators, times(2)).selectById(20L);
+        verify(locators, times(2)).withProfile(20L);
         verify(sources, times(2)).selectById(30L);
         verify(endpoints, times(2)).selectOne(any());
         verify(credentials, times(2)).selectById(40L);
@@ -223,10 +223,10 @@ class PreviewConnectionKeyTest {
 
     @Test
     void missingLocatorEndpointAndForeignLocatorFailClosed() {
-        when(locators.selectById(20L)).thenReturn(null);
+        when(locators.withProfile(20L)).thenReturn(null);
         assertThatThrownBy(() -> service.connectionKey(profile.streamProfile()))
                 .hasMessage("LOCATOR_NOT_CONFIGURED");
-        when(locators.selectById(20L)).thenReturn(locator);
+        when(locators.withProfile(20L)).thenReturn(locator);
         locator.setSourceId(99L);
         assertThatThrownBy(() -> service.connectionKey(profile.streamProfile()))
                 .hasMessage("LOCATOR_INVALID");

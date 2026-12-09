@@ -143,7 +143,7 @@ public class CameraStreamLocator {
     }
 
     private ConnectionConfiguration readConfiguration(CameraStreamProfile profile) {
-        var locator = locators.selectById(profile.id());
+        var locator = locators.withProfile(profile.id());
         var source = sources.selectById(profile.sourceId());
         if (locator == null || source == null || !Boolean.TRUE.equals(source.getEnabled()))
             throw new CameraAdapterException("LOCATOR_NOT_CONFIGURED");

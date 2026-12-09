@@ -60,6 +60,7 @@ class PreviewLeaseServiceTest {
 
     @BeforeEach
     void setup() {
+        doCallRealMethod().when(pulls).openRegistered(any(), any());
         principal = new SessionPrincipalDto(1L, 0L, clock.instant());
         var channel = new CameraChannelEntity();
         channel.setId(10L);
@@ -336,7 +337,7 @@ class PreviewLeaseServiceTest {
         var json = new com.fasterxml.jackson.databind.ObjectMapper();
         try (var prior = new PreviewPullRegistry(directory, json)) {
             prior.register(old, true);
-            prior.started(old);
+            prior.settleOpen(old);
         }
         try (var restarted = new PreviewPullRegistry(directory, json)) {
             service =
@@ -1366,6 +1367,19 @@ class PreviewLeaseServiceTest {
     private PreviewModels.CreateLease input(String usage) {
         return new PreviewModels.CreateLease(
                 UUID.randomUUID().toString(), "10", null, usage, List.of("H264"));
+    }
+
+    @Test
+    void rejectedSourceReturnsItsCauseAndFreesTheViewerBeforeImmediateRetry() {
+        doThrow(new PreviewFailure("STREAM_URI_AUTH_REJECTED"))
+                .when(media)
+                .open(any(), anyString(), anyString(), any(), any());
+        for (int attempt = 0; attempt < 2; attempt++) {
+            var result = service.create(input("MAIN"));
+            assertThat(result.reasonCode()).isEqualTo("STREAM_URI_AUTH_REJECTED");
+            assertThat(result.leaseId()).isNull();
+            assertThat(service.sessionUsage().occupiedSessions()).isZero();
+        }
     }
 
     private static CameraProfileEntity profile(long id, String usage) {

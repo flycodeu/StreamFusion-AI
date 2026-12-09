@@ -45,6 +45,7 @@ def apply_worker_event(
         entry.last_healthy_mono = monotonic()
         observed = msg["delivery"].get("observedAt")
         if isinstance(observed, str) and observed:
+            entry.first_observed_at = entry.first_observed_at or observed[:64]
             entry.last_result_at = observed[:64]
         entry.updated_at = utc_now_iso()
         return
@@ -75,6 +76,7 @@ def apply_worker_event(
         entry.last_inference_at = str(msg["lastInferenceAt"])[:64]
     if isinstance(msg.get("lastResultAt"), str):
         entry.last_result_at = str(msg["lastResultAt"])[:64]
+        entry.first_observed_at = entry.first_observed_at or entry.last_result_at
 
 
 async def read_stdout_loop(
@@ -195,9 +197,7 @@ def classify_worker_exit(
     if returncode == 2:
         valid_spec_codes = {item.value for item in SpecFailureCode}
         next_phase = (
-            entry.phase
-            if entry.phase in valid_spec_codes
-            else SpecFailureCode.INVALID_SPEC.value
+            entry.phase if entry.phase in valid_spec_codes else SpecFailureCode.INVALID_SPEC.value
         )
         next_reason = (
             entry.reason_code
@@ -213,8 +213,7 @@ def classify_worker_exit(
         return None
 
     while (
-        entry.restart_timestamps
-        and now_mono - entry.restart_timestamps[0] > restart_window_seconds
+        entry.restart_timestamps and now_mono - entry.restart_timestamps[0] > restart_window_seconds
     ):
         entry.restart_timestamps.popleft()
 
@@ -229,9 +228,7 @@ def classify_worker_exit(
             RunPhase.CIRCUIT_OPEN,
             reason_code=circuit_reason,
             message=(
-                entry.message
-                or stderr_summary
-                or f"worker exceeded max restarts ({max_restarts})"
+                entry.message or stderr_summary or f"worker exceeded max restarts ({max_restarts})"
             ),
         )
         LOG.error(

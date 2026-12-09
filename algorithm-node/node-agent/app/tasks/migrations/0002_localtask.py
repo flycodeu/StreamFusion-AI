@@ -26,7 +26,10 @@ class Migration(migrations.Migration):
                 ("source_display", models.CharField(max_length=512)),
                 ("source_encrypted", models.TextField()),
                 ("version", models.BigIntegerField(default=1)),
-                ("desired_state", models.CharField(db_index=True, default="STOPPED", max_length=16)),
+                (
+                    "desired_state",
+                    models.CharField(db_index=True, default="STOPPED", max_length=16),
+                ),
                 ("config_json", models.TextField()),
                 ("created_at", models.DateTimeField(auto_now_add=True)),
                 ("updated_at", models.DateTimeField(auto_now=True)),

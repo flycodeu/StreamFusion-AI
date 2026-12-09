@@ -72,6 +72,8 @@ export type NodeOption = {
   admissionStatus?: string | null
 }
 export type Task = {
+  streamProfileId?: string | null
+  previewPolicy?: Draft['previewPolicy'] | null
   id: string
   name: string
   cameraId: string
@@ -321,7 +323,7 @@ export function fresh(): Draft {
     previewPolicy: 'ON_DEMAND',
     evidence: {
       saveRawImage: false,
-      saveAnnotatedImage: false,
+      saveAnnotatedImage: true,
       preRecordSeconds: 0,
       postRecordSeconds: 0,
     },

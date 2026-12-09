@@ -17,6 +17,7 @@ from app.archive.uploader import enforce_staging_quota, process_pending_images
 from app.config.settings import Settings
 from app.core.enums import EventPlatformState, EventSourceType, ImageKind, ImageStorageState
 from app.event_records.models import NodeEventImage, NodeEventRecord
+from app.nodes.sources import source_key
 from app.platform.reporting.sender import process_pending_reports
 from app.platform.task_sync.models import Assignment
 from app.platform.task_sync.run_actions import start_new_run
@@ -224,9 +225,9 @@ def test_runtime_client_paginates_pending_and_allows_over_1mb(tmp_path: Path) ->
     rt = RuntimeClient(cfg)
     seen_paths: list[str] = []
     large_desc = "x" * 1024
-    big_payload = (
-        '{"items":[{"eventId":"e1","pad":"' + (large_desc * 1100) + '"}]}'
-    ).encode("utf-8")
+    big_payload = ('{"items":[{"eventId":"e1","pad":"' + (large_desc * 1100) + '"}]}').encode(
+        "utf-8"
+    )
     assert len(big_payload) > 1024 * 1024
 
     class _Resp:
@@ -261,7 +262,7 @@ def test_runtime_client_paginates_pending_and_allows_over_1mb(tmp_path: Path) ->
     finally:
         http.client.HTTPConnection = orig_conn  # type: ignore[misc]
 
-    assert seen_paths == ["/internal/runtime/v1/events/pending?limit=50"]
+    assert seen_paths == ["/internal/runtime/v1/events/pending?limit=50&includeIntents=true"]
     assert len(items) == 1
     assert items[0]["eventId"] == "e1"
 
@@ -334,7 +335,15 @@ def test_platform_start_new_run_injects_preview_target(
 
 @pytest.mark.django_db
 def test_sender_401_does_not_increment_retry_count_to_failed(tmp_path: Path) -> None:
+    cfg = Settings(
+        _env_file=None,
+        work_dir=tmp_path,
+        node_id="edge",
+        platform_url="http://localhost:8000",
+        platform_token="x" * 32,
+    )
     ev = NodeEventRecord.objects.create(
+        origin_key=source_key(cfg),
         event_id=str(uuid4()),
         source_type=EventSourceType.PLATFORM.value,
         assignment_id="501",
@@ -353,6 +362,7 @@ def test_sender_401_does_not_increment_retry_count_to_failed(tmp_path: Path) -> 
         retry_count=11,
     )
     client = Mock(spec=PlatformClient)
+    client.settings = cfg
     client.request.side_effect = RejectedRequest(401, "/events", "UNAUTHORIZED")
 
     assert process_pending_reports(client) == 0

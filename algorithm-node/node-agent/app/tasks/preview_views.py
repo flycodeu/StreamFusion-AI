@@ -102,9 +102,7 @@ def _map_runtime_error(exc: RuntimeUnavailable) -> NodeApiError:
                 "PREVIEW_DISABLED",
             }:
                 resolved_code = (
-                    ErrorCode.PREVIEW_FORBIDDEN
-                    if exc.code == "PREVIEW_DISABLED"
-                    else exc.code
+                    ErrorCode.PREVIEW_FORBIDDEN if exc.code == "PREVIEW_DISABLED" else exc.code
                 )
             else:
                 resolved_code = fallback_map[exc.status]
@@ -129,6 +127,7 @@ def preview_lease_api(request: HttpRequest, run_id: Any) -> HttpResponseBase:
         )
     except RuntimeUnavailable as exc:
         raise _map_runtime_error(exc) from None
+    lease.pop("publishBaseUrl", None)
     return json_response(lease)
 
 
@@ -152,7 +151,7 @@ def preview_lease_release_api(
 @require_POST
 @require_node_auth
 def preview_webrtc_api(request: HttpRequest, run_id: Any) -> HttpResponseBase:
-    raw_kind = (parse_json_model(request, _WebrtcBody) if request.body else None)
+    raw_kind = parse_json_model(request, _WebrtcBody) if request.body else None
     if raw_kind is None:
         raise BadRequestError("请求体不能为空", code=ErrorCode.BAD_JSON)
     if raw_kind.kind == "raw" and not getattr(request.user, "is_superuser", False):

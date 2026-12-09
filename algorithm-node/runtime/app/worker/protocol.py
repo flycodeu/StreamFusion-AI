@@ -132,6 +132,7 @@ class RunStatus(BaseModel):
     lastHealthyAt: str | None = None
     lastFrameAt: str | None = None
     lastInferenceAt: str | None = None
+    firstObservedAt: str | None = None
     lastResultAt: str | None = None
     restartCount: int = 0
     exitCode: int | None = None
@@ -167,3 +168,4 @@ class PreviewLeaseResponse(BaseModel):
     app: str
     streamId: str
     rawStreamId: str | None = None
+    publishBaseUrl: str | None = None

@@ -10,6 +10,51 @@ import org.junit.jupiter.api.Test;
 
 class TaskDraftVisibilityTest extends CameraTestSupport {
     @Test
+    void taskTreeCountsDescendantsAndExcludesCamerasWithoutTasks() throws Exception {
+        var auth = admin();
+        String sourceId = source(auth).path("sourceId").asText();
+        String first = camera(auth, sourceId, "装配相机").path("cameraId").asText();
+        String other = camera(auth, sourceId, "未配置任务").path("cameraId").asText();
+        String outside = camera(auth, sourceId, "外部相机").path("cameraId").asText();
+        String root =
+                write(post("/camera-groups"), auth, Map.of("name", "园区"), 201)
+                        .path("groupId")
+                        .asText();
+        String branch =
+                write(post("/camera-groups"), auth, Map.of("name", "车间", "parentId", root), 201)
+                        .path("groupId")
+                        .asText();
+        placeChannelDevice(auth, first, branch);
+        placeChannelDevice(auth, other, branch);
+        for (int id = 41; id <= 44; id++) {
+            jdbc.update(
+                    """
+                    INSERT INTO algo_task(id,camera_id,name,desired_state,actual_state,created_by,updated_by,updated_at)
+                    VALUES(?,?,'检测任务',?,?,1,1,CURRENT_TIMESTAMP)
+                    """,
+                    id,
+                    id == 44 ? outside : first,
+                    id == 43 ? "DELETED" : "RUNNING",
+                    id == 41 || id == 44 ? "RUNNING" : "STOPPED");
+        }
+        var groups = read("/algorithm/tasks/camera-options?kind=GROUP", auth).path("items");
+        assertThat(groups).hasSize(2);
+        for (var group : groups) {
+            assertThat(group.path("taskCount").asLong()).isEqualTo(2);
+            assertThat(group.path("runningCount").asLong()).isEqualTo(1);
+        }
+        var leaf =
+                read("/algorithm/tasks/camera-options?kind=CAMERA&parentId=" + branch, auth)
+                        .path("items");
+        assertThat(leaf).hasSize(1);
+        assertThat(leaf.get(0).path("id").asText()).isEqualTo(first);
+        var page = read("/algorithm/tasks?groupId=" + root, auth);
+        assertThat(page.path("total").asLong()).isEqualTo(2);
+        assertThat(page.path("runningCount").asLong()).isEqualTo(1);
+        assertThat(read("/algorithm/tasks", auth).path("runningCount").asLong()).isEqualTo(2);
+    }
+
+    @Test
     void publishedSummaryAndSearchStayFrozenAndDisabledSceneCannotBeCopied() throws Exception {
         var auth = admin();
         var channel = camera(auth, source(auth).path("sourceId").asText(), "测试通道");
@@ -105,6 +150,7 @@ class TaskDraftVisibilityTest extends CameraTestSupport {
         assertThat(edited.at("/draft/name").asText()).isEqualTo("DraftOnly");
         var summary = edited.get("task");
         assertThat(summary.path("name").asText()).isEqualTo("Gate_1");
+        assertThat(summary.path("streamProfileId").asText()).isEqualTo(profile);
         assertThat(summary.path("runMode").asText()).isEqualTo("SHADOW");
         assertThat(summary.at("/inferenceResolution/width").asInt()).isEqualTo(1280);
         assertThat(summary.at("/scenarios/0").asText()).isEqualTo("积水");

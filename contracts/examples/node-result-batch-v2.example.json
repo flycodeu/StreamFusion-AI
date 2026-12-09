@@ -1,0 +1,58 @@
+{
+  "schemaVersion": "2.0",
+  "items": [
+    {
+      "eventId": "36d44c90-108c-4780-ac91-636a28379ff3",
+      "revision": 1,
+      "operation": "OPEN",
+      "taskId": "1001",
+      "cameraId": "2001",
+      "assignmentId": "9001",
+      "assignmentEpoch": 1,
+      "taskVersion": 2,
+      "runId": "8c375142-aa7e-446c-9f42-a302e481ca69",
+      "bindingId": "bind-fire",
+      "scenarioCode": "fire_smoke",
+      "reasonCode": "FIRE_DETECTED",
+      "subjectKey": "label:fire",
+      "observedAt": "2026-12-08T02:01:02.125Z",
+      "timeSource": "NODE_OBSERVED",
+      "confidence": 0.94,
+      "modelCode": "fire-smoke-detector",
+      "sourceWidth": 1920,
+      "sourceHeight": 1080,
+      "totalBoxCount": 1,
+      "boxes": [
+        {
+          "labelCode": "fire",
+          "confidence": 0.94,
+          "xyxy": [
+            0.25,
+            0.3,
+            0.47,
+            0.68
+          ]
+        }
+      ],
+      "evidence": {
+        "annotated": {
+          "evidenceId": "52a184b4-705d-48ee-92b8-a88e26ca9074",
+          "state": "PENDING"
+        }
+      }
+    },
+    {
+      "eventId": "36d44c90-108c-4780-ac91-636a28379ff3",
+      "revision": 2,
+      "operation": "EVIDENCE_UPDATE",
+      "evidence": {
+        "annotated": {
+          "evidenceId": "52a184b4-705d-48ee-92b8-a88e26ca9074",
+          "state": "READY",
+          "sizeBytes": 2048,
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      }
+    }
+  ]
+}

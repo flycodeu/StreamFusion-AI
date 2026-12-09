@@ -3,8 +3,10 @@ import { ref, watch } from 'vue'
 import { ElButton, ElMessage } from 'element-plus'
 import JsonTree from './JsonTree.vue'
 
-const props = defineProps<{ value: unknown }>()
-const expanded = ref(true),
+const props = withDefaults(defineProps<{ value: unknown; initiallyExpanded?: boolean }>(), {
+  initiallyExpanded: true,
+})
+const expanded = ref(props.initiallyExpanded),
   revision = ref(0)
 function toggle() {
   expanded.value = !expanded.value
@@ -13,7 +15,7 @@ function toggle() {
 watch(
   () => props.value,
   () => {
-    expanded.value = true
+    expanded.value = props.initiallyExpanded
     revision.value++
   },
 )

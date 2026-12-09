@@ -10,6 +10,8 @@ public record TaskSummaryVo(
         @Schema(description = "任务名称") String name,
         @Schema(description = "相机通道 ID") String cameraId,
         @Schema(description = "相机通道名称") String cameraName,
+        @Schema(description = "任务配置选择的码流 ID") String streamProfileId,
+        @Schema(description = "任务带框预览策略") String previewPolicy,
         @Schema(description = "编辑版本号，用于并发校验") String version,
         @Schema(description = "最近一次发布的配置版本") String publishedVersion,
         @Schema(description = "执行方已报告应用的配置版本") String appliedVersion,

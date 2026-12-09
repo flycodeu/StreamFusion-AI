@@ -182,15 +182,26 @@ export function formatDurationHint(seconds: number | null | undefined): string {
   return remM ? `${hrs}小时${remM}分钟` : `${hrs}小时`
 }
 
+const DEFAULT_SCENARIO = 'fire_detect'
 const SCENARIO_LABELS: Record<string, string> = {
-  helmet_missing: '未戴安全帽',
-  fire_detect: '火焰检测',
+  [DEFAULT_SCENARIO]: '火焰检测',
   smoke_detect: '烟雾检测',
   fire_smoke: '烟火检测',
+  helmet_missing: '未戴安全帽',
+}
+
+export function localScenarioOptions(available: string[]): string[] {
+  if (!available.length) return Object.keys(SCENARIO_LABELS)
+  if (!available.includes(DEFAULT_SCENARIO)) return available
+  return [DEFAULT_SCENARIO, ...available.filter((code) => code !== DEFAULT_SCENARIO)]
 }
 
 export function scenarioLabel(code: string): string {
   return SCENARIO_LABELS[code] ? `${SCENARIO_LABELS[code]} (${code})` : code
+}
+
+export function defaultHitRule(code: string): LocalScenarioBinding['hitRule'] {
+  return code === DEFAULT_SCENARIO ? 'CENTER' : 'BOTTOM_CENTER'
 }
 
 export function defaultSchedule(mode: ScheduleConfig['mode'] = 'CONTINUOUS'): ScheduleConfig {
@@ -207,7 +218,7 @@ export function defaultSchedule(mode: ScheduleConfig['mode'] = 'CONTINUOUS'): Sc
 }
 
 export function defaultBinding(
-  scenarioCode = 'helmet_missing',
+  scenarioCode = DEFAULT_SCENARIO,
   modelCode: string | null = null,
   idx = 1,
   existingIds: readonly { taskScenarioId: string }[] = [],
@@ -221,7 +232,7 @@ export function defaultBinding(
     confidence: 0.6,
     holdSeconds: 2,
     cooldownSeconds: 60,
-    hitRule: 'BOTTOM_CENTER',
+    hitRule: defaultHitRule(scenarioCode),
     overlapFraction: null,
     sampling: null,
     trackFps: 1,
@@ -242,7 +253,7 @@ export function defaultPreviewConfig(): PreviewConfig {
   }
 }
 
-export function defaultLocalConfig(scenarioCode = 'helmet_missing'): LocalTaskConfig {
+export function defaultLocalConfig(scenarioCode = DEFAULT_SCENARIO): LocalTaskConfig {
   return {
     runMode: 'PRODUCTION',
     loopPlayback: false,
@@ -266,7 +277,7 @@ export function defaultLocalConfig(scenarioCode = 'helmet_missing'): LocalTaskCo
 
 export function hydrateLocalConfig(
   raw: Partial<LocalTaskConfig> | undefined | null,
-  fallbackScenario = 'helmet_missing',
+  fallbackScenario = DEFAULT_SCENARIO,
 ): LocalTaskConfig {
   const base = defaultLocalConfig(fallbackScenario)
   if (!raw || typeof raw !== 'object') return base
@@ -319,6 +330,7 @@ export function hydrateLocalConfig(
         ? raw.scenarios.map((sc, i) => ({
             ...defaultBinding(sc.scenarioCode || fallbackScenario, sc.modelCode ?? null, i + 1),
             ...sc,
+            hitRule: sc.hitRule ?? 'BOTTOM_CENTER',
             modelCode: sc.modelCode || null,
             regions: Array.isArray(sc.regions)
               ? sc.regions.map((r) => ({ ...r, points: r.points.map((p) => ({ ...p })) }))

@@ -2,7 +2,7 @@
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1] / "platform-api/sql"
-SOURCES = ("算法任务表", "算法任务场景引用表", "算法任务版本表", "算法任务分配表", "算法任务操作表", "算法节点表", "算法任务结果表")
+SOURCES = ("算法任务表", "算法任务场景引用表", "算法任务版本表", "算法任务分配表", "算法任务操作表", "算法节点表", "算法任务结果表", "算法结果修订回执表")
 
 
 def menu_upgrade_parts() -> tuple[str, str]:
@@ -23,7 +23,7 @@ INSERT INTO p0_upgrade_guard SELECT
     (SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE()
         AND table_name IN ('algo_scenario','algo_scenario_category')) = 2
     AND NOT EXISTS(SELECT 1 FROM information_schema.tables WHERE table_schema=DATABASE()
-        AND table_name IN ('algo_task','algo_task_scenario_ref','algo_task_version','algo_task_assignment','algo_task_operation','algo_task_result','algo_node'));
+        AND table_name IN ('algo_task','algo_task_scenario_ref','algo_task_version','algo_task_assignment','algo_task_operation','algo_task_result','algo_task_result_receipt','algo_node'));
 """
     menu_checks, menu_writes = menu_upgrade_parts()
     tables = [(ROOT / "业务/算法任务" / (name + ".sql")).read_text(encoding="utf-8") for name in SOURCES]
@@ -38,10 +38,11 @@ CREATE TEMPORARY TABLE p0_node_upgrade_guard(ok TINYINT NOT NULL CHECK(ok=1));
 INSERT INTO p0_node_upgrade_guard SELECT
     EXISTS(SELECT 1 FROM sys_menu WHERE id=1202 AND module_key='algorithm_task')
     AND EXISTS(SELECT 1 FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name='algo_mock_result')
-    AND NOT EXISTS(SELECT 1 FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name IN ('algo_node','algo_task_result'))
+    AND NOT EXISTS(SELECT 1 FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name IN ('algo_node','algo_task_result','algo_task_result_receipt'))
     AND NOT EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='algo_task_assignment' AND column_name='instance_id');
 ALTER TABLE algo_task_version ADD COLUMN target_node_id VARCHAR(64) CHARACTER SET ascii;
 ALTER TABLE algo_task_assignment ADD COLUMN instance_id CHAR(36) CHARACTER SET ascii,
+    ADD COLUMN node_name_snapshot VARCHAR(96),
     ADD COLUMN reason_code VARCHAR(64) CHARACTER SET ascii,
     ADD KEY idx_algo_node_work(node_id,instance_id,state);
 """
@@ -69,6 +70,7 @@ DEALLOCATE PREPARE apply_instance_constraint;
     return "\n".join([menu_checks, guard.strip(), column_rule.strip(),
                       (directory / "算法节点表.sql").read_text(encoding="utf-8"),
                       (directory / "算法任务结果表.sql").read_text(encoding="utf-8"),
+                      (directory / "算法结果修订回执表.sql").read_text(encoding="utf-8"),
                       retire.strip(), menu_writes]) + "\n"
 
 

@@ -46,6 +46,13 @@ const selectedChannel = computed(() =>
     ? route.query.channelId
     : undefined,
 )
+const selectedProfile = computed(() =>
+  selectedChannel.value &&
+  typeof route.query.profileId === 'string' &&
+  /^[1-9][0-9]{0,18}$/.test(route.query.profileId)
+    ? route.query.profileId
+    : undefined,
+)
 const activeSlot = ref(0)
 let snapshotBusy = false
 const diagnosticFailure = ref<PreviewFailure | null>(null)
@@ -97,8 +104,17 @@ const {
         : undefined
     if (trialChannelId || single) {
       if (chooseLayout('1', isCurrent)) {
-        if (single) void assign(0, single, 'MAIN', defaultPlaybackProfile(single)?.streamProfileId)
-        else missingTrialChannel.value = true
+        if (single) {
+          const profile = single.profiles.find(
+            (p) => p.enabled && p.configured && p.streamProfileId === selectedProfile.value,
+          )
+          void assign(
+            0,
+            single,
+            'MAIN',
+            (profile ?? defaultPlaybackProfile(single))?.streamProfileId,
+          )
+        } else missingTrialChannel.value = true
       }
       return
     }
@@ -284,7 +300,7 @@ function menuProfile(profileId: string) {
   if (index != null) void switchProfile(index, profileId)
 }
 
-watch([deviceMode, selectedDevice, selectedChannel], () => {
+watch([deviceMode, selectedDevice, selectedChannel, selectedProfile], () => {
   cancelSavedView()
   resetCatalog()
   muteAll()

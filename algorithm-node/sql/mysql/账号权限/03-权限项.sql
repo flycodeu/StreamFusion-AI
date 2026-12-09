@@ -61,4 +61,8 @@ INSERT INTO auth_permission (id, content_type_id, codename, name) VALUES
   (49, 13, 'add_localtask', 'Can add 本地任务'),
   (50, 13, 'change_localtask', 'Can change 本地任务'),
   (51, 13, 'delete_localtask', 'Can delete 本地任务'),
-  (52, 13, 'view_localtask', 'Can view 本地任务');
+  (52, 13, 'view_localtask', 'Can view 本地任务'),
+  (53, 14, 'add_resultrunorigin', 'Can add result run origin'),
+  (54, 14, 'change_resultrunorigin', 'Can change result run origin'),
+  (55, 14, 'delete_resultrunorigin', 'Can delete result run origin'),
+  (56, 14, 'view_resultrunorigin', 'Can view result run origin');

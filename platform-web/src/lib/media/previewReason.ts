@@ -90,6 +90,9 @@ export function previewReason(code: string | null): string {
     FFMPEG_UNAVAILABLE: '转码环境不可用',
     SOURCE_UNAVAILABLE: '暂时无法获取相机视频',
     MEDIA_NOT_READY: '媒体暂未就绪',
+    STREAM_URI_AUTH_REJECTED: '相机拒绝了 RTSP 认证，请核对这台设备的取流账号和密码',
+    SOURCE_CONNECTION_REFUSED: '视频源端口拒绝连接，请确认相机或模拟流已启动，并核对取流地址和端口',
+    ZLM_REQUEST_FAILED: '媒体服务拒绝了预览请求，请查看预览节点日志',
     CONFIGURATION_CHANGED: '预览连接配置已变化，请重新打开预览',
     LOCATOR_NOT_CONFIGURED: '视频地址未配置，请检查通道连接',
     LOCATOR_INVALID: '视频地址无效，请检查通道连接',
@@ -125,7 +128,7 @@ export function previewReason(code: string | null): string {
     TRANSCODE_RECOVERY_REQUIRED: '转码登记待核对，请管理员检查工作目录和媒体进程',
     PREVIEW_RECOVERY_REQUIRED:
       '重启后的预览资源正在核对，请稍后重连；持续失败请管理员检查媒体服务和资源日志',
-    CLEANUP_PENDING: '预览资源释放未确认，请稍后重试关闭',
+    CLEANUP_PENDING: '上一次预览正在后台释放，请稍后重试',
     CANCELLED: '预览已取消',
   }
   return reasons[code || ''] || '暂时无法预览，请检查相机和媒体服务'

@@ -191,12 +191,7 @@ def catalog_api(request: HttpRequest) -> HttpResponseBase:
     scenarios = sorted(
         {
             *(str(k) for k in revisions),
-            *(
-                str(sc)
-                for m in models
-                if isinstance(m, dict)
-                for sc in (m.get("scenarios") or [])
-            ),
+            *(str(sc) for m in models if isinstance(m, dict) for sc in (m.get("scenarios") or [])),
         }
     )
     return json_response(
@@ -334,10 +329,7 @@ def local_tasks_api(request: HttpRequest) -> HttpResponseBase:
 def _list_local_tasks(request: HttpRequest) -> HttpResponseBase:
     tasks = list(LocalTask.objects.order_by("-updated_at", "-id"))
     run_map = RunRepository().list_by_key()
-    items = [
-        _serialize_task(t, run_map.get((f"local-{t.id}", int(t.version))))
-        for t in tasks
-    ]
+    items = [_serialize_task(t, run_map.get((f"local-{t.id}", int(t.version)))) for t in tasks]
     rt = RuntimeClient(settings.NODE)
     return json_response(
         {
@@ -363,9 +355,7 @@ def _create_local_task(request: HttpRequest) -> HttpResponseBase:
         source_display=display,
         source_encrypted=encrypted,
         version=1,
-        desired_state=(
-            DesiredState.RUNNING.value if start_now else DesiredState.STOPPED.value
-        ),
+        desired_state=(DesiredState.RUNNING.value if start_now else DesiredState.STOPPED.value),
         config_json=json.dumps(config, ensure_ascii=False),
     )
     AUDIT.info("action=local_task.create actor=%s taskId=local-%d", request.user.username, task.id)

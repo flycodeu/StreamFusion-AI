@@ -7,6 +7,7 @@ from pathlib import Path
 
 import av
 import numpy as np
+import pytest
 from fastapi.testclient import TestClient
 
 from app.events.engine import EvidencePolicy, TriggeredEvent
@@ -16,6 +17,7 @@ from app.main import create_app
 from app.model_loading.registry import ModelRegistry
 from app.settings import Settings
 from app.sources.media import PyAvMediaSource
+from app.worker.spec_models import parse_task_spec
 
 
 def _write_test_mp4(path: Path, *, frames: int = 12, fps: int = 4) -> None:
@@ -34,7 +36,8 @@ def _write_test_mp4(path: Path, *, frames: int = 12, fps: int = 4) -> None:
             container.mux(pkt)
 
 
-def test_pyav_decodes_mp4_preserving_pts_and_dual_image_staging(tmp_path: Path) -> None:
+@pytest.mark.parametrize("save_raw", [True, False])
+def test_pyav_decodes_mp4_and_stages_required_annotation(tmp_path: Path, save_raw: bool) -> None:
     video_path = tmp_path / "sample.mp4"
     _write_test_mp4(video_path, frames=8, fps=4)
 
@@ -49,6 +52,11 @@ def test_pyav_decodes_mp4_preserving_pts_and_dual_image_staging(tmp_path: Path) 
 
     staging = tmp_path / "staging"
     packager = EvidencePackager(staging)
+    spec = parse_task_spec(
+        {"scenarios": [{"evidence": {"saveAnnotatedImage": False, "saveRawImage": save_raw}}]}
+    )
+    evidence = spec.scenarios[0].evidence
+    assert spec.preview_config().annotatedMode == "OFF"
     event = TriggeredEvent(
         event_id="00000000-0000-4000-8000-000000000010",
         assignment_id="9001",
@@ -73,16 +81,18 @@ def test_pyav_decodes_mp4_preserving_pts_and_dual_image_staging(tmp_path: Path) 
                 bbox=BoundingBox(20, 20, 100, 100),
             ),
         ),
-        evidence_policy=EvidencePolicy(save_raw_image=True, save_annotated_image=True),
+        evidence_policy=EvidencePolicy(
+            save_raw_image=evidence.saveRawImage,
+            save_annotated_image=evidence.saveAnnotatedImage,
+        ),
     )
 
-    # Preview OFF still produces both clean RAW_IMAGE and drawn ANNOTATED_IMAGE.
     delivery = packager.stage_event(event, frame_rgb=rgb, regions=[])
-    assert len(delivery["images"]) == 2
     by_kind = {img["kind"]: img for img in delivery["images"]}
-    raw_bytes = Path(by_kind["RAW_IMAGE"]["path"]).read_bytes()
+    assert set(by_kind) == ({"RAW_IMAGE", "ANNOTATED_IMAGE"} if save_raw else {"ANNOTATED_IMAGE"})
     ann_bytes = Path(by_kind["ANNOTATED_IMAGE"]["path"]).read_bytes()
-    assert raw_bytes != ann_bytes
+    if save_raw:
+        assert Path(by_kind["RAW_IMAGE"]["path"]).read_bytes() != ann_bytes
     assert hashlib.sha256(ann_bytes).hexdigest() == by_kind["ANNOTATED_IMAGE"]["sha256"]
 
     # Pending events load from staging on supervisor start and clear on ACK.

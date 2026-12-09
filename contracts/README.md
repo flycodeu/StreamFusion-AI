@@ -1,6 +1,35 @@
 # 公共协议与 API 约定
 
-平台已实现任务编排、配置快照、节点登记和回执。视频推理在 P2 接入。公共报文使用独立的 Draft 2020-12 Schema 和可离线验证的合成样例。
+平台和算法节点通过以下协议下发任务、上报运行状态和识别结果。公共报文使用独立的 Draft 2020-12 Schema 和可离线验证的合成样例。
+
+<a id="recognition-results"></a>
+
+## 识别结果回传和看图
+
+节点通过原注册回执中的 `data.resultProtocolVersions` 协商结果协议。新节点向 `POST /internal/algo/v2/events/batch` 发送 `2.0` 事件，同一 `eventId` 的第一份 `OPEN` 建立结果，第二份 `EVIDENCE_UPDATE` 关联同一标注图。最多 32 项、128 KiB。平台逐项回执，`ACCEPTED` 和 `DUPLICATE` 均表示修订已提交，`RETRY` 以原正文重试，`REJECTED`、`CONFLICT` 保留诊断。原节点重启并重新登记后，可以补报原运行窗口内的历史观察。v1 客户端继续使用单条接口。[结果协议](schemas/node-result-batch-v2.schema.json) · [两次修订样例](examples/node-result-batch-v2.example.json)
+
+平台服务需能访问节点标注图所在的 S3 兼容存储。先在「图床存储」登记实际端点、只读凭据和允许的网络策略，再在平台配置中把节点 ID 绑定到该实例及节点实际使用的桶。以下 ID、桶名为示例。对象键为 `annotated/{evidenceId}.jpg`。首报即可入库，缺图时查看单项回执中的 `IMAGE_NOT_READABLE`，核对该映射、标注图是否已上传及服务端读权限。补报成功后，用户从平台事件入口查看图片。
+
+批量请求使用 UTF-8 JSON，按实际字节数发送 `Content-Length`。节点提交前冻结正文并控制批大小。超限的批次收到 413 时拆分重发。
+
+```yaml
+platform:
+  algorithm:
+    result-media:
+      nodes:
+        edge-01:
+          instance-id: 7001
+          bucket: node-evidence
+```
+
+给值班用户授予「识别结果」页面和对应的相机数据范围。列表、总数、详情和图片分别复核当前权限。页面默认按上海业务日期查近七天。排障先用 `eventId` 定位唯一结果，按 `runId` 对照原分配，再按修订号核对节点发送状态和平台回执。Micrometer 指标 `algorithm.result.receipt` 记录各类回执的次数和耗时。`IMAGE_CHECK_DEFERRED` 表示本批慢存储探测已用完时间预算，该项按原文重试。Windows 可在平台目录执行下列跨端回归。先分别按各节点工程的锁文件安装 Agent 和 Runtime 环境。该测试启动隔离平台、对象存储 HTTP 夹具以及真实 Python 节点发送器。
+
+```powershell
+$env:SF_RESULT_AGENT_PYTHON = (Resolve-Path '../algorithm-node/node-agent/.venv/Scripts/python.exe').Path
+.\mvnw.cmd '-Dtest=NodeResultPipelineTest,RecognitionResultsIntegrationTest' test
+```
+
+## 任务与节点协议
 
 | 消息 | 使用方式 |
 |---|---|

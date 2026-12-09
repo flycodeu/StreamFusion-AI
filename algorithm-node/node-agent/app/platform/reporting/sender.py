@@ -12,6 +12,8 @@ from django.db.models import Q
 
 from app.core.enums import EventPlatformState, EventSourceType, ImageKind, ImageStorageState
 from app.event_records.models import NodeEventImage, NodeEventRecord
+from app.nodes.sources import source_key
+from app.platform.reporting.batch import send_batch
 from app.platform.reporting.payload import build_platform_event_payload
 from app.platform.transport.client import PlatformClient, RejectedRequest
 from app.tasks.db import db_session
@@ -49,13 +51,27 @@ def _resolve_frozen_payload(record: NodeEventRecord, now: datetime) -> tuple[boo
     return True, evidence_ref, json.dumps(payload, ensure_ascii=False)
 
 
-def process_pending_reports(client: PlatformClient, *, limit: int = 20) -> int:
+def process_pending_reports(
+    client: PlatformClient, *, limit: int = 32, revision: int | None = None
+) -> int:
+    source = source_key(client.settings)
+    if revision == 2:
+        return send_batch(client, source, limit, 2)
+    count = send_batch(client, source, limit, 1)
+    if revision is None:
+        count += send_batch(client, source, limit, 2)
+    return count + _send_legacy(client, source, limit)
+
+
+def _send_legacy(client: PlatformClient, source: str, limit: int) -> int:
     now = datetime.now(UTC)
     try:
         with db_session():
             due_records = list(
                 NodeEventRecord.objects.filter(
                     source_type=EventSourceType.PLATFORM.value,
+                    origin_key=source,
+                    result_protocol=1,
                     platform_state__in=[
                         EventPlatformState.PENDING_EVIDENCE.value,
                         EventPlatformState.PENDING_SEND.value,

@@ -1,0 +1,319 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Node result revisions 2.0",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "schemaVersion": {
+      "const": "2.0"
+    },
+    "items": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 32,
+      "items": {
+        "oneOf": [
+          {
+            "$ref": "#/$defs/open"
+          },
+          {
+            "$ref": "#/$defs/update"
+          }
+        ]
+      }
+    }
+  },
+  "required": [
+    "schemaVersion",
+    "items"
+  ],
+  "$defs": {
+    "box": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "labelCode": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "confidence": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "xyxy": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "minItems": 4,
+          "maxItems": 4
+        }
+      },
+      "required": [
+        "labelCode",
+        "xyxy"
+      ]
+    },
+    "open": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "eventId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "revision": {
+          "const": 1
+        },
+        "operation": {
+          "const": "OPEN"
+        },
+        "taskId": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]{0,18}$"
+        },
+        "cameraId": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]{0,18}$"
+        },
+        "assignmentId": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]{0,18}$"
+        },
+        "assignmentEpoch": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "taskVersion": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "runId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "bindingId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "scenarioCode": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "reasonCode": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "subjectKey": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "observedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "timeSource": {
+          "const": "NODE_OBSERVED"
+        },
+        "confidence": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "modelCode": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "modelSha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "sourceWidth": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "sourceHeight": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "totalBoxCount": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "boxes": {
+          "type": "array",
+          "maxItems": 16,
+          "items": {
+            "$ref": "#/$defs/box"
+          }
+        },
+        "evidence": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "annotated": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "state": {
+                      "const": "PENDING"
+                    },
+                    "evidenceId": {
+                      "type": "string",
+                      "format": "uuid"
+                    }
+                  },
+                  "required": [
+                    "state",
+                    "evidenceId"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "state": {
+                      "const": "DISABLED"
+                    }
+                  },
+                  "required": [
+                    "state"
+                  ]
+                }
+              ]
+            }
+          },
+          "required": [
+            "annotated"
+          ]
+        }
+      },
+      "required": [
+        "eventId",
+        "revision",
+        "operation",
+        "taskId",
+        "cameraId",
+        "assignmentId",
+        "assignmentEpoch",
+        "taskVersion",
+        "runId",
+        "bindingId",
+        "scenarioCode",
+        "reasonCode",
+        "subjectKey",
+        "observedAt",
+        "timeSource",
+        "sourceWidth",
+        "sourceHeight",
+        "totalBoxCount",
+        "boxes",
+        "evidence"
+      ]
+    },
+    "update": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "eventId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "revision": {
+          "const": 2
+        },
+        "operation": {
+          "const": "EVIDENCE_UPDATE"
+        },
+        "evidence": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "annotated": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "state": {
+                      "const": "READY"
+                    },
+                    "evidenceId": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "sizeBytes": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 16777216
+                    },
+                    "sha256": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{64}$"
+                    }
+                  },
+                  "required": [
+                    "state",
+                    "evidenceId",
+                    "sizeBytes",
+                    "sha256"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "state": {
+                      "const": "MISSING"
+                    },
+                    "evidenceId": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "errorCode": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9_.-]{1,64}$"
+                    }
+                  },
+                  "required": [
+                    "state",
+                    "evidenceId",
+                    "errorCode"
+                  ]
+                }
+              ]
+            }
+          },
+          "required": [
+            "annotated"
+          ]
+        }
+      },
+      "required": [
+        "eventId",
+        "revision",
+        "operation",
+        "evidence"
+      ]
+    }
+  }
+}

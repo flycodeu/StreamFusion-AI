@@ -12,6 +12,7 @@ import java.nio.channels.FileLock;
 import java.nio.file.*;
 import java.time.Instant;
 import java.util.*;
+import java.util.function.Supplier;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
@@ -62,7 +63,22 @@ public final class PreviewPullRegistry implements AutoCloseable {
         current.add(entry.key());
     }
 
-    public synchronized void started(Stream stream) {
+    /**
+     * Keep the crash fence until the create outcome is known, and ownership until confirmed close.
+     */
+    public Stream openRegistered(Stream pending, Supplier<Stream> open) {
+        Stream result;
+        try {
+            result = open.get();
+        } catch (PreviewFailure failure) {
+            if (failure.isZlmRejection()) settleOpen(pending);
+            throw failure;
+        }
+        settleOpen(result);
+        return result;
+    }
+
+    public synchronized void settleOpen(Stream stream) {
         load();
         var key = key(stream);
         var entry = entries.get(key);

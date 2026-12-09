@@ -51,9 +51,7 @@ def parse_json_model[ModelT: BaseModel](
 
 
 def csrf_failure(request: HttpRequest, reason: str = "") -> JsonResponse:
-    return json_error(
-        ErrorCode.CSRF_INVALID, "请求安全校验已失效，请刷新页面后重试。", status=403
-    )
+    return json_error(ErrorCode.CSRF_INVALID, "请求安全校验已失效，请刷新页面后重试。", status=403)
 
 
 def require_node_auth[**P](

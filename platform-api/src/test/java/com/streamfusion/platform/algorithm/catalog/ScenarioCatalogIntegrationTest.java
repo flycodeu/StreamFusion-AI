@@ -31,6 +31,37 @@ class ScenarioCatalogIntegrationTest extends CameraTestSupport {
     private static final String S = "/algorithm/scenarios";
 
     @Test
+    void taskOptionsPreferEnabledFireRegardlessOfDisplayName() throws Exception {
+        var auth = admin();
+        var options = "/algorithm/tasks/scenario-options?size=1";
+        var fireContract = read(S + "/parameter-contracts", auth).path("fire_detect");
+        assertThat(fireContract.path("parameterRevision").asText()).isEqualTo("standard-1");
+        assertThat(fireContract.at("/defaults/hitRule").asText()).isEqualTo("CENTER");
+        write(
+                post(S),
+                auth,
+                Map.of("name", "A", "category", "PPE", "scenarioCode", "helmet_missing"),
+                201);
+        var fire = read(options, auth).get(0);
+        assertThat(fire.path("scenarioCode").asText()).isEqualTo("fire_detect");
+        assertThat(fire.path("name").asText()).isEqualTo("火焰检测");
+        var firePath = S + "/" + fire.path("id").asText();
+        var renamed =
+                write(
+                        put(firePath),
+                        auth,
+                        Map.of("version", "0", "name", "Z", "category", "ENVIRONMENT"),
+                        200);
+        assertThat(read(options, auth).at("/0/id")).isEqualTo(fire.path("id"));
+        write(
+                post(firePath + "/disable"),
+                auth,
+                Map.of("version", renamed.path("version").asText()),
+                200);
+        assertThat(read(options, auth).at("/0/scenarioCode").asText()).isEqualTo("helmet_missing");
+    }
+
+    @Test
     void unsetFieldsAlwaysResolveToFullEffectiveDefaults() throws Exception {
         var auth = admin();
         var values = Map.of("hitRule", "CENTER");

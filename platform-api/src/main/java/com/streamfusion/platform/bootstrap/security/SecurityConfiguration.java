@@ -36,7 +36,7 @@ public class SecurityConfiguration {
     SecurityFilterChain algorithmNodes(
             HttpSecurity http, ApiErrorWriter writer, AlgorithmNodeTokenStore tokenStore)
             throws Exception {
-        http.securityMatcher("/internal/algo/v1/**")
+        http.securityMatcher("/internal/algo/v1/**", "/internal/algo/v2/**")
                 .authorizeHttpRequests(
                         r ->
                                 r.dispatcherTypeMatchers(DispatcherType.ASYNC)

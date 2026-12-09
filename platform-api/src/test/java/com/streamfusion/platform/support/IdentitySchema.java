@@ -41,6 +41,7 @@ public final class IdentitySchema {
                         .replace("SET time_zone = '+08:00';", "SET TIME ZONE '+08:00';")
                         .replace("changes JSON", "changes CLOB")
                         .replace("result_summary JSON", "result_summary CLOB")
+                        .replace("boxes_json JSON", "boxes_json CLOB")
                         .replace(
                                 "name VARCHAR(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_as_ci",
                                 "name VARCHAR_IGNORECASE(64)")

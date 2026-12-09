@@ -15,6 +15,7 @@ from app.resources import views as resource_views
 from app.tasks import preview_views
 from app.tasks import views as task_views
 from app.tasks.local import views as local_task_views
+from app.tasks.platform_preview import platform_preview_api, platform_preview_whep_api
 
 
 @require_safe
@@ -29,6 +30,16 @@ def health(request: HttpRequest) -> JsonResponse:
 
 
 urlpatterns = [
+    re_path(
+        r"^internal/platform/v1/previews/(?P<viewer_id>[0-9a-f]{64})/"
+        r"(?P<playback_key>[0-9a-f]{32})/whep/$",
+        platform_preview_whep_api,
+    ),
+    re_path(
+        r"^internal/platform/v1/runs/(?P<run_id>[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})/"
+        r"preview/(?P<viewer_id>[0-9a-f]{64})/$",
+        platform_preview_api,
+    ),
     path("", RedirectView.as_view(url="/node/")),
     path("health", health, name="health"),
     path("node/api/auth/csrf/", account_views.api_auth_csrf, name="api_auth_csrf"),

@@ -371,7 +371,7 @@ async function save() {
 
           <div class="sf-form-grid">
             <ElFormItem label="场景名称" required :error="basicErrors.name">
-              <ElInput v-model="form.name" maxlength="64" placeholder="例如：未戴安全帽" />
+              <ElInput v-model="form.name" maxlength="64" placeholder="例如：火焰检测" />
             </ElFormItem>
             <ElFormItem label="分类" required :error="basicErrors.category">
               <CategorySelect
@@ -392,7 +392,7 @@ async function save() {
                 v-model="form.scenarioCode"
                 :fetch-suggestions="suggestCodes"
                 :disabled="!!base"
-                placeholder="与算法端约定一致，例如 helmet_missing"
+                placeholder="与算法端约定一致，例如 fire_detect"
                 class="code-autocomplete"
               >
                 <template v-if="base" #suffix>

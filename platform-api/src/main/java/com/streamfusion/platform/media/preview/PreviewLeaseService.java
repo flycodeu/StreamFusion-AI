@@ -105,7 +105,11 @@ public class PreviewLeaseService {
         } catch (RuntimeException ex) {
             String reason =
                     ex instanceof PreviewFailure failure ? failure.reason() : "PREVIEW_UNAVAILABLE";
-            closeLater(lease);
+            if (ex instanceof PreviewFailure failure && failure.isZlmRejection()) {
+                cleanupCoordinator.releaseRejectedOpen(lease);
+            } else {
+                closeLater(lease);
+            }
             var result =
                     PreviewModels.LeaseView.unavailable(
                             input.channelId(),

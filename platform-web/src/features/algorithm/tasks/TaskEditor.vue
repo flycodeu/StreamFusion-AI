@@ -219,7 +219,7 @@ const targetNodeValue = computed<string>({
 })
 
 watch(defaultName, (v) => {
-  if (autoName.value && v) draft.value.name = v
+  if (autoName.value && (v || !props.initial)) draft.value.name = v
 })
 
 watch(autoName, (enabled) => {
@@ -249,6 +249,17 @@ async function searchScenes(q: string, append = false) {
     options.value = append ? [...options.value, ...s] : s
     more.value = s.length === 100
     for (const row of s) known.value[row.id] = row
+    if (seq === 1 && !props.initial && !draft.value.scenarios.length) {
+      const fire = s.find((row) => row.enabled && row.scenarioCode === 'fire_detect')
+      if (fire) {
+        const pristine = !isDirty.value
+        addScenario(fire.id)
+        if (pristine) {
+          draft.value.name = defaultName.value
+          baselineSnapshot.value = JSON.stringify({ draft: draft.value, autoName: autoName.value })
+        }
+      }
+    }
   } catch (e) {
     if (seq === querySerial) requestError.value = e
   } finally {

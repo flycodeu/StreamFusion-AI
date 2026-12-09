@@ -32,7 +32,8 @@ INSERT INTO django_migrations (app, name, applied) VALUES
   ('sessions', '0001_initial', UTC_TIMESTAMP(6)),
   ('tasks', '0001_initial', UTC_TIMESTAMP(6)),
   ('tasks', '0002_localtask', UTC_TIMESTAMP(6)),
-  ('event_records', '0001_initial', UTC_TIMESTAMP(6));
+  ('event_records', '0001_initial', UTC_TIMESTAMP(6)),
+  ('event_records', '0002_result_revisions', UTC_TIMESTAMP(6));
 
 -- django_content_type · 模型所属应用和模型名，供权限和审计引用
 CREATE TABLE `django_content_type` (
@@ -56,7 +57,8 @@ INSERT INTO django_content_type (id, app_label, model) VALUES
   (10, 'tasks', 'taskhistoryrecord'),
   (11, 'event_records', 'nodeeventrecord'),
   (12, 'event_records', 'nodeeventimage'),
-  (13, 'tasks', 'localtask');
+  (13, 'tasks', 'localtask'),
+  (14, 'event_records', 'resultrunorigin');
 
 -- auth_permission · 各类模型的权限编码和名称
 CREATE TABLE `auth_permission` (
@@ -121,7 +123,11 @@ INSERT INTO auth_permission (id, content_type_id, codename, name) VALUES
   (49, 13, 'add_localtask', 'Can add 本地任务'),
   (50, 13, 'change_localtask', 'Can change 本地任务'),
   (51, 13, 'delete_localtask', 'Can delete 本地任务'),
-  (52, 13, 'view_localtask', 'Can view 本地任务');
+  (52, 13, 'view_localtask', 'Can view 本地任务'),
+  (53, 14, 'add_resultrunorigin', 'Can add result run origin'),
+  (54, 14, 'change_resultrunorigin', 'Can change result run origin'),
+  (55, 14, 'delete_resultrunorigin', 'Can delete result run origin'),
+  (56, 14, 'view_resultrunorigin', 'Can view result run origin');
 
 -- auth_group · Django 权限组名称
 CREATE TABLE `auth_group` (
@@ -295,6 +301,10 @@ CREATE TABLE `node_event_record` (
   `assignment_id` varchar(64) NOT NULL,
   `task_version` bigint NOT NULL,
   `run_id` varchar(128) NOT NULL,
+  `origin_key` varchar(64) NOT NULL,
+  `result_protocol` smallint unsigned NOT NULL,
+  `result_revision` smallint unsigned NOT NULL,
+  `result_metadata` json NOT NULL,
   `binding_id` varchar(64) NOT NULL,
   `scenario_code` varchar(64) NOT NULL,
   `subject_key` varchar(64) NOT NULL,
@@ -314,6 +324,7 @@ CREATE TABLE `node_event_record` (
   `acked_at` datetime(6) NULL,
   PRIMARY KEY (`event_id`),
   KEY `node_event_record_run_id_d1f01b4f` (`run_id`),
+  KEY `idx_evt_rec_destination` (origin_key, result_protocol, platform_state, next_retry_at),
   KEY `idx_evt_rec_outbox` (`platform_state`, `next_retry_at`),
   KEY `idx_evt_rec_assign` (`assignment_id`, `task_version`),
   KEY `idx_evt_rec_obs` (`observed_at` DESC)
@@ -357,4 +368,18 @@ CREATE TABLE `local_task` (
   PRIMARY KEY (`id`),
   KEY `local_task_desired_state` (`desired_state`),
   KEY `idx_local_task_updated` (`updated_at` DESC, `id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+-- node_result_run_origin · 任务运行的原平台、协议与回执
+CREATE TABLE `node_result_run_origin` (
+  `run_id` varchar(128) NOT NULL PRIMARY KEY,
+  `source_key` varchar(64) NOT NULL,
+  `instance` varchar(64) NOT NULL,
+  `assignment_id` varchar(64) NOT NULL,
+  `task_version` bigint NOT NULL,
+  `task_id` varchar(64) NOT NULL,
+  `camera_id` varchar(64) NOT NULL,
+  `epoch` bigint NOT NULL,
+  `protocol` smallint unsigned NOT NULL,
+  `running_confirmed` tinyint(1) NOT NULL,
+  `created_at` datetime(6) NOT NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;

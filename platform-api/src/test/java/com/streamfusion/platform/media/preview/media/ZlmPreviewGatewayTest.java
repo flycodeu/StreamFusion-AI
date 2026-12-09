@@ -26,6 +26,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 class ZlmPreviewGatewayTest {
     private static final String APP = "sf_preview_0123456789ab";
@@ -37,6 +39,7 @@ class ZlmPreviewGatewayTest {
     private ZlmPreviewGateway gateway;
     private boolean failDelete;
     private boolean failAddProxy;
+    private Map<String, Object> proxyRejection = Map.of("code", -1);
     private String directProxy = "0";
     private String noneReaderDelay = "20000";
     @TempDir Path directory;
@@ -146,7 +149,7 @@ class ZlmPreviewGatewayTest {
                                                         Map.of("key", key(params.get("dst_url"))));
                                 case "addStreamProxy" ->
                                         failAddProxy
-                                                ? Map.of("code", -1)
+                                                ? proxyRejection
                                                 : Map.of(
                                                         "code",
                                                         0,
@@ -408,6 +411,36 @@ class ZlmPreviewGatewayTest {
         failAddProxy = false;
         gateway.close(stream(), null, PreviewDeadline.after(Duration.ofSeconds(5)));
         assertThat(requests).extracting(Request::api).contains("delStreamProxy", "close_streams");
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+        "DESCRIBE:401 Unauthorized, STREAM_URI_AUTH_REJECTED",
+        "Unknown system error -10061, SOURCE_CONNECTION_REFUSED",
+        "Connection refused, SOURCE_CONNECTION_REFUSED",
+        "Unrecognized error, ZLM_REQUEST_FAILED"
+    })
+    void rejectedSourceReportsItsCauseWithoutRetainingTheProxy(String message, String reason) {
+        failAddProxy = true;
+        proxyRejection = Map.of("code", -1, "msg", message);
+        assertThatThrownBy(() -> gateway.open(runtime, APP, ID, URI.create("rtsp://10.0.0.1/live")))
+                .hasMessage(reason);
+        gateway.close(stream(), null, PreviewDeadline.after(Duration.ofSeconds(5)));
+    }
+
+    @Test
+    void malformedCreateReceiptRetainsTheLateResultFence() {
+        failAddProxy = true;
+        proxyRejection = Map.of("msg", "DESCRIBE:401 Unauthorized");
+        assertThatThrownBy(() -> gateway.open(runtime, APP, ID, URI.create("rtsp://10.0.0.1/live")))
+                .hasMessage("ZLM_INVALID_RESPONSE");
+        assertThatThrownBy(
+                        () ->
+                                gateway.close(
+                                        stream(),
+                                        null,
+                                        PreviewDeadline.after(Duration.ofSeconds(5))))
+                .hasMessage("CLEANUP_PENDING");
     }
 
     @Test

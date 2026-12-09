@@ -27,4 +27,13 @@ public class TaskResultEntity {
     private Long groupId;
     private Long rootGroupId;
     private String groupPathJson;
+    private Long taskId;
+    private Long cameraId;
+    private String runId;
+    private Long assignmentEpoch;
+    private String sourceNodeId;
+    private String sourceNodeName;
+    private String sourceInstanceId;
+    private LocalDateTime receivedAt;
+    private String annotatedState;
 }

@@ -8,7 +8,18 @@ import pytest
 from jsonschema import Draft202012Validator, FormatChecker
 
 ROOT = Path(__file__).resolve().parents[1]
-NAMES = ["task-spec", "task-spec-v2", "task-spec-v2.1", "task-spec-v2.2", "task-admission", "runtime-event", "agent-sync-request", "agent-sync-response", "agent-sync-response-v1.1"]
+NAMES = [
+    "node-result-batch-v2",
+    "task-spec",
+    "task-spec-v2",
+    "task-spec-v2.1",
+    "task-spec-v2.2",
+    "task-admission",
+    "runtime-event",
+    "agent-sync-request",
+    "agent-sync-response",
+    "agent-sync-response-v1.1",
+]
 
 
 @pytest.mark.parametrize("name", NAMES)
@@ -52,7 +63,8 @@ def test_node_capability_distinguishes_empty_and_unavailable():
     bad_model = copy.deepcopy(sample)
     bad_model["models"][0]["simulated"] = True
     assert not validator.is_valid(bad_model)
-    # Legacy minimal payload (without optional resources/admissionStatus/maxTasks/runtimeMode) stays valid.
+    # Legacy minimal payload (without optional resources/admissionStatus/maxTasks/runtimeMode)
+    # stays valid.
     minimal = {
         "sequence": 2,
         "sampledAt": "2026-12-06T00:00:00Z",
@@ -103,7 +115,10 @@ def test_assignment_receipts_and_event_match_the_dispatched_binding() -> None:
         for key in ("taskId", "taskVersion", "assignmentId", "assignmentEpoch"):
             assert receipt[key] == task[key]
     issue = rejected["issues"][0]
-    assert (issue["taskScenarioId"], issue["scenarioCode"]) == (binding["taskScenarioId"], binding["scenarioCode"])
+    assert (issue["taskScenarioId"], issue["scenarioCode"]) == (
+        binding["taskScenarioId"],
+        binding["scenarioCode"],
+    )
     assert not validator.is_valid(dict(accepted, issues=[issue]))
     assert not validator.is_valid(dict(rejected, issues=[]))
 
@@ -128,7 +143,9 @@ def test_task_spec_v2_1_inference_resolution() -> None:
 
 
 def test_task_spec_v2_2_source_origin_symmetry() -> None:
-    validator = Draft202012Validator(load_contract("schemas", "task-spec-v2.2.schema"), format_checker=FormatChecker())
+    validator = Draft202012Validator(
+        load_contract("schemas", "task-spec-v2.2.schema"), format_checker=FormatChecker()
+    )
     platform_task = load_contract("examples", "task-spec-v2.2.example")
     local_task = load_contract("examples", "task-spec-v2.2-local.example")
     validator.validate(platform_task)

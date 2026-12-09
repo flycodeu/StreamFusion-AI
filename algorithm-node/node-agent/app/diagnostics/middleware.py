@@ -124,9 +124,7 @@ class ApiExceptionMiddleware:
     def __call__(self, request: HttpRequest) -> HttpResponse:
         return self.get_response(request)
 
-    def process_exception(
-        self, _request: HttpRequest, exception: Exception
-    ) -> HttpResponse | None:
+    def process_exception(self, _request: HttpRequest, exception: Exception) -> HttpResponse | None:
         if isinstance(exception, NodeApiError):
             return to_error_response(exception)
         if isinstance(exception, PydanticValidationError):
@@ -135,7 +133,5 @@ class ApiExceptionMiddleware:
             if errors:
                 raw_msg = str(errors[0].get("msg") or "")
                 first_msg = raw_msg.removeprefix("Value error, ").strip() or first_msg
-            return to_error_response(
-                NodeApiError(ErrorCode.INVALID_PARAMS, first_msg, status=400)
-            )
+            return to_error_response(NodeApiError(ErrorCode.INVALID_PARAMS, first_msg, status=400))
         return None

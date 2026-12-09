@@ -216,10 +216,10 @@ public class ZlmPreviewGateway implements PreviewMediaGateway {
         } catch (PreviewFailure rejected) {
             // A definite ZLM rejection cannot publish a late proxy. Keep the fence only for
             // timeout/transport ambiguity, where a request may still complete after our call.
-            if ("ZLM_REQUEST_FAILED".equals(rejected.reason())) uncertainOpens.remove(identity);
+            if (rejected.isZlmRejection()) uncertainOpens.remove(identity);
             String reason = relay.failure(identity);
             relay.close(identity);
-            if (reason != null) throw new PreviewFailure(reason);
+            if (reason != null) throw rejected.withReason(reason);
             throw rejected;
         }
         String key = result.path("data").path("key").asText();

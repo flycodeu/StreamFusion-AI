@@ -215,9 +215,7 @@ def reconcile_runs(
                 continue
 
             if live_state == RunState.STOPPED:
-                if handle_stopped_run(
-                    client=client, runs=runs, item=item, local=local, live=live
-                ):
+                if handle_stopped_run(client=client, runs=runs, item=item, local=local, live=live):
                     continue
                 local = None
                 run_id = None

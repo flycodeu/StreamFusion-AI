@@ -26,7 +26,6 @@ from app.core.enums import (
 )
 from app.core.errors import NodeApiError
 from app.core.time_utils import parse_iso_utc, safe_pid, utc_now_iso
-from app.event_records.harvester import harvest_runtime_events
 from app.supervision.run_helpers import (
     make_run_record,
     prefer_live_run,
@@ -204,17 +203,13 @@ def stop_local_task(
     aid = _local_assignment_id(task_id)
 
     with _LOCAL_LOCK:
-        existing = [
-            rec for key, rec in run_store.list_by_key().items() if key[0] == aid
-        ]
+        existing = [rec for key, rec in run_store.list_by_key().items() if key[0] == aid]
         try:
             for run_id in stop_active_runs_for_assignment(rt, aid, active_states=_ACTIVE_STATES):
                 _WINDOW_REFRESH_AFTER.pop(run_id, None)
         except RuntimeUnavailable:
             non_terminal = [
-                rec
-                for rec in existing
-                if rec.actual_state not in TERMINAL_RUNTIME_STATES
+                rec for rec in existing if rec.actual_state not in TERMINAL_RUNTIME_STATES
             ]
             if non_terminal:
                 for rec in non_terminal:
@@ -255,12 +250,10 @@ def reconcile_local_once(
     *,
     runtime: RuntimeClient | None = None,
     runs: RunRepository | None = None,
-    upload_images: bool = True,
 ) -> None:
-    """Reconcile desired LocalTask states with live Runtime runs and harvest events."""
+    """Reconcile desired LocalTask states with live Runtime runs."""
     rt = runtime or RuntimeClient(settings)
     run_store = runs or RunRepository()
-    harvest_runtime_events(settings, rt, upload_images=upload_images)
 
     try:
         with db_session():
@@ -459,7 +452,6 @@ async def supervise_local(settings: Settings) -> None:
                     settings,
                     runtime=rt,
                     runs=runs,
-                    upload_images=False,
                 )
                 if monotonic() >= next_upload_gc:
                     next_upload_gc = monotonic() + 600.0

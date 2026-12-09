@@ -64,7 +64,7 @@ class PreviewLocatorDeadlineTest {
         endpoint.setHost("127.0.0.1");
         endpoint.setPort(554);
         endpoint.setScheme("rtsp");
-        when(locators.selectById(20L)).thenReturn(locator);
+        when(locators.withProfile(20L)).thenReturn(locator);
         when(sources.selectById(30L)).thenReturn(source);
         when(endpoints.selectOne(any())).thenReturn(endpoint);
         when(crypto.decrypt(anyString(), any())).thenReturn(new ObjectMapper().createObjectNode());
@@ -92,7 +92,7 @@ class PreviewLocatorDeadlineTest {
 
     @Test
     void platformSigningCredentialsAreNeverAttachedToTheReturnedRtspAddress() {
-        var locator = locators.selectById(20L);
+        var locator = locators.withProfile(20L);
         locator.setLocatorKind("HIK_PLATFORM");
         locator.setEndpointPurpose("PLATFORM_HTTP");
         sources.selectById(30L).setAdapterType("HIK_PLATFORM");

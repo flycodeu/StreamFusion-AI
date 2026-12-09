@@ -20,6 +20,7 @@ from app.diagnostics.archive import DatedLogHandler
 
 trace_id: ContextVar[str] = ContextVar("trace_id", default="-")
 TRACE_PATTERN = re.compile(r"^[a-f0-9]{32}$")
+SLOW_EMPTY_POLL_MS = 100.0
 URL_CREDENTIALS = re.compile(r"(?i)([a-z][a-z0-9+.-]*://)[^\s/]+@")
 BEARER = re.compile(r"(?i)\bBearer\s+[^\s,;\"']+")
 SECRETS = re.compile(
@@ -200,8 +201,10 @@ class RequestLoggingMiddleware:
                 message["headers"] = response_headers + [(b"x-trace-id", current.encode("ascii"))]
             await send(message)
 
+        completed = False
         try:
             await self.app(scope, receive, traced_send)
+            completed = True
         except Exception:
             logging.getLogger("streamfusion.request").exception("Unhandled request exception")
             if started:
@@ -211,11 +214,19 @@ class RequestLoggingMiddleware:
             )(scope, receive, traced_send)
         finally:
             route = getattr(scope.get("route"), "path", "<unmatched>")
-            logging.getLogger("streamfusion.request").info(
+            elapsed_ms = (monotonic() - start) * 1000
+            quiet = (
+                completed
+                and status == 200
+                and scope.get("state", {}).get("empty_event_poll") is True
+                and elapsed_ms < SLOW_EMPTY_POLL_MS
+            )
+            logging.getLogger("streamfusion.request").log(
+                logging.DEBUG if quiet else logging.INFO,
                 "method=%s route=%s status=%s durationMs=%.2f",
                 scope.get("method", "-"),
                 route,
                 status,
-                (monotonic() - start) * 1000,
+                elapsed_ms,
             )
             trace_id.reset(token)

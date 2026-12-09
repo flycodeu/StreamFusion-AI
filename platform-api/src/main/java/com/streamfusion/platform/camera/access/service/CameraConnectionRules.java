@@ -165,7 +165,7 @@ public class CameraConnectionRules {
             profiles.add(
                     new CameraAccessCatalog.Profile(
                             // Keep persisted identity keys compatible with existing imports.
-                            "rtsp-profile:" + stableKey(connection.urls().get(i)),
+                            streamProfileKey(connection.urls().get(i)),
                             "码流 " + (i + 1),
                             "UNKNOWN",
                             null,
@@ -199,6 +199,10 @@ public class CameraConnectionRules {
                         "RTSP".equals(connection.method())
                                 ? "RTSP_CONFIGURATION_ONLY"
                                 : "STREAM_CONFIGURATION_ONLY"));
+    }
+
+    public static String streamProfileKey(String normalizedUrl) {
+        return "rtsp-profile:" + stableKey(normalizedUrl);
     }
 
     private static String stableKey(String value) {

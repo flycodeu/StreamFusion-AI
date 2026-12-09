@@ -1,5 +1,5 @@
 import { request } from '../../../../api/client'
-import { id, object, page, string, list } from '../../../../api/parse'
+import { id, integer, object, page, string, list } from '../../../../api/parse'
 import { ApiRequestError } from '../../../../lib/http/error'
 import type { RequestOptions } from '../../../../lib/http/types'
 import type { Draft, Task, Scene, Run, Receipt, Result, NodeOption } from '../model'
@@ -16,7 +16,16 @@ function record<T>(value: unknown, key: string): T {
 const task = (v: unknown) => record<Task>(v, 'id')
 
 export const tasks = (filters: Record<string, string | number>) =>
-  call({ path, method: 'GET', params: filters, successStatus: 200, decode: (v) => page(v, task) })
+  call({
+    path,
+    method: 'GET',
+    params: filters,
+    successStatus: 200,
+    decode: (v) => {
+      const { runningCount } = object(v)
+      return { ...page(v, task), runningCount: runningCount == null ? null : integer(runningCount) }
+    },
+  })
 
 export const detail = (key: string) =>
   call({

@@ -2,6 +2,7 @@ package com.streamfusion.platform.algorithm.task.service.impl;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -48,7 +49,7 @@ class TaskFlowTest extends CameraTestSupport {
             {"name":"测试通道-积水","cameraId":"","streamProfileId":"","runMode":"SHADOW",
              "schedule":{"mode":"CONTINUOUS","times":[],"shifts":[],"shutdowns":[]},"sampling":{"mode":"FPS","value":1},
              "inferenceResolution":{"width":1280,"height":720},
-             "previewPolicy":"ON_DEMAND","evidence":{"saveAnnotatedImage":true,"saveRawImage":false,"preRecordSeconds":0,"postRecordSeconds":0},
+             "previewPolicy":"ON_DEMAND","evidence":{"saveAnnotatedImage":false,"saveRawImage":false,"preRecordSeconds":0,"postRecordSeconds":0},
              "defaultRegions":[],"scenarios":[{"taskScenarioId":"b1","scenarioId":"","trackFps":1,"hitRule":"CENTER","regionMode":"INHERIT","regions":[]}]}
             """);
         draft.put("cameraId", cameraId).put("streamProfileId", profile);
@@ -83,6 +84,10 @@ class TaskFlowTest extends CameraTestSupport {
         assertThat(write(post(path + "/validate"), auth, Map.of(), 200).path("issues").size())
                 .isZero();
         var firstCheck = write(post(path + "/validate"), auth, Map.of(), 200);
+        assertThat(firstCheck.at("/effective/runtime/evidence/saveAnnotatedImage").asBoolean())
+                .isTrue();
+        assertThat(firstCheck.at("/effective/scenarios/0/evidence/saveAnnotatedImage").asBoolean())
+                .isTrue();
         assertThat(firstCheck.at("/effective/scenarios/0/params/confidence").asDouble())
                 .isEqualTo(0.80);
         assertThat(firstCheck.at("/effective/parameterSelections/b1").toString())
@@ -295,6 +300,14 @@ class TaskFlowTest extends CameraTestSupport {
         report.put("observedAt", accepted.toString());
         node(post(address + "/receipts"), instance, report);
         var run = read(path + "/runs", auth).get(0);
+        mvc.perform(
+                        post(path + "/preview/" + UUID.randomUUID())
+                                .session(auth.session())
+                                .header(auth.header(), auth.token())
+                                .contentType("application/json")
+                                .content("{\"sdp\":\"v=0\"}"))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value("TASK_PREVIEW_NODE_NOT_CONFIGURED"));
         var observed =
                 java.time.LocalDateTime.parse(run.get("startedAt").asText())
                         .atZone(ObservationCalendar.ZONE)

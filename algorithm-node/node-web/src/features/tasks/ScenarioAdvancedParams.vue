@@ -184,8 +184,7 @@ function removeCustomExtra(key: string): void {
         </div>
         <div v-if="item.evidence" class="evidence-grid">
           <div class="switch-row">
-            <span>保存标注图</span>
-            <ElSwitch v-model="item.evidence.saveAnnotatedImage" size="small" />
+            <span>识别结果自动保存标注图</span>
           </div>
           <div class="switch-row">
             <span>保存原图</span>

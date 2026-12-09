@@ -55,7 +55,7 @@ jobs:
           cache: maven
       - name: Verify API build and smoke tests
         if: ${{ !inputs.full }}
-        run: sh mvnw -B -ntp -Dtest=PlatformApplicationTest,SecurityConfigurationTest,TaskFlowTest verify
+        run: sh mvnw -B -ntp -Dtest=PlatformApplicationTest,SecurityConfigurationTest,TaskFlowTest,NodeResultPipelineTest,RecognitionResultsIntegrationTest verify
       - name: Verify API build and full test suite
         if: inputs.full
         run: sh mvnw -B -ntp verify

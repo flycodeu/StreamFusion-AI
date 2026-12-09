@@ -115,6 +115,12 @@ class TaskLookupService {
                 published ? config.path("taskName").asText() : row.name(),
                 row.cameraId(),
                 published ? config.at("/camera/cameraName").asText() : row.cameraName(),
+                (published ? config.at("/camera/streamProfileId") : config.path("streamProfileId"))
+                        .asText(null),
+                (published
+                                ? config.at("/runtime/preview/annotatedMode")
+                                : config.path("previewPolicy"))
+                        .asText(null),
                 row.version(),
                 row.publishedVersion(),
                 row.appliedVersion(),

@@ -94,6 +94,7 @@ class ManagedRun:
     last_healthy_mono: float = field(default_factory=monotonic)
     last_frame_at: str | None = None
     last_inference_at: str | None = None
+    first_observed_at: str | None = None
     last_result_at: str | None = None
     pid: int | None = None
     restart_count: int = 0
@@ -154,6 +155,7 @@ class ManagedRun:
             lastHealthyAt=self.last_healthy_at,
             lastFrameAt=self.last_frame_at,
             lastInferenceAt=self.last_inference_at,
+            firstObservedAt=self.first_observed_at,
             lastResultAt=self.last_result_at,
             restartCount=self.restart_count,
             exitCode=self.exit_code,
@@ -341,9 +343,7 @@ async def cleanup_run_resources(entry: ManagedRun, *, closing: bool) -> None:
     entry.pid = None
     entry.stream_url = None
     if entry.actual_state not in TERMINAL_RUN_STATES:
-        final_state = (
-            RunState.STOPPED if (entry.stop_requested or closing) else RunState.FAILED
-        )
+        final_state = RunState.STOPPED if (entry.stop_requested or closing) else RunState.FAILED
         final_phase = (
             RunPhase.STOPPED if final_state == RunState.STOPPED else RunPhase.SUPERVISOR_ERROR
         )

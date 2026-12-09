@@ -31,6 +31,12 @@ class PendingEventQueue:
 
     def load_initial(self) -> None:
         with self._lock:
+            EvidencePackager.recover_intents(self._staging_dir)
+            self._refill_from_disk()
+
+    def recover_finished_run(self, run_id: str) -> None:
+        with self._lock:
+            EvidencePackager.recover_intents(self._staging_dir, run_id)
             self._refill_from_disk()
 
     def enqueue(self, delivery: dict[str, Any]) -> None:
@@ -38,7 +44,13 @@ class PendingEventQueue:
         if not isinstance(event_id, str) or not event_id:
             return
         with self._lock:
-            if event_id in self._acked or event_id in self._pending:
+            if event_id in self._acked:
+                return
+            if event_id in self._pending:
+                if self._pending[event_id].get("capturePending") and not delivery.get(
+                    "capturePending"
+                ):
+                    self._pending[event_id] = delivery
                 return
             if len(self._order) >= self._page_size:
                 # Event is already persisted in EvidencePackager staging on disk; do not drop
@@ -50,6 +62,8 @@ class PendingEventQueue:
 
     def ack(self, event_id: str) -> bool:
         with self._lock:
+            if self._pending.get(event_id, {}).get("capturePending"):
+                return False
             existed = self._pending.pop(event_id, None) is not None
             if existed:
                 try:
@@ -63,15 +77,15 @@ class PendingEventQueue:
                 self._refill_from_disk()
             return existed
 
-    def list_pending(self, *, limit: int | None = None) -> list[dict[str, Any]]:
+    def list_pending(
+        self, *, limit: int | None = None, include_intents: bool = False
+    ) -> list[dict[str, Any]]:
         with self._lock:
             if self._has_disk_backlog and len(self._order) <= self._refill_threshold:
                 self._refill_from_disk()
-            items = [
-                self._pending[eid]
-                for eid in self._order
-                if eid in self._pending
-            ]
+            items = [self._pending[eid] for eid in self._order if eid in self._pending]
+            if not include_intents:
+                items = [item for item in items if not item.get("capturePending")]
             if limit is not None:
                 return items[: max(1, int(limit))]
             return items
@@ -85,6 +99,8 @@ class PendingEventQueue:
             if not isinstance(eid, str) or not eid or eid in self._acked:
                 continue
             if eid in self._pending:
+                if self._pending[eid].get("capturePending"):
+                    self._pending[eid] = delivery
                 continue
             if len(self._order) < self._page_size:
                 self._pending[eid] = delivery

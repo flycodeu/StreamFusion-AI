@@ -72,7 +72,7 @@ public class CameraLocatorService {
     }
 
     public Map<String, Object> summary(long profileId, boolean admin) {
-        return formatSummary(locators.selectById(profileId), admin);
+        return formatSummary(locators.withProfile(profileId), admin);
     }
 
     public Map<Long, Map<String, Object>> summaries(
@@ -80,7 +80,7 @@ public class CameraLocatorService {
         if (profileIds == null || profileIds.isEmpty()) return Map.of();
         var ids = profileIds.stream().distinct().toList();
         var byProfile = new java.util.HashMap<Long, CameraLocatorEntity>();
-        for (var row : locators.selectBatchIds(ids)) {
+        for (var row : locators.withProfiles(ids)) {
             byProfile.put(row.getProfileId(), row);
         }
         var result = new LinkedHashMap<Long, Map<String, Object>>(ids.size());
@@ -132,22 +132,7 @@ public class CameraLocatorService {
                     || uri.getHost() == null
                     || uri.getRawFragment() != null
                     || uri.getRawUserInfo() != null) throw CameraSourceRules.invalid();
-            create(
-                    sourceId,
-                    profileId,
-                    identity,
-                    new CameraLocatorDto(
-                            "EXPLICIT",
-                            uri.getHost().replace("[", "").replace("]", ""),
-                            uri.getPort() < 0 ? 554 : uri.getPort(),
-                            new SecretWrite(
-                                    "REPLACE",
-                                    uri.getRawPath() == null || uri.getRawPath().isEmpty()
-                                            ? "/"
-                                            : uri.getRawPath()),
-                            new SecretWrite(
-                                    "REPLACE", uri.getRawQuery() == null ? "" : uri.getRawQuery()),
-                            "TCP"));
+            create(sourceId, profileId, identity, rtspUrlLocator(sourceId, uri));
             return;
         }
         var source = sourceQueries.requireSource(sourceId);
@@ -258,15 +243,7 @@ public class CameraLocatorService {
                     || input.querySecret() != null) throw CameraSourceRules.invalid();
             var uri = CameraStreamProtocol.RTSP.parse(input.fullUrl());
             if (uri.getRawUserInfo() != null) throw CameraSourceRules.invalid();
-            input =
-                    new CameraLocatorDto(
-                            "EXPLICIT",
-                            uri.getHost().replace("[", "").replace("]", ""),
-                            uri.getPort() < 0 ? 554 : uri.getPort(),
-                            new SecretWrite("REPLACE", uri.getRawPath()),
-                            new SecretWrite(
-                                    "REPLACE", uri.getRawQuery() == null ? "" : uri.getRawQuery()),
-                            "TCP");
+            input = rtspUrlLocator(sourceId, uri);
         }
         var source = sources.requireManualSource(sourceId, null);
         if (!"RTSP".equals(source.getAdapterType())) throw CameraSourceRules.invalid();
@@ -295,6 +272,7 @@ public class CameraLocatorService {
         if (host != null) {
             config.put("host", host);
             config.put("port", port);
+            config.put("fixedEndpoint", true);
         }
         try {
             drivers.required("RTSP")
@@ -325,6 +303,21 @@ public class CameraLocatorService {
         current.setUpdatedAt(now());
         if (fresh) locators.insert(current);
         else locators.updateById(current);
+    }
+
+    private CameraLocatorDto rtspUrlLocator(long sourceId, java.net.URI uri) {
+        String host = rules.storedHost(uri.getHost().replace("[", "").replace("]", ""));
+        int port = CameraStreamProtocol.RTSP.port(uri);
+        var endpoint = sourceQueries.endpoint(sourceId);
+        if (endpoint == null) throw BusinessException.error(ErrorCode.CONFLICT);
+        boolean inherited = host.equals(endpoint.getHost()) && endpoint.getPort() == port;
+        return new CameraLocatorDto(
+                inherited ? "SOURCE" : "EXPLICIT",
+                inherited ? null : host,
+                inherited ? null : port,
+                new SecretWrite("REPLACE", uri.getRawPath().isEmpty() ? "/" : uri.getRawPath()),
+                new SecretWrite("REPLACE", uri.getRawQuery() == null ? "" : uri.getRawQuery()),
+                "TCP");
     }
 
     private com.fasterxml.jackson.databind.JsonNode readForUpdate(CameraLocatorEntity current) {

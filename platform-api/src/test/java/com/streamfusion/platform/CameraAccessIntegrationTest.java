@@ -6,8 +6,15 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.streamfusion.platform.camera.access.service.*;
+import com.streamfusion.platform.camera.device.mapper.CameraChannelMapper;
+import com.streamfusion.platform.camera.device.mapper.CameraProfileMapper;
 import com.streamfusion.platform.camera.driver.spi.CameraAccessCatalog;
 import com.streamfusion.platform.camera.driver.spi.CameraAdapterException;
+import com.streamfusion.platform.camera.locator.CameraLocatorConfiguration;
+import com.streamfusion.platform.camera.locator.CameraStreamLocator;
+import com.streamfusion.platform.camera.locator.mapper.CameraLocatorMapper;
+import com.streamfusion.platform.camera.source.CameraCryptoService;
+import com.streamfusion.platform.camera.status.probe.CameraRtspTargetService;
 import com.streamfusion.platform.support.CameraTestSupport;
 import java.net.URI;
 import java.util.*;
@@ -23,6 +30,12 @@ class CameraAccessIntegrationTest extends CameraTestSupport {
     @MockitoBean CameraJobActor actorCheck;
     @Autowired CameraAccessJobsService jobs;
     @Autowired CameraConnectionRules connections;
+    @Autowired CameraStreamLocator streams;
+    @Autowired CameraLocatorMapper locators;
+    @Autowired CameraChannelMapper channels;
+    @Autowired CameraProfileMapper profiles;
+    @Autowired CameraCryptoService crypto;
+    @Autowired CameraRtspTargetService probes;
 
     @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.ValueSource(
@@ -173,6 +186,109 @@ class CameraAccessIntegrationTest extends CameraTestSupport {
                                         Long.valueOf(id)),
                                 java.nio.charset.StandardCharsets.ISO_8859_1))
                 .doesNotContain("private-token");
+    }
+
+    @Test
+    void changingSourceEndpointUpdatesNewAndLegacyRtspProfilesThroughPreviewAndStatus()
+            throws Exception {
+        var auth = admin();
+        var job = write(post("/camera-access/jobs"), auth, rtsp(), 202);
+        String route = "/camera-access/jobs/" + job.path("jobId").asText();
+        var work = jobs.claim(job.path("jobId").asLong());
+        jobs.complete(work, connections.streamCatalog(work.payload().connection()));
+        var command = selected(read(route, auth), "c0", List.of("p0", "p1"));
+        var impact = write(post(route + "/import-preview"), auth, command, 200);
+        command.put("confirmation", impact.path("confirmation").asText());
+        command.put("clientRequestId", requestId());
+        var imported = write(post(route + "/import"), auth, command, 200);
+        String source = imported.path("sourceId").asText();
+        var channel =
+                channels.selectById(imported.path("cameras").get(0).path("cameraId").asLong());
+        var detail = read("/cameras/" + channel.getId(), auth);
+        var main =
+                profiles.selectById(
+                        detail.path("profiles").get(0).path("streamProfileId").asLong());
+        var sub =
+                profiles.selectById(
+                        detail.path("profiles").get(1).path("streamProfileId").asLong());
+        var oldKey = streams.connectionKey(main.streamProfile());
+        var endpoint =
+                Map.of(
+                        "purpose",
+                        "RTSP",
+                        "scheme",
+                        "rtsp",
+                        "host",
+                        "10.0.2.8",
+                        "port",
+                        18554,
+                        "basePath",
+                        "",
+                        "authMode",
+                        "DRIVER_NEGOTIATED",
+                        "credentialPurpose",
+                        "RTSP",
+                        "tlsPolicy",
+                        "SYSTEM_CA");
+        write(
+                put("/camera-sources/" + source),
+                auth,
+                Map.of(
+                        "version",
+                        read("/camera-sources/" + source, auth).path("version").asText(),
+                        "endpointsUpsert",
+                        List.of(endpoint)),
+                200);
+        // Reproduce an installed database where the user already moved the endpoint on an old
+        // release.
+        var legacy = locators.selectById(main.getId());
+        CameraLocatorConfiguration.write(
+                crypto,
+                legacy,
+                Map.of(
+                        "hostMode",
+                        "EXPLICIT",
+                        "host",
+                        "10.0.1.5",
+                        "port",
+                        554,
+                        "transport",
+                        "TCP",
+                        "encodedPath",
+                        "/main",
+                        "rawQuery",
+                        "token=private-token"));
+        assertThat(locators.updateById(legacy)).isOne();
+        assertThatThrownBy(
+                        () ->
+                                streams.resolve(
+                                        main.streamProfile(),
+                                        oldKey,
+                                        () -> {},
+                                        () -> Long.MAX_VALUE))
+                .isInstanceOf(CameraAdapterException.class);
+        var locatorsInDetail = read("/cameras/" + channel.getId(), auth).path("profiles");
+        for (var p : locatorsInDetail)
+            assertThat(p.path("locatorSummary").path("hostMode").asText()).isEqualTo("SOURCE");
+        for (var profile : List.of(main, sub)) {
+            var expected =
+                    URI.create(
+                            "rtsp://10.0.2.8:18554"
+                                    + (profile == main ? "/main?token=private-token" : "/sub"));
+            assertThat(
+                            streams.resolve(
+                                            profile.streamProfile(),
+                                            null,
+                                            () -> {},
+                                            () -> Long.MAX_VALUE)
+                                    .uri())
+                    .isEqualTo(expected);
+            assertThat(
+                            probes.inspect(channel, profile, crypto.activeKeyId(), () -> {})
+                                    .target()
+                                    .uri())
+                    .isEqualTo(expected);
+        }
     }
 
     @Test

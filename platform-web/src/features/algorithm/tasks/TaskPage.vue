@@ -1,6 +1,7 @@
 <script setup lang="ts">
 /* global setInterval, clearInterval, document, window */
 import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
 import {
   ElAlert,
   ElButton,
@@ -32,7 +33,6 @@ import {
   VideoCamera,
   VideoPause,
   VideoPlay,
-  WarningFilled,
 } from '@element-plus/icons-vue'
 import RequestError from '../../../components/feedback/RequestError.vue'
 import StandardPagination from '../../../components/table/StandardPagination.vue'
@@ -40,25 +40,26 @@ import TableActions from '../../../components/table/TableActions.vue'
 import TablePanel from '../../../components/table/TablePanel.vue'
 import FilterBar from '../../../components/ui/FilterBar.vue'
 import { useAsyncLoader } from '../../../composables/useAsyncLoader'
-import { formatDateTime } from '../../../utils/dateTime'
 import * as api from './api/api'
 import { ApiRequestError } from '../../../lib/http/error'
 import {
   actualStatusTag,
-  desiredStatusTag,
-  formatResolution,
-  scheduleModeLabel,
   statusLabel,
   type NodeOption,
   type Receipt,
   type Run,
   type Task,
 } from './model'
+import { findPreviewPath } from '../../../router/menuPath'
+import { sessionState } from '../../../session/state'
+import ResultScopeTree from '../results/ResultScopeTree.vue'
+import { allVisible, type Scope } from '../results/model'
 import type { PublishedVersion, TaskDetailPayload } from './TaskDetailDrawer.vue'
 
 const TaskDetailDrawer = defineAsyncComponent(() => import('./TaskDetailDrawer.vue'))
 const TaskEditor = defineAsyncComponent(() => import('./TaskEditor.vue'))
 const TaskResultsDrawer = defineAsyncComponent(() => import('./TaskResultsDrawer.vue'))
+const TaskLivePreview = defineAsyncComponent(() => import('./TaskLivePreview.vue'))
 
 defineOptions({ name: 'AlgorithmTasks' })
 
@@ -74,7 +75,6 @@ function readSavedViewMode(): ViewMode {
   }
 }
 
-const desiredOptions = ['DRAFT', 'RUNNING', 'STOPPED']
 const actualOptions = [
   'WAITING_NODE',
   'PENDING_SYNC',
@@ -93,13 +93,30 @@ const viewMode = ref<ViewMode>(readSavedViewMode())
 const size = ref(12)
 const page = ref(1)
 const total = ref(0)
+const runningCount = ref<number | null>(null)
 const rows = ref<Task[]>([])
 const keyword = ref('')
 const camera = ref('')
 const scenario = ref('')
-const desired = ref('')
 const actual = ref('')
 const filters = ref<Record<string, string>>({})
+const scope = ref(allVisible())
+const treeRevision = ref(0)
+const router = useRouter()
+const previewPath = computed(() => findPreviewPath(sessionState.me?.routes ?? []))
+const liveTask = ref<Task>()
+
+function canLivePreview(row: Task) {
+  return (
+    row.actualState === 'RUNNING' &&
+    (row.previewPolicy === 'ALWAYS' || row.previewPolicy === 'ON_DEMAND')
+  )
+}
+
+function openTaskPreview(row: Task) {
+  if (canLivePreview(row)) liveTask.value = row
+  else openCameraPreview(row)
+}
 
 const error = ref<unknown>()
 const busy = ref(false)
@@ -124,7 +141,9 @@ const cleanupTip = ref('')
 const write = api.writer()
 const { run, loading, captureScope, error: listError } = useAsyncLoader()
 
-const hasFilters = computed(() => Object.keys(filters.value).length > 0)
+const hasFilters = computed(
+  () => scope.value.scopeMode === 'SELECTED' || Object.keys(filters.value).length > 0,
+)
 const initialCardLoading = computed(() => loading.value && !rows.value.length)
 
 function setViewMode(next: ViewMode) {
@@ -142,7 +161,6 @@ function search() {
       keyword: keyword.value.trim(),
       cameraName: camera.value.trim(),
       scenarioName: scenario.value.trim(),
-      desired: desired.value,
       actual: actual.value,
     }).filter(([, v]) => v),
   )
@@ -154,18 +172,46 @@ function reset() {
   keyword.value = ''
   camera.value = ''
   scenario.value = ''
-  desired.value = ''
   actual.value = ''
+  scope.value = allVisible()
   search()
+}
+
+function selectScope(next: Scope) {
+  scope.value = next
+  checked.value = []
+  page.value = 1
+  void load()
+}
+
+function refresh() {
+  treeRevision.value++
+  return load()
+}
+
+function openCameraPreview(task: Task) {
+  if (previewPath.value)
+    void router.push({
+      path: previewPath.value,
+      query: { mode: 'device', channelId: task.cameraId, profileId: task.streamProfileId },
+    })
 }
 
 async function load() {
   await run(
-    () => api.tasks({ ...filters.value, page: page.value, size: size.value }),
+    () =>
+      api.tasks({
+        ...filters.value,
+        ...(scope.value.cameraIds[0] ? { cameraId: scope.value.cameraIds[0] } : {}),
+        ...(scope.value.groupIds[0] ? { groupId: scope.value.groupIds[0] } : {}),
+        page: page.value,
+        size: size.value,
+      }),
     (result) => {
       rows.value = result.items
       checked.value = checked.value.filter((id) => result.items.some((t) => t.id === id))
       total.value = result.total
+      runningCount.value = result.runningCount
       if (!result.items.length && page.value > 1) {
         page.value = Math.max(1, Math.ceil(total.value / size.value))
         void load()
@@ -236,7 +282,7 @@ async function act(t: Task, op: 'start' | 'stop' | 'delete') {
         detailVersions.value = v
       }
     }
-    await load()
+    await refresh()
   })
 }
 
@@ -267,7 +313,7 @@ async function removeSelected(retry: boolean) {
     for (const item of selected.filter((item) => item.conflict)) {
       const latest = (await api.detail(item.task.id)).task
       if (!active()) return
-      changed.push(latest.name + '（版本 ' + latest.version + '）')
+      changed.push(latest.name)
       item.task = latest
     }
     await ElMessageBox.confirm(
@@ -293,7 +339,7 @@ async function removeSelected(retry: boolean) {
       }
     }
     checked.value = []
-    await load()
+    await refresh()
   })
 }
 async function refreshBatch() {
@@ -324,11 +370,9 @@ function openResults(t?: Task) {
 function handleMoreCommand(t: Task, cmd: string) {
   if (cmd === 'copy') void openEditor(t, true)
   else if (cmd === 'results') openResults(t)
+  else if (cmd === 'preview') openCameraPreview(t)
+  else if (cmd === 'live') openTaskPreview(t)
   else if (cmd === 'delete') void act(t, 'delete')
-}
-
-function needsSync(row: Task): boolean {
-  return row.publishedVersion !== '0' && row.appliedVersion !== row.publishedVersion
 }
 
 function actualDotTone(state: string): string {
@@ -339,10 +383,11 @@ function actualDotTone(state: string): string {
   return 'is-muted'
 }
 
-function hasStateMismatch(row: Task): boolean {
-  if (row.desiredState === 'RUNNING' && row.actualState !== 'RUNNING') return true
-  if (row.desiredState === 'STOPPED' && row.actualState !== 'STOPPED') return true
-  return false
+function pendingAction(row: Task) {
+  if (row.desiredState === 'RUNNING' && row.actualState === 'STOPPED') return '等待启动'
+  if (row.desiredState === 'STOPPED' && ['RUNNING', 'STARTING'].includes(row.actualState))
+    return '等待停止'
+  return ''
 }
 
 let timer: ReturnType<typeof setInterval> | undefined
@@ -384,12 +429,7 @@ onBeforeUnmount(() => clearInterval(timer))
           class="task-filter-input"
         />
       </ElFormItem>
-      <ElFormItem label="期望状态">
-        <ElSelect v-model="desired" clearable placeholder="全部" class="task-filter-select">
-          <ElOption v-for="v in desiredOptions" :key="v" :value="v" :label="statusLabel(v)" />
-        </ElSelect>
-      </ElFormItem>
-      <ElFormItem label="实际状态">
+      <ElFormItem label="运行状态">
         <ElSelect
           v-model="actual"
           clearable
@@ -465,265 +505,392 @@ onBeforeUnmount(() => clearInterval(timer))
         >
       </div>
     </ElAlert>
-    <TablePanel :initial-loading="viewMode === 'table' && initialCardLoading">
-      <template #actions>
-        <ElButton type="primary" :icon="Plus" @click="openEditor()">新增任务</ElButton>
-        <ElButton :icon="Document" @click="openResults()">检测结果</ElButton>
-        <span v-if="total > 0" class="sf-count-pill">共 {{ total }} 个任务</span>
-      </template>
-      <template #tools>
-        <ElCheckbox
-          v-if="viewMode === 'card' && rows.length"
-          :model-value="checked.length === rows.length"
-          :indeterminate="checked.length > 0 && checked.length < rows.length"
-          class="card-select-all"
-          @change="checked = $event ? rows.map((t) => t.id) : []"
-          >本页全选</ElCheckbox
-        >
-        <div class="view-switch" role="group" aria-label="视图切换">
-          <button
-            type="button"
-            class="view-switch__btn"
-            :class="{ 'is-active': viewMode === 'card' }"
-            aria-label="卡片视图"
-            @click="setViewMode('card')"
+    <div class="task-browser">
+      <ResultScopeTree
+        task-view
+        :model-value="scope"
+        :refresh-key="treeRevision"
+        @update:model-value="selectScope"
+      />
+      <TablePanel :initial-loading="viewMode === 'table' && initialCardLoading">
+        <template #actions>
+          <ElButton type="primary" :icon="Plus" @click="openEditor()">新增任务</ElButton>
+          <ElButton :icon="Document" @click="openResults()">检测结果</ElButton>
+          <span v-if="total > 0" class="sf-count-pill">共 {{ total }} 个任务</span>
+          <span v-if="runningCount !== null" class="table-secondary"
+            >运行中 {{ runningCount }} 个</span
           >
-            <ElIcon><Grid /></ElIcon>
-            <span>卡片</span>
-          </button>
-          <button
-            type="button"
-            class="view-switch__btn"
-            :class="{ 'is-active': viewMode === 'table' }"
-            aria-label="列表视图"
-            @click="setViewMode('table')"
+        </template>
+        <template #tools>
+          <ElCheckbox
+            v-if="viewMode === 'card' && rows.length"
+            :model-value="checked.length === rows.length"
+            :indeterminate="checked.length > 0 && checked.length < rows.length"
+            class="card-select-all"
+            @change="checked = $event ? rows.map((t) => t.id) : []"
+            >本页全选</ElCheckbox
           >
-            <ElIcon><List /></ElIcon>
-            <span>列表</span>
-          </button>
-        </div>
-        <ElButton :icon="Refresh" :loading="loading" @click="load">刷新</ElButton>
-      </template>
+          <div class="view-switch" role="group" aria-label="视图切换">
+            <button
+              type="button"
+              class="view-switch__btn"
+              :class="{ 'is-active': viewMode === 'card' }"
+              aria-label="卡片视图"
+              @click="setViewMode('card')"
+            >
+              <ElIcon><Grid /></ElIcon>
+              <span>卡片</span>
+            </button>
+            <button
+              type="button"
+              class="view-switch__btn"
+              :class="{ 'is-active': viewMode === 'table' }"
+              aria-label="列表视图"
+              @click="setViewMode('table')"
+            >
+              <ElIcon><List /></ElIcon>
+              <span>列表</span>
+            </button>
+          </div>
+          <ElButton :icon="Refresh" :loading="loading" @click="refresh">刷新</ElButton>
+        </template>
 
-      <div v-if="checked.length" class="selection-bar">
-        <span class="selection-bar__text"
-          >已选中 <strong>{{ checked.length }}</strong> 个任务</span
-        >
-        <div class="selection-bar__actions">
-          <ElButton link size="small" @click="checked = []">清空选择</ElButton>
-          <ElButton type="danger" plain size="small" :disabled="busy" @click="removeSelected(false)"
-            >批量删除（{{ checked.length }}）</ElButton
+        <div v-if="checked.length" class="selection-bar">
+          <span class="selection-bar__text"
+            >已选中 <strong>{{ checked.length }}</strong> 个任务</span
           >
-        </div>
-      </div>
-
-      <!-- Card Grid View (Default) -->
-      <template v-if="viewMode === 'card'">
-        <div
-          v-if="initialCardLoading"
-          class="task-card-grid"
-          role="status"
-          aria-label="正在加载任务"
-        >
-          <div v-for="n in 6" :key="n" class="task-card-skeleton" aria-hidden="true">
-            <div class="skeleton-line skeleton-line--title" />
-            <div class="skeleton-line skeleton-line--sub" />
-            <div class="skeleton-pills"><span /><span /></div>
-            <div class="skeleton-box" />
-            <div class="skeleton-foot"><span /><span /></div>
+          <div class="selection-bar__actions">
+            <ElButton link size="small" @click="checked = []">清空选择</ElButton>
+            <ElButton
+              type="danger"
+              plain
+              size="small"
+              :disabled="busy"
+              @click="removeSelected(false)"
+              >批量删除（{{ checked.length }}）</ElButton
+            >
           </div>
         </div>
 
-        <div v-else-if="!rows.length" class="task-empty-wrap">
-          <ElEmpty
-            :image-size="68"
-            :description="
-              listError
-                ? '任务列表加载失败'
-                : hasFilters
-                  ? '没有找到符合条件的任务'
-                  : '暂无算法任务'
-            "
+        <!-- Card Grid View (Default) -->
+        <template v-if="viewMode === 'card'">
+          <div
+            v-if="initialCardLoading"
+            class="task-card-grid"
+            role="status"
+            aria-label="正在加载任务"
           >
-            <ElButton v-if="listError" @click="load">重新加载</ElButton>
-            <ElButton v-else-if="hasFilters" @click="reset">清除筛选</ElButton>
-            <ElButton v-else type="primary" :icon="Plus" @click="openEditor()">新增任务</ElButton>
-          </ElEmpty>
-        </div>
+            <div v-for="n in 6" :key="n" class="task-card-skeleton" aria-hidden="true">
+              <div class="skeleton-line skeleton-line--title" />
+              <div class="skeleton-line skeleton-line--sub" />
+              <div class="skeleton-pills"><span /><span /></div>
+              <div class="skeleton-box" />
+              <div class="skeleton-foot"><span /><span /></div>
+            </div>
+          </div>
 
-        <div v-else v-loading="loading" class="task-card-grid">
-          <article
-            v-for="row in rows"
-            :key="row.id"
-            class="task-card"
-            :class="{ 'is-alert': actualStatusTag(row.actualState) === 'danger' }"
-          >
-            <header class="task-card__head">
-              <div class="task-card__identity">
-                <div class="task-card__title-row">
-                  <ElCheckbox
-                    :aria-label="'选择' + row.name"
-                    :model-value="checked.includes(row.id)"
-                    @change="checkTask(row.id, $event === true)"
-                  />
+          <div v-else-if="!rows.length" class="task-empty-wrap">
+            <ElEmpty
+              :image-size="68"
+              :description="
+                listError
+                  ? '任务列表加载失败'
+                  : hasFilters
+                    ? '没有找到符合条件的任务'
+                    : '暂无算法任务'
+              "
+            >
+              <ElButton v-if="listError" @click="load">重新加载</ElButton>
+              <ElButton v-else-if="hasFilters" @click="reset">清除筛选</ElButton>
+              <ElButton v-else type="primary" :icon="Plus" @click="openEditor()">新增任务</ElButton>
+            </ElEmpty>
+          </div>
+
+          <div v-else v-loading="loading" class="task-card-grid">
+            <article
+              v-for="row in rows"
+              :key="row.id"
+              class="task-card"
+              :class="{ 'is-alert': actualStatusTag(row.actualState) === 'danger' }"
+            >
+              <header class="task-card__head">
+                <div class="task-card__identity">
+                  <div class="task-card__title-row">
+                    <ElCheckbox
+                      :aria-label="'选择' + row.name"
+                      :model-value="checked.includes(row.id)"
+                      @change="checkTask(row.id, $event === true)"
+                    />
+                    <span
+                      class="state-dot"
+                      :class="actualDotTone(row.actualState)"
+                      aria-hidden="true"
+                    />
+                    <button
+                      type="button"
+                      class="task-card__title"
+                      :title="row.name"
+                      @click="inspect(row)"
+                    >
+                      {{ row.name }}
+                    </button>
+                  </div>
+                  <div class="task-card__camera">
+                    <ElIcon class="task-card__camera-icon"><VideoCamera /></ElIcon>
+                    <span class="task-card__camera-name" :title="row.cameraName">
+                      {{ row.cameraName }}
+                    </span>
+                    <ElTag
+                      v-if="row.runMode === 'SHADOW'"
+                      size="small"
+                      type="info"
+                      effect="plain"
+                      class="shadow-pill"
+                    >
+                      试运行
+                    </ElTag>
+                  </div>
+                </div>
+
+                <ElTag
+                  :type="actualStatusTag(row.actualState)"
+                  effect="light"
+                  size="small"
+                  class="task-card__actual-tag"
+                >
+                  {{ statusLabel(row.actualState) }}
+                </ElTag>
+              </header>
+
+              <div class="task-card__scenarios">
+                <template v-if="row.scenarios?.length">
                   <span
-                    class="state-dot"
-                    :class="actualDotTone(row.actualState)"
-                    aria-hidden="true"
-                  />
-                  <button
-                    type="button"
-                    class="task-card__title"
-                    :title="row.name"
-                    @click="inspect(row)"
+                    v-for="(sceneName, idx) in row.scenarios.slice(0, 3)"
+                    :key="idx"
+                    class="scene-pill"
+                    :title="sceneName"
                   >
+                    {{ sceneName }}
+                  </span>
+                  <ElTooltip
+                    v-if="row.scenarios.length > 3"
+                    :content="row.scenarios.slice(3).join('、')"
+                    placement="top"
+                  >
+                    <span class="scene-pill scene-pill--more">+{{ row.scenarios.length - 3 }}</span>
+                  </ElTooltip>
+                </template>
+                <span v-else class="scene-empty">暂未绑定检测场景</span>
+              </div>
+
+              <div v-if="pendingAction(row)" class="table-secondary">{{ pendingAction(row) }}</div>
+
+              <footer class="task-card__foot">
+                <div class="task-card__foot-left">
+                  <ElButton
+                    v-if="row.desiredState === 'RUNNING'"
+                    size="small"
+                    type="warning"
+                    plain
+                    :icon="VideoPause"
+                    :disabled="busy"
+                    @click="act(row, 'stop')"
+                  >
+                    停止
+                  </ElButton>
+                  <ElButton
+                    v-else-if="row.publishedVersion !== '0'"
+                    size="small"
+                    type="success"
+                    plain
+                    :icon="VideoPlay"
+                    :disabled="busy"
+                    @click="act(row, 'start')"
+                  >
+                    启动
+                  </ElButton>
+                  <span v-else class="draft-hint">草稿待发布</span>
+                </div>
+
+                <div class="task-card__foot-right">
+                  <ElButton
+                    v-if="canLivePreview(row) || previewPath"
+                    link
+                    :disabled="busy"
+                    @click="openTaskPreview(row)"
+                  >
+                    {{ canLivePreview(row) ? '带框预览' : '相机预览' }}
+                  </ElButton>
+                  <ElButton link type="primary" :disabled="busy" @click="openEditor(row)">
+                    编辑
+                  </ElButton>
+                  <ElButton link :disabled="busy" @click="inspect(row)">详情</ElButton>
+                  <ElDropdown
+                    trigger="click"
+                    @command="(cmd: string) => handleMoreCommand(row, cmd)"
+                  >
+                    <ElButton link class="more-action-btn">
+                      更多
+                      <ElIcon class="more-action-icon"><ArrowDown /></ElIcon>
+                    </ElButton>
+                    <template #dropdown>
+                      <ElDropdownMenu>
+                        <ElDropdownItem v-if="canLivePreview(row) && previewPath" command="preview"
+                          >相机预览</ElDropdownItem
+                        >
+                        <ElDropdownItem command="copy">复制新建</ElDropdownItem>
+                        <ElDropdownItem command="results">查看检测结果</ElDropdownItem>
+                        <ElDropdownItem command="delete" divided class="danger-menu-item">
+                          删除任务
+                        </ElDropdownItem>
+                      </ElDropdownMenu>
+                    </template>
+                  </ElDropdown>
+                </div>
+              </footer>
+            </article>
+          </div>
+        </template>
+
+        <!-- Compact Table View -->
+        <ElTable v-else v-loading="loading" :data="rows" row-key="id" class="tasks-table">
+          <template #empty>
+            <ElEmpty
+              :image-size="64"
+              :description="
+                listError
+                  ? '任务列表加载失败'
+                  : hasFilters
+                    ? '没有找到符合条件的任务'
+                    : '暂无算法任务'
+              "
+            >
+              <ElButton v-if="listError" @click="load">重新加载</ElButton>
+              <ElButton v-else-if="hasFilters" @click="reset">清除筛选</ElButton>
+              <ElButton v-else type="primary" :icon="Plus" @click="openEditor()">新增任务</ElButton>
+            </ElEmpty>
+          </template>
+
+          <ElTableColumn width="46">
+            <template #header>
+              <ElCheckbox
+                :aria-label="'全选本页任务'"
+                :disabled="!rows.length"
+                :model-value="rows.length > 0 && checked.length === rows.length"
+                :indeterminate="checked.length > 0 && checked.length < rows.length"
+                @change="checked = $event ? rows.map((t) => t.id) : []"
+              />
+            </template>
+            <template #default="{ row }"
+              ><ElCheckbox
+                :aria-label="'选择' + row.name"
+                :model-value="checked.includes(row.id)"
+                @change="checkTask(row.id, $event === true)" /></template
+          ></ElTableColumn>
+          <ElTableColumn label="任务名称" min-width="200">
+            <template #default="{ row }">
+              <div class="task-name-cell">
+                <div class="task-name-cell__top">
+                  <button type="button" class="task-name-cell__link" @click="inspect(row as Task)">
                     {{ row.name }}
                   </button>
-                </div>
-                <div class="task-card__camera">
-                  <ElIcon class="task-card__camera-icon"><VideoCamera /></ElIcon>
-                  <span class="task-card__camera-name" :title="row.cameraName">
-                    {{ row.cameraName }}
-                  </span>
-                  <ElTag
-                    v-if="row.runMode === 'SHADOW'"
-                    size="small"
-                    type="info"
-                    effect="plain"
-                    class="shadow-pill"
-                  >
+                  <ElTag v-if="row.runMode === 'SHADOW'" size="small" type="info" effect="plain">
                     试运行
                   </ElTag>
                 </div>
+                <span class="table-secondary sf-mono">ID {{ row.id }}</span>
               </div>
+            </template>
+          </ElTableColumn>
 
-              <ElTag
-                :type="actualStatusTag(row.actualState)"
-                effect="light"
-                size="small"
-                class="task-card__actual-tag"
-              >
-                {{ statusLabel(row.actualState) }}
-              </ElTag>
-            </header>
+          <ElTableColumn label="监控通道" min-width="155">
+            <template #default="{ row }">
+              <div class="task-name-cell">
+                <span>{{ row.cameraName }}</span>
+              </div>
+            </template>
+          </ElTableColumn>
 
-            <div class="task-card__scenarios">
-              <template v-if="row.scenarios?.length">
+          <ElTableColumn label="检测场景" min-width="175">
+            <template #default="{ row }">
+              <div v-if="row.scenarios?.length" class="table-scenarios">
                 <span
-                  v-for="(sceneName, idx) in row.scenarios.slice(0, 3)"
+                  v-for="(sceneName, idx) in row.scenarios.slice(0, 2)"
                   :key="idx"
                   class="scene-pill"
-                  :title="sceneName"
                 >
                   {{ sceneName }}
                 </span>
                 <ElTooltip
-                  v-if="row.scenarios.length > 3"
-                  :content="row.scenarios.slice(3).join('、')"
+                  v-if="row.scenarios.length > 2"
+                  :content="row.scenarios.slice(2).join('、')"
                   placement="top"
                 >
-                  <span class="scene-pill scene-pill--more">+{{ row.scenarios.length - 3 }}</span>
+                  <span class="scene-pill scene-pill--more">+{{ row.scenarios.length - 2 }}</span>
                 </ElTooltip>
-              </template>
-              <span v-else class="scene-empty">暂未绑定检测场景</span>
-            </div>
-
-            <div class="task-card__meta">
-              <div class="meta-cell meta-cell--full">
-                <span class="meta-cell__label">期望 → 实际状态</span>
-                <div class="meta-cell__state-compare">
-                  <ElTag :type="desiredStatusTag(row.desiredState)" effect="plain" size="small">
-                    {{ statusLabel(row.desiredState) }}
-                  </ElTag>
-                  <span class="state-arrow" aria-hidden="true">→</span>
-                  <ElTag :type="actualStatusTag(row.actualState)" effect="light" size="small">
-                    {{ statusLabel(row.actualState) }}
-                  </ElTag>
-                  <ElTag
-                    v-if="hasStateMismatch(row)"
-                    size="small"
-                    :type="actualStatusTag(row.actualState) === 'danger' ? 'danger' : 'warning'"
-                    effect="plain"
-                  >
-                    {{ actualStatusTag(row.actualState) === 'danger' ? '状态异常' : '同步中' }}
-                  </ElTag>
-                </div>
               </div>
+              <span v-else class="table-secondary">—</span>
+            </template>
+          </ElTableColumn>
 
-              <div class="meta-cell">
-                <span class="meta-cell__label">版本同步</span>
-                <div class="meta-cell__value meta-cell__version">
-                  <span class="sf-mono">
-                    {{ row.publishedVersion === '0' ? '未发布' : 'v' + row.publishedVersion }}
-                    /
-                    {{ row.appliedVersion ? 'v' + row.appliedVersion : '—' }}
-                  </span>
-                  <ElTag v-if="needsSync(row)" size="small" type="warning" effect="plain">
-                    待同步
-                  </ElTag>
-                </div>
+          <ElTableColumn label="运行状态" min-width="135">
+            <template #default="{ row }">
+              <div class="actual-state-cell">
+                <ElTag :type="actualStatusTag(row.actualState)" effect="light" size="small">
+                  {{ statusLabel(row.actualState) }}
+                </ElTag>
+                <span v-if="pendingAction(row as Task)" class="table-secondary">{{
+                  pendingAction(row as Task)
+                }}</span>
               </div>
+            </template>
+          </ElTableColumn>
 
-              <div class="meta-cell">
-                <span class="meta-cell__label">策略 / 分辨率</span>
-                <span class="meta-cell__value meta-cell__ellipsis">
-                  {{ scheduleModeLabel(row.scheduleMode) }} ·
-                  {{ formatResolution(row.inferenceResolution) }}
-                </span>
-              </div>
-
-              <div class="meta-cell meta-cell--full meta-cell--inline">
-                <span class="meta-cell__label">最近汇报</span>
-                <span class="meta-cell__value meta-cell__time">
-                  {{ row.observedAt ? formatDateTime(row.observedAt) : '暂无汇报' }}
-                </span>
-              </div>
-            </div>
-
-            <div v-if="row.reason" class="task-card__reason" :title="row.reason">
-              <ElIcon class="task-card__reason-icon"><WarningFilled /></ElIcon>
-              <span class="task-card__reason-text">{{ row.reason }}</span>
-            </div>
-
-            <footer class="task-card__foot">
-              <div class="task-card__foot-left">
+          <ElTableColumn
+            label="操作"
+            min-width="215"
+            class-name="table-actions-column"
+            :resizable="false"
+          >
+            <template #default="{ row }">
+              <TableActions compact>
                 <ElButton
                   v-if="row.desiredState === 'RUNNING'"
-                  size="small"
+                  link
                   type="warning"
-                  plain
-                  :icon="VideoPause"
                   :disabled="busy"
-                  @click="act(row, 'stop')"
+                  @click="act(row as Task, 'stop')"
                 >
                   停止
                 </ElButton>
                 <ElButton
                   v-else-if="row.publishedVersion !== '0'"
-                  size="small"
+                  link
                   type="success"
-                  plain
-                  :icon="VideoPlay"
                   :disabled="busy"
-                  @click="act(row, 'start')"
+                  @click="act(row as Task, 'start')"
                 >
                   启动
                 </ElButton>
-                <span v-else class="draft-hint">草稿待发布</span>
-              </div>
-
-              <div class="task-card__foot-right">
-                <ElButton link type="primary" :disabled="busy" @click="openEditor(row)">
+                <ElButton link type="primary" :disabled="busy" @click="openEditor(row as Task)">
                   编辑
                 </ElButton>
-                <ElButton link :disabled="busy" @click="inspect(row)">详情</ElButton>
-                <ElDropdown trigger="click" @command="(cmd: string) => handleMoreCommand(row, cmd)">
+                <ElButton link :disabled="busy" @click="inspect(row as Task)">详情</ElButton>
+
+                <ElDropdown
+                  trigger="click"
+                  @command="(cmd: string) => handleMoreCommand(row as Task, cmd)"
+                >
                   <ElButton link class="more-action-btn">
                     更多
                     <ElIcon class="more-action-icon"><ArrowDown /></ElIcon>
                   </ElButton>
                   <template #dropdown>
                     <ElDropdownMenu>
+                      <ElDropdownItem v-if="canLivePreview(row as Task)" command="live"
+                        >带框预览</ElDropdownItem
+                      >
+                      <ElDropdownItem v-if="previewPath" command="preview">相机预览</ElDropdownItem>
                       <ElDropdownItem command="copy">复制新建</ElDropdownItem>
                       <ElDropdownItem command="results">查看检测结果</ElDropdownItem>
                       <ElDropdownItem command="delete" divided class="danger-menu-item">
@@ -732,211 +899,22 @@ onBeforeUnmount(() => clearInterval(timer))
                     </ElDropdownMenu>
                   </template>
                 </ElDropdown>
-              </div>
-            </footer>
-          </article>
-        </div>
-      </template>
+              </TableActions>
+            </template>
+          </ElTableColumn>
+        </ElTable>
 
-      <!-- Compact Table View -->
-      <ElTable v-else v-loading="loading" :data="rows" row-key="id" class="tasks-table">
-        <template #empty>
-          <ElEmpty
-            :image-size="64"
-            :description="
-              listError
-                ? '任务列表加载失败'
-                : hasFilters
-                  ? '没有找到符合条件的任务'
-                  : '暂无算法任务'
-            "
-          >
-            <ElButton v-if="listError" @click="load">重新加载</ElButton>
-            <ElButton v-else-if="hasFilters" @click="reset">清除筛选</ElButton>
-            <ElButton v-else type="primary" :icon="Plus" @click="openEditor()">新增任务</ElButton>
-          </ElEmpty>
+        <template #footer>
+          <StandardPagination
+            v-model:page="page"
+            v-model:size="size"
+            :total="total"
+            :page-sizes="pageSizeOptions"
+            @change="load"
+          />
         </template>
-
-        <ElTableColumn width="46">
-          <template #header>
-            <ElCheckbox
-              :aria-label="'全选本页任务'"
-              :disabled="!rows.length"
-              :model-value="rows.length > 0 && checked.length === rows.length"
-              :indeterminate="checked.length > 0 && checked.length < rows.length"
-              @change="checked = $event ? rows.map((t) => t.id) : []"
-            />
-          </template>
-          <template #default="{ row }"
-            ><ElCheckbox
-              :aria-label="'选择' + row.name"
-              :model-value="checked.includes(row.id)"
-              @change="checkTask(row.id, $event === true)" /></template
-        ></ElTableColumn>
-        <ElTableColumn label="任务名称" min-width="200">
-          <template #default="{ row }">
-            <div class="task-name-cell">
-              <div class="task-name-cell__top">
-                <button type="button" class="task-name-cell__link" @click="inspect(row as Task)">
-                  {{ row.name }}
-                </button>
-                <ElTag v-if="row.runMode === 'SHADOW'" size="small" type="info" effect="plain">
-                  试运行
-                </ElTag>
-              </div>
-              <span class="table-secondary sf-mono">ID {{ row.id }}</span>
-            </div>
-          </template>
-        </ElTableColumn>
-
-        <ElTableColumn label="监控通道" min-width="155">
-          <template #default="{ row }">
-            <div class="task-name-cell">
-              <span>{{ row.cameraName }}</span>
-              <span class="table-secondary sf-mono">{{ row.cameraId }}</span>
-            </div>
-          </template>
-        </ElTableColumn>
-
-        <ElTableColumn label="检测场景" min-width="175">
-          <template #default="{ row }">
-            <div v-if="row.scenarios?.length" class="table-scenarios">
-              <span
-                v-for="(sceneName, idx) in row.scenarios.slice(0, 2)"
-                :key="idx"
-                class="scene-pill"
-              >
-                {{ sceneName }}
-              </span>
-              <ElTooltip
-                v-if="row.scenarios.length > 2"
-                :content="row.scenarios.slice(2).join('、')"
-                placement="top"
-              >
-                <span class="scene-pill scene-pill--more">+{{ row.scenarios.length - 2 }}</span>
-              </ElTooltip>
-            </div>
-            <span v-else class="table-secondary">—</span>
-          </template>
-        </ElTableColumn>
-
-        <ElTableColumn label="策略 / 分辨率" min-width="150">
-          <template #default="{ row }">
-            <div class="task-name-cell">
-              <span>{{ scheduleModeLabel(row.scheduleMode) }}</span>
-              <span class="table-secondary sf-mono">
-                {{ formatResolution(row.inferenceResolution) }}
-              </span>
-            </div>
-          </template>
-        </ElTableColumn>
-
-        <ElTableColumn label="期望状态" width="100">
-          <template #default="{ row }">
-            <ElTag :type="desiredStatusTag(row.desiredState)" effect="plain" size="small">
-              {{ statusLabel(row.desiredState) }}
-            </ElTag>
-          </template>
-        </ElTableColumn>
-
-        <ElTableColumn label="实际状态" min-width="135">
-          <template #default="{ row }">
-            <div class="actual-state-cell">
-              <ElTag :type="actualStatusTag(row.actualState)" effect="light" size="small">
-                {{ statusLabel(row.actualState) }}
-              </ElTag>
-              <ElTooltip v-if="row.reason" :content="row.reason" placement="top">
-                <ElIcon class="reason-icon"><WarningFilled /></ElIcon>
-              </ElTooltip>
-            </div>
-          </template>
-        </ElTableColumn>
-
-        <ElTableColumn label="版本同步" min-width="135">
-          <template #default="{ row }">
-            <div class="version-cell">
-              <span class="sf-mono">
-                {{ row.publishedVersion === '0' ? '未发布' : 'v' + row.publishedVersion }}
-                /
-                {{ row.appliedVersion ? 'v' + row.appliedVersion : '—' }}
-              </span>
-              <ElTag v-if="needsSync(row as Task)" size="small" type="warning" effect="plain">
-                待同步
-              </ElTag>
-            </div>
-          </template>
-        </ElTableColumn>
-
-        <ElTableColumn label="最近汇报" min-width="155">
-          <template #default="{ row }">
-            {{ row.observedAt ? formatDateTime(row.observedAt) : '—' }}
-          </template>
-        </ElTableColumn>
-
-        <ElTableColumn
-          label="操作"
-          min-width="215"
-          class-name="table-actions-column"
-          :resizable="false"
-        >
-          <template #default="{ row }">
-            <TableActions compact>
-              <ElButton
-                v-if="row.desiredState === 'RUNNING'"
-                link
-                type="warning"
-                :disabled="busy"
-                @click="act(row as Task, 'stop')"
-              >
-                停止
-              </ElButton>
-              <ElButton
-                v-else-if="row.publishedVersion !== '0'"
-                link
-                type="success"
-                :disabled="busy"
-                @click="act(row as Task, 'start')"
-              >
-                启动
-              </ElButton>
-              <ElButton link type="primary" :disabled="busy" @click="openEditor(row as Task)">
-                编辑
-              </ElButton>
-              <ElButton link :disabled="busy" @click="inspect(row as Task)">详情</ElButton>
-
-              <ElDropdown
-                trigger="click"
-                @command="(cmd: string) => handleMoreCommand(row as Task, cmd)"
-              >
-                <ElButton link class="more-action-btn">
-                  更多
-                  <ElIcon class="more-action-icon"><ArrowDown /></ElIcon>
-                </ElButton>
-                <template #dropdown>
-                  <ElDropdownMenu>
-                    <ElDropdownItem command="copy">复制新建</ElDropdownItem>
-                    <ElDropdownItem command="results">查看检测结果</ElDropdownItem>
-                    <ElDropdownItem command="delete" divided class="danger-menu-item">
-                      删除任务
-                    </ElDropdownItem>
-                  </ElDropdownMenu>
-                </template>
-              </ElDropdown>
-            </TableActions>
-          </template>
-        </ElTableColumn>
-      </ElTable>
-
-      <template #footer>
-        <StandardPagination
-          v-model:page="page"
-          v-model:size="size"
-          :total="total"
-          :page-sizes="pageSizeOptions"
-          @change="load"
-        />
-      </template>
-    </TablePanel>
+      </TablePanel>
+    </div>
 
     <!-- Fullscreen Task Configuration Workbench -->
     <ElDialog
@@ -962,7 +940,7 @@ onBeforeUnmount(() => clearInterval(timer))
         @done="
           () => {
             edit = false
-            load()
+            refresh()
           }
         "
       />
@@ -977,11 +955,14 @@ onBeforeUnmount(() => clearInterval(timer))
       :versions="detailVersions"
       :nodes="detailNodes"
       :loading="busy"
+      :can-preview="Boolean(previewPath)"
+      :can-live-preview="detailInfo ? canLivePreview(detailInfo.task) : false"
       :error="error"
       @refresh="detailInfo && inspect(detailInfo.task)"
       @edit="(t) => openEditor(t)"
       @toggle-run="(t, op) => act(t, op)"
       @open-results="(t) => openResults(t)"
+      @preview="openTaskPreview"
     />
 
     <!-- Detection Results Drawer -->
@@ -992,10 +973,27 @@ onBeforeUnmount(() => clearInterval(timer))
       :task-name="resultsTask?.name"
       @show-all="resultsTask = null"
     />
+    <TaskLivePreview v-if="liveTask" :task="liveTask" @close="liveTask = undefined" />
   </div>
 </template>
 
 <style scoped>
+.task-browser {
+  display: grid;
+  grid-template-columns: minmax(190px, 240px) minmax(0, 1fr);
+  align-items: start;
+  gap: 14px;
+}
+
+@media (max-width: 900px) {
+  .task-browser {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .task-browser :deep(.scope-items) {
+    max-height: 240px;
+  }
+}
+
 .tasks-filter {
   gap: 10px 14px;
 }
@@ -1113,7 +1111,7 @@ onBeforeUnmount(() => clearInterval(timer))
 /* Card Grid */
 .task-card-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(344px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 316px), 1fr));
   gap: 16px;
   min-height: 120px;
 }
@@ -1274,112 +1272,6 @@ onBeforeUnmount(() => clearInterval(timer))
   color: var(--sf-text-muted);
 }
 
-.task-card__meta {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px 12px;
-  padding: 11px 12px;
-  border-radius: var(--sf-radius-md);
-  background: var(--sf-surface-subtle);
-  border: 1px solid var(--sf-border-light);
-}
-
-.meta-cell {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 4px;
-  min-width: 0;
-}
-
-.meta-cell--full {
-  grid-column: 1 / -1;
-}
-
-.meta-cell--inline {
-  flex-direction: row;
-  align-items: center;
-  justify-content: space-between;
-  padding-top: 6px;
-  border-top: 1px dashed var(--sf-border);
-}
-
-.meta-cell__state-compare {
-  display: inline-flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.state-arrow {
-  font-size: var(--sf-fs-caption);
-  color: var(--sf-text-muted);
-}
-
-.meta-cell__label {
-  font-size: 11px;
-  color: var(--sf-text-muted);
-  line-height: 1.2;
-}
-
-.meta-cell__value {
-  max-width: 100%;
-  font-size: var(--sf-fs-caption);
-  color: var(--sf-text-primary);
-  font-weight: 500;
-  line-height: 1.4;
-}
-
-.meta-cell__version {
-  display: inline-flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 5px;
-}
-
-.meta-cell__ellipsis {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.meta-cell__time {
-  font-variant-numeric: tabular-nums;
-  color: var(--sf-text-regular);
-  font-weight: 400;
-}
-
-.task-card__reason {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 7px 10px;
-  border-radius: var(--sf-radius-sm);
-  background: var(--sf-warning-soft);
-  border: 1px solid var(--sf-warning-border);
-  color: var(--sf-warning);
-  font-size: var(--sf-fs-caption);
-  line-height: 1.4;
-}
-
-.task-card.is-alert .task-card__reason {
-  background: var(--sf-danger-soft);
-  border-color: var(--sf-danger-border);
-  color: var(--sf-danger);
-}
-
-.task-card__reason-icon {
-  flex-shrink: 0;
-  font-size: 14px;
-}
-
-.task-card__reason-text {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .task-card__foot {
   display: flex;
   align-items: center;
@@ -1520,18 +1412,11 @@ onBeforeUnmount(() => clearInterval(timer))
   gap: 5px;
 }
 
-.actual-state-cell,
-.version-cell {
+.actual-state-cell {
   display: inline-flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 6px;
-}
-
-.reason-icon {
-  color: var(--sf-warning);
-  font-size: 16px;
-  cursor: help;
 }
 
 .more-action-btn {

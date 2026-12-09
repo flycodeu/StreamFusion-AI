@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
 from uuid import uuid4
 
 from app.core.enums import JudgmentVerdict
-from app.inference.types import DrawPrimitive
+from app.inference.types import Detection, DrawPrimitive
 from app.scenes.base import SubjectJudgment
 
 _MAX_TIMERS = 4096
@@ -40,6 +41,7 @@ class TriggeredEvent:
     reason_code: str
     overlays: tuple[DrawPrimitive, ...]
     evidence_policy: EvidencePolicy
+    detections: tuple[Detection, ...] = ()
 
 
 @dataclass
@@ -48,6 +50,7 @@ class _SubjectTimer:
     last_violation_pts: float | None = None
     last_pts_sec: float = -1.0
     cooldown_until_pts: float = -1.0
+    pending_event_id: str | None = None
     active_event_id: str | None = None
     absent_since_pts: float | None = None
     observation_gaps: int = 0
@@ -59,10 +62,14 @@ class EventEngine:
     task_version: int
     run_id: str
     _timers: dict[tuple[str, str], _SubjectTimer] = field(default_factory=dict)
+    _untracked_cooldown_until: dict[str, float] = field(default_factory=dict)
+    _untracked_pending: dict[str, str] = field(default_factory=dict)
     _session_id: str | None = None
 
     def interrupt_all(self) -> None:
+        self._untracked_pending.clear()
         self._timers.clear()
+        self._untracked_cooldown_until.clear()
 
     def active_timer_count(self) -> int:
         return len(self._timers)
@@ -111,6 +118,7 @@ class EventEngine:
         evidence_policy: EvidencePolicy,
         max_gap_seconds: float | None = None,
         clear_seconds: float = 3.0,
+        on_open: Callable[[TriggeredEvent], bool] | None = None,
     ) -> list[TriggeredEvent]:
         if self._session_id != source_session_id:
             self.interrupt_all()
@@ -131,8 +139,50 @@ class EventEngine:
                         timer.observation_gaps += 1
             return triggered
 
+        def open_event(event_id: str, judgment: SubjectJudgment) -> bool:
+            candidate = TriggeredEvent(
+                event_id=event_id,
+                assignment_id=self.assignment_id,
+                task_version=self.task_version,
+                run_id=self.run_id,
+                binding_id=binding_id,
+                scenario_code=scenario_code,
+                subject_key=judgment.subject_key,
+                observed_at_utc=observed_at_utc,
+                pts_sec=pts_sec,
+                frame_index=frame_index,
+                source_session_id=source_session_id,
+                model_code=model_code,
+                model_sha256=model_sha256,
+                confidence=judgment.confidence,
+                reason_code=judgment.reason_code,
+                overlays=judgment.overlays,
+                detections=judgment.detections,
+                evidence_policy=evidence_policy,
+            )
+            if on_open is not None and not on_open(candidate):
+                return False
+            triggered.append(candidate)
+            return True
+
         seen_subjects: set[str] = set()
         for judgment in judgments:
+            if not judgment.identity_stable:
+                if judgment.verdict != JudgmentVerdict.VIOLATION:
+                    continue
+                # Unstable/untracked subjects must NEVER accumulate holdSeconds across frames.
+                if hold > 1e-6:
+                    continue
+                if self._untracked_cooldown_until.get(binding_id, -1.0) > pts_sec + 1e-6:
+                    continue
+                event_id = self._untracked_pending.get(binding_id) or str(uuid4())
+                if open_event(event_id, judgment):
+                    self._untracked_pending.pop(binding_id, None)
+                    self._untracked_cooldown_until[binding_id] = pts_sec + cooldown
+                else:
+                    self._untracked_pending[binding_id] = event_id
+                continue
+
             seen_subjects.add(judgment.subject_key)
             key = (binding_id, judgment.subject_key)
             timer = self._timers.setdefault(key, _SubjectTimer())
@@ -181,31 +231,14 @@ class EventEngine:
             if timer.cooldown_until_pts > pts_sec + 1e-6:
                 continue
 
-            event_id = str(uuid4())
+            event_id = timer.pending_event_id or str(uuid4())
+            if not open_event(event_id, judgment):
+                timer.pending_event_id = event_id
+                continue
+            timer.pending_event_id = None
             timer.cooldown_until_pts = pts_sec + cooldown
             timer.violation_start_pts = None
             timer.active_event_id = event_id
-            triggered.append(
-                TriggeredEvent(
-                    event_id=event_id,
-                    assignment_id=self.assignment_id,
-                    task_version=self.task_version,
-                    run_id=self.run_id,
-                    binding_id=binding_id,
-                    scenario_code=scenario_code,
-                    subject_key=judgment.subject_key,
-                    observed_at_utc=observed_at_utc,
-                    pts_sec=pts_sec,
-                    frame_index=frame_index,
-                    source_session_id=source_session_id,
-                    model_code=model_code,
-                    model_sha256=model_sha256,
-                    confidence=judgment.confidence,
-                    reason_code=judgment.reason_code,
-                    overlays=judgment.overlays,
-                    evidence_policy=evidence_policy,
-                )
-            )
 
         # Update absent subjects: preserve brief flicker within max_gap_seconds, resolve on clear.
         for (b_id, s_key), timer in list(self._timers.items()):

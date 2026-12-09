@@ -21,6 +21,7 @@ from app.scenes.roi import box_hits_regions
 class FireSmokeParams(BaseScenarioParams):
     minBoxPx: int = Field(default=16, ge=8, le=4096)
 
+
 COLOR_FIRE = (239, 68, 68)  # Red
 COLOR_SMOKE = (245, 158, 11)  # Orange
 
@@ -108,9 +109,7 @@ class FireSmokePlugin:
         for category in targets:
             subject_key = f"label:{category}"
             hits = grouped[category]
-            qualified = [
-                d for d in hits if max(d.bbox.width, d.bbox.height) >= float(min_box_px)
-            ]
+            qualified = [d for d in hits if max(d.bbox.width, d.bbox.height) >= float(min_box_px)]
             if qualified:
                 qualified.sort(key=lambda d: d.confidence, reverse=True)
                 best = qualified[0]
@@ -133,6 +132,7 @@ class FireSmokePlugin:
                         confidence=best.confidence,
                         bbox=best.bbox,
                         overlays=overlays,
+                        detections=tuple(qualified),
                     )
                 )
                 continue

@@ -135,7 +135,7 @@ class TaskPublication {
         preview.put("width", 1280);
         preview.put("height", 720);
         preview.put("outputFps", 10);
-        runtime.set("evidence", docs.json().valueToTree(c.evidence()));
+        runtime.set("evidence", docs.evidence(c.evidence()));
         var scenarios = effective.putArray("scenarios");
         var overrides = effective.putObject("parameterOverrides");
         var selections = effective.putObject("parameterSelections");
@@ -232,8 +232,7 @@ class TaskPublication {
                                                     ? c.defaultRegions()
                                                     : b.regions())));
             entry.set(
-                    "evidence",
-                    docs.json().valueToTree(b.evidence() == null ? c.evidence() : b.evidence()));
+                    "evidence", docs.evidence(b.evidence() == null ? c.evidence() : b.evidence()));
         }
         return new TaskValidationVo(
                 List.copyOf(issues),

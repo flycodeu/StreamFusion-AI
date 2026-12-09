@@ -194,7 +194,9 @@ class RuntimeClient:
     def list_pending_events(self, *, limit: int = 100) -> list[dict[str, Any]]:
         bounded = max(1, min(512, int(limit)))
         data = self._request(
-            "GET", f"/internal/runtime/v1/events/pending?limit={bounded}", expected=(200,)
+            "GET",
+            f"/internal/runtime/v1/events/pending?limit={bounded}&includeIntents=true",
+            expected=(200,),
         )
         items = data.get("items")
         if not isinstance(items, list):

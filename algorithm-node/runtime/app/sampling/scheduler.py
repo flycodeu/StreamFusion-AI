@@ -120,9 +120,7 @@ class SamplingScheduler:
 
             track_step = sched.track_step_seconds
             if track_step is not None and pts_sec + _EPSILON >= stats.next_track_due_pts:
-                track_slots = (
-                    int((pts_sec + _EPSILON - stats.next_track_due_pts) // track_step) + 1
-                )
+                track_slots = int((pts_sec + _EPSILON - stats.next_track_due_pts) // track_step) + 1
                 stats.next_track_due_pts += track_slots * track_step
                 if allowed:
                     stats.track_samples += 1

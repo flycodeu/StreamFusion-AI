@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import {
+  ElAlert,
   ElButton,
   ElIcon,
   ElInputNumber,
@@ -14,6 +15,7 @@ import {
 import { ArrowDown, ArrowRight, Delete } from '@element-plus/icons-vue'
 import ScenarioAdvancedParams from './ScenarioAdvancedParams.vue'
 import {
+  defaultHitRule,
   formatDurationHint,
   scenarioLabel,
   type CatalogModel,
@@ -54,6 +56,9 @@ const activeModelMeta = computed(() => {
 })
 
 function onScenarioChange(code: string): void {
+  if (item.value.hitRule === defaultHitRule(item.value.scenarioCode)) {
+    item.value.hitRule = defaultHitRule(code)
+  }
   item.value.scenarioCode = code
   item.value.scenarioName = scenarioLabel(code)
   if (
@@ -73,6 +78,13 @@ function hitLabel(rule: LocalScenarioBinding['hitRule']): string {
   if (rule === 'OVERLAP') return '重合占比'
   return '脚底中心'
 }
+
+const showUntrackedHoldWarning = computed(
+  () =>
+    item.value.scenarioCode === 'helmet_missing' &&
+    item.value.trackFps <= 0 &&
+    item.value.holdSeconds > 0,
+)
 </script>
 
 <template>
@@ -218,6 +230,14 @@ function hitLabel(rule: LocalScenarioBinding['hitRule']): string {
           </span>
         </div>
       </div>
+
+      <ElAlert
+        v-if="showUntrackedHoldWarning"
+        type="warning"
+        show-icon
+        :closable="false"
+        title="当前已关闭跟踪（trackFps=0）且持续时长 > 0 秒：为防止不同人员串计时，系统仅画框不跨帧累计告警；如需按持续时长报警，请在高级选项中设置跟踪帧率 > 0，或将持续时长改为 0 秒单帧触发。"
+      />
 
       <div class="form-cell">
         <label class="form-cell__label">区域命中规则</label>

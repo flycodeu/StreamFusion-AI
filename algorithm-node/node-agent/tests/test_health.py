@@ -34,16 +34,25 @@ def test_sync_runs_once_per_agent_and_stops(monkeypatch, tmp_path) -> None:
     monkeypatch.setattr(asgi.settings, "NODE", config)
     entered, stopped = asyncio.Event(), asyncio.Event()
 
-    async def sync(node):
+    async def sync(node, open_ready):
         assert node is config
+        await open_ready.wait()
         entered.set()
         try:
             await asyncio.Event().wait()
         finally:
             stopped.set()
 
+    async def collect(node, on_progress):
+        assert node is config
+        on_progress()
+        await asyncio.Event().wait()
+
     start_sync = Mock(side_effect=sync)
+    start_collector = Mock(side_effect=collect)
     monkeypatch.setattr(asgi, "synchronize", start_sync)
+    monkeypatch.setattr(asgi, "collect_runtime_events", start_collector)
+    monkeypatch.setattr(asgi, "supervise_local", AsyncMock())
 
     async def run():
         async def events():
@@ -61,6 +70,7 @@ def test_sync_runs_once_per_agent_and_stops(monkeypatch, tmp_path) -> None:
 
     asyncio.run(run())
     start_sync.assert_called_once()
+    start_collector.assert_called_once()
     assert stopped.is_set()
 
 
@@ -97,9 +107,7 @@ def test_asgi_cold_import_initializes_django_before_models() -> None:
     )
 
 
-def test_lifespan_cancelled_shutdown_completes_cleanup_without_error(
-    monkeypatch, tmp_path
-) -> None:
+def test_lifespan_cancelled_shutdown_completes_cleanup_without_error(monkeypatch, tmp_path) -> None:
     config = Settings(_env_file=None, work_dir=tmp_path, platform_url="", s3_host="")
     monkeypatch.setattr(asgi.settings, "NODE", config)
     monkeypatch.setattr(asgi, "claim_work_directory", Mock())
@@ -108,6 +116,15 @@ def test_lifespan_cancelled_shutdown_completes_cleanup_without_error(
     monkeypatch.setattr(asgi.sampler, "stop", sampler_stop)
     bg_entered = asyncio.Event()
     bg_cancelled = asyncio.Event()
+    collector_entered = asyncio.Event()
+    collector_stopped = asyncio.Event()
+
+    async def collector(_node, _on_progress):
+        collector_entered.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            collector_stopped.set()
 
     async def local_bg(_node):
         bg_entered.set()
@@ -118,6 +135,7 @@ def test_lifespan_cancelled_shutdown_completes_cleanup_without_error(
             raise
 
     monkeypatch.setattr(asgi, "supervise_local", local_bg)
+    monkeypatch.setattr(asgi, "collect_runtime_events", collector)
     monkeypatch.setattr(asgi, "synchronize", Mock())
 
     async def run():
@@ -129,6 +147,7 @@ def test_lifespan_cancelled_shutdown_completes_cleanup_without_error(
                 first = False
                 return {"type": "lifespan.startup"}
             await asyncio.wait_for(bg_entered.wait(), 2)
+            await asyncio.wait_for(collector_entered.wait(), 2)
             raise asyncio.CancelledError
 
         sent = AsyncMock()
@@ -137,6 +156,7 @@ def test_lifespan_cancelled_shutdown_completes_cleanup_without_error(
             "lifespan.startup.complete"
         ]
         assert bg_cancelled.is_set()
+        assert collector_stopped.is_set()
 
     asyncio.run(run())
     sampler_stop.assert_called_once()

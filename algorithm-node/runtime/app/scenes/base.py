@@ -8,7 +8,7 @@ from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.inference.types import BoundingBox, DrawPrimitive, InferenceResult
+from app.inference.types import BoundingBox, Detection, DrawPrimitive, InferenceResult
 
 Verdict = Literal["COMPLIANT", "VIOLATION", "UNDETERMINED"]
 
@@ -56,6 +56,8 @@ class SubjectJudgment:
     confidence: float
     bbox: BoundingBox
     overlays: tuple[DrawPrimitive, ...] = ()
+    identity_stable: bool = True
+    detections: tuple[Detection, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -91,3 +93,4 @@ class SceneDescriptor:
     tracked_labels: frozenset[str]
     params_model: type[BaseScenarioParams]
     factory: Callable[[PluginInitContext], ScenarioPlugin]
+    requires_subject_tracking: bool = False

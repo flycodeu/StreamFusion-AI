@@ -640,7 +640,9 @@ def test_synchronize_runs_event_delivery_independently_of_lease_sync(
     delivery_release = threading.Event()
     sync_iterations = 0
 
-    def slow_events_step(_client, _rt) -> None:
+    def slow_events_step(_client, *, revision: int) -> None:
+        if revision != 1:
+            return
         delivery_started.set()
         delivery_release.wait(timeout=2.0)
 
@@ -665,6 +667,7 @@ def test_synchronize_runs_event_delivery_independently_of_lease_sync(
             return b"{}"
 
         def watch(_rev: int, _timeout: int) -> None:
+            assert sync_iterations < 60, "result delivery task did not start"
             if sync_iterations >= 2 and delivery_started.is_set():
                 raise asyncio.CancelledError
             time.sleep(0.05)
@@ -682,7 +685,7 @@ def test_synchronize_runs_event_delivery_independently_of_lease_sync(
         "app.platform.task_sync.service.collect",
         lambda _s: ({"helmet_missing": "standard-2"}, {}),
     )
-    monkeypatch.setattr("app.platform.task_sync.service._sync_events_step", slow_events_step)
+    monkeypatch.setattr("app.platform.task_sync.service.process_pending_reports", slow_events_step)
 
     with pytest.raises(asyncio.CancelledError):
         asyncio.run(synchronize(settings))

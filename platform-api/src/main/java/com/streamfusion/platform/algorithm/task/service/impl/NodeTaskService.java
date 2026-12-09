@@ -19,6 +19,7 @@ import com.streamfusion.platform.common.exception.ErrorCode;
 import com.streamfusion.platform.common.util.PlatformTime;
 import java.time.Clock;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
@@ -134,7 +135,8 @@ public class NodeTaskService {
             var observed =
                     report.observedAt() == null
                             ? null
-                            : PlatformTime.ofInstant(report.observedAt());
+                            : PlatformTime.ofInstant(report.observedAt())
+                                    .truncatedTo(ChronoUnit.MICROS);
             var earliest = a.started() == null ? a.accepted() : a.started();
             if (observed != null
                     && (earliest == null

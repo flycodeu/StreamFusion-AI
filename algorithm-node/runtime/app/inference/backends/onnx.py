@@ -102,9 +102,7 @@ class OnnxDetectorBackend:
         if self._session is None:
             self.load()
         assert self._session is not None
-        dummy = np.zeros(
-            (self.manifest.inputHeight, self.manifest.inputWidth, 3), dtype=np.uint8
-        )
+        dummy = np.zeros((self.manifest.inputHeight, self.manifest.inputWidth, 3), dtype=np.uint8)
         t0 = perf_counter()
         result = self.detect(dummy, frame_index=-1, conf_threshold=0.99)
         latency_ms = (perf_counter() - t0) * 1000.0

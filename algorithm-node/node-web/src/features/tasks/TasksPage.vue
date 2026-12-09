@@ -220,7 +220,7 @@ onMounted(() => void load())
       </div>
       <div class="sf-toolbar-group">
         <ElButton size="small" :icon="Refresh" :loading="loading" @click="load">刷新</ElButton>
-        <ElButton v-if="isAdmin" type="primary" size="small" :icon="Plus" @click="openCreate">
+        <ElButton v-if="isAdmin" type="primary" size="small" :icon="Plus" :disabled="loading" @click="openCreate">
           新建本地任务
         </ElButton>
       </div>

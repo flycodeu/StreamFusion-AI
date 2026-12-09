@@ -7,7 +7,6 @@ import {
   ElMessage,
   ElTable,
   ElTableColumn,
-  ElTag,
   vLoading,
 } from 'element-plus'
 import { CopyDocument, Refresh } from '@element-plus/icons-vue'
@@ -105,44 +104,30 @@ async function copy(text: string) {
       <ElTableColumn label="检测场景" min-width="130">
         <template #default="{ row }">
           <div>{{ row.scenarioName }}</div>
-          <div class="table-secondary sf-mono">{{ row.scenarioCode }}</div>
-        </template>
-      </ElTableColumn>
-      <ElTableColumn label="运行方式" width="105">
-        <template #default="{ row }">
-          <ElTag :type="row.runMode === 'SHADOW' ? 'info' : 'success'" effect="plain" size="small">
-            {{ row.runMode === 'SHADOW' ? '试运行' : '正式' }}
-          </ElTag>
         </template>
       </ElTableColumn>
       <ElTableColumn label="发现时间" min-width="160">
         <template #default="{ row }">{{ formatDateTime(row.observedAt) }}</template>
       </ElTableColumn>
-      <ElTableColumn label="版本" width="75">
+      <ElTableColumn label="高级信息" width="120" type="expand">
         <template #default="{ row }">
-          <span class="sf-mono">v{{ row.taskVersion }}</span>
-        </template>
-      </ElTableColumn>
-      <ElTableColumn label="事件标识" min-width="140">
-        <template #default="{ row }">
-          <button type="button" class="copy-inline sf-mono" @click="copy(row.eventId)">
-            <span class="copy-inline__text">{{ row.eventId }}</span>
-            <CopyDocument class="copy-inline__icon" />
-          </button>
-        </template>
-      </ElTableColumn>
-      <ElTableColumn label="证据引用" min-width="150">
-        <template #default="{ row }">
-          <button
-            v-if="row.evidenceRef"
-            type="button"
-            class="copy-inline sf-mono"
-            @click="copy(row.evidenceRef)"
-          >
-            <span class="copy-inline__text">{{ row.evidenceRef }}</span>
-            <CopyDocument class="copy-inline__icon" />
-          </button>
-          <span v-else class="table-secondary">—</span>
+          <div class="result-diagnostics">
+            <span>运行方式 {{ row.runMode === 'SHADOW' ? '试运行' : '正式' }}</span>
+            <span>任务版本 v{{ row.taskVersion }}</span>
+            <button type="button" class="copy-inline" @click="copy(row.eventId)">
+              <span class="copy-inline__text">事件 ID {{ row.eventId }}</span>
+              <CopyDocument class="copy-inline__icon" />
+            </button>
+            <button
+              v-if="row.evidenceRef"
+              type="button"
+              class="copy-inline"
+              @click="copy(row.evidenceRef)"
+            >
+              <span class="copy-inline__text">证据 ID {{ row.evidenceRef }}</span>
+              <CopyDocument class="copy-inline__icon" />
+            </button>
+          </div>
         </template>
       </ElTableColumn>
     </ElTable>
@@ -170,6 +155,13 @@ async function copy(text: string) {
 
 .results-table {
   flex: 1;
+}
+
+.result-diagnostics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  padding: 12px;
 }
 
 .copy-inline {

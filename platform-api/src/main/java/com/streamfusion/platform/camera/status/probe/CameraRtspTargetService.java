@@ -328,7 +328,9 @@ public class CameraRtspTargetService {
         boolean stream = mode == StreamLocatorAdapter.ProbeMode.MEDIA_STREAM;
 
         try {
-            JsonNode config = CameraLocatorConfiguration.read(crypto, m.locator());
+            JsonNode config =
+                    CameraLocatorConfiguration.read(
+                            crypto, m.locator(), m.profile().getExternalProfileKey());
             ResolvedAuth auth = resolveCredentials(m.source(), m.endpoint(), m.credential());
             if (auth.blockedReason() != null) return blocked(auth.blockedReason());
 

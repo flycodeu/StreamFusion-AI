@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 BASELINE = ROOT / "platform-api/sql/streamfusion-mysql.sql"
 CATALOG_TABLES = {"algo_scenario", "algo_scenario_category"}
 TASK_TABLES = {"algo_task", "algo_task_version", "algo_task_assignment", "algo_task_operation",
-               "algo_task_scenario_ref", "algo_task_result", "algo_node"}
+               "algo_task_scenario_ref", "algo_task_result", "algo_task_result_receipt", "algo_node"}
 NEW_TABLES = {"algo_node_profile", "algo_node_capability", "sys_watermark_policy", "camera_group_history", "camera_device_group", "camera_device_source", "camera_channel_source"} | CATALOG_TABLES | TASK_TABLES
 TREE_TABLES = {"sys_dept", "sys_menu", "camera_group"}
 OMIT = {
@@ -308,13 +308,13 @@ def catalog_menu_ready(old):
     return (
         f"EXISTS(SELECT 1 FROM {role} WHERE code='SUPER_ADMIN' AND status='ENABLED') "
         f"AND EXISTS(SELECT 1 FROM {menu} WHERE id=1001 AND type='DIRECTORY' AND parent_id IS NULL) "
-        f"AND NOT EXISTS(SELECT 1 FROM {menu} WHERE id IN (1015,1016,1107,1200,1201,1202) "
+        f"AND NOT EXISTS(SELECT 1 FROM {menu} WHERE id IN (1015,1016,1107,1200,1201,1202,1203) "
         "OR route_name='MonitorOnlineUsers' OR path='/monitor/OnlineUsers' OR component_key='/monitor/OnlineUsers' OR module_key='online_user' "
         "OR route_name='SystemWatermark' OR path='/system/security' OR component_key='/system/Security' OR module_key='watermark' "
-        "OR (parent_id IS NULL AND name IN ('算法场景','算法管理')) OR route_name IN ('AlgorithmScenarios','AlgorithmCategories','AlgorithmTasks') "
-        "OR path IN ('/algorithm/scenarios','/algorithm/categories','/algorithm/tasks') "
-        "OR component_key IN ('/algorithm/Scenarios','/algorithm/Categories','/algorithm/Tasks') "
-        "OR module_key IN ('algorithm_catalog','algorithm_category','algorithm_task'))"
+        "OR (parent_id IS NULL AND name IN ('算法场景','算法管理')) OR route_name IN ('AlgorithmScenarios','AlgorithmCategories','AlgorithmTasks','AlgorithmResults') "
+        "OR path IN ('/algorithm/scenarios','/algorithm/categories','/algorithm/tasks','/algorithm/recognition-results') "
+        "OR component_key IN ('/algorithm/Scenarios','/algorithm/Categories','/algorithm/Tasks','/algorithm/Results') "
+        "OR module_key IN ('algorithm_catalog','algorithm_category','algorithm_task','algorithm_result'))"
     )
 
 
@@ -323,7 +323,7 @@ def validate_catalog_menu(cursor):
     if not cursor.fetchone()["ready"]:
         raise UpgradeError(
             "Check enabled SUPER_ADMIN, system directory (1001) and available menu IDs "
-            "(1015, 1016, 1107, 1200, 1201, 1202), route names, paths, components and modules."
+            "(1015, 1016, 1107, 1200, 1201, 1202, 1203), route names, paths, components and modules."
         )
 
 
@@ -500,7 +500,7 @@ def assemble(source_name, destination, columns, fingerprint, locators):
             raise UpgradeError("Missing watermark policy or menu seed")
         script.append(seed[0])
     script.append("INSERT INTO sys_role_menu(role_id,menu_id) SELECT r.id,m.id FROM sys_role r "
-                  "JOIN sys_menu m ON m.id IN (1015,1202,1107,1201) "
+                  "JOIN sys_menu m ON m.id IN (1015,1202,1107,1201,1203) "
                   "WHERE r.code='SUPER_ADMIN' AND r.status='ENABLED';")
     script += [
         "COMMIT;",

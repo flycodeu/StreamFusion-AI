@@ -215,9 +215,7 @@ def test_ffmpeg_push_channel_recovers_after_three_failures(
 def test_iou_tracker_case_insensitive_and_readonly_match() -> None:
     tracker = IoUTracker(max_missed=1)
     box1 = BoundingBox(10.0, 10.0, 80.0, 180.0)
-    det_upper = (
-        Detection(0, " Person ", 0.9, box1, "m1", "a" * 64),
-    )
+    det_upper = (Detection(0, " Person ", 0.9, box1, "m1", "a" * 64),)
     res1 = tracker.update(
         source_session_id="s1",
         frame_index=1,

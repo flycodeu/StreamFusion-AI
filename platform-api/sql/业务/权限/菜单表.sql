@@ -57,6 +57,7 @@ INSERT INTO sys_menu (id, parent_id, name, type, icon, sort_order, visible, enab
 VALUES (1200, NULL, '算法管理', 'DIRECTORY', 'analysis', 10, TRUE, TRUE);
 INSERT INTO sys_menu (id, parent_id, name, type, route_name, path, component_key, module_key, icon, sort_order, visible, enabled)
 VALUES
+    (1203, 1200, '识别结果', 'PAGE', 'AlgorithmResults', '/algorithm/recognition-results', '/algorithm/Results', 'algorithm_result', 'picture', 3, TRUE, TRUE),
     (1202, 1200, '任务管理', 'PAGE', 'AlgorithmTasks', '/algorithm/tasks', '/algorithm/Tasks', 'algorithm_task', 'operation', 0, TRUE, TRUE),
     (1107, 1200, '场景管理', 'PAGE', 'AlgorithmScenarios', '/algorithm/scenarios', '/algorithm/Scenarios', 'algorithm_catalog', 'grid', 1, TRUE, TRUE),
     (1201, 1200, '分类管理', 'PAGE', 'AlgorithmCategories', '/algorithm/categories', '/algorithm/Categories', 'algorithm_category', 'folder', 2, TRUE, TRUE);

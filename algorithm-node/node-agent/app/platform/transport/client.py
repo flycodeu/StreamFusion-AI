@@ -4,13 +4,18 @@ import re
 import ssl
 from collections.abc import Mapping
 from contextlib import closing
+from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
+from math import ceil
 from threading import Lock
+from time import monotonic
 from typing import Any
 from urllib.parse import urlsplit
 from uuid import uuid4
 
 from app.config.settings import Settings
 from app.diagnostics.logging import TRACE_PATTERN, trace_id
+from app.platform.reporting.origin import confirm_run, pin_run
 from app.platform.task_sync.models import Assignment
 
 MAX_SPEC_BYTES = 4 * 1024 * 1024
@@ -22,16 +27,31 @@ class ResponseTooLarge(ValueError):
 
 
 class RejectedRequest(Exception):
-    def __init__(self, status: int, path: str = "", code: str | None = None) -> None:
+    def __init__(
+        self, status: int, path: str = "", code: str | None = None, retry_after: int = 0
+    ) -> None:
         self.status = status
         self.path = path
         self.code = code
+        self.retry_after = retry_after
         detail = f"platform returned HTTP {status}"
         if path:
             detail += f" on {path}"
         if code:
             detail += f" ({code})"
         super().__init__(detail)
+
+
+def _retry_seconds(value: str | None) -> int:
+    if not isinstance(value, str) or not value:
+        return 0
+    if value.isascii() and value.isdigit() and len(value) <= 8:
+        return min(72 * 3600, int(value))
+    try:
+        date = parsedate_to_datetime(value)
+        return max(0, min(72 * 3600, ceil((date - datetime.now(UTC)).total_seconds())))
+    except (TypeError, ValueError, OverflowError):
+        return 0
 
 
 def _extract_error_code(response: http.client.HTTPResponse) -> str | None:
@@ -75,6 +95,12 @@ class PlatformClient:
         }
         self._lock = Lock()
         self._watch_lock = Lock()
+        self._result_lock = Lock()
+        self._result_connection = self._make_connection(timeout=timeout)
+        self._evidence_connection = self._make_connection(timeout=max(20, timeout))
+        self._evidence_lock = Lock()
+        self.result_protocol = 1
+        self._result_resume_at = 0.0
         self._closed = False
 
     def _make_connection(self, *, timeout: float) -> http.client.HTTPConnection:
@@ -95,6 +121,10 @@ class PlatformClient:
         finally:
             with self._watch_lock:
                 self._watch_connection.close()
+            with self._result_lock:
+                self._result_connection.close()
+            with self._evidence_lock:
+                self._evidence_connection.close()
 
     def _send(
         self,
@@ -102,6 +132,8 @@ class PlatformClient:
         lock: Lock,
         path: str,
         body: object | None = None,
+        *,
+        version: int = 1,
     ) -> bytes:
         payload = None if body is None else json.dumps(body).encode()
         headers = dict(self._headers)
@@ -113,11 +145,22 @@ class PlatformClient:
                 raise OSError("platform client stopped")
             try:
                 connection.request(
-                    "GET" if payload is None else "POST", self._path + path, payload, headers
+                    "GET" if payload is None else "POST",
+                    (self._path if version == 1 else self._path.removesuffix("/v1") + "/v2") + path,
+                    payload,
+                    headers,
                 )
                 with connection.getresponse() as response:
                     if response.status != 200:
-                        raise RejectedRequest(response.status, path, _extract_error_code(response))
+                        delay = _retry_seconds(response.getheader("Retry-After"))
+                        if version == 2 and response.status in (401, 403, 429):
+                            delay = max(delay, 1 if response.status == 429 else 30)
+                            self._result_resume_at = max(
+                                self._result_resume_at, monotonic() + delay
+                            )
+                        raise RejectedRequest(
+                            response.status, path, _extract_error_code(response), delay
+                        )
                     data = response.read(MAX_SPEC_BYTES + 1)
                     if len(data) > MAX_SPEC_BYTES:
                         raise ResponseTooLarge("node response exceeds size limit")
@@ -133,6 +176,25 @@ class PlatformClient:
     def request(self, path: str, body: object | None = None) -> bytes:
         return self._send(self._connection, self._lock, path, body)
 
+    def result_batch(self, items: list[dict[str, Any]]) -> bytes:
+        wait = ceil(self._result_resume_at - monotonic())
+        if wait > 0:
+            raise RejectedRequest(429, "/events/batch", retry_after=wait)
+        evidence = items[0]["revision"] == 2
+        return self._send(
+            self._evidence_connection if evidence else self._result_connection,
+            self._evidence_lock if evidence else self._result_lock,
+            "/events/batch",
+            {"schemaVersion": "2.0", "items": items},
+            version=2,
+        )
+
+    def confirm_result_run(self, item: Assignment, run_id: str) -> None:
+        confirm_run(self.settings, run_id, item)
+
+    def pin_result_run(self, item: Assignment, run_id: str, camera_id: str) -> None:
+        pin_run(self.settings, self.instance, self.result_protocol, run_id, item, camera_id)
+
     def watch(self, since_revision: int, seconds: int = 8) -> bytes:
         bounded = max(1, min(int(seconds), 10))
         return self._send(
@@ -144,7 +206,7 @@ class PlatformClient:
 
     def register(self, scenarios: Mapping[str, str] | None = None) -> None:
         declared = dict(self.settings.scenarios if scenarios is None else scenarios)
-        self.request(
+        raw = self.request(
             "/nodes/register",
             {
                 "name": self.settings.node_name or self.settings.node_id,
@@ -153,6 +215,11 @@ class PlatformClient:
                 "taskSpecVersions": ["2.2"],
             },
         )
+
+        envelope = json.loads(raw or b"{}")
+        data = envelope.get("data") if isinstance(envelope, dict) else None
+        versions = data.get("resultProtocolVersions") if isinstance(data, dict) else None
+        self.result_protocol = 2 if isinstance(versions, list) and "2.0" in versions else 1
 
     def offline(self) -> None:
         headers = {**self._headers, "Connection": "close"}
@@ -185,6 +252,7 @@ class PlatformClient:
         if observed_at is not None:
             payload["observedAt"] = observed_at
         raw = self.request(item.address + "/receipts", payload)
+
         if not raw:
             return {}
         try:

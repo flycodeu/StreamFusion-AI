@@ -83,6 +83,36 @@ def handle_stopping_run(
     )
 
 
+def _confirmed_terminal_run(
+    client: PlatformClient, item: Assignment, local: RunRecord | None, live: dict[str, Any]
+) -> str | None:
+    known = item.runId or (local.run_id if local and local.reported_running else None)
+    if known:
+        if item.runId == live.get("runId") and not (local and local.reported_running):
+            client.confirm_result_run(item, known)
+        return known
+    first = safe_non_empty_str(live.get("firstObservedAt"))
+    run_id = safe_non_empty_str(live.get("runId"))
+    if not first or not run_id:
+        return None
+    # Short files can exhaust before reconciliation ever sees the RUNNING phase.
+    # The platform still validates the original observation against the granted lease.
+    try:
+        client.report(item, RunState.RUNNING.value, run_id=run_id, observed_at=first)
+    except RejectedRequest as exc:
+        if exc.status in (400, 404, 409):
+            LOG.warning(
+                "Historical first frame not accepted taskId=%s runId=%s status=%s",
+                item.taskId,
+                run_id,
+                exc.status,
+            )
+            return None
+        raise
+    client.confirm_result_run(item, run_id)
+    return run_id
+
+
 def handle_stopped_run(
     *,
     client: PlatformClient,
@@ -92,11 +122,11 @@ def handle_stopped_run(
     live: dict[str, Any],
 ) -> bool:
     """Handle live STOPPED run; return True if handled terminally, False to restart."""
-    if item.runId is None and not (local is not None and local.reported_running):
+    platform_run_id = _confirmed_terminal_run(client, item, local, live)
+    if not platform_run_id:
         runs.delete(item.assignmentId, item.taskVersion)
         return False
 
-    platform_run_id = item.runId or (local.run_id if local else None)
     already_reported = local.reported_terminal if local else False
     reason = safe_reason_code(live.get("reasonCode"), ReasonCode.WORKER_CRASHED.value)
     if not already_reported:
@@ -141,7 +171,7 @@ def handle_failed_run(
     live_pid: int | None,
 ) -> None:
     reason = safe_reason_code(live.get("reasonCode"), ReasonCode.WORKER_CRASHED.value)
-    platform_run_id = item.runId or (local.run_id if local and local.reported_running else None)
+    platform_run_id = _confirmed_terminal_run(client, item, local, live)
     already_reported = local.reported_terminal if local else False
     if not already_reported:
         try:
@@ -198,6 +228,8 @@ def handle_active_run(
     Returns True if worker is still in STARTING state.
     """
     is_starting = live_state in STARTING_RUNTIME_STATES
+    if item.runId == run_id and not (local and local.reported_running):
+        client.confirm_result_run(item, run_id)
     reported_running = bool(item.runId) or (local.reported_running if local else False)
     last_renewed = local.last_renewed_at if local else 0.0
     previous_lease = local.lease_until if local else None
@@ -210,7 +242,9 @@ def handle_active_run(
     )
     if need_report:
         try:
-            observed_at = safe_non_empty_str(live.get("lastResultAt"))
+            observed_at = safe_non_empty_str(
+                live.get("firstObservedAt") or live.get("lastResultAt")
+            )
             if not reported_running and observed_at is not None:
                 receipt = client.report(
                     item,
@@ -220,6 +254,7 @@ def handle_active_run(
                 )
             else:
                 receipt = client.report(item, RunState.RUNNING.value, run_id=run_id)
+            client.confirm_result_run(item, run_id)
             reported_running = True
             last_renewed = now_mono
             lease_until = (
@@ -372,6 +407,9 @@ def start_new_run(
         "leaseExpiresAt": started_lease_until,
     }
     if isinstance(client.settings, Settings):
+        camera = spec_obj.get("camera")
+        if isinstance(camera, dict) and camera.get("cameraId"):
+            client.pin_result_run(item, next_run_id, str(camera["cameraId"]))
         try:
             media = resolve_local_media_runtime(client.settings)
         except MediaBridgeError:
@@ -463,7 +501,16 @@ def start_new_run(
 
     if started_state in RENEWABLE_RUNTIME_STATES:
         try:
-            receipt = client.report(item, RunState.RUNNING.value, run_id=next_run_id)
+            first_frame = safe_non_empty_str(
+                started.get("firstObservedAt") or started.get("lastResultAt")
+            )
+            if first_frame:
+                receipt = client.report(
+                    item, RunState.RUNNING.value, run_id=next_run_id, observed_at=first_frame
+                )
+            else:
+                receipt = client.report(item, RunState.RUNNING.value, run_id=next_run_id)
+            client.confirm_result_run(item, next_run_id)
             reported_running = True
             last_renewed = clock_fn()
             started_lease_until = (
@@ -475,9 +522,7 @@ def start_new_run(
                 try:
                     runtime.renew_lease(next_run_id, started_lease_until)
                 except (RuntimeUnavailable, RuntimeRejected) as exc:
-                    log_runtime_error(
-                        LOG, "Runtime lease update failed", exc, runId=next_run_id
-                    )
+                    log_runtime_error(LOG, "Runtime lease update failed", exc, runId=next_run_id)
             runs.upsert(
                 make_run_record(
                     assignment_id=item.assignmentId,

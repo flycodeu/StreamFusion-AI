@@ -29,4 +29,5 @@ INSERT INTO django_migrations (app, name, applied) VALUES
   ('sessions', '0001_initial', UTC_TIMESTAMP(6)),
   ('tasks', '0001_initial', UTC_TIMESTAMP(6)),
   ('tasks', '0002_localtask', UTC_TIMESTAMP(6)),
-  ('event_records', '0001_initial', UTC_TIMESTAMP(6));
+  ('event_records', '0001_initial', UTC_TIMESTAMP(6)),
+  ('event_records', '0002_result_revisions', UTC_TIMESTAMP(6));

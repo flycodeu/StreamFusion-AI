@@ -4,6 +4,7 @@ import {
   defaultBinding,
   defaultLocalConfig,
   hydrateLocalConfig,
+  localScenarioOptions,
   nextBindingId,
   previewResolutionPresets,
   resolutionPresetKey,
@@ -48,11 +49,7 @@ export function useLocalTaskForm(
   const customResolutionMode = ref(false)
   const fileInputRef = ref<HTMLInputElement | null>(null)
 
-  const scenarioOptions = computed(() =>
-    props.catalog.scenarios.length
-      ? props.catalog.scenarios
-      : ['helmet_missing', 'fire_detect', 'smoke_detect', 'fire_smoke'],
-  )
+  const scenarioOptions = computed(() => localScenarioOptions(props.catalog.scenarios))
 
   const resolutionKey = computed<string>({
     get: () =>
@@ -224,7 +221,7 @@ export function useLocalTaskForm(
     if (config.value.scenarios.length >= 32) return
     const nextId = nextBindingId(config.value.scenarios)
     const next = defaultBinding(
-      scenarioOptions.value[0] ?? 'helmet_missing',
+      scenarioOptions.value[0],
       null,
       config.value.scenarios.length + 1,
       config.value.scenarios,

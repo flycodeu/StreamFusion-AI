@@ -19,8 +19,10 @@ from app.event_records.repository import (
     EventHandoverError,
     ingest_runtime_delivery,
 )
+from app.nodes.sources import source_key
 from app.platform.reporting.sender import EVIDENCE_WAIT_BUDGET_SECONDS, process_pending_reports
 from app.platform.transport.client import PlatformClient, RejectedRequest
+from app.tasks.models import TaskHistoryRecord
 
 
 def _make_settings(tmp_path: Path, *, s3_port: int = 8333) -> Settings:
@@ -91,6 +93,21 @@ def _delivery(
         "images": images,
         "imageErrors": {},
     }
+
+
+@pytest.fixture
+def legacy_history(tmp_path):
+    TaskHistoryRecord.objects.create(
+        source=source_key(_make_settings(tmp_path)),
+        assignment_id="9001",
+        version=2,
+        task_id="1001",
+        epoch=1,
+        digest="a" * 64,
+        spec="{}",
+        received_at=datetime.now(UTC),
+        state="RUNNING",
+    )
 
 
 class _InMemoryS3Server:
@@ -176,7 +193,9 @@ def test_sigv4_signing_and_auth_header_verification(tmp_path: Path) -> None:
 
 
 @pytest.mark.django_db
-def test_dual_image_seaweedfs_verify_and_annotated_only_platform_reporting(tmp_path: Path) -> None:
+def test_dual_image_seaweedfs_verify_and_annotated_only_platform_reporting(
+    tmp_path: Path, legacy_history
+) -> None:
     rt_staging = tmp_path / "rt-staging"
     agent_staging = tmp_path / "agent-staging"
 
@@ -229,6 +248,7 @@ def test_dual_image_seaweedfs_verify_and_annotated_only_platform_reporting(tmp_p
 @pytest.mark.django_db
 def test_failed_annotated_never_uses_raw_uuid_and_local_tasks_never_send_to_platform(
     tmp_path: Path,
+    legacy_history,
 ) -> None:
     rt_staging = tmp_path / "rt-staging"
     agent_staging = tmp_path / "agent-staging"
@@ -280,7 +300,7 @@ def test_failed_annotated_never_uses_raw_uuid_and_local_tasks_never_send_to_plat
 
 
 @pytest.mark.django_db
-def test_handover_rejects_path_escape_and_conflict(tmp_path: Path) -> None:
+def test_handover_rejects_path_escape_and_conflict(tmp_path: Path, legacy_history) -> None:
     rt_staging = tmp_path / "rt-staging"
     agent_staging = tmp_path / "agent-staging"
     outside = tmp_path / "outside.jpg"

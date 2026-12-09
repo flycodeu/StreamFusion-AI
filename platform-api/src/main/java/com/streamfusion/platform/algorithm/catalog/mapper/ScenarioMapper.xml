@@ -25,7 +25,7 @@
     FROM algo_scenario
     WHERE catalog_slot=0 AND enabled = TRUE
       AND (name LIKE #{pattern} ESCAPE '!' OR scenario_code LIKE #{pattern} ESCAPE '!')
-    ORDER BY name, id
+    ORDER BY CASE WHEN scenario_code = 'fire_detect' THEN 0 ELSE 1 END, name, id
     LIMIT #{size} OFFSET #{offset}
   </select>
 
