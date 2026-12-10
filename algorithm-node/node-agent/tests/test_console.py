@@ -361,3 +361,33 @@ def test_session_status_tracks_rotation_reset_expiry_and_logout(client):
     admin.refresh_from_db()
     assert admin.session_key == ""
     assert not Session.objects.filter(session_key=first).exists()
+
+
+def test_spa_no_store_whitenoise_autorefresh_and_nvidia_versions(client, monkeypatch):
+    from app.console import settings as console_settings
+    from app.resources import gpu
+
+    assert getattr(console_settings, "WHITENOISE_AUTOREFRESH", False) is True
+
+    spa = client.get("/node/")
+    assert spa.status_code == 200
+    assert "no-store" in spa.headers.get("Cache-Control", "")
+
+    sample_banner = (
+        "+-----------------------------------------------------------------------+\n"
+        "| NVIDIA-SMI 560.94   Driver Version: 560.94   CUDA Version: 12.6       |\n"
+        "+-----------------------------------------------------------------------+\n"
+    )
+    monkeypatch.setattr(gpu.shutil, "which", lambda name: "/usr/bin/nvidia-smi")
+    monkeypatch.setattr(gpu.subprocess, "check_output", lambda *a, **kw: sample_banner)
+    parsed = gpu.nvidia_versions()
+    assert parsed == {
+        "smiAvailable": True,
+        "smiVersion": "560.94",
+        "driverVersion": "560.94",
+        "cudaVersion": "12.6",
+    }
+    summary = gpu.summarize([], smi_info=parsed)
+    assert summary["driverVersion"] == "560.94"
+    assert summary["cudaVersion"] == "12.6"
+    assert summary["smiAvailable"] is True

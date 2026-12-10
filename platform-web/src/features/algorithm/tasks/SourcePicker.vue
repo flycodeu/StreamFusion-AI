@@ -336,7 +336,9 @@ defineExpose({ openPicker })
           'is-placeholder': !displayBreadcrumb,
         }"
         :disabled="fixed"
-        :title="fixed ? '发布后不可换通道，跨通道请复制新建' : displayBreadcrumb || '选择监控通道'"
+        :title="
+          fixed ? '发布后不可换通道，其他通道可新增任务' : displayBreadcrumb || '选择监控通道'
+        "
         aria-label="选择监控通道"
         @mousedown.stop
         @click="togglePicker"

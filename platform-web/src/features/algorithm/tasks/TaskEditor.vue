@@ -51,16 +51,15 @@ import {
 
 const props = defineProps<{
   initial?: { task: Task; draft: Draft; scenes: Scene[] }
-  copy?: boolean
 }>()
 
 const emit = defineEmits<{ done: []; cancel: [] }>()
 
 const draft = ref<Draft>(props.initial ? JSON.parse(JSON.stringify(props.initial.draft)) : fresh())
-const key = ref(props.copy ? undefined : props.initial?.task.id)
-const version = ref(props.copy ? undefined : props.initial?.task.version)
-const fixed = !!props.initial && !props.copy && props.initial.task.publishedVersion !== '0'
-const autoName = ref(!props.initial || !!props.copy || !!props.initial.draft.automaticName)
+const key = ref(props.initial?.task.id)
+const version = ref(props.initial?.task.version)
+const fixed = !!props.initial && props.initial.task.publishedVersion !== '0'
+const autoName = ref(!props.initial || !!props.initial.draft.automaticName)
 
 const baselineSnapshot = ref(JSON.stringify({ draft: draft.value, autoName: autoName.value }))
 const isDirty = computed(
@@ -72,7 +71,7 @@ const currentChannel = ref<PreviewChannel | null>(null)
 const cameraName = ref(props.initial?.task.cameraName ?? '')
 const scope = ref('')
 const activeTab = ref<'scenarios' | 'schedule' | 'more'>('scenarios')
-const expandedScenarioId = ref<string | null>(draft.value.scenarios[0]?.taskScenarioId ?? null)
+const expandedScenarioId = ref<string | null>(null)
 const advancedOpenIds = ref<Record<string, boolean>>({})
 const customResolutionMode = ref(resolutionPresetKey(draft.value.inferenceResolution) === 'CUSTOM')
 const canvasHighlight = ref(false)
@@ -99,10 +98,7 @@ const publish = api.writer()
 let savedBody = ''
 let querySerial = 0
 
-const headerTitle = computed(() => {
-  if (props.copy) return '复制新建任务'
-  return props.initial ? '编辑任务' : '新增任务'
-})
+const headerTitle = computed(() => (props.initial ? '编辑任务' : '新增任务'))
 
 const scenarioBindingCounts = computed(() => {
   const counts: Record<string, number> = {}
@@ -253,7 +249,7 @@ async function searchScenes(q: string, append = false) {
       const fire = s.find((row) => row.enabled && row.scenarioCode === 'fire_detect')
       if (fire) {
         const pristine = !isDirty.value
-        addScenario(fire.id)
+        addScenario(fire.id, false)
         if (pristine) {
           draft.value.name = defaultName.value
           baselineSnapshot.value = JSON.stringify({ draft: draft.value, autoName: autoName.value })
@@ -319,13 +315,15 @@ function handleScopeChange(nextScope: string) {
   }
 }
 
-function addScenario(id: string) {
+function addScenario(id: string, expand = true) {
   if (!id) return
   const s = known.value[id]
   if (s?.enabled && draft.value.scenarios.length < 32) {
     const next = binding(s)
     draft.value.scenarios.push(next)
-    expandedScenarioId.value = next.taskScenarioId
+    if (expand) {
+      expandedScenarioId.value = next.taskScenarioId
+    }
   }
 }
 
@@ -333,7 +331,7 @@ function removeScenario(index: number, b: Binding) {
   draft.value.scenarios.splice(index, 1)
   if (scope.value === b.taskScenarioId) scope.value = ''
   if (expandedScenarioId.value === b.taskScenarioId) {
-    expandedScenarioId.value = draft.value.scenarios[0]?.taskScenarioId ?? null
+    expandedScenarioId.value = null
   }
 }
 
@@ -397,7 +395,6 @@ function clientValidate(): ValidationIssueItem[] {
   for (const b of draft.value.scenarios) {
     if (known.value[b.scenarioId]?.enabled === false) {
       const retained =
-        !props.copy &&
         props.initial?.draft.cameraId === draft.value.cameraId &&
         props.initial.draft.scenarios.some(
           (old) => old.taskScenarioId === b.taskScenarioId && old.scenarioId === b.scenarioId,

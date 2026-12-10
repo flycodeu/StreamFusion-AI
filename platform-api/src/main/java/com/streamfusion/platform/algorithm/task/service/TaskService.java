@@ -20,6 +20,7 @@ import com.streamfusion.platform.common.pojo.dto.PageQueryDto;
 import com.streamfusion.platform.common.pojo.vo.PageResultVo;
 import java.util.List;
 import java.util.UUID;
+import org.springframework.http.ResponseEntity;
 
 public interface TaskService {
     enum CameraOptionKind {
@@ -47,6 +48,8 @@ public interface TaskService {
     TaskOperationVo operation(UUID key);
 
     PageResultVo<TaskResultVo> results(Long id, int page, int size);
+
+    ResponseEntity<byte[]> resultImage(UUID eventId);
 
     TaskOperationReceiptVo create(UUID key, TaskConfigDto draft, AuditContextDto context);
 

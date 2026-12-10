@@ -2,9 +2,11 @@ import { request } from '../../../../api/client'
 import { id, integer, object, page, string, list } from '../../../../api/parse'
 import { ApiRequestError } from '../../../../lib/http/error'
 import type { RequestOptions } from '../../../../lib/http/types'
-import type { Draft, Task, Scene, Run, Receipt, Result, NodeOption } from '../model'
+import { resultTableRow } from '../../results/api'
+import type { Draft, Task, Scene, Run, Receipt, NodeOption } from '../model'
 
 const path = '/algorithm/tasks'
+const resultsPath = '/algorithm/results'
 const call = async <T>(opts: RequestOptions<T>) => (await request(opts)).data
 
 function record<T>(value: unknown, key: string): T {
@@ -78,7 +80,7 @@ export const versions = (key: string) =>
 
 export const results = (pageNumber: number, taskId?: string, size = 20) =>
   call({
-    path: '/algorithm/results',
+    path: resultsPath,
     method: 'GET',
     params: {
       page: pageNumber,
@@ -86,7 +88,7 @@ export const results = (pageNumber: number, taskId?: string, size = 20) =>
       ...(taskId ? { taskId: id(taskId) } : {}),
     },
     successStatus: 200,
-    decode: (v) => page(v, (r) => record<Result>(r, 'eventId')),
+    decode: (v) => page(v, (r) => resultTableRow(r, resultsPath)),
   })
 
 export const validate = (key: string) =>

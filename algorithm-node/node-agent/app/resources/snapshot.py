@@ -9,6 +9,7 @@ from app.config.settings import Settings
 from app.resources import collector, gpu
 from app.resources.metrics import now
 from app.supervision.health import read_runtime_health
+from app.supervision.runtime_client import RuntimeClient, RuntimeUnavailable
 
 
 class SnapshotCollector:
@@ -24,10 +25,12 @@ class SnapshotCollector:
         now_mono = time.monotonic()
         if not self._static_data or now_mono - self._static_last >= 60.0:
             self._static_data = collector.collect_static()
+            self._static_data["nvidiaVersions"] = gpu.nvidia_versions()
             self._static_last = now_mono
 
         static = dict(self._static_data)
         drm_gpus: list[dict[str, Any]] = list(static.pop("drmGpus", []))
+        smi_info: dict[str, Any] = dict(static.pop("nvidiaVersions", {}))
 
         result: dict[str, Any] = {
             "host": static.get("host", ""),
@@ -48,6 +51,38 @@ class SnapshotCollector:
 
         nvidia_cards = gpu.nvidia()
         runtime_ok = read_runtime_health(self.config.runtime_port).healthy
+        inference_info: dict[str, Any] = {
+            "runtimeOnline": runtime_ok,
+            "configuredDevice": None,
+            "activeDevice": None,
+            "activeProvider": None,
+            "cudaAvailable": None,
+            "availableProviders": [],
+            "onnxruntimeVersion": None,
+            "runningTasks": None,
+            "maxTasks": None,
+        }
+        if runtime_ok:
+            try:
+                caps = RuntimeClient(self.config, timeout=0.8).capabilities()
+                raw_inf = caps.get("inference")
+                if isinstance(raw_inf, dict):
+                    inference_info.update(
+                        {
+                            "configuredDevice": raw_inf.get("configuredDevice"),
+                            "activeDevice": raw_inf.get("activeDevice"),
+                            "activeProvider": raw_inf.get("activeProvider"),
+                            "cudaAvailable": raw_inf.get("cudaAvailable"),
+                            "availableProviders": list(raw_inf.get("availableProviders") or []),
+                            "onnxruntimeVersion": raw_inf.get("onnxruntimeVersion"),
+                        }
+                    )
+                if isinstance(caps.get("runningTasks"), int):
+                    inference_info["runningTasks"] = caps["runningTasks"]
+                if isinstance(caps.get("maxTasks"), int):
+                    inference_info["maxTasks"] = caps["maxTasks"]
+            except RuntimeUnavailable:
+                pass
 
         result["agentPid"] = os.getpid()
         result["agentPort"] = self.config.port
@@ -93,8 +128,9 @@ class SnapshotCollector:
             or ("nvidia" not in str(c.get("name", "")).lower() and c.get("driver") != "nvidia")
         )
         result["gpus"] = cards
-        gpu_summary = gpu.summarize(cards)
+        gpu_summary = gpu.summarize(cards, smi_info=smi_info)
         result["gpuSummary"] = gpu_summary
+        result["inference"] = inference_info
 
         net_summary = result.get("networkSummary") or {}
         point = {

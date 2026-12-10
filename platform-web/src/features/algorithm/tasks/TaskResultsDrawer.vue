@@ -1,74 +1,48 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import {
-  ElButton,
-  ElDrawer,
-  ElEmpty,
-  ElMessage,
-  ElTable,
-  ElTableColumn,
-  vLoading,
-} from 'element-plus'
-import { CopyDocument, Refresh } from '@element-plus/icons-vue'
+import { ElButton, ElDrawer, ElImageViewer } from 'element-plus'
+import { Refresh } from '@element-plus/icons-vue'
 import RequestError from '../../../components/feedback/RequestError.vue'
 import StandardPagination from '../../../components/table/StandardPagination.vue'
-import { formatDateTime } from '../../../utils/dateTime'
+import { useAsyncLoader } from '../../../composables/useAsyncLoader'
+import ResultTable from '../results/ResultTable.vue'
+import type { ResultTableRow } from '../results/model'
 import * as api from './api/api'
-import type { Result } from './model'
 
-const props = defineProps<{
-  modelValue: boolean
-  taskId?: string
-  taskName?: string
-}>()
-
-const emit = defineEmits<{
-  'update:modelValue': [value: boolean]
-  showAll: []
-}>()
+const props = defineProps<{ modelValue: boolean; taskId?: string; taskName?: string }>()
+const emit = defineEmits<{ 'update:modelValue': [value: boolean]; showAll: [] }>()
 
 const page = ref(1)
 const size = ref(20)
 const total = ref(0)
-const rows = ref<Result[]>([])
-const loading = ref(false)
-const error = ref<unknown>(null)
-
+const rows = ref<ResultTableRow[]>([])
+const imageUrl = ref<string | null>(null)
+const { loading, error, run } = useAsyncLoader()
 const title = computed(() => (props.taskName ? `「${props.taskName}」检测结果` : '全部检测结果'))
 
-async function load() {
-  loading.value = true
-  error.value = null
-  try {
-    const r = await api.results(page.value, props.taskId, size.value)
-    rows.value = r.items
-    total.value = r.total
-  } catch (e) {
-    error.value = e
-  } finally {
-    loading.value = false
-  }
+function load() {
+  rows.value = []
+  return run(
+    () => api.results(page.value, props.taskId, size.value),
+    (result) => {
+      rows.value = result.items
+      total.value = result.total
+    },
+  )
 }
 
 watch(
   [() => props.modelValue, () => props.taskId],
   ([open]) => {
+    imageUrl.value = null
     if (open) {
       page.value = 1
+      total.value = 0
       void load()
     }
   },
   { immediate: true },
 )
-
-async function copy(text: string) {
-  try {
-    await globalThis.navigator.clipboard.writeText(text)
-    ElMessage.success('已复制')
-  } catch {
-    ElMessage.error('复制失败，请检查剪贴板权限')
-  }
-}
 </script>
 
 <template>
@@ -80,61 +54,28 @@ async function copy(text: string) {
     @update:model-value="emit('update:modelValue', $event)"
   >
     <div class="results-toolbar">
-      <div class="results-toolbar__left">
-        <span v-if="taskId" class="sf-count-pill">仅看当前任务</span>
-        <ElButton v-if="taskId" link type="primary" size="small" @click="emit('showAll')">
-          切换查看全部任务
-        </ElButton>
-      </div>
+      <ElButton v-if="taskId" link type="primary" @click="emit('showAll')">查看全部任务</ElButton>
       <ElButton size="small" :icon="Refresh" :loading="loading" @click="load">刷新</ElButton>
     </div>
 
     <RequestError v-if="error" :error="error" />
-
-    <ElTable v-loading="loading" :data="rows" border class="results-table">
-      <template #empty>
-        <ElEmpty
-          :image-size="60"
-          :description="taskId ? '此任务暂未产生检测结果' : '暂无检测结果'"
-        />
-      </template>
-
-      <ElTableColumn prop="taskName" label="任务名称" min-width="160" show-overflow-tooltip />
-      <ElTableColumn prop="cameraName" label="监控通道" min-width="150" show-overflow-tooltip />
-      <ElTableColumn label="检测场景" min-width="130">
-        <template #default="{ row }">
-          <div>{{ row.scenarioName }}</div>
-        </template>
-      </ElTableColumn>
-      <ElTableColumn label="发现时间" min-width="160">
-        <template #default="{ row }">{{ formatDateTime(row.observedAt) }}</template>
-      </ElTableColumn>
-      <ElTableColumn label="高级信息" width="120" type="expand">
-        <template #default="{ row }">
-          <div class="result-diagnostics">
-            <span>运行方式 {{ row.runMode === 'SHADOW' ? '试运行' : '正式' }}</span>
-            <span>任务版本 v{{ row.taskVersion }}</span>
-            <button type="button" class="copy-inline" @click="copy(row.eventId)">
-              <span class="copy-inline__text">事件 ID {{ row.eventId }}</span>
-              <CopyDocument class="copy-inline__icon" />
-            </button>
-            <button
-              v-if="row.evidenceRef"
-              type="button"
-              class="copy-inline"
-              @click="copy(row.evidenceRef)"
-            >
-              <span class="copy-inline__text">证据 ID {{ row.evidenceRef }}</span>
-              <CopyDocument class="copy-inline__icon" />
-            </button>
-          </div>
-        </template>
-      </ElTableColumn>
-    </ElTable>
+    <ResultTable
+      :rows="rows"
+      :loading="loading"
+      :empty-text="error ? '结果读取失败' : taskId ? '此任务暂未产生检测结果' : '暂无检测结果'"
+      @open-image="imageUrl = $event.annotatedImageUrl"
+    />
 
     <div class="results-pagination">
       <StandardPagination v-model:page="page" v-model:size="size" :total="total" @change="load" />
     </div>
+    <ElImageViewer
+      v-if="imageUrl"
+      :url-list="[imageUrl]"
+      teleported
+      hide-on-click-modal
+      @close="imageUrl = null"
+    />
   </ElDrawer>
 </template>
 
@@ -142,59 +83,17 @@ async function copy(text: string) {
 .results-toolbar {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: 12px;
-  margin-bottom: 14px;
+  margin-bottom: 12px;
 }
 
-.results-toolbar__left {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.results-table {
-  flex: 1;
-}
-
-.result-diagnostics {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px 16px;
-  padding: 12px;
-}
-
-.copy-inline {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  max-width: 100%;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: var(--sf-text-regular);
-  cursor: pointer;
-}
-
-.copy-inline:hover {
-  color: var(--sf-primary);
-}
-
-.copy-inline__text {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.copy-inline__icon {
-  width: 13px;
-  height: 13px;
-  flex-shrink: 0;
+.results-toolbar > :last-child {
+  margin-left: auto;
 }
 
 .results-pagination {
   display: flex;
   justify-content: flex-end;
-  margin-top: 16px;
+  margin-top: 12px;
 }
 </style>

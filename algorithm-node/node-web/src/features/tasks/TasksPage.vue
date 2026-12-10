@@ -250,19 +250,7 @@ onMounted(() => void load())
             </ElTag>
           </template>
         </ElTableColumn>
-        <ElTableColumn label="任务名称 / ID" min-width="160" show-overflow-tooltip>
-          <template #default="{ row }">
-            <div class="run-state-cell">
-              <span>{{ (row as UnifiedRow).name }}</span>
-              <span class="run-sub sf-mono">{{ (row as UnifiedRow).taskId }} · v{{ (row as UnifiedRow).version }}</span>
-            </div>
-          </template>
-        </ElTableColumn>
-        <ElTableColumn label="视频源" min-width="190" show-overflow-tooltip>
-          <template #default="{ row }">
-            <span class="sf-mono">{{ (row as UnifiedRow).sourceDisplay }}</span>
-          </template>
-        </ElTableColumn>
+        <ElTableColumn prop="name" label="任务名称" min-width="180" show-overflow-tooltip />
         <ElTableColumn label="场景 / 模型" min-width="160" show-overflow-tooltip>
           <template #default="{ row }">
             <ElTag size="small" effect="plain">{{ (row as UnifiedRow).scenario }}</ElTag>

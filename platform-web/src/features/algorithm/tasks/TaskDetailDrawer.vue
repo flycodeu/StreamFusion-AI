@@ -60,8 +60,7 @@ const props = defineProps<{
   versions: PublishedVersion[]
   nodes: NodeOption[]
   loading?: boolean
-  canPreview?: boolean
-  canLivePreview?: boolean
+  previewLabel?: string
   error?: unknown
 }>()
 
@@ -70,6 +69,7 @@ const emit = defineEmits<{
   refresh: []
   edit: [task: Task]
   toggleRun: [task: Task, op: 'start' | 'stop']
+  remove: [task: Task]
   openResults: [task: Task]
   preview: [task: Task]
 }>()
@@ -205,15 +205,20 @@ async function copyText(text: string) {
             </ElButton>
             <ElButton size="small" :icon="Edit" @click="emit('edit', info.task)">编辑</ElButton>
             <ElButton
-              v-if="canPreview || canLivePreview"
+              v-if="previewLabel"
               size="small"
+              :type="previewLabel === '检测预览' ? 'danger' : 'primary'"
+              plain
               :icon="VideoCamera"
               @click="emit('preview', info.task)"
             >
-              {{ canLivePreview ? '带框预览' : '相机预览' }}
+              {{ previewLabel }}
             </ElButton>
             <ElButton size="small" :icon="Document" @click="emit('openResults', info.task)">
-              检测结果
+              结果
+            </ElButton>
+            <ElButton link type="danger" :disabled="loading" @click="emit('remove', info.task)">
+              删除任务
             </ElButton>
           </div>
         </div>

@@ -1,6 +1,13 @@
 import { request } from '../../../api/client'
 import { id, integer, list, object, optionalString, page, string } from '../../../api/parse'
-import type { Option, OptionKind, ResultDetail, ResultQuery, ResultRow } from './model'
+import type {
+  Option,
+  OptionKind,
+  ResultDetail,
+  ResultQuery,
+  ResultRow,
+  ResultTableRow,
+} from './model'
 
 const base = '/algorithm/events'
 const nullableInt = (v: unknown) => (v == null ? null : integer(v))
@@ -21,29 +28,36 @@ function eventKey(v: unknown) {
   return key
 }
 
-function row(value: unknown): ResultRow {
+export function resultTableRow(value: unknown, imageBase: string): ResultTableRow {
   const r = object(value)
   const eventId = eventKey(r.eventId)
   const url = optionalString(r.annotatedImageUrl)
-  if (url !== null && url !== '/api' + base + '/' + eventId + '/images/annotated')
+  if (url !== null && url !== '/api' + imageBase + '/' + eventId + '/images/annotated')
     throw new Error('annotatedImageUrl')
   return {
     eventId,
-    taskId: id(r.taskId),
-    cameraId: id(r.cameraId),
     taskName: string(r.taskName),
     cameraName: string(r.cameraName),
     scenarioName: string(r.scenarioName),
-    scenarioCode: string(r.scenarioCode),
     reasonCode: optionalString(r.reasonCode),
     observedAt: eventTime(r.observedAt),
+    confidence: nullableNumber(r.confidence),
+    annotatedState: optionalString(r.annotatedState) ?? 'LEGACY_UNKNOWN',
+    annotatedImageUrl: url,
+  }
+}
+
+function row(value: unknown): ResultRow {
+  const r = object(value)
+  return {
+    ...resultTableRow(r, base),
+    taskId: id(r.taskId),
+    cameraId: id(r.cameraId),
+    scenarioCode: string(r.scenarioCode),
     receivedAt: r.receivedAt == null ? null : eventTime(r.receivedAt),
     runMode: string(r.runMode),
-    confidence: nullableNumber(r.confidence),
     sourceNodeId: optionalString(r.sourceNodeId),
     sourceNodeName: optionalString(r.sourceNodeName),
-    annotatedState: string(r.annotatedState),
-    annotatedImageUrl: url,
   }
 }
 

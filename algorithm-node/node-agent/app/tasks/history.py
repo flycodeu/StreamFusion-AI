@@ -89,6 +89,7 @@ class TaskHistory:
                         "task_id",
                         "epoch",
                         "digest",
+                        "spec",
                         "received_at",
                         "state",
                         "stopped_at",

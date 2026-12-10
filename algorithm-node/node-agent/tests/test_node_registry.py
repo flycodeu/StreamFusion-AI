@@ -105,6 +105,15 @@ def test_http_source_history_replay_stop_and_console_pages(client, settings, tmp
     history_text = history_res.content.decode("utf-8")
     history_data = history_res.json()
     assert any(row["state"] == "STOPPED" and row["stoppedAt"] for row in history_data["items"])
+    first_item = history_data["items"][0]
+    assert first_item["taskName"] == "东门-未戴安全帽"
+    assert first_item["deviceName"] == "东门设备"
+    assert first_item["cameraName"] == "东门"
+    assert first_item["streamUsage"] == "SUB"
+    assert first_item["runMode"] == "SHADOW"
+    assert first_item["sourceResolution"] == {"width": 1280, "height": 720}
+    assert first_item["inferenceResolution"] == {"width": 1280, "height": 720}
+    assert first_item["scenarioNames"] == ["未戴安全帽"]
     assert "(UTC)" not in history_text
     assert "模拟" not in history_text
 
@@ -148,3 +157,70 @@ def test_inbox_persists_long_term_task_history_and_atomic_conflict():
             conflict_raw,
         )
     assert inbox.count_configs() == 1
+
+
+@pytest.mark.django_db
+def test_history_api_extracts_reference_frame_and_handles_invalid_spec(client, settings, tmp_path):
+    settings.NODE = Settings(_env_file=None, work_dir=tmp_path)
+    NodeUser.objects.create_user("viewer", password="ViewPass123")
+    assert client.login(username="viewer", password="ViewPass123")
+
+    from datetime import UTC, datetime
+
+    from app.tasks.models import TaskHistoryRecord
+
+    spec_with_ref = {
+        "taskName": "测试火焰视频-火焰检测",
+        "runMode": "PRODUCTION",
+        "camera": {
+            "deviceName": "测试火焰视频",
+            "cameraName": "测试火焰视频",
+            "streamUsage": "UNKNOWN",
+            "sourceResolution": None,
+            "referenceFrame": {"width": 1280, "height": 800},
+        },
+        "inferenceResolution": None,
+        "scenarios": [
+            {"scenarioCode": "fire_detect", "scenarioName": "火焰检测"},
+            {"scenarioCode": "smoke_detect"},
+        ],
+    }
+    TaskHistoryRecord.objects.create(
+        source="src-ref",
+        assignment_id="a-ref",
+        version=1,
+        task_id="t-ref",
+        epoch=1,
+        digest="a" * 64,
+        spec=json.dumps(spec_with_ref, ensure_ascii=False),
+        received_at=datetime(2026, 12, 10, 5, 30, 0, tzinfo=UTC),
+        state="RECEIVED",
+    )
+    TaskHistoryRecord.objects.create(
+        source="src-bad",
+        assignment_id="a-bad",
+        version=1,
+        task_id="t-bad",
+        epoch=1,
+        digest="b" * 64,
+        spec="{not-valid-json",
+        received_at=datetime(2026, 12, 10, 5, 29, 0, tzinfo=UTC),
+        state="STOPPED",
+        stopped_at=datetime(2026, 12, 10, 5, 31, 0, tzinfo=UTC),
+    )
+
+    res = client.get(reverse("api_node_history"))
+    assert res.status_code == 200
+    items = {row["taskId"]: row for row in res.json()["items"]}
+
+    ref_row = items["t-ref"]
+    assert ref_row["deviceName"] == "测试火焰视频"
+    assert ref_row["streamUsage"] is None
+    assert ref_row["sourceResolution"] is None
+    assert ref_row["referenceResolution"] == {"width": 1280, "height": 800}
+    assert ref_row["scenarioNames"] == ["火焰检测", "smoke_detect"]
+
+    bad_row = items["t-bad"]
+    assert bad_row["deviceName"] is None
+    assert bad_row["sourceResolution"] is None
+    assert bad_row["scenarioNames"] == []

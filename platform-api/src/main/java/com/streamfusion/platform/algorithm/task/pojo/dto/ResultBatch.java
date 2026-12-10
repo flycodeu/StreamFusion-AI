@@ -67,7 +67,8 @@ public record ResultBatch(
             UUID evidenceId,
             @Positive @Max(16777216) Long sizeBytes,
             @Pattern(regexp = "[a-f0-9]{64}") String sha256,
-            @Pattern(regexp = "[A-Za-z0-9_.-]{1,64}") String errorCode) {}
+            @Pattern(regexp = "[A-Za-z0-9_.-]{1,64}") String errorCode,
+            @Size(max = 512) String objectKey) {}
 
     public record Ack(
             int index,

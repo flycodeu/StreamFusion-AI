@@ -1,6 +1,7 @@
 import { normalizedTraceId } from '../../lib/http/traceId'
 import { describe, expect, it } from 'vitest'
 import { parseAuditDetail, parseAuditReference } from './api/types'
+import { actionNames, moduleNames } from './labels'
 import {
   auditChanges,
   auditReason,
@@ -127,5 +128,28 @@ describe('readable historical audit evidence', () => {
     for (const text of ['abc', 'a'.repeat(33), `a'.*`, 'a'.repeat(31) + '\n', '$(echo secret)']) {
       expect(traceDiagnostic(text)).toBeNull()
     }
+  })
+
+  it('translates ALGO_NODE module, actions, and change values into Chinese', () => {
+    expect(moduleNames.ALGO_NODE).toBe('算法节点')
+    expect(actionNames.PROBE).toBe('连通检测')
+    expect(actionNames.ROTATE_TOKEN).toBe('重置接入凭据')
+    expect(actionNames.DELETE).toBe('删除')
+    const parsed = auditChanges({
+      record: { module: 'ALGO_NODE' },
+      changes: {
+        schedulable: 'ACTIVE',
+        allowCredentialedStream: 'true',
+        maxTasks: 'AUTO',
+        afterState: 'REACHABLE',
+      },
+      relations: {},
+    })
+    expect(parsed.map((c) => [c.name, c.value])).toEqual([
+      ['调度策略', '可调度'],
+      ['允许含账密码流', '是'],
+      ['并发上限', '动态不限'],
+      ['变更后状态', '可达'],
+    ])
   })
 })

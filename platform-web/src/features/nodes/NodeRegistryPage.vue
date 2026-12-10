@@ -261,11 +261,18 @@ onMounted(() => void load(1, size.value))
           </ElEmpty>
         </template>
 
-        <ElTableColumn label="节点" min-width="175" show-overflow-tooltip>
+        <ElTableColumn label="节点" min-width="190" show-overflow-tooltip>
           <template #default="{ row }">
             <div class="node-cell">
               <div class="node-cell__head">
-                <span class="node-cell__name">{{ asNode(row).name }}</span>
+                <button
+                  type="button"
+                  class="node-cell__name-btn"
+                  :title="asNode(row).name"
+                  @click="detail = asNode(row)"
+                >
+                  {{ asNode(row).name }}
+                </button>
                 <ElTag
                   v-if="asNode(row).schedulable !== 'ACTIVE'"
                   :type="schedulableTone(asNode(row).schedulable)"
@@ -316,7 +323,7 @@ onMounted(() => void load(1, size.value))
           </template>
         </ElTableColumn>
 
-        <ElTableColumn label="连通检测" width="104">
+        <ElTableColumn label="连通检测" width="104" align="center">
           <template #default="{ row }">
             <ElTooltip
               v-if="asNode(row).lastProbeOk !== null"
@@ -457,9 +464,22 @@ onMounted(() => void load(1, size.value))
   flex-wrap: wrap;
 }
 
-.node-cell__name {
+.node-cell__name-btn {
+  padding: 0;
+  border: 0;
+  background: transparent;
   font-weight: 500;
   color: var(--sf-text-primary);
+  text-align: left;
+  cursor: pointer;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.node-cell__name-btn:hover {
+  color: var(--sf-primary);
 }
 
 .load-main {

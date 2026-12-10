@@ -184,7 +184,8 @@ function removeCustomExtra(key: string): void {
         </div>
         <div v-if="item.evidence" class="evidence-grid">
           <div class="switch-row">
-            <span>识别结果自动保存标注图</span>
+            <span>保存标注图</span>
+            <ElSwitch :model-value="true" size="small" disabled />
           </div>
           <div class="switch-row">
             <span>保存原图</span>
@@ -250,33 +251,39 @@ function removeCustomExtra(key: string): void {
 
 <style scoped>
 .advanced-fold {
-  border: 1px solid var(--sf-border-light);
-  border-radius: var(--sf-radius-sm);
-  background: var(--sf-surface-subtle);
+  border-top: 1px solid var(--sf-border-light);
+  padding-top: 10px;
 }
 
 .advanced-fold__trigger {
   width: 100%;
   border: 0;
   background: transparent;
-  padding: 8px 10px;
+  padding: 4px 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  font-size: 12.5px;
-  font-weight: 600;
-  color: var(--sf-text-primary);
+  font-size: var(--sf-fs-sub);
+  font-weight: 500;
+  color: var(--sf-text-secondary);
   cursor: pointer;
 }
 
+.advanced-fold__trigger:hover {
+  color: var(--sf-primary);
+}
+
 .advanced-fold__title {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
 }
 
 .advanced-fold__body {
-  padding: 0 12px 12px;
+  margin-top: 10px;
+  padding: 12px;
+  border-radius: var(--sf-radius-sm);
+  background: var(--sf-surface-subtle);
   display: flex;
   flex-direction: column;
   gap: 12px;

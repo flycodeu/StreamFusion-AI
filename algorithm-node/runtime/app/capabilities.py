@@ -13,6 +13,46 @@ from app.worker.supervisor import WorkerSupervisor
 router = APIRouter()
 
 
+def _inference_inventory(device_preference: str) -> dict[str, object]:
+    """Report configured/effective inference execution provider without loading any model."""
+    pref = device_preference if device_preference in {"auto", "cuda", "cpu"} else "auto"
+    try:
+        import onnxruntime as ort  # type: ignore[import-untyped]
+
+        available = [str(p) for p in ort.get_available_providers()]
+        ort_version = str(getattr(ort, "__version__", "") or "") or None
+    except Exception:
+        available = []
+        ort_version = None
+
+    cuda_available = "CUDAExecutionProvider" in available
+    cpu_available = "CPUExecutionProvider" in available
+    if pref == "cpu":
+        active_provider = "CPUExecutionProvider" if cpu_available else "UNAVAILABLE"
+        active_device = "cpu" if cpu_available else "unavailable"
+    elif pref == "cuda":
+        active_provider = "CUDAExecutionProvider" if cuda_available else "UNAVAILABLE"
+        active_device = "cuda" if cuda_available else "unavailable"
+    elif cuda_available:
+        active_provider = "CUDAExecutionProvider"
+        active_device = "cuda"
+    elif cpu_available:
+        active_provider = "CPUExecutionProvider"
+        active_device = "cpu"
+    else:
+        active_provider = "UNAVAILABLE"
+        active_device = "unknown"
+
+    return {
+        "configuredDevice": pref,
+        "activeDevice": active_device,
+        "activeProvider": active_provider,
+        "cudaAvailable": cuda_available,
+        "availableProviders": available,
+        "onnxruntimeVersion": ort_version,
+    }
+
+
 @router.get("/capabilities")
 async def capabilities(request: Request) -> dict[str, object]:
     supervisor: WorkerSupervisor = request.app.state.supervisor
@@ -53,6 +93,7 @@ async def capabilities(request: Request) -> dict[str, object]:
 
     models: list[dict[str, object]] = list(by_code.values())
     scenario_revisions = revisions
+    inference = await asyncio.to_thread(_inference_inventory, settings.inference_device)
 
     return {
         "mode": "worker",
@@ -62,4 +103,5 @@ async def capabilities(request: Request) -> dict[str, object]:
         "runningTasks": supervisor.active_run_count(),
         "maxTasks": settings.max_workers,
         "availableSlots": supervisor.available_slots(),
+        "inference": inference,
     }

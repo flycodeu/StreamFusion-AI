@@ -48,6 +48,9 @@ export const changeNames: Record<string, string> = {
   label: '码流名称',
   usageHint: '码流用途',
   enabled: '是否启用',
+  schedulable: '调度策略',
+  allowCredentialedStream: '允许含账密码流',
+  maxTasks: '并发上限',
   targetCount: '巡检设备数',
   intervalMinutes: '检测间隔（分钟）',
   durationHours: '执行时长（小时）',
@@ -107,11 +110,15 @@ export function auditChanges(
 }
 
 const previewModes = { ...previewNodeLabels, ...previewMaintenanceLabels }
+const algoNodeStates = { REACHABLE: '可达', UNREACHABLE: '不可达' }
 const changeEnums: Record<string, Readonly<Record<string, string>>> = {
   enabled: { true: '是', false: '否' },
   visible: { true: '是', false: '否' },
   tracePng: { true: '是', false: '否' },
   fullIp: { true: '是', false: '否' },
+  allowCredentialedStream: { true: '是', false: '否' },
+  schedulable: { ACTIVE: '可调度', DRAINING: '排空', DISABLED: '禁调' },
+  maxTasks: { AUTO: '动态不限' },
   lifecycle: { ...lifecycleLabels, DRAFT: '待配置' },
   state: planStateLabels,
   usageHint: { ...usageLabels, OTHER: '其他' },
@@ -128,6 +135,7 @@ function changeValue(key: string, value: string | string[] | null, module?: stri
     if (module === 'PREVIEW_NODE') return labelOf(previewModes, value)
     return value
   }
+  if (field === 'state' && module === 'ALGO_NODE') return labelOf(algoNodeStates, value)
   if (field === 'state' && module && module !== 'CAMERA_STATUS_PLAN') return value
   return Object.hasOwn(changeEnums, field) ? labelOf(changeEnums[field]!, value) : value
 }

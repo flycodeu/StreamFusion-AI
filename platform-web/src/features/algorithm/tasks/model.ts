@@ -110,24 +110,6 @@ export type Run = {
   reasonCode: string | null
   leaseUntil: string | null
 }
-export type Result = {
-  groupId?: string | null
-  rootGroupId?: string | null
-  taskName: string
-  cameraName: string
-  scenarioName: string
-  scenarioCode: string
-  runMode: string
-  evidenceRef: string | null
-  eventId: string
-  taskId: string
-  cameraId: string
-  taskVersion: string
-  bindingId: string
-  runId: string
-  observedAt: string
-}
-
 export type TagTone = 'success' | 'warning' | 'danger' | 'info' | 'primary'
 
 export const statusText: Record<string, string> = {

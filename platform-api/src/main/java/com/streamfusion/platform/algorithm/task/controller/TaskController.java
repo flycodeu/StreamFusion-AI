@@ -35,6 +35,7 @@ import lombok.RequiredArgsConstructor;
 import org.springdoc.core.annotations.ParameterObject;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.ModelAttribute;
@@ -118,6 +119,12 @@ public class TaskController {
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "20") int size) {
         return R.success(service.results(taskId, page, size));
+    }
+
+    @Operation(summary = "读取任务检测结果的标注图")
+    @GetMapping("/results/{eventId}/images/annotated")
+    public ResponseEntity<byte[]> resultImage(@PathVariable UUID eventId) {
+        return service.resultImage(eventId);
     }
 
     @Operation(summary = "新建")

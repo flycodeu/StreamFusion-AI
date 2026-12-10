@@ -1,5 +1,6 @@
 package com.streamfusion.platform.algorithm.task.service.impl;
 
+import com.streamfusion.platform.algorithm.result.ResultObjectKeys;
 import com.streamfusion.platform.algorithm.task.mapper.ResultRevisionMapper;
 import com.streamfusion.platform.algorithm.task.pojo.dto.ResultBatch.Item;
 import com.streamfusion.platform.common.exception.BusinessException;
@@ -34,7 +35,16 @@ public class ResultImageAvailability {
                         ? locations.nodes().get(node)
                         : new ResultMediaLocations.Location(row.storageInstanceId(), row.bucket());
         if (location == null) return null;
-        String key = "annotated/" + image.evidenceId() + ".jpg";
+        if (image.objectKey() != null
+                && row.objectKey() != null
+                && !row.objectKey().equals(image.objectKey())) return null;
+        String key =
+                image.objectKey() != null
+                        ? image.objectKey()
+                        : row.objectKey() != null
+                                ? row.objectKey()
+                                : ResultObjectKeys.legacyAnnotatedKey(image.evidenceId());
+        if (!ResultObjectKeys.isValidAnnotatedKey(key, image.evidenceId().toString())) return null;
         try {
             var object = s3.head(storage.require(location.instanceId()), location.bucket(), key);
             if (object.size() != image.sizeBytes()

@@ -196,6 +196,10 @@ export function localScenarioOptions(available: string[]): string[] {
   return [DEFAULT_SCENARIO, ...available.filter((code) => code !== DEFAULT_SCENARIO)]
 }
 
+export function scenarioNameOnly(code: string): string {
+  return SCENARIO_LABELS[code] ?? code
+}
+
 export function scenarioLabel(code: string): string {
   return SCENARIO_LABELS[code] ? `${SCENARIO_LABELS[code]} (${code})` : code
 }
@@ -347,6 +351,19 @@ export function roundUnit(n: number): number {
 
 export function clampPoint(p: Point): Point {
   return { x: roundUnit(p.x), y: roundUnit(p.y) }
+}
+
+export function rectanglePoints(a: Point, b: Point): Point[] {
+  const x1 = roundUnit(Math.min(a.x, b.x))
+  const y1 = roundUnit(Math.min(a.y, b.y))
+  const x2 = roundUnit(Math.max(a.x, b.x))
+  const y2 = roundUnit(Math.max(a.y, b.y))
+  return [
+    { x: x1, y: y1 },
+    { x: x2, y: y1 },
+    { x: x2, y: y2 },
+    { x: x1, y: y2 },
+  ]
 }
 
 export function isAxisAlignedRectangle(points: Point[]): boolean {
@@ -536,5 +553,5 @@ export function regionShapeLabel(points: Point[]): string {
 }
 
 export function regionTypeLabel(type: Region['type']): string {
-  return type === 'EXCLUDE' ? '排除区' : '检测区'
+  return type === 'EXCLUDE' ? '屏蔽区' : '检测区'
 }

@@ -1,6 +1,7 @@
 package com.streamfusion.platform.algorithm.task.pojo.vo;
 
 import io.swagger.v3.oas.annotations.media.Schema;
+import java.math.BigDecimal;
 import java.time.LocalDateTime;
 
 public record TaskResultVo(
@@ -18,4 +19,14 @@ public record TaskResultVo(
         @Schema(description = "稳定的场景编码") String scenarioCode,
         @Schema(description = "生产或影子运行模式") String runMode,
         @Schema(description = "观测时的直属分组 ID") String groupId,
-        @Schema(description = "观测时的根分组 ID") String rootGroupId) {}
+        @Schema(description = "观测时的根分组 ID") String rootGroupId,
+        @Schema(description = "异常类型编码") String reasonCode,
+        @Schema(description = "检测置信度") BigDecimal confidence,
+        @Schema(description = "标注图状态") String annotatedState) {
+
+    public String getAnnotatedImageUrl() {
+        return "READY".equals(annotatedState)
+                ? "/api/algorithm/results/" + eventId + "/images/annotated"
+                : null;
+    }
+}

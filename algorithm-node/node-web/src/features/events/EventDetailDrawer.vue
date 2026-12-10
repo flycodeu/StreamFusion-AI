@@ -1,5 +1,12 @@
 <script setup lang="ts">
-import { ElButton, ElDescriptions, ElDescriptionsItem, ElDrawer } from 'element-plus'
+import { computed, ref, watch } from 'vue'
+import {
+  ElButton,
+  ElDescriptions,
+  ElDescriptionsItem,
+  ElDrawer,
+  ElImageViewer,
+} from 'element-plus'
 import { scenarioLabel } from '../tasks/localTypes'
 import {
   IMAGE_STORAGE_STATE,
@@ -8,7 +15,7 @@ import {
   type EventRecordItem,
 } from './eventStates'
 
-defineProps<{
+const props = defineProps<{
   item: EventRecordItem | null
   canViewRaw: boolean
   retryingImageId: string | null
@@ -18,6 +25,32 @@ const emit = defineEmits<{
   close: []
   retryImage: [imageId: string]
 }>()
+
+const previewIndex = ref<number | null>(null)
+
+const previewUrls = computed(() => {
+  const urls: string[] = []
+  if (props.item?.annotatedImage?.available && props.item.annotatedImage.url) {
+    urls.push(props.item.annotatedImage.url)
+  }
+  if (props.canViewRaw && props.item?.rawImage?.available && props.item.rawImage.url) {
+    urls.push(props.item.rawImage.url)
+  }
+  return urls
+})
+
+function openPreview(url: string | null | undefined) {
+  if (!url) return
+  const index = previewUrls.value.indexOf(url)
+  if (index >= 0) previewIndex.value = index
+}
+
+watch(
+  () => props.item?.eventId,
+  () => {
+    previewIndex.value = null
+  },
+)
 </script>
 
 <template>
@@ -94,7 +127,9 @@ const emit = defineEmits<{
             v-if="item.annotatedImage?.available && item.annotatedImage.url"
             :src="item.annotatedImage.url"
             alt="标注图"
+            title="点击放大查看"
             class="full-img"
+            @click="openPreview(item.annotatedImage.url)"
           />
           <div v-else class="img-placeholder">
             {{ imageStateText(item.annotatedImage, item.saveAnnotatedImage) }}
@@ -136,7 +171,9 @@ const emit = defineEmits<{
             v-if="canViewRaw && item.rawImage?.available && item.rawImage.url"
             :src="item.rawImage.url"
             alt="触发原图"
+            title="点击放大查看"
             class="full-img"
+            @click="openPreview(item.rawImage.url)"
           />
           <div v-else class="img-placeholder">
             <template v-if="!canViewRaw && item.saveRawImage">原图仅限节点管理员查看</template>
@@ -150,6 +187,14 @@ const emit = defineEmits<{
         </div>
       </div>
     </div>
+    <ElImageViewer
+      v-if="previewIndex !== null && previewUrls.length"
+      :url-list="previewUrls"
+      :initial-index="previewIndex"
+      teleported
+      hide-on-click-modal
+      @close="previewIndex = null"
+    />
   </ElDrawer>
 </template>
 
@@ -209,6 +254,7 @@ const emit = defineEmits<{
   border-radius: var(--sf-radius-sm);
   border: 1px solid var(--sf-border);
   background: #0f172a;
+  cursor: zoom-in;
 }
 
 .img-placeholder {

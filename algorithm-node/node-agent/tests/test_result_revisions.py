@@ -126,6 +126,10 @@ def test_lost_open_ack_late_image_and_restart_keep_the_same_event_and_destinatio
             assert process_pending_reports(restarted) == 1
             second = received[-1][1]["items"][0]
             image = NodeEventImage.objects.get(event=event, kind="ANNOTATED_IMAGE")
+            assert first["evidence"]["annotated"]["objectKey"] == image.object_key
+            assert image.object_key == (
+                f"annotated/task_T1001/2026-12-06/200005_未戴安全帽_{image.pk[:8]}.jpg"
+            )
             assert second == dict(
                 eventId=first["eventId"],
                 revision=2,
@@ -136,6 +140,7 @@ def test_lost_open_ack_late_image_and_restart_keep_the_same_event_and_destinatio
                         state="READY",
                         sizeBytes=image.size_bytes,
                         sha256=image.sha256,
+                        objectKey=image.object_key,
                     )
                 },
             )

@@ -6,6 +6,22 @@ export interface GpuSummary {
   totalMiB: number | null
   vramPercent: number | null
   maxTempC: number | null
+  driverVersion?: string | null
+  cudaVersion?: string | null
+  smiVersion?: string | null
+  smiAvailable?: boolean
+}
+
+export interface InferenceSummary {
+  runtimeOnline: boolean
+  configuredDevice: string | null
+  activeDevice: 'cuda' | 'cpu' | 'unavailable' | 'unknown' | string | null
+  activeProvider: string | null
+  cudaAvailable: boolean | null
+  availableProviders: string[]
+  onnxruntimeVersion: string | null
+  runningTasks: number | null
+  maxTasks: number | null
 }
 
 export interface GpuCard {
@@ -101,6 +117,7 @@ export interface ResourceSnapshot {
   network?: NetworkInterfaceItem[]
   gpus?: GpuCard[]
   gpuSummary?: GpuSummary
+  inference?: InferenceSummary
   processes?: ProcessItem[]
   history?: HistoryPoint[]
   agentPort?: number

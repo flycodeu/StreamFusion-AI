@@ -17,6 +17,32 @@ const intervalMs = ref<number>(5000)
 let timerId: ReturnType<typeof setInterval> | null = null
 
 const gpuSummary = computed(() => sample.value?.gpuSummary)
+const inference = computed(() => sample.value?.inference)
+
+const inferenceDeviceLabel = computed(() => {
+  const inf = inference.value
+  if (!inf?.runtimeOnline) return 'Runtime 未连接'
+  if (inf.activeDevice === 'cuda') return 'GPU 加速 (CUDA)'
+  if (inf.activeDevice === 'cpu') return 'CPU 推理'
+  if (inf.activeDevice === 'unavailable') return 'CUDA 不可用'
+  return '未知'
+})
+
+const inferenceDeviceTagType = computed<'success' | 'primary' | 'danger' | 'info'>(() => {
+  const inf = inference.value
+  if (!inf?.runtimeOnline) return 'info'
+  if (inf.activeDevice === 'cuda') return 'success'
+  if (inf.activeDevice === 'cpu') return 'primary'
+  return 'danger'
+})
+
+const configuredDeviceLabel = computed(() => {
+  const pref = inference.value?.configuredDevice
+  if (pref === 'auto') return '自动优先 GPU (auto)'
+  if (pref === 'cuda') return '强制 GPU (cuda)'
+  if (pref === 'cpu') return '强制 CPU (cpu)'
+  return '—'
+})
 
 const gpuDotClass = computed(() => {
   const g = gpuSummary.value
@@ -112,6 +138,95 @@ onUnmounted(() => {
     </div>
 
     <ElAlert v-if="error || sample?.samplingError" :title="error || sample?.samplingError || ''" type="error" show-icon :closable="false" />
+
+    <section class="sf-card inference-strip" aria-label="算法推理与 GPU 版本">
+      <div class="inference-cell">
+        <span class="inference-cell__label">算法推理设备</span>
+        <div class="inference-cell__main">
+          <ElTag :type="inferenceDeviceTagType" effect="light" size="small">
+            {{ inferenceDeviceLabel }}
+          </ElTag>
+          <span v-if="inference?.activeProvider" class="sf-mono inference-cell__code">
+            {{ inference.activeProvider }}
+          </span>
+        </div>
+        <span class="inference-cell__sub">配置策略：{{ configuredDeviceLabel }}</span>
+      </div>
+
+      <div class="inference-cell">
+        <span class="inference-cell__label">GPU 驱动与 CUDA（nvidia-smi）</span>
+        <div class="inference-cell__main sf-mono">
+          <template v-if="gpuSummary?.driverVersion || gpuSummary?.cudaVersion">
+            <span>驱动 {{ gpuSummary.driverVersion || '—' }}</span>
+            <span class="sep">·</span>
+            <span>CUDA {{ gpuSummary.cudaVersion || '—' }}</span>
+          </template>
+          <span v-else class="inference-cell__muted">未检测到 nvidia-smi</span>
+        </div>
+        <span class="inference-cell__sub" :title="gpuSummary?.primaryName || ''">
+          <template v-if="gpuSummary?.count">
+            {{ gpuSummary.primaryName || 'NVIDIA GPU'
+            }}<template v-if="gpuSummary.count > 1">（共 {{ gpuSummary.count }} 卡）</template>
+          </template>
+          <template v-else>当前主机无独立 GPU 设备</template>
+        </span>
+      </div>
+
+      <div class="inference-cell">
+        <span class="inference-cell__label">ONNX Runtime</span>
+        <div class="inference-cell__main sf-mono">
+          <strong>{{ inference?.onnxruntimeVersion ? `v${inference.onnxruntimeVersion}` : '—' }}</strong>
+          <ElTag
+            v-if="inference?.cudaAvailable === true"
+            type="success"
+            effect="plain"
+            size="small"
+          >
+            支持 CUDA
+          </ElTag>
+          <ElTag
+            v-else-if="inference?.runtimeOnline && inference?.cudaAvailable === false"
+            type="info"
+            effect="plain"
+            size="small"
+          >
+            仅 CPU
+          </ElTag>
+        </div>
+        <span
+          class="inference-cell__sub sf-mono"
+          :title="(inference?.availableProviders ?? []).join(', ')"
+        >
+          {{
+            inference?.availableProviders?.length
+              ? inference.availableProviders
+                  .map((p) => p.replace('ExecutionProvider', ''))
+                  .join(' / ')
+              : '等待 Runtime 上报后端'
+          }}
+        </span>
+      </div>
+
+      <div class="inference-cell">
+        <span class="inference-cell__label">算法任务并发</span>
+        <div class="inference-cell__main sf-mono">
+          <strong>
+            {{ inference?.runningTasks != null ? inference.runningTasks : '—' }}
+            <template v-if="inference?.maxTasks != null"> / {{ inference.maxTasks }}</template>
+          </strong>
+          <span class="inference-cell__unit">路</span>
+        </div>
+        <span class="inference-cell__sub">
+          {{
+            inference?.runtimeOnline
+              ? inference.maxTasks != null
+                ? `剩余可用槽位 ${Math.max(0, inference.maxTasks - (inference.runningTasks ?? 0))} 路`
+                : 'Runtime 在线'
+              : 'Runtime 未连接'
+          }}
+        </span>
+      </div>
+    </section>
 
     <section class="kpi-grid" aria-label="主机关键指标">
       <article class="sf-card kpi-card">
@@ -385,7 +500,15 @@ onUnmounted(() => {
         <div class="sf-section-head">
           <div>
             <h2 class="sf-section-title">GPU 设备卡槽</h2>
-            <span class="sf-section-sub">{{ sample?.gpus?.length ?? 0 }} 张设备</span>
+            <span class="sf-section-sub">
+              {{ sample?.gpus?.length ?? 0 }} 张设备
+              <template v-if="gpuSummary?.driverVersion">
+                · 驱动 {{ gpuSummary.driverVersion }}
+              </template>
+              <template v-if="gpuSummary?.cudaVersion">
+                · CUDA {{ gpuSummary.cudaVersion }}
+              </template>
+            </span>
           </div>
         </div>
 
@@ -463,6 +586,70 @@ onUnmounted(() => {
 
 .sep {
   color: var(--sf-text-muted);
+}
+
+.inference-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+  padding: 14px 18px;
+}
+
+.inference-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  padding-right: 12px;
+  border-right: 1px solid var(--sf-border-light);
+}
+
+.inference-cell:last-child {
+  padding-right: 0;
+  border-right: 0;
+}
+
+.inference-cell__label {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--sf-text-secondary);
+}
+
+.inference-cell__main {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--sf-text-primary);
+  min-height: 24px;
+}
+
+.inference-cell__code {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--sf-text-secondary);
+}
+
+.inference-cell__muted {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--sf-text-secondary);
+}
+
+.inference-cell__unit {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--sf-text-secondary);
+}
+
+.inference-cell__sub {
+  font-size: 12px;
+  color: var(--sf-text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .kpi-grid {
@@ -640,8 +827,14 @@ onUnmounted(() => {
 }
 
 @media (max-width: 1120px) {
+  .inference-strip,
   .kpi-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .inference-cell {
+    padding-right: 0;
+    border-right: 0;
   }
 
   .split-7-5 {
@@ -650,6 +843,7 @@ onUnmounted(() => {
 }
 
 @media (max-width: 600px) {
+  .inference-strip,
   .kpi-grid {
     grid-template-columns: minmax(0, 1fr);
   }

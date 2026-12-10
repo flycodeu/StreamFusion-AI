@@ -3,6 +3,7 @@ package com.streamfusion.platform.algorithm.task.controller;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.streamfusion.platform.algorithm.result.ResultObjectKeys;
 import com.streamfusion.platform.algorithm.task.pojo.dto.ResultBatch;
 import com.streamfusion.platform.algorithm.task.pojo.dto.ResultBatch.*;
 import com.streamfusion.platform.algorithm.task.service.impl.NodeResultRevisions;
@@ -93,6 +94,11 @@ public class NodeResultController {
                                                         || b.xyxy().get(1) >= b.xyxy().get(3))
                         || !("PENDING".equals(image.state()) && image.evidenceId() != null
                                 || "DISABLED".equals(image.state()) && image.evidenceId() == null)
+                        || ("DISABLED".equals(image.state()) && image.objectKey() != null)
+                        || ("PENDING".equals(image.state())
+                                && image.objectKey() != null
+                                && !ResultObjectKeys.isValidAnnotatedKey(
+                                        image.objectKey(), image.evidenceId().toString()))
                         || image.errorCode() != null
                         || image.sizeBytes() != null
                         || image.sha256() != null) throw invalid();
@@ -101,10 +107,15 @@ public class NodeResultController {
                                     && image.sizeBytes() != null
                                     && image.sha256() != null
                                     && image.errorCode() == null
+                                    && (image.objectKey() == null
+                                            || ResultObjectKeys.isValidAnnotatedKey(
+                                                    image.objectKey(),
+                                                    image.evidenceId().toString()))
                             || "MISSING".equals(image.state())
                                     && image.sizeBytes() == null
                                     && image.sha256() == null
-                                    && image.errorCode() != null)) throw invalid();
+                                    && image.errorCode() != null
+                                    && image.objectKey() == null)) throw invalid();
             // Keep a slow object store from holding a request for 32 consecutive timeouts.
             boolean deferImageCheck =
                     "READY".equals(image.state())

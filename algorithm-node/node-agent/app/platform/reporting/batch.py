@@ -45,7 +45,12 @@ def _freeze(record: NodeEventRecord, ann: NodeEventImage | None) -> dict[str, An
         )
         if record.model_digest:
             body["modelSha256"] = record.model_digest
-        annotated = {"evidenceId": ref, "state": "PENDING"} if ref else {"state": "DISABLED"}
+        if ref:
+            annotated = {"evidenceId": ref, "state": "PENDING"}
+            if ann and ann.object_key:
+                annotated["objectKey"] = ann.object_key
+        else:
+            annotated = {"state": "DISABLED"}
     else:
         if not ann or ann.storage_state in (ImageStorageState.CAPTURING, ImageStorageState.STAGED):
             return None
@@ -56,6 +61,8 @@ def _freeze(record: NodeEventRecord, ann: NodeEventImage | None) -> dict[str, An
             and 0 < ann.size_bytes <= 16 * 1024 * 1024
         ):
             annotated.update(state="READY", sizeBytes=ann.size_bytes, sha256=ann.sha256)
+            if ann.object_key:
+                annotated["objectKey"] = ann.object_key
         else:
             known = {
                 "CAPTURE_INTERRUPTED",

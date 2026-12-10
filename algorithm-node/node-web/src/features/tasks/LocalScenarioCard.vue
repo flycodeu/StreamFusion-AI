@@ -12,12 +12,11 @@ import {
   ElSlider,
   ElTag,
 } from 'element-plus'
-import { ArrowDown, ArrowRight, Delete } from '@element-plus/icons-vue'
+import { ArrowDown, ArrowRight, Delete, WarningFilled } from '@element-plus/icons-vue'
 import ScenarioAdvancedParams from './ScenarioAdvancedParams.vue'
 import {
-  defaultHitRule,
   formatDurationHint,
-  scenarioLabel,
+  scenarioNameOnly,
   type CatalogModel,
   type EvidenceConfig,
   type LocalScenarioBinding,
@@ -30,8 +29,6 @@ const props = defineProps<{
   index: number
   expanded: boolean
   canvasActive: boolean
-  canRemove: boolean
-  scenarioOptions: string[]
   models: CatalogModel[]
   defaultSampling: SamplingConfig
   defaultEvidence: EvidenceConfig
@@ -55,27 +52,13 @@ const activeModelMeta = computed(() => {
   return compatibleModels.value[0] ?? null
 })
 
-function onScenarioChange(code: string): void {
-  if (item.value.hitRule === defaultHitRule(item.value.scenarioCode)) {
-    item.value.hitRule = defaultHitRule(code)
-  }
-  item.value.scenarioCode = code
-  item.value.scenarioName = scenarioLabel(code)
-  if (
-    item.value.modelCode &&
-    !compatibleModels.value.some((m) => m.code === item.value.modelCode)
-  ) {
-    item.value.modelCode = null
-  }
-}
-
 function updateModelCode(val: string | undefined): void {
   item.value.modelCode = val ? String(val) : null
 }
 
 function hitLabel(rule: LocalScenarioBinding['hitRule']): string {
   if (rule === 'CENTER') return '目标中心'
-  if (rule === 'OVERLAP') return '重合占比'
+  if (rule === 'OVERLAP') return '面积重合占比'
   return '脚底中心'
 }
 
@@ -94,22 +77,32 @@ const showUntrackedHoldWarning = computed(
         <span class="scenario-index">{{ index + 1 }}</span>
         <div class="scenario-card__titles">
           <div class="scenario-card__name-row">
-            <span class="scenario-card__name">{{ scenarioLabel(item.scenarioCode) }}</span>
+            <span class="scenario-card__name">{{ scenarioNameOnly(item.scenarioCode) }}</span>
             <ElTag v-if="item.modelCode" size="small" type="primary" effect="plain">
               {{ item.modelCode }}
             </ElTag>
-            <ElTag v-else size="small" type="info" effect="plain">自动选模</ElTag>
             <ElTag v-if="canvasActive" size="small" type="primary" effect="light">画区中</ElTag>
+            <ElTag
+              v-else-if="item.regionMode === 'CUSTOM' && !item.regions.length"
+              size="small"
+              type="warning"
+              effect="plain"
+            >
+              待画区
+            </ElTag>
           </div>
           <span v-if="!expanded" class="scenario-card__summary">
-            置信度 {{ item.confidence }} · 持续 {{ item.holdSeconds }}s · 冷却 {{ item.cooldownSeconds }}s · {{ hitLabel(item.hitRule) }}
+            置信度 {{ item.confidence.toFixed(2) }} · 持续 {{ item.holdSeconds }}s · 冷却
+            {{ item.cooldownSeconds }}s · {{ hitLabel(item.hitRule) }}
+          </span>
+          <span v-else class="scenario-card__code sf-mono">
+            {{ item.scenarioCode }}
           </span>
         </div>
       </div>
 
-      <div class="scenario-card__actions">
+      <div class="scenario-card__head-actions">
         <ElButton
-          v-if="canRemove"
           text
           type="danger"
           size="small"
@@ -125,56 +118,11 @@ const showUntrackedHoldWarning = computed(
     </header>
 
     <div v-if="expanded" class="scenario-card__body">
-      <div class="form-grid-2">
-        <div class="form-cell">
-          <label class="form-cell__label">分析场景</label>
-          <ElSelect
-            :model-value="item.scenarioCode"
-            placeholder="选择分析场景"
-            @update:model-value="onScenarioChange"
-          >
-            <ElOption
-              v-for="sc in scenarioOptions"
-              :key="sc"
-              :label="scenarioLabel(sc)"
-              :value="sc"
-            />
-          </ElSelect>
-        </div>
-
-        <div class="form-cell">
-          <label class="form-cell__label">推理模型</label>
-          <ElSelect
-            :model-value="item.modelCode ?? undefined"
-            clearable
-            placeholder="自动匹配已部署最新"
-            @update:model-value="updateModelCode"
-          >
-            <ElOption
-              v-for="m in compatibleModels"
-              :key="m.code"
-              :label="`${m.name} (${m.code}${m.version ? ` v${m.version}` : ''})`"
-              :value="m.code"
-            />
-          </ElSelect>
-        </div>
-      </div>
-
-      <div v-if="activeModelMeta?.labels?.length" class="labels-row">
-        <span class="labels-row__label">模型标签：</span>
-        <ElTag
-          v-for="lbl in activeModelMeta.labels"
-          :key="lbl"
-          size="small"
-          type="info"
-          effect="plain"
-        >
-          {{ lbl }}
-        </ElTag>
-      </div>
-
       <div class="form-cell">
-        <label class="form-cell__label">置信度阈值（{{ item.confidence.toFixed(2) }}）</label>
+        <div class="form-cell__head">
+          <label class="form-cell__label">置信度</label>
+          <span class="form-cell__meta">{{ item.confidence.toFixed(2) }}</span>
+        </div>
         <div class="slider-row">
           <ElSlider
             v-model="item.confidence"
@@ -188,6 +136,7 @@ const showUntrackedHoldWarning = computed(
             :min="0.05"
             :max="0.99"
             :step="0.05"
+            :precision="2"
             controls-position="right"
             size="small"
             class="compact-num"
@@ -211,7 +160,7 @@ const showUntrackedHoldWarning = computed(
             controls-position="right"
           />
           <span v-if="formatDurationHint(item.holdSeconds)" class="duration-hint">
-            {{ formatDurationHint(item.holdSeconds) }}
+            ≈ {{ formatDurationHint(item.holdSeconds) }}
           </span>
         </div>
 
@@ -226,7 +175,7 @@ const showUntrackedHoldWarning = computed(
             controls-position="right"
           />
           <span v-if="formatDurationHint(item.cooldownSeconds)" class="duration-hint">
-            {{ formatDurationHint(item.cooldownSeconds) }}
+            ≈ {{ formatDurationHint(item.cooldownSeconds) }}
           </span>
         </div>
       </div>
@@ -240,11 +189,11 @@ const showUntrackedHoldWarning = computed(
       />
 
       <div class="form-cell">
-        <label class="form-cell__label">区域命中规则</label>
-        <ElRadioGroup v-model="item.hitRule" size="small">
+        <label class="form-cell__label">区域命中方式</label>
+        <ElRadioGroup v-model="item.hitRule" size="small" class="segmented-group">
           <ElRadioButton value="BOTTOM_CENTER">脚底中心</ElRadioButton>
           <ElRadioButton value="CENTER">目标中心</ElRadioButton>
-          <ElRadioButton value="OVERLAP">面积重合</ElRadioButton>
+          <ElRadioButton value="OVERLAP">面积重合占比</ElRadioButton>
         </ElRadioGroup>
       </div>
 
@@ -276,27 +225,76 @@ const showUntrackedHoldWarning = computed(
       </div>
 
       <div class="form-cell">
-        <div class="region-mode-head">
-          <label class="form-cell__label">检测范围</label>
-          <ElButton
-            v-if="item.regionMode === 'CUSTOM' && !canvasActive"
-            link
-            type="primary"
+        <label class="form-cell__label">推理模型</label>
+        <ElSelect
+          :model-value="item.modelCode ?? undefined"
+          clearable
+          placeholder="自动匹配已部署最新模型"
+          @update:model-value="updateModelCode"
+        >
+          <ElOption
+            v-for="m in compatibleModels"
+            :key="m.code"
+            :label="`${m.name} (${m.code}${m.version ? ` v${m.version}` : ''})`"
+            :value="m.code"
+          />
+        </ElSelect>
+        <div v-if="activeModelMeta?.labels?.length" class="labels-row">
+          <span class="labels-row__label">支持标签：</span>
+          <ElTag
+            v-for="lbl in activeModelMeta.labels"
+            :key="lbl"
             size="small"
-            @click="emit('focusCanvas')"
+            type="info"
+            effect="plain"
           >
-            {{ item.regions.length ? `已画 ${item.regions.length} 区 · 去修改` : '去左侧画区' }}
-          </ElButton>
+            {{ lbl }}
+          </ElTag>
         </div>
+      </div>
+
+      <div class="form-cell scenario-divider">
+        <label class="form-cell__label">检测范围</label>
         <ElRadioGroup
           :model-value="item.regionMode"
           size="small"
+          class="segmented-group"
           @update:model-value="(m) => emit('setRegionMode', m as LocalScenarioBinding['regionMode'])"
         >
           <ElRadioButton value="INHERIT">共用区域</ElRadioButton>
           <ElRadioButton value="FULL">全画面</ElRadioButton>
           <ElRadioButton value="CUSTOM">单独画区</ElRadioButton>
         </ElRadioGroup>
+
+        <div v-if="item.regionMode === 'CUSTOM'" class="custom-region-tip">
+          <template v-if="item.regions.length">
+            <span>已画 {{ item.regions.length }} 个区域</span>
+            <ElButton
+              v-if="!canvasActive"
+              link
+              type="primary"
+              size="small"
+              @click="emit('focusCanvas')"
+            >
+              去修改
+            </ElButton>
+          </template>
+          <template v-else>
+            <span class="is-warn">
+              <ElIcon><WarningFilled /></ElIcon>
+              请在左侧画面绘制区域
+            </span>
+            <ElButton
+              v-if="!canvasActive"
+              link
+              type="primary"
+              size="small"
+              @click="emit('focusCanvas')"
+            >
+              去画区
+            </ElButton>
+          </template>
+        </div>
       </div>
 
       <ScenarioAdvancedParams
@@ -313,6 +311,7 @@ const showUntrackedHoldWarning = computed(
   border-radius: var(--sf-radius-md);
   border: 1px solid var(--sf-border);
   background: var(--sf-surface);
+  overflow: hidden;
 }
 
 .scenario-card.is-canvas-active {
@@ -324,31 +323,37 @@ const showUntrackedHoldWarning = computed(
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 12px 16px;
+  padding: 12px 14px;
   background: var(--sf-surface-subtle);
-  border-radius: var(--sf-radius-md);
   cursor: pointer;
   user-select: none;
 }
 
+.scenario-card.is-canvas-active .scenario-card__head {
+  background: var(--sf-primary-soft);
+}
+
 .scenario-card__title-wrap {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 10px;
   min-width: 0;
+  flex: 1;
 }
 
 .scenario-index {
-  width: 22px;
-  height: 22px;
-  border-radius: 50%;
-  background: var(--sf-primary-soft);
-  color: var(--sf-primary);
-  font-size: 12px;
-  font-weight: 700;
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: var(--sf-radius-pill);
+  background: var(--sf-surface);
+  border: 1px solid var(--sf-border);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--sf-text-secondary);
   flex-shrink: 0;
 }
 
@@ -362,23 +367,24 @@ const showUntrackedHoldWarning = computed(
 .scenario-card__name-row {
   display: flex;
   align-items: center;
-  gap: 6px;
   flex-wrap: wrap;
+  gap: 6px;
 }
 
 .scenario-card__name {
-  font-size: 13px;
+  font-size: var(--sf-fs-body);
   font-weight: 600;
   color: var(--sf-text-primary);
 }
 
-.scenario-card__summary {
-  font-size: 11.5px;
+.scenario-card__summary,
+.scenario-card__code {
+  font-size: var(--sf-fs-caption);
   color: var(--sf-text-secondary);
 }
 
-.scenario-card__actions {
-  display: flex;
+.scenario-card__head-actions {
+  display: inline-flex;
   align-items: center;
   gap: 4px;
   flex-shrink: 0;
@@ -389,50 +395,16 @@ const showUntrackedHoldWarning = computed(
 }
 
 .scenario-card__body {
-  padding: 14px 16px 16px;
-  border-top: 1px solid var(--sf-border-light);
   display: flex;
   flex-direction: column;
   gap: 14px;
+  padding: 16px;
+  border-top: 1px solid var(--sf-border-light);
 }
 
-.slider-scale {
-  display: flex;
-  justify-content: space-between;
-  font-size: 11px;
-  color: var(--sf-text-secondary);
-}
-
-.duration-hint {
-  font-size: 11.5px;
-  color: var(--sf-text-secondary);
-}
-
-.labels-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 5px;
-}
-
-.labels-row__label {
-  font-size: 11.5px;
-  color: var(--sf-text-secondary);
-}
-
-.slider-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-.slider-row :deep(.el-slider) {
-  flex: 1;
-}
-
-.compact-num {
-  width: 96px !important;
-  flex-shrink: 0;
+.scenario-divider {
+  padding-top: 12px;
+  border-top: 1px solid var(--sf-border-light);
 }
 
 .form-grid-2 {
@@ -444,14 +416,30 @@ const showUntrackedHoldWarning = computed(
 .form-cell {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 6px;
   min-width: 0;
 }
 
+.form-cell__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
 .form-cell__label {
-  font-size: 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--sf-fs-sub);
   font-weight: 500;
   color: var(--sf-text-regular);
+}
+
+.form-cell__meta {
+  font-size: var(--sf-fs-caption);
+  color: var(--sf-text-muted);
+  font-variant-numeric: tabular-nums;
 }
 
 .form-cell :deep(.el-select),
@@ -464,9 +452,77 @@ const showUntrackedHoldWarning = computed(
   text-overflow: ellipsis;
 }
 
-.region-mode-head {
+.slider-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.slider-row :deep(.el-slider) {
+  flex: 1;
+}
+
+.compact-num {
+  width: 96px !important;
+  flex-shrink: 0;
+}
+
+.slider-scale {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--sf-text-muted);
+}
+
+.duration-hint {
+  font-size: var(--sf-fs-caption);
+  color: var(--sf-text-secondary);
+}
+
+.labels-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  margin-top: 2px;
+}
+
+.labels-row__label {
+  font-size: 11.5px;
+  color: var(--sf-text-secondary);
+}
+
+.segmented-group {
+  display: flex;
+  width: 100%;
+}
+
+.segmented-group :deep(.el-radio-button) {
+  flex: 1;
+}
+
+.segmented-group :deep(.el-radio-button__inner) {
+  width: 100%;
+}
+
+.custom-region-tip {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
+  margin-top: 4px;
+  padding: 7px 10px;
+  border-radius: var(--sf-radius-sm);
+  background: var(--sf-surface-subtle);
+  font-size: var(--sf-fs-caption);
+  color: var(--sf-text-secondary);
+}
+
+.custom-region-tip .is-warn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--sf-warning);
+  font-weight: 500;
 }
 </style>

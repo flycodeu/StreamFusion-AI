@@ -3,6 +3,7 @@ package com.streamfusion.platform.algorithm.task.service.impl;
 import com.baomidou.mybatisplus.core.toolkit.IdWorker;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.streamfusion.platform.algorithm.result.RecognitionImageService;
 import com.streamfusion.platform.algorithm.task.mapper.AlgorithmTaskMapper;
 import com.streamfusion.platform.algorithm.task.mapper.TaskAssignmentMapper;
 import com.streamfusion.platform.algorithm.task.mapper.TaskListMapper;
@@ -47,8 +48,10 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
@@ -69,6 +72,7 @@ public class TaskServiceImpl implements TaskService {
     private final TaskPublication publication;
     private final TaskAssignments nodes;
     private final AuditService audit;
+    private final RecognitionImageService images;
 
     private static String search(String value) {
         if (value == null || value.isBlank()) return null;
@@ -237,6 +241,12 @@ public class TaskServiceImpl implements TaskService {
         var v = access.cameras().visibility(access.actor(false));
         return new PageResultVo<>(
                 lists.results(v, id, size, p.offset()), page, size, lists.resultCount(v, id));
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public ResponseEntity<byte[]> resultImage(UUID eventId) {
+        return images.image(eventId, access.actor(false));
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)

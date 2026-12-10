@@ -47,6 +47,19 @@ export interface ResultRow {
   annotatedImageUrl: string | null
 }
 
+export type ResultTableRow = Pick<
+  ResultRow,
+  | 'eventId'
+  | 'taskName'
+  | 'cameraName'
+  | 'scenarioName'
+  | 'reasonCode'
+  | 'observedAt'
+  | 'confidence'
+  | 'annotatedState'
+  | 'annotatedImageUrl'
+>
+
 export interface ResultDetail extends ResultRow {
   taskVersion: string | null
   assignmentId: string | null
@@ -92,8 +105,8 @@ export const evidenceLabels: Record<string, string> = {
 }
 
 const resultTypes: Record<string, string> = {
-  FIRE_DETECTED: '发现火焰',
-  SMOKE_DETECTED: '发现烟雾',
+  FIRE_DETECTED: '火焰检测',
+  SMOKE_DETECTED: '烟雾检测',
   NO_HELMET_DETECTED: '未佩戴安全帽',
   HELMET_NOT_WORN: '未佩戴安全帽',
 }

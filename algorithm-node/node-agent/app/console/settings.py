@@ -100,5 +100,6 @@ STATIC_URL = "/node/static/"
 STATIC_ROOT = NODE.work_dir / "static"
 STATIC_ROOT.mkdir(parents=True, exist_ok=True)
 WHITENOISE_USE_FINDERS = True
+WHITENOISE_AUTOREFRESH = True
 CSRF_FAILURE_VIEW = "app.console.api.csrf_failure"
 LOGGING_CONFIG = None

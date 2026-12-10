@@ -7,11 +7,16 @@
 
   --sf-success: #059669;
   --sf-success-soft: #ecfdf5;
+  --sf-success-border: #a7f3d0;
   --sf-warning: #d97706;
   --sf-warning-soft: #fffbeb;
+  --sf-warning-border: #fde68a;
   --sf-danger: #dc2626;
   --sf-danger-soft: #fef2f2;
+  --sf-danger-border: #fecaca;
   --sf-info: #64748b;
+  --sf-info-soft: #f1f5f9;
+  --sf-info-border: #cbd5e1;
 
   --sf-bg-canvas: #f4f6f9;
   --sf-surface: #ffffff;

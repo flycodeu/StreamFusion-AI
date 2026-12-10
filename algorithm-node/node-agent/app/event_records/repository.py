@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
@@ -14,13 +15,90 @@ from app.event_records.handover_images import (
     _UUID_RE,
     EventHandoverConflict,
     EventHandoverError,
+    sanitize_key_segment,
     stage_images,
 )
 from app.event_records.models import NodeEventImage, NodeEventRecord, ResultRunOrigin
 from app.tasks.db import db_session
-from app.tasks.models import TaskHistoryRecord
+from app.tasks.models import LocalTask, TaskConfig, TaskHistoryRecord
 
 __all__ = ["EventHandoverConflict", "EventHandoverError", "ingest_runtime_delivery"]
+
+
+def _extract_spec_labels(spec_text: str | None, binding_id: str) -> tuple[str, str]:
+    """Return (task_name, scenario_name) extracted safely from a compiled TaskSpec JSON."""
+    if not spec_text:
+        return "", ""
+    try:
+        spec = json.loads(spec_text)
+    except (TypeError, ValueError):
+        return "", ""
+    if not isinstance(spec, dict):
+        return "", ""
+    task_name = str(spec.get("taskName") or "").strip()
+    scenario_name = ""
+    scenarios = spec.get("scenarios")
+    if isinstance(scenarios, list):
+        for item in scenarios:
+            if isinstance(item, dict) and str(item.get("taskScenarioId") or "") == binding_id:
+                scenario_name = str(item.get("scenarioName") or "").strip()
+                break
+    return task_name, scenario_name
+
+
+def _resolve_naming_context(
+    *,
+    source_type: str,
+    assignment_id: str,
+    task_version: int,
+    run_id: str,
+    binding_id: str,
+    scenario_code: str,
+) -> tuple[str, str]:
+    """Resolve (task_folder, scenario_label) for structured SeaweedFS object keys."""
+    if source_type == EventSourceType.LOCAL:
+        local_id = assignment_id[6:] if assignment_id.startswith("local-") else assignment_id
+        task_name = ""
+        scenario_name = ""
+        if local_id.isdigit():
+            row = (
+                LocalTask.objects.filter(id=int(local_id))
+                .values_list("name", "config_json")
+                .first()
+            )
+            if row is not None:
+                spec_task_name, scenario_name = _extract_spec_labels(row[1], binding_id)
+                task_name = str(row[0] or "").strip() or spec_task_name
+        clean_name = sanitize_key_segment(task_name, max_len=48)
+        id_suffix = sanitize_key_segment(local_id, max_len=24) or "0"
+        task_folder = f"{clean_name}_L{id_suffix}" if clean_name else f"local_L{id_suffix}"
+        return task_folder, (scenario_name or scenario_code)
+
+    origin_task_id = (
+        ResultRunOrigin.objects.filter(run_id=run_id).values_list("task_id", flat=True).first()
+    )
+    spec_row = (
+        TaskConfig.objects.filter(assignment_id=assignment_id, version=task_version)
+        .values_list("task_id", "spec")
+        .first()
+    )
+    if spec_row is None:
+        spec_row = (
+            TaskHistoryRecord.objects.filter(assignment_id=assignment_id, version=task_version)
+            .values_list("task_id", "spec")
+            .first()
+        )
+    spec_task_id = spec_row[0] if spec_row is not None else ""
+    spec_text = spec_row[1] if spec_row is not None else None
+    task_name, scenario_name = _extract_spec_labels(spec_text, binding_id)
+    task_id = str(origin_task_id or spec_task_id or "").strip()
+    clean_name = sanitize_key_segment(task_name, max_len=48)
+    if task_id:
+        id_tag = f"T{sanitize_key_segment(task_id, max_len=24) or '0'}"
+    else:
+        id_tag = f"A{sanitize_key_segment(assignment_id, max_len=24) or '0'}"
+    task_folder = f"{clean_name}_{id_tag}" if clean_name else f"task_{id_tag}"
+    return task_folder, (scenario_name or scenario_code)
 
 
 def _parse_observed_at(raw: object) -> datetime:
@@ -85,6 +163,14 @@ def ingest_runtime_delivery(
                 ).exists()
             ):
                 return existing
+        task_folder, scenario_label = _resolve_naming_context(
+            source_type=source_type,
+            assignment_id=assignment_id,
+            task_version=task_version,
+            run_id=run_id,
+            binding_id=binding_id,
+            scenario_code=scenario_code,
+        )
 
     policy = delivery.get("evidencePolicy")
     policy_dict = policy if isinstance(policy, dict) else {}
@@ -94,6 +180,9 @@ def ingest_runtime_delivery(
     with stage_images(
         delivery,
         event_id,
+        observed_at=observed_at,
+        task_folder=task_folder,
+        scenario_label=scenario_label,
         save_raw=save_raw,
         save_ann=save_ann,
         agent_staging_dir=agent_staging_dir,
@@ -131,7 +220,7 @@ def ingest_runtime_delivery(
                                 **{
                                     k: v
                                     for k, v in fields.items()
-                                    if k not in ("image_id", "kind", "bucket")
+                                    if k not in ("image_id", "kind", "bucket", "object_key")
                                 }
                             )
             else:

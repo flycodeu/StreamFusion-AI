@@ -115,9 +115,15 @@ class RecognitionResultsIntegrationTest extends CameraTestSupport {
         hidden(API + "/" + eventB, alice);
         mvc.perform(get("/algorithm/results").session(alice.session()))
                 .andExpect(status().isForbidden());
+        jdbc.update("INSERT INTO sys_role(id,code,name) VALUES(8807,'TASK_READER','任务查看')");
+        jdbc.update(
+                "INSERT INTO sys_role_menu(role_id,menu_id) SELECT 8807,id FROM sys_menu WHERE module_key IN ('algorithm_task', 'camera')");
+        var taskReader = account(admin, "TaskLeft", groupA, 8807);
+        var taskOutsider = account(admin, "TaskRight", groupB, 8807);
 
         var imageId = UUID.randomUUID().toString();
         var path = API + "/" + eventA + "/images/annotated";
+        var taskImagePath = "/algorithm/results/" + eventA + "/images/annotated";
         var jpeg = image();
         var calls = new AtomicInteger();
         when(network.resolve(any(), anyString())).thenReturn(InetAddress.getLoopbackAddress());
@@ -187,6 +193,24 @@ class RecognitionResultsIntegrationTest extends CameraTestSupport {
                     .andExpect(header().string("Cache-Control", "no-store"));
             hidden(path, bob);
             assertThat(calls.get()).isEqualTo(2);
+            var taskResult =
+                    read("/algorithm/results?taskId=707&size=100", taskReader)
+                            .path("items")
+                            .valueStream()
+                            .filter(row -> row.path("eventId").asText().equals(eventA))
+                            .findFirst()
+                            .orElseThrow();
+            assertThat(taskResult.path("reasonCode")).isEqualTo(displayed.path("reasonCode"));
+            assertThat(taskResult.path("confidence")).isEqualTo(displayed.path("confidence"));
+            assertThat(taskResult.path("annotatedImageUrl").asText())
+                    .isEqualTo("/api" + taskImagePath);
+            mvc.perform(get(taskImagePath).session(taskReader.session()))
+                    .andExpect(status().isOk())
+                    .andExpect(content().bytes(jpeg));
+            hidden(taskImagePath, taskOutsider);
+            mvc.perform(get(taskImagePath).session(alice.session()))
+                    .andExpect(status().isForbidden());
+            assertThat(calls.get()).isEqualTo(4);
             jdbc.update(
                     "UPDATE algo_task_result SET image_sha256=? WHERE event_id=?",
                     "0".repeat(64),
@@ -200,6 +224,7 @@ class RecognitionResultsIntegrationTest extends CameraTestSupport {
             jdbc.update("DELETE FROM camera_user_group_grant WHERE group_id=?", groupA);
             assertThat(search(alice, filters).path("total").asInt()).isZero();
             hidden(path, alice);
+            hidden(taskImagePath, taskReader);
             hidden(API + "/" + eventA, alice);
             assertThat(calls.get()).isEqualTo(beforeRevoke);
             // Moving a device changes the current tree and visibility, while the observed path
@@ -258,9 +283,13 @@ class RecognitionResultsIntegrationTest extends CameraTestSupport {
     }
 
     private Csrf account(Csrf admin, String name, String group) throws Exception {
+        return account(admin, name, group, 8806);
+    }
+
+    private Csrf account(Csrf admin, String name, String group, long role) throws Exception {
         long id = write(post("/user"), admin, Map.of("username", name), 201).path("id").asLong();
         jdbc.update("UPDATE sys_user SET status=1,must_change_password=FALSE WHERE id=?", id);
-        jdbc.update("INSERT INTO sys_user_role(user_id,role_id) VALUES(?,8806)", id);
+        jdbc.update("INSERT INTO sys_user_role(user_id,role_id) VALUES(?,?)", id, role);
         if (group != null)
             write(
                     put("/camera-scopes/users/" + id),

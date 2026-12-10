@@ -319,6 +319,107 @@ class NodeResultPipelineTest extends CameraTestSupport {
     }
 
     @Test
+    void structuredChineseObjectKeyRoundTripsAndRejectsMismatch() throws Exception {
+        UUID id = UUID.randomUUID();
+        String at = clock.instant().minusSeconds(1).toString();
+        String structuredKey =
+                "annotated/烟火任务_T603/2026-12-10/103522_烟火检测_"
+                        + image.toString().substring(0, 8)
+                        + ".jpg";
+        var receipt =
+                Map.of(
+                        "state",
+                        "RUNNING",
+                        "assignmentEpoch",
+                        1,
+                        "sha256",
+                        specSha,
+                        "runId",
+                        run,
+                        "observedAt",
+                        at);
+        machine("/internal/algo/v1/assignments/604/versions/1/receipts", instance, receipt);
+
+        var badOpen =
+                json.createObjectNode()
+                        .put("operation", "OPEN")
+                        .put("revision", 1)
+                        .put("eventId", id.toString())
+                        .put("assignmentId", "604")
+                        .put("assignmentEpoch", 1)
+                        .put("taskVersion", 1)
+                        .put("taskId", "603")
+                        .put("cameraId", channel)
+                        .put("runId", run.toString())
+                        .put("bindingId", "bind-fire")
+                        .put("scenarioCode", "fire_smoke")
+                        .put("reasonCode", "FIRE_DETECTED")
+                        .put("subjectKey", "label:fire")
+                        .put("observedAt", at)
+                        .put("timeSource", "NODE_OBSERVED")
+                        .put("confidence", 0.94)
+                        .put("sourceWidth", 64)
+                        .put("sourceHeight", 48)
+                        .put("totalBoxCount", 0);
+        badOpen.putArray("boxes");
+        badOpen.putObject("evidence")
+                .putObject("annotated")
+                .put("state", "PENDING")
+                .put("evidenceId", image.toString())
+                .put(
+                        "objectKey",
+                        "annotated/../escape_" + image.toString().substring(0, 8) + ".jpg");
+        assertThat(batch(instance, badOpen).at("/0/status").asText()).isEqualTo("REJECTED");
+
+        var open = badOpen.deepCopy();
+        ((com.fasterxml.jackson.databind.node.ObjectNode) open.at("/evidence/annotated"))
+                .put("objectKey", structuredKey);
+        assertThat(batch(instance, open).at("/0/status").asText()).isEqualTo("ACCEPTED");
+
+        var jpeg = new ByteArrayOutputStream();
+        ImageIO.write(new BufferedImage(8, 8, BufferedImage.TYPE_INT_RGB), "jpg", jpeg);
+        String sha = com.streamfusion.platform.storage.s3.S3Signature.hash(jpeg.toByteArray());
+        objects.put("/fixture-results/" + structuredKey, jpeg.toByteArray());
+
+        var mismatchUpdate =
+                json.createObjectNode()
+                        .put("eventId", id.toString())
+                        .put("revision", 2)
+                        .put("operation", "EVIDENCE_UPDATE");
+        mismatchUpdate
+                .putObject("evidence")
+                .putObject("annotated")
+                .put("state", "READY")
+                .put("evidenceId", image.toString())
+                .put("sizeBytes", jpeg.size())
+                .put("sha256", sha)
+                .put(
+                        "objectKey",
+                        "annotated/另一任务_T603/2026-12-10/103522_烟火检测_"
+                                + image.toString().substring(0, 8)
+                                + ".jpg");
+        assertThat(batch(instance, mismatchUpdate).at("/0/status").asText()).isEqualTo("CONFLICT");
+
+        var update = mismatchUpdate.deepCopy();
+        ((com.fasterxml.jackson.databind.node.ObjectNode) update.at("/evidence/annotated"))
+                .put("objectKey", structuredKey);
+        assertThat(batch(instance, update).at("/0/status").asText()).isEqualTo("ACCEPTED");
+
+        assertThat(
+                        jdbc.queryForObject(
+                                "SELECT object_key FROM algo_task_result WHERE event_id=?",
+                                String.class,
+                                id.toString()))
+                .isEqualTo(structuredKey);
+        mvc.perform(
+                        get("/algorithm/events/" + id + "/images/annotated")
+                                .session(operator.session()))
+                .andExpect(status().isOk())
+                .andExpect(content().bytes(jpeg.toByteArray()));
+        counts();
+    }
+
+    @Test
     @EnabledIfEnvironmentVariable(named = "SF_RESULT_AGENT_PYTHON", matches = ".+")
     void realPythonReporterThroughHttp() throws Exception {
         Path repo = Path.of("..").toRealPath();

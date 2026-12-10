@@ -4,6 +4,7 @@ import {
   ElAlert,
   ElButton,
   ElEmpty,
+  ElImageViewer,
   ElInput,
   ElOption,
   ElPagination,
@@ -43,6 +44,7 @@ const retryingAll = ref(false)
 const error = ref('')
 const actionNotice = ref<{ tone: 'success' | 'warning' | 'error'; text: string } | null>(null)
 const selected = ref<EventRecordItem | null>(null)
+const previewUrl = ref<string | null>(null)
 let seq = 0
 
 interface SingleRetryResponse {
@@ -289,8 +291,9 @@ onMounted(() => void load(1))
                 v-if="(row as EventRecordItem).annotatedImage?.available && (row as EventRecordItem).annotatedImage?.url"
                 :src="(row as EventRecordItem).annotatedImage!.url!"
                 alt="标注图"
+                title="点击放大查看"
                 class="thumb-img"
-                @click="selected = row as EventRecordItem"
+                @click="previewUrl = (row as EventRecordItem).annotatedImage!.url!"
               />
               <ElTag
                 v-if="(row as EventRecordItem).annotatedImage?.storageState === 'FAILED'"
@@ -363,6 +366,14 @@ onMounted(() => void load(1))
       @close="selected = null"
       @retry-image="retrySingleImage"
     />
+
+    <ElImageViewer
+      v-if="previewUrl"
+      :url-list="[previewUrl]"
+      teleported
+      hide-on-click-modal
+      @close="previewUrl = null"
+    />
   </div>
 </template>
 
@@ -389,7 +400,7 @@ onMounted(() => void load(1))
   object-fit: cover;
   border-radius: 4px;
   border: 1px solid var(--sf-border);
-  cursor: pointer;
+  cursor: zoom-in;
   display: block;
   margin: 0 auto;
 }

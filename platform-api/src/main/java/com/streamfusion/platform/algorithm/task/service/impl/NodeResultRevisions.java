@@ -1,5 +1,6 @@
 package com.streamfusion.platform.algorithm.task.service.impl;
 
+import com.streamfusion.platform.algorithm.result.ResultObjectKeys;
 import com.streamfusion.platform.algorithm.task.mapper.ResultRevisionMapper;
 import com.streamfusion.platform.algorithm.task.pojo.dto.NodeDetectionDto;
 import com.streamfusion.platform.algorithm.task.pojo.dto.ResultBatch.*;
@@ -97,7 +98,12 @@ public class NodeResultRevisions {
                     open,
                     acceptedAt);
             var location = annotated.evidenceId() == null ? null : locations.nodes().get(node);
-            String key = location == null ? null : "annotated/" + annotated.evidenceId() + ".jpg";
+            String key =
+                    location == null
+                            ? null
+                            : annotated.objectKey() != null
+                                    ? annotated.objectKey()
+                                    : ResultObjectKeys.legacyAnnotatedKey(annotated.evidenceId());
             if (revisions.enrich(
                             id,
                             open,
@@ -118,6 +124,10 @@ public class NodeResultRevisions {
             String bucket = existing.bucket();
             String key = existing.objectKey();
             if ("READY".equals(image.state())) {
+                if (image.objectKey() != null
+                        && key != null
+                        && !Objects.equals(key, image.objectKey()))
+                    throw BusinessException.error(ErrorCode.CONFLICT);
                 if (checked == null) return retry(index, item, "IMAGE_NOT_READABLE");
                 if (instance != null
                         && (!instance.equals(checked.instanceId())

@@ -1,3 +1,4 @@
+import json
 from datetime import datetime, tzinfo
 from typing import Any
 
@@ -100,6 +101,83 @@ def registry_api(request: HttpRequest) -> HttpResponse:
     )
 
 
+def _clean_text(value: object) -> str | None:
+    if isinstance(value, str):
+        cleaned = value.strip()
+        if cleaned:
+            return cleaned
+    return None
+
+
+def _extract_resolution(value: object) -> dict[str, int] | None:
+    if not isinstance(value, dict):
+        return None
+    width = value.get("width")
+    height = value.get("height")
+    if (
+        isinstance(width, int)
+        and not isinstance(width, bool)
+        and isinstance(height, int)
+        and not isinstance(height, bool)
+        and width > 0
+        and height > 0
+    ):
+        return {"width": width, "height": height}
+    return None
+
+
+def _extract_spec_summary(raw_spec: object) -> dict[str, Any]:
+    empty: dict[str, Any] = {
+        "taskName": None,
+        "runMode": None,
+        "deviceName": None,
+        "cameraName": None,
+        "streamUsage": None,
+        "sourceResolution": None,
+        "referenceResolution": None,
+        "inferenceResolution": None,
+        "scenarioNames": [],
+    }
+    if not isinstance(raw_spec, str) or not raw_spec.strip():
+        return empty
+    try:
+        parsed = json.loads(raw_spec)
+    except ValueError:
+        return empty
+    if not isinstance(parsed, dict):
+        return empty
+
+    camera = parsed.get("camera")
+    cam_dict = camera if isinstance(camera, dict) else {}
+    stream_usage = _clean_text(cam_dict.get("streamUsage"))
+    if stream_usage and stream_usage.upper() == "UNKNOWN":
+        stream_usage = None
+
+    scenario_names: list[str] = []
+    seen_scenarios: set[str] = set()
+    raw_scenarios = parsed.get("scenarios")
+    if isinstance(raw_scenarios, list):
+        for entry in raw_scenarios:
+            if not isinstance(entry, dict):
+                continue
+            name = _clean_text(entry.get("scenarioName")) or _clean_text(entry.get("scenarioCode"))
+            if name and name not in seen_scenarios:
+                seen_scenarios.add(name)
+                scenario_names.append(name)
+
+    return {
+        "taskName": _clean_text(parsed.get("taskName")),
+        "runMode": _clean_text(parsed.get("runMode")),
+        "deviceName": _clean_text(cam_dict.get("deviceName")),
+        "cameraName": _clean_text(cam_dict.get("cameraName")),
+        "streamUsage": stream_usage,
+        "sourceResolution": _extract_resolution(cam_dict.get("sourceResolution")),
+        "referenceResolution": _extract_resolution(cam_dict.get("referenceFrame")),
+        "inferenceResolution": _extract_resolution(parsed.get("inferenceResolution")),
+        "scenarioNames": scenario_names,
+    }
+
+
 @require_GET
 @require_node_auth
 def history_api(request: HttpRequest) -> HttpResponse:
@@ -111,6 +189,7 @@ def history_api(request: HttpRequest) -> HttpResponse:
     items: list[dict[str, Any]] = []
     for row in visible:
         digest = str(row["digest"])
+        summary = _extract_spec_summary(row.get("spec"))
         items.append(
             {
                 "source": str(row["source"]),
@@ -126,6 +205,7 @@ def history_api(request: HttpRequest) -> HttpResponse:
                 "stoppedAt": (
                     _format_time(row.get("stopped_at"), tz) if row.get("stopped_at") else None
                 ),
+                **summary,
             }
         )
     return json_response(

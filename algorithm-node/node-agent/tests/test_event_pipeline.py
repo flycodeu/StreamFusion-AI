@@ -7,6 +7,7 @@ from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from unittest.mock import Mock
+from urllib.parse import unquote
 from uuid import uuid4
 
 import pytest
@@ -134,7 +135,7 @@ class _InMemoryS3Server:
             def do_PUT(self) -> None:  # noqa: N802
                 length = int(self.headers.get("Content-Length", "0"))
                 body = self.rfile.read(length) if length > 0 else b""
-                path = self.path.strip("/")
+                path = unquote(self.path.strip("/"))
                 if "/" not in path:
                     buckets.add(path)
                 else:
@@ -147,7 +148,7 @@ class _InMemoryS3Server:
                     self.send_response(500)
                     self.end_headers()
                     return
-                path = self.path.strip("/")
+                path = unquote(self.path.strip("/"))
                 if path not in objects:
                     self.send_response(404)
                     self.end_headers()
@@ -159,7 +160,7 @@ class _InMemoryS3Server:
                 self.wfile.write(payload)
 
             def do_DELETE(self) -> None:  # noqa: N802
-                objects.pop(self.path.strip("/"), None)
+                objects.pop(unquote(self.path.strip("/")), None)
                 self.send_response(204)
                 self.end_headers()
 
@@ -223,8 +224,12 @@ def test_dual_image_seaweedfs_verify_and_annotated_only_platform_reporting(
 
         # Archive uploads both images to S3, verifies read-back SHA-256, and reclaims local files.
         assert process_pending_images(settings) == 2
-        assert f"node-evidence/raw/{raw_id}.jpg" in s3.objects
-        assert f"node-evidence/annotated/{ann_id}.jpg" in s3.objects
+        expected_raw = f"raw/task_T1001/2026-12-06/200005_未戴安全帽_{raw_id[:8]}.jpg"
+        expected_ann = f"annotated/task_T1001/2026-12-06/200005_未戴安全帽_{ann_id[:8]}.jpg"
+        assert images["RAW_IMAGE"].object_key == expected_raw
+        assert images["ANNOTATED_IMAGE"].object_key == expected_ann
+        assert f"node-evidence/{expected_raw}" in s3.objects
+        assert f"node-evidence/{expected_ann}" in s3.objects
         for img in NodeEventImage.objects.filter(event=record):
             assert img.storage_state == "VERIFIED"
             assert img.reclaimed_at is not None
@@ -352,3 +357,93 @@ def test_handover_rejects_path_escape_and_conflict(tmp_path: Path, legacy_histor
     client.request.side_effect = RejectedRequest(409, "/events", "CONFLICT")
     process_pending_reports(client)
     assert NodeEventRecord.objects.get(event_id=good["eventId"]).platform_state == "CONFLICT"
+
+
+@pytest.mark.django_db
+def test_structured_object_keys_for_platform_and_local_tasks_with_shanghai_rollover(
+    tmp_path: Path,
+) -> None:
+    from app.storage.seaweedfs import SeaweedFsClient
+    from app.tasks.local.models import LocalTask
+    from app.tasks.models import TaskConfig
+
+    rt_staging = tmp_path / "rt-staging"
+    agent_staging = tmp_path / "agent-staging"
+
+    # Platform task with Chinese name + special chars and UTC timestamp rolling into next CST day.
+    TaskConfig.objects.create(
+        assignment_id="9001",
+        version=2,
+        task_id="1001",
+        instance="inst-1",
+        digest="d" * 64,
+        spec=json.dumps(
+            {
+                "taskName": "东区/锅炉房:火焰检测?",
+                "scenarios": [{"taskScenarioId": "bind-01", "scenarioName": "明火告警"}],
+            },
+            ensure_ascii=False,
+        ),
+    )
+    plat_delivery = _delivery(runtime_staging=rt_staging, save_raw=True, save_annotated=True)
+    plat_delivery["observedAt"] = "2026-12-09T16:30:05Z"  # 2026-12-10 00:30:05 Asia/Shanghai
+    plat_rec = ingest_runtime_delivery(
+        plat_delivery,
+        agent_staging_dir=agent_staging,
+        allowed_runtime_staging_dirs=[rt_staging],
+        bucket="node-evidence",
+        source_type="PLATFORM",
+    )
+    plat_imgs = {img.kind: img for img in NodeEventImage.objects.filter(event=plat_rec)}
+    ann_id = plat_imgs["ANNOTATED_IMAGE"].image_id
+    raw_id = plat_imgs["RAW_IMAGE"].image_id
+    assert (
+        plat_imgs["ANNOTATED_IMAGE"].object_key
+        == f"annotated/东区_锅炉房_火焰检测_T1001/2026-12-10/003005_明火告警_{ann_id[:8]}.jpg"
+    )
+    assert (
+        plat_imgs["RAW_IMAGE"].object_key
+        == f"raw/东区_锅炉房_火焰检测_T1001/2026-12-10/003005_明火告警_{raw_id[:8]}.jpg"
+    )
+
+    # Local task resolves LocalTask.name and uses _L{id} suffix.
+    local_task = LocalTask.objects.create(
+        name="仓库入口监控",
+        source_type="RTSP",
+        source_display="rtsp://127.0.0.1/live",
+        source_encrypted="enc",
+        config_json=json.dumps(
+            {
+                "scenarios": [{"taskScenarioId": "bind-01", "scenarioName": "安全帽检测"}],
+            },
+            ensure_ascii=False,
+        ),
+    )
+    local_delivery = _delivery(runtime_staging=rt_staging, save_raw=False, save_annotated=True)
+    local_delivery["assignmentId"] = f"local-{local_task.id}"
+    local_delivery["observedAt"] = "2026-12-10T02:05:09Z"  # 2026-12-10 10:05:09 Asia/Shanghai
+    local_rec = ingest_runtime_delivery(
+        local_delivery,
+        agent_staging_dir=agent_staging,
+        allowed_runtime_staging_dirs=[rt_staging],
+        bucket="node-evidence",
+        source_type="LOCAL",
+    )
+    local_ann = NodeEventImage.objects.get(event=local_rec, kind="ANNOTATED_IMAGE")
+    expected_local = (
+        f"annotated/仓库入口监控_L{local_task.id}/2026-12-10/"
+        f"100509_安全帽检测_{local_ann.image_id[:8]}.jpg"
+    )
+    assert local_ann.object_key == expected_local
+
+    # Verify SigV4 UTF-8 PUT/GET roundtrip against in-memory S3 server.
+    with _InMemoryS3Server() as s3:
+        s3_client = SeaweedFsClient(
+            host="127.0.0.1",
+            port=s3.port,
+            bucket="node-evidence",
+            access_key="demo-ak",
+            secret_key="demo-sk",
+        )
+        s3_client.put_object(local_ann.object_key, b"\xff\xd8\xffdemo", content_type="image/jpeg")
+        assert s3_client.get_object(local_ann.object_key) == b"\xff\xd8\xffdemo"

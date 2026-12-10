@@ -9,11 +9,14 @@ const value = defineModel<Evidence>({ required: true })
   <div class="evidence-fields">
     <div class="evidence-toggles">
       <div class="toggle-item">
+        <span class="toggle-item__label">保存标注图</span>
+        <ElSwitch :model-value="true" disabled />
+      </div>
+
+      <div class="toggle-item">
         <span class="toggle-item__label">保存原图</span>
         <ElSwitch v-model="value.saveRawImage" />
       </div>
-
-      <div class="toggle-item">识别结果自动保存标注图</div>
     </div>
 
     <div class="evidence-recordings">

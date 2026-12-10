@@ -118,7 +118,8 @@ const emit = defineEmits<{
       <h4 class="panel-card__title">证据留存</h4>
       <div class="evidence-toggles">
         <div class="toggle-item">
-          <span class="toggle-item__label">识别结果自动保存标注图</span>
+          <span class="toggle-item__label">保存标注图</span>
+          <ElSwitch :model-value="true" disabled />
         </div>
         <div class="toggle-item">
           <span class="toggle-item__label">保存原图</span>

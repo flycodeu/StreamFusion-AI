@@ -1,54 +1,67 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch, type Ref } from 'vue'
 import {
+  clampPoint,
   contentRect,
   isAxisAlignedRectangle,
   moveVertex,
-  pointInPolygon,
+  polygonCentroid,
   polygonSelfIntersects,
   polygonValid,
+  rectanglePoints,
   resizeRectangle,
   translatePolygon,
   type Point,
   type Region,
 } from './localTypes'
 
+export type DrawTool = 'SELECT' | 'RECT' | 'POLYGON'
+
 export type PointerLike = {
   clientX: number
   clientY: number
   button?: number
+  pointerId?: number
   stopPropagation?: () => void
   preventDefault?: () => void
 }
 
+export interface SvgOverlayLike {
+  getBoundingClientRect: () => { left: number; top: number; width: number; height: number }
+  setPointerCapture?: (pointerId: number) => void
+  hasPointerCapture?: (pointerId: number) => boolean
+  releasePointerCapture?: (pointerId: number) => void
+}
+
+type DragSession =
+  | { kind: 'rect-draw'; start: Point }
+  | { kind: 'move'; regionIndex: number; start: Point; orig: Point[] }
+  | { kind: 'vertex'; regionIndex: number; vertexIndex: number; isRect: boolean; orig: Point[] }
+
 export interface UseRegionDrawingOptions {
   modelValue: () => Region[]
   readonlyMessage: () => string | undefined
-  viewMode: Ref<'PREVIEW' | 'ANNOTATE'>
-  hasBackdrop: Ref<boolean>
+  drawable: Ref<boolean>
   frameResolution: () => { width: number; height: number } | null | undefined
   scope: () => string | undefined
   onUpdate: (regions: Region[]) => void
 }
 
 export function useRegionDrawing(opts: UseRegionDrawingOptions) {
-  const tool = ref<'SELECT' | 'RECT' | 'POLY'>('RECT')
+  const tool = ref<DrawTool>('RECT')
   const regionType = ref<'INCLUDE' | 'EXCLUDE'>('INCLUDE')
   const selectedIdx = ref<number | null>(null)
-  const rectStart = ref<Point | null>(null)
-  const draftPoly = ref<Point[]>([])
-  const hoverPt = ref<Point | null>(null)
-  const drawWarning = ref<string | null>(null)
+  const draftPoints = ref<Point[]>([])
+  const hoverPoint = ref<Point | null>(null)
+  const liveEdit = ref<{ index: number; points: Point[] } | null>(null)
+  const drawError = ref('')
 
   const stageRef = ref<HTMLElement | null>(null)
+  const overlayRef = ref<SvgOverlayLike | null>(null)
   const stageSize = ref({ width: 0, height: 0 })
   const naturalSize = ref({ width: 1280, height: 720 })
-  let stageObserver: ResizeObserver | null = null
 
-  const dragState = ref<
-    | { kind: 'move'; idx: number; origin: Point; initial: Point[] }
-    | { kind: 'vertex'; idx: number; vertexIdx: number; isRect: boolean }
-    | null
-  >(null)
+  let stageObserver: ResizeObserver | null = null
+  let session: DragSession | null = null
 
   watch(
     opts.frameResolution,
@@ -61,13 +74,26 @@ export function useRegionDrawing(opts: UseRegionDrawingOptions) {
   )
 
   watch(opts.scope, () => {
-    cancelDrawing()
+    resetDraft()
     selectedIdx.value = null
+    drawError.value = ''
   })
 
   watch(opts.readonlyMessage, (msg) => {
-    if (msg) cancelDrawing()
+    if (msg) {
+      resetDraft()
+      selectedIdx.value = null
+    }
   })
+
+  watch(
+    () => opts.modelValue().length,
+    (len) => {
+      if (selectedIdx.value !== null && selectedIdx.value >= len) {
+        selectedIdx.value = null
+      }
+    },
+  )
 
   const mediaBox = computed(() =>
     contentRect(
@@ -79,7 +105,11 @@ export function useRegionDrawing(opts: UseRegionDrawingOptions) {
   )
 
   const canDraw = computed(
-    () => !opts.readonlyMessage() && opts.viewMode.value === 'ANNOTATE' && opts.hasBackdrop.value,
+    () =>
+      !opts.readonlyMessage() &&
+      opts.drawable.value &&
+      mediaBox.value.width > 0 &&
+      mediaBox.value.height > 0,
   )
 
   const svgBoxStyle = computed(() => ({
@@ -89,207 +119,341 @@ export function useRegionDrawing(opts: UseRegionDrawingOptions) {
     height: `${Math.max(1, mediaBox.value.height)}px`,
   }))
 
-  function pxX(u: number): number {
-    return u * Math.max(1, mediaBox.value.width)
+  const isNearFirstVertex = computed(() => {
+    if (tool.value !== 'POLYGON' || draftPoints.value.length < 3 || !hoverPoint.value) return false
+    const box = mediaBox.value
+    if (box.width <= 0 || box.height <= 0) return false
+    const first = draftPoints.value[0]
+    const hover = hoverPoint.value
+    return Math.hypot((first.x - hover.x) * box.width, (first.y - hover.y) * box.height) <= 14
+  })
+
+  function toPx(p: Point): { x: number; y: number } {
+    return {
+      x: p.x * Math.max(1, mediaBox.value.width),
+      y: p.y * Math.max(1, mediaBox.value.height),
+    }
   }
 
-  function pxY(u: number): number {
-    return u * Math.max(1, mediaBox.value.height)
+  function toSvgPoints(points: Point[]): string {
+    return points
+      .map((p) => {
+        const px = toPx(p)
+        return `${px.x.toFixed(1)},${px.y.toFixed(1)}`
+      })
+      .join(' ')
   }
 
-  function pxAttr(points: Point[]): string {
-    return points.map((p) => `${pxX(p.x).toFixed(1)},${pxY(p.y).toFixed(1)}`).join(' ')
+  function displayPoints(index: number, fallback: Point[]): Point[] {
+    return liveEdit.value?.index === index ? liveEdit.value.points : fallback
   }
 
-  function clientToUnit(ev: PointerLike): Point | null {
+  function badgePosition(points: Point[]): { x: number; y: number } {
+    const c = polygonCentroid(points)
+    const px = toPx(c)
+    const w = Math.max(1, mediaBox.value.width)
+    const h = Math.max(1, mediaBox.value.height)
+    return {
+      x: Math.min(Math.max(px.x, 44), Math.max(44, w - 44)),
+      y: Math.min(Math.max(px.y, 18), Math.max(18, h - 14)),
+    }
+  }
+
+  function pointerToNorm(ev: PointerLike): Point | null {
+    const svg = overlayRef.value
+    if (svg) {
+      const bounds = svg.getBoundingClientRect()
+      if (bounds.width > 0 && bounds.height > 0) {
+        return clampPoint({
+          x: (ev.clientX - bounds.left) / bounds.width,
+          y: (ev.clientY - bounds.top) / bounds.height,
+        })
+      }
+    }
     const stage = stageRef.value
     const box = mediaBox.value
     if (!stage || box.width <= 0 || box.height <= 0) return null
     const rect = stage.getBoundingClientRect()
-    const localX = ev.clientX - rect.left - box.x
-    const localY = ev.clientY - rect.top - box.y
-    const clampRound = (val: number) => Math.round(Math.min(1, Math.max(0, val)) * 10000) / 10000
-    return {
-      x: clampRound(localX / box.width),
-      y: clampRound(localY / box.height),
+    return clampPoint({
+      x: (ev.clientX - rect.left - box.x) / box.width,
+      y: (ev.clientY - rect.top - box.y) / box.height,
+    })
+  }
+
+  function resetDraft(): void {
+    session = null
+    draftPoints.value = []
+    hoverPoint.value = null
+    liveEdit.value = null
+  }
+
+  function selectTool(next: DrawTool): void {
+    tool.value = next
+    session = null
+    draftPoints.value = []
+    hoverPoint.value = null
+    liveEdit.value = null
+    drawError.value = ''
+  }
+
+  function undoDraftPoint(): void {
+    if (draftPoints.value.length) {
+      draftPoints.value = draftPoints.value.slice(0, -1)
+      drawError.value = ''
     }
   }
 
-  const previewRectPoints = computed<Point[] | null>(() => {
-    if (tool.value !== 'RECT' || !rectStart.value || !hoverPt.value) return null
-    const x1 = Math.min(rectStart.value.x, hoverPt.value.x)
-    const x2 = Math.max(rectStart.value.x, hoverPt.value.x)
-    const y1 = Math.min(rectStart.value.y, hoverPt.value.y)
-    const y2 = Math.max(rectStart.value.y, hoverPt.value.y)
-    return [
-      { x: x1, y: y1 },
-      { x: x2, y: y1 },
-      { x: x2, y: y2 },
-      { x: x1, y: y2 },
-    ]
-  })
-
   function commitRegion(points: Point[]): boolean {
     if (polygonSelfIntersects(points)) {
-      drawWarning.value = '多边形边界不能自相交，请重新绘制。'
+      drawError.value = '区域需 3～16 个顶点且边界不能交叉'
       return false
     }
     if (!polygonValid(points)) {
-      drawWarning.value = '区域顶点无效或面积过小。'
+      drawError.value = '区域顶点无效或面积过小，请重新绘制'
       return false
     }
-    drawWarning.value = null
-    const next: Region[] = [...opts.modelValue(), { type: regionType.value, points }]
+    const current = opts.modelValue()
+    if (current.length >= 16) {
+      drawError.value = '最多绘制 16 个区域'
+      return false
+    }
+    drawError.value = ''
+    const next: Region[] = [...current, { type: regionType.value, points: points.slice() }]
     opts.onUpdate(next)
     selectedIdx.value = next.length - 1
+    resetDraft()
     return true
   }
 
   function finishDraftPolygon(): void {
-    if (draftPoly.value.length >= 3) {
-      commitRegion(draftPoly.value)
+    if (draftPoints.value.length >= 3) {
+      commitRegion(draftPoints.value)
     }
-    draftPoly.value = []
   }
 
-  function cancelDrawing(): void {
-    rectStart.value = null
-    draftPoly.value = []
-    dragState.value = null
-    drawWarning.value = null
+  function capturePointer(pointerId?: number): void {
+    if (pointerId === undefined) return
+    try {
+      overlayRef.value?.setPointerCapture?.(pointerId)
+    } catch {
+      // ignore synthetic events
+    }
   }
 
-  function onStagePointerDown(ev: PointerLike): void {
+  function releasePointer(pointerId?: number): void {
+    if (pointerId === undefined) return
+    try {
+      if (overlayRef.value?.hasPointerCapture?.(pointerId)) {
+        overlayRef.value.releasePointerCapture?.(pointerId)
+      }
+    } catch {
+      // ignore synthetic events
+    }
+  }
+
+  function onSvgPointerDown(ev: PointerLike): void {
     if (ev.button !== 0 || !canDraw.value) return
-    const pt = clientToUnit(ev)
+    drawError.value = ''
+    const pt = pointerToNorm(ev)
     if (!pt) return
 
-    if (tool.value === 'RECT') {
-      if (!rectStart.value) {
-        rectStart.value = pt
-        hoverPt.value = pt
-        return
-      }
-      const pts = previewRectPoints.value
-      rectStart.value = null
-      if (pts && Math.abs(pts[2].x - pts[0].x) >= 0.015 && Math.abs(pts[2].y - pts[0].y) >= 0.015) {
-        commitRegion(pts)
-      }
+    if (tool.value === 'SELECT') {
+      selectedIdx.value = null
       return
     }
 
-    if (tool.value === 'POLY') {
-      if (draftPoly.value.length >= 3) {
-        const first = draftPoly.value[0]
-        if (Math.hypot(pt.x - first.x, pt.y - first.y) < 0.025) {
-          finishDraftPolygon()
-          return
-        }
+    if (tool.value === 'POLYGON') {
+      if (draftPoints.value.length >= 3 && isNearFirstVertex.value) {
+        finishDraftPolygon()
+        return
       }
-      if (draftPoly.value.length < 16) {
-        draftPoly.value = [...draftPoly.value, pt]
+      if (draftPoints.value.length >= 16) {
+        drawError.value = '单个多边形最多 16 个顶点'
+        return
       }
+      const prev = draftPoints.value[draftPoints.value.length - 1]
+      if (prev && mediaBox.value.width > 0 && mediaBox.value.height > 0) {
+        const dist = Math.hypot(
+          (pt.x - prev.x) * mediaBox.value.width,
+          (pt.y - prev.y) * mediaBox.value.height,
+        )
+        if (dist < 4) return
+      }
+      draftPoints.value = [...draftPoints.value, pt]
       return
     }
 
-    const regions = opts.modelValue()
-    for (let i = regions.length - 1; i >= 0; i--) {
-      if (pointInPolygon(pt, regions[i].points)) {
-        selectedIdx.value = i
-        dragState.value = {
-          kind: 'move',
-          idx: i,
-          origin: pt,
-          initial: regions[i].points.map((p) => ({ ...p })),
-        }
-        return
-      }
-    }
     selectedIdx.value = null
+    session = { kind: 'rect-draw', start: pt }
+    capturePointer(ev.pointerId)
+    draftPoints.value = rectanglePoints(pt, pt)
   }
 
-  function onVertexPointerDown(ev: PointerLike, idx: number, vIdx: number): void {
-    if (ev.button !== 0 || !canDraw.value || tool.value !== 'SELECT') return
+  function onPolygonPointerDown(index: number, ev: PointerLike, forceSelect = false): void {
+    if (ev.button !== 0 || !canDraw.value) return
+    if (tool.value === 'POLYGON' && draftPoints.value.length > 0) return
+    if (!forceSelect && tool.value !== 'SELECT' && selectedIdx.value !== index) return
     ev.stopPropagation?.()
-    selectedIdx.value = idx
-    const isRect = isAxisAlignedRectangle(opts.modelValue()[idx].points)
-    dragState.value = { kind: 'vertex', idx, vertexIdx: vIdx, isRect }
-  }
-
-  function onStagePointerMove(ev: PointerLike): void {
-    if (!canDraw.value) return
-    const pt = clientToUnit(ev)
+    drawError.value = ''
+    selectedIdx.value = index
+    const pt = pointerToNorm(ev)
     if (!pt) return
-    hoverPt.value = pt
-    const drag = dragState.value
-    if (!drag) return
+    const target = opts.modelValue()[index]
+    if (!target) return
+    const orig = target.points.map((p) => ({ ...p }))
+    session = { kind: 'move', regionIndex: index, start: pt, orig }
+    capturePointer(ev.pointerId)
+  }
 
-    const current = opts.modelValue()
-    if (!current[drag.idx]) return
-
-    let updatedPts: Point[]
-    if (drag.kind === 'move') {
-      updatedPts = translatePolygon(drag.initial, pt.x - drag.origin.x, pt.y - drag.origin.y)
-    } else if (drag.isRect) {
-      updatedPts = resizeRectangle(current[drag.idx].points, drag.vertexIdx, pt)
-    } else {
-      updatedPts = moveVertex(current[drag.idx].points, drag.vertexIdx, pt)
-      if (polygonSelfIntersects(updatedPts)) {
-        drawWarning.value = '顶点位置会导致多边形边界交叉。'
-        return
-      }
-      drawWarning.value = null
+  function onHandlePointerDown(regionIndex: number, vertexIndex: number, ev: PointerLike): void {
+    if (ev.button !== 0 || !canDraw.value) return
+    ev.stopPropagation?.()
+    drawError.value = ''
+    selectedIdx.value = regionIndex
+    const target = opts.modelValue()[regionIndex]
+    if (!target) return
+    const orig = target.points.map((p) => ({ ...p }))
+    session = {
+      kind: 'vertex',
+      regionIndex,
+      vertexIndex,
+      isRect: isAxisAlignedRectangle(orig),
+      orig,
     }
-    opts.onUpdate(current.map((r, i) => (i === drag.idx ? { ...r, points: updatedPts } : r)))
+    capturePointer(ev.pointerId)
   }
 
-  function onStagePointerUp(): void {
-    dragState.value = null
-  }
-
-  function onStageContextMenu(ev: { preventDefault: () => void }): void {
+  function onSvgPointerMove(ev: PointerLike): void {
     if (!canDraw.value) return
-    if (tool.value === 'POLY' && draftPoly.value.length > 0) {
-      ev.preventDefault()
-      draftPoly.value = draftPoly.value.slice(0, -1)
+    const pt = pointerToNorm(ev)
+    if (!pt) return
+    hoverPoint.value = pt
+
+    if (!session) return
+    if (session.kind === 'rect-draw') {
+      draftPoints.value = rectanglePoints(session.start, pt)
       return
     }
-    if (tool.value === 'RECT' && rectStart.value) {
-      ev.preventDefault()
-      rectStart.value = null
+    if (session.kind === 'vertex') {
+      const updated = session.isRect
+        ? resizeRectangle(session.orig, session.vertexIndex, pt)
+        : moveVertex(session.orig, session.vertexIndex, pt)
+      liveEdit.value = { index: session.regionIndex, points: updated }
+      return
+    }
+    if (session.kind === 'move') {
+      liveEdit.value = {
+        index: session.regionIndex,
+        points: translatePolygon(session.orig, pt.x - session.start.x, pt.y - session.start.y),
+      }
     }
   }
 
-  function removeRegion(idx: number): void {
+  function onSvgPointerUp(ev: PointerLike): void {
+    if (!session) return
+    const active = session
+    session = null
+    releasePointer(ev.pointerId)
+
+    if (active.kind === 'rect-draw') {
+      const pt = pointerToNorm(ev) ?? hoverPoint.value
+      if (!pt) {
+        resetDraft()
+        return
+      }
+      const finalPoints = rectanglePoints(active.start, pt)
+      const widthSpan = Math.abs(finalPoints[1].x - finalPoints[0].x)
+      const heightSpan = Math.abs(finalPoints[2].y - finalPoints[0].y)
+      if (widthSpan < 0.01 || heightSpan < 0.01) {
+        resetDraft()
+        return
+      }
+      commitRegion(finalPoints)
+      return
+    }
+
+    if (liveEdit.value) {
+      const edited = liveEdit.value
+      liveEdit.value = null
+      if (!polygonValid(edited.points)) {
+        drawError.value = '边界不能交叉，已恢复原位置'
+        return
+      }
+      const next = opts.modelValue().map((r, i) =>
+        i === edited.index ? { ...r, points: edited.points } : r,
+      )
+      opts.onUpdate(next)
+    }
+  }
+
+  function onSvgDoubleClick(): void {
+    if (tool.value === 'POLYGON' && draftPoints.value.length >= 3) {
+      finishDraftPolygon()
+    }
+  }
+
+  function onSvgContextMenu(): void {
+    if (tool.value === 'POLYGON' && draftPoints.value.length > 0) {
+      undoDraftPoint()
+    } else if (session?.kind === 'rect-draw') {
+      resetDraft()
+    }
+  }
+
+  function toggleRegionType(index: number): void {
     if (opts.readonlyMessage()) return
-    opts.onUpdate(opts.modelValue().filter((_, i) => i !== idx))
-    if (selectedIdx.value === idx) selectedIdx.value = null
+    const next = opts.modelValue().map((r, i) =>
+      i === index
+        ? { ...r, type: r.type === 'INCLUDE' ? ('EXCLUDE' as const) : ('INCLUDE' as const) }
+        : r,
+    )
+    opts.onUpdate(next)
+    selectedIdx.value = index
+  }
+
+  function removeRegion(index: number): void {
+    if (opts.readonlyMessage()) return
+    const next = opts.modelValue().filter((_, i) => i !== index)
+    if (selectedIdx.value === index) selectedIdx.value = null
+    else if (selectedIdx.value !== null && selectedIdx.value > index) selectedIdx.value -= 1
+    opts.onUpdate(next)
   }
 
   function clearAll(): void {
-    cancelDrawing()
+    if (opts.readonlyMessage()) return
+    resetDraft()
     selectedIdx.value = null
+    drawError.value = ''
     opts.onUpdate([])
   }
 
   function onKeyDown(ev: { key: string; target: unknown; preventDefault: () => void }): void {
     if (!canDraw.value) return
     const tag = (ev.target as { tagName?: string } | null)?.tagName
-    if (tag === 'INPUT' || tag === 'TEXTAREA') return
-    if (ev.key === 'Escape') {
-      cancelDrawing()
-      selectedIdx.value = null
-    } else if (ev.key === 'Enter' && tool.value === 'POLY' && draftPoly.value.length >= 3) {
-      ev.preventDefault()
-      finishDraftPolygon()
-    } else if (ev.key === 'Backspace' || ev.key === 'Delete') {
-      if (tool.value === 'POLY' && draftPoly.value.length > 0) {
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return
+    if (tool.value === 'POLYGON' && draftPoints.value.length > 0) {
+      if (ev.key === 'Escape') {
+        resetDraft()
+        drawError.value = ''
+      } else if (ev.key === 'Backspace') {
         ev.preventDefault()
-        draftPoly.value = draftPoly.value.slice(0, -1)
-      } else if (selectedIdx.value !== null && opts.modelValue()[selectedIdx.value]) {
+        undoDraftPoint()
+      } else if (ev.key === 'Enter' && draftPoints.value.length >= 3) {
         ev.preventDefault()
-        removeRegion(selectedIdx.value)
+        finishDraftPolygon()
       }
+      return
+    }
+    if (ev.key === 'Escape') {
+      resetDraft()
+      selectedIdx.value = null
+    } else if (
+      (ev.key === 'Delete' || ev.key === 'Backspace') &&
+      selectedIdx.value !== null &&
+      opts.modelValue()[selectedIdx.value]
+    ) {
+      ev.preventDefault()
+      removeRegion(selectedIdx.value)
     }
   }
 
@@ -314,46 +478,55 @@ export function useRegionDrawing(opts: UseRegionDrawingOptions) {
     window.removeEventListener('keydown', onKeyDown)
   })
 
-  const hudText = computed(() => {
-    if (opts.viewMode.value === 'PREVIEW') return '预览模式 · 可点击「截取当前帧标注」'
-    if (opts.readonlyMessage()) return '只读展示'
+  const statusHint = computed(() => {
+    if (opts.readonlyMessage()) return opts.readonlyMessage()!
+    if (tool.value === 'POLYGON') {
+      if (draftPoints.value.length >= 3) {
+        return `已点 ${draftPoints.value.length} 个顶点 · 双击、按 Enter 或点击起点闭合，右键撤销`
+      }
+      return '依次点击画面添加多边形顶点（至少 3 个），右键可撤销上一点'
+    }
     if (tool.value === 'RECT') {
-      return rectStart.value ? '点击对角完成矩形' : '点击左上与右下角画矩形'
+      return opts.modelValue().length
+        ? '在画面上按住拖动即可画出矩形，点击标签可拖动或调角点'
+        : '在画面上按住拖动画出矩形区域；未画区域时默认分析全画面'
     }
-    if (tool.value === 'POLY') {
-      return draftPoly.value.length >= 3
-        ? `${draftPoly.value.length} 顶点 · 双击或 Enter 闭合`
-        : '点击添加顶点 (3~16点)'
-    }
-    return '拖动平移 / 拖顶点缩放 / Delete 删除'
+    return '拖动区域移动位置，拖动角点调整形状，按 Delete 删除选中区域'
   })
 
   return {
     tool,
     regionType,
     selectedIdx,
-    rectStart,
-    draftPoly,
-    hoverPt,
-    drawWarning,
+    draftPoints,
+    hoverPoint,
+    drawError,
     stageRef,
+    overlayRef,
     naturalSize,
     mediaBox,
     canDraw,
     svgBoxStyle,
-    previewRectPoints,
-    hudText,
-    pxX,
-    pxY,
-    pxAttr,
+    isNearFirstVertex,
+    statusHint,
+    toPx,
+    toSvgPoints,
+    displayPoints,
+    badgePosition,
+    resetDraft,
+    selectTool,
+    undoDraftPoint,
     finishDraftPolygon,
-    cancelDrawing,
-    onStagePointerDown,
-    onVertexPointerDown,
-    onStagePointerMove,
-    onStagePointerUp,
-    onStageContextMenu,
+    onSvgPointerDown,
+    onPolygonPointerDown,
+    onHandlePointerDown,
+    onSvgPointerMove,
+    onSvgPointerUp,
+    onSvgDoubleClick,
+    onSvgContextMenu,
+    toggleRegionType,
     removeRegion,
     clearAll,
+    measureStage,
   }
 }

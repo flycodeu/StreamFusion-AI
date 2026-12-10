@@ -104,7 +104,7 @@ onMounted(() => {
   <ElDrawer
     :model-value="true"
     :title="node.name"
-    size="min(760px, 95vw)"
+    size="min(960px, 94vw)"
     class="management-drawer"
     destroy-on-close
     @close="emit('close')"
@@ -273,7 +273,7 @@ onMounted(() => {
 
     <ElTabs v-model="activeTab" class="node-detail-tabs">
       <ElTabPane label="节点概览" name="overview">
-        <ElDescriptions :column="2" border class="node-detail-desc">
+        <ElDescriptions :column="2" border label-width="116px" class="node-detail-desc">
           <ElDescriptionsItem label="自报名称">
             {{ node.reportedName || '—' }}
           </ElDescriptionsItem>
@@ -362,13 +362,13 @@ onMounted(() => {
             size="small"
             style="width: 100%"
           >
-            <ElTableColumn prop="name" label="模型名称" min-width="140" />
-            <ElTableColumn label="模型编码" min-width="140">
+            <ElTableColumn prop="name" label="模型名称" min-width="160" show-overflow-tooltip />
+            <ElTableColumn label="模型编码" min-width="160" show-overflow-tooltip>
               <template #default="{ row }">
                 <span class="sf-mono">{{ row.code }}</span>
               </template>
             </ElTableColumn>
-            <ElTableColumn label="支持场景" min-width="180">
+            <ElTableColumn label="支持场景" min-width="220">
               <template #default="{ row }">
                 <div class="scenario-tags">
                   <ElTag v-for="sc in row.scenarios" :key="sc" size="small" effect="plain">

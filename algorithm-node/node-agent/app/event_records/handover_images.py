@@ -7,6 +7,7 @@ import os
 import re
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -15,6 +16,54 @@ from app.core.enums import ImageKind, ImageStorageState
 
 _UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+_SHANGHAI_TZ = timezone(timedelta(hours=8))
+_FORBIDDEN_SEGMENT_RE = re.compile(r'[/\\:*?"<>|%#\s\x00-\x1f\x7f]+')
+_SCENARIO_LABELS: dict[str, str] = {
+    "fire_detect": "火焰检测",
+    "smoke_detect": "烟雾检测",
+    "fire_smoke": "烟火检测",
+    "helmet_missing": "未戴安全帽",
+}
+
+
+def sanitize_key_segment(raw: str | None, *, max_len: int) -> str:
+    """Clean a single S3 object-key path segment so it is safe, readable, and bounded."""
+    if not raw:
+        return ""
+    cleaned = _FORBIDDEN_SEGMENT_RE.sub("_", str(raw).strip())
+    cleaned = re.sub(r"_+", "_", cleaned).strip("._")
+    if not cleaned or cleaned in {".", ".."}:
+        return ""
+    if len(cleaned) > max_len:
+        cleaned = cleaned[:max_len].strip("._")
+    if not cleaned or cleaned in {".", ".."}:
+        return ""
+    return cleaned
+
+
+def build_evidence_object_key(
+    *,
+    kind: str,
+    image_id: str,
+    observed_at: datetime,
+    task_folder: str,
+    scenario_label: str,
+) -> str:
+    """Build key: annotated|raw/{task_folder}/{yyyy-MM-dd}/{HHmmss}_{scene}_{short}.jpg."""
+    prefix = "raw" if kind == ImageKind.RAW_IMAGE else "annotated"
+    utc_dt = (
+        observed_at.replace(tzinfo=UTC)
+        if observed_at.tzinfo is None
+        else observed_at.astimezone(UTC)
+    )
+    local_dt = utc_dt.astimezone(_SHANGHAI_TZ)
+    date_folder = local_dt.strftime("%Y-%m-%d")
+    time_tag = local_dt.strftime("%H%M%S")
+    safe_task = sanitize_key_segment(task_folder, max_len=64) or "task"
+    scene_text = _SCENARIO_LABELS.get(scenario_label, scenario_label)
+    safe_scene = sanitize_key_segment(scene_text, max_len=32) or "event"
+    short_id = image_id.lower()[:8]
+    return f"{prefix}/{safe_task}/{date_folder}/{time_tag}_{safe_scene}_{short_id}.jpg"
 
 
 class EventHandoverError(ValueError):
@@ -78,6 +127,9 @@ def stage_images(
     delivery: dict[str, Any],
     event_id: str,
     *,
+    observed_at: datetime,
+    task_folder: str,
+    scenario_label: str,
     save_raw: bool,
     save_ann: bool,
     agent_staging_dir: Path,
@@ -112,7 +164,13 @@ def stage_images(
             image_id = str(entry.get("imageId") or "").lower()
             if not _UUID_RE.fullmatch(image_id):
                 raise EventHandoverError("invalid imageId UUID")
-            prefix = "raw" if kind == ImageKind.RAW_IMAGE else "annotated"
+            object_key = build_evidence_object_key(
+                kind=kind,
+                image_id=image_id,
+                observed_at=observed_at,
+                task_folder=task_folder,
+                scenario_label=scenario_label,
+            )
             dest_path = agent_dir / f"{image_id}.jpg"
             if (
                 kind == ImageKind.ANNOTATED_IMAGE
@@ -145,7 +203,7 @@ def stage_images(
                     "kind": kind,
                     "staging_path": str(dest_path)[:512],
                     "bucket": (bucket or "node-evidence")[:128],
-                    "object_key": f"{prefix}/{image_id}.jpg",
+                    "object_key": object_key,
                     "size_bytes": len(data),
                     "sha256": str(entry["sha256"]).lower(),
                     "storage_state": ImageStorageState.STAGED.value,
@@ -158,7 +216,6 @@ def stage_images(
             (ImageKind.ANNOTATED_IMAGE.value, save_ann),
         ):
             if enabled and expected_kind not in seen_kinds:
-                prefix = "raw" if expected_kind == ImageKind.RAW_IMAGE else "annotated"
                 reserved = delivery.get("reservedImages") or {}
                 missing_id = (
                     str(reserved.get(expected_kind) or "") if isinstance(reserved, dict) else ""
@@ -169,6 +226,13 @@ def stage_images(
                     not isinstance(reserved, dict) or missing_id != reserved.get(expected_kind)
                 ):
                     raise EventHandoverError("provisional capture requires a stable imageId")
+                object_key = build_evidence_object_key(
+                    kind=expected_kind,
+                    image_id=missing_id,
+                    observed_at=observed_at,
+                    task_folder=task_folder,
+                    scenario_label=scenario_label,
+                )
                 err = image_errors.get(expected_kind, "IMAGE_NOT_PRODUCED")[:512]
                 staged_records.append(
                     {
@@ -176,7 +240,7 @@ def stage_images(
                         "kind": expected_kind,
                         "staging_path": "",
                         "bucket": (bucket or "node-evidence")[:128],
-                        "object_key": f"{prefix}/{missing_id}.jpg",
+                        "object_key": object_key,
                         "size_bytes": 0,
                         "sha256": "",
                         "storage_state": ImageStorageState.CAPTURING.value

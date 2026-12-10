@@ -18,5 +18,6 @@ def spa_entry(request: HttpRequest, subpath: str = "") -> HttpResponse:
         )
     html = _INDEX_FILE.read_text(encoding="utf-8")
     response = HttpResponse(html, content_type="text/html; charset=utf-8")
-    response["Cache-Control"] = "no-cache"
+    response["Cache-Control"] = "no-store, no-cache, must-revalidate"
+    response["Pragma"] = "no-cache"
     return response

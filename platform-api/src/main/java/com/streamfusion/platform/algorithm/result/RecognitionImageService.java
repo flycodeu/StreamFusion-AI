@@ -2,6 +2,7 @@ package com.streamfusion.platform.algorithm.result;
 
 import com.streamfusion.platform.algorithm.result.mapper.RecognitionResultMapper;
 import com.streamfusion.platform.camera.scope.CameraAccessService;
+import com.streamfusion.platform.camera.scope.CameraAccessService.Actor;
 import com.streamfusion.platform.common.exception.BusinessException;
 import com.streamfusion.platform.common.exception.ErrorCode;
 import com.streamfusion.platform.storage.configuration.service.StorageConfigurationService;
@@ -25,7 +26,11 @@ public class RecognitionImageService {
     private final StorageS3Client s3;
 
     public ResponseEntity<byte[]> image(UUID eventId) {
-        var row = mapper.image(access.visibility(access.readActor()), eventId.toString());
+        return image(eventId, access.readActor());
+    }
+
+    public ResponseEntity<byte[]> image(UUID eventId, Actor actor) {
+        var row = mapper.image(access.visibility(actor), eventId.toString());
         if (row == null) throw BusinessException.error(ErrorCode.NOT_FOUND);
         if ("EXPIRED".equals(row.annotatedState()))
             return ResponseEntity.status(410).cacheControl(CacheControl.noStore()).build();
@@ -34,7 +39,7 @@ public class RecognitionImageService {
         if (row.storageInstanceId() == null
                 || row.bucket() == null
                 || row.evidenceRef() == null
-                || !("annotated/" + row.evidenceRef() + ".jpg").equals(row.objectKey())
+                || !ResultObjectKeys.isValidAnnotatedKey(row.objectKey(), row.evidenceRef())
                 || row.imageSha256() == null
                 || row.imageSizeBytes() == null
                 || row.imageSizeBytes() < 3

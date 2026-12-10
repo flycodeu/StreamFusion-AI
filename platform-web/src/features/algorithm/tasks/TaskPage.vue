@@ -7,9 +7,6 @@ import {
   ElButton,
   ElCheckbox,
   ElDialog,
-  ElDropdown,
-  ElDropdownItem,
-  ElDropdownMenu,
   ElEmpty,
   ElFormItem,
   ElIcon,
@@ -24,7 +21,6 @@ import {
   vLoading,
 } from 'element-plus'
 import {
-  ArrowDown,
   Document,
   Grid,
   List,
@@ -113,6 +109,14 @@ function canLivePreview(row: Task) {
   )
 }
 
+function previewLabel(row: Task) {
+  return canLivePreview(row) ? '检测预览' : previewPath.value ? '原始预览' : undefined
+}
+
+function previewButtonType(row: Task): 'danger' | 'primary' {
+  return canLivePreview(row) ? 'danger' : 'primary'
+}
+
 function openTaskPreview(row: Task) {
   if (canLivePreview(row)) liveTask.value = row
   else openCameraPreview(row)
@@ -121,7 +125,6 @@ function openTaskPreview(row: Task) {
 const error = ref<unknown>()
 const busy = ref(false)
 const edit = ref(false)
-const copyMode = ref(false)
 const initial = ref<TaskDetailPayload>()
 
 const detailOpen = ref(false)
@@ -233,10 +236,9 @@ async function perform(fn: () => Promise<void>) {
   }
 }
 
-async function openEditor(t?: Task, duplicate = false) {
+async function openEditor(t?: Task) {
   await perform(async () => {
     initial.value = t ? await api.detail(t.id) : undefined
-    copyMode.value = duplicate
     detailOpen.value = false
     edit.value = true
   })
@@ -365,14 +367,6 @@ function openResults(t?: Task) {
   resultsTask.value = t ? { id: t.id, name: t.name } : null
   resultsMounted.value = true
   resultsOpen.value = true
-}
-
-function handleMoreCommand(t: Task, cmd: string) {
-  if (cmd === 'copy') void openEditor(t, true)
-  else if (cmd === 'results') openResults(t)
-  else if (cmd === 'preview') openCameraPreview(t)
-  else if (cmd === 'live') openTaskPreview(t)
-  else if (cmd === 'delete') void act(t, 'delete')
 }
 
 function actualDotTone(state: string): string {
@@ -512,7 +506,10 @@ onBeforeUnmount(() => clearInterval(timer))
         :refresh-key="treeRevision"
         @update:model-value="selectScope"
       />
-      <TablePanel :initial-loading="viewMode === 'table' && initialCardLoading">
+      <TablePanel
+        class="task-table-panel"
+        :initial-loading="viewMode === 'table' && initialCardLoading"
+      >
         <template #actions>
           <ElButton type="primary" :icon="Plus" @click="openEditor()">新增任务</ElButton>
           <ElButton :icon="Document" @click="openResults()">检测结果</ElButton>
@@ -710,42 +707,24 @@ onBeforeUnmount(() => clearInterval(timer))
                     启动
                   </ElButton>
                   <span v-else class="draft-hint">草稿待发布</span>
-                </div>
-
-                <div class="task-card__foot-right">
                   <ElButton
-                    v-if="canLivePreview(row) || previewPath"
-                    link
+                    v-if="previewLabel(row)"
+                    size="small"
+                    :type="previewButtonType(row)"
+                    plain
                     :disabled="busy"
                     @click="openTaskPreview(row)"
                   >
-                    {{ canLivePreview(row) ? '带框预览' : '相机预览' }}
+                    {{ previewLabel(row) }}
                   </ElButton>
+                </div>
+
+                <div class="task-card__foot-right">
                   <ElButton link type="primary" :disabled="busy" @click="openEditor(row)">
                     编辑
                   </ElButton>
                   <ElButton link :disabled="busy" @click="inspect(row)">详情</ElButton>
-                  <ElDropdown
-                    trigger="click"
-                    @command="(cmd: string) => handleMoreCommand(row, cmd)"
-                  >
-                    <ElButton link class="more-action-btn">
-                      更多
-                      <ElIcon class="more-action-icon"><ArrowDown /></ElIcon>
-                    </ElButton>
-                    <template #dropdown>
-                      <ElDropdownMenu>
-                        <ElDropdownItem v-if="canLivePreview(row) && previewPath" command="preview"
-                          >相机预览</ElDropdownItem
-                        >
-                        <ElDropdownItem command="copy">复制新建</ElDropdownItem>
-                        <ElDropdownItem command="results">查看检测结果</ElDropdownItem>
-                        <ElDropdownItem command="delete" divided class="danger-menu-item">
-                          删除任务
-                        </ElDropdownItem>
-                      </ElDropdownMenu>
-                    </template>
-                  </ElDropdown>
+                  <ElButton link :disabled="busy" @click="openResults(row)">结果</ElButton>
                 </div>
               </footer>
             </article>
@@ -848,7 +827,7 @@ onBeforeUnmount(() => clearInterval(timer))
 
           <ElTableColumn
             label="操作"
-            min-width="215"
+            min-width="310"
             class-name="table-actions-column"
             :resizable="false"
           >
@@ -872,33 +851,21 @@ onBeforeUnmount(() => clearInterval(timer))
                 >
                   启动
                 </ElButton>
+                <ElButton
+                  v-if="previewLabel(row as Task)"
+                  size="small"
+                  :type="previewButtonType(row as Task)"
+                  plain
+                  :disabled="busy"
+                  @click="openTaskPreview(row as Task)"
+                >
+                  {{ previewLabel(row as Task) }}
+                </ElButton>
                 <ElButton link type="primary" :disabled="busy" @click="openEditor(row as Task)">
                   编辑
                 </ElButton>
                 <ElButton link :disabled="busy" @click="inspect(row as Task)">详情</ElButton>
-
-                <ElDropdown
-                  trigger="click"
-                  @command="(cmd: string) => handleMoreCommand(row as Task, cmd)"
-                >
-                  <ElButton link class="more-action-btn">
-                    更多
-                    <ElIcon class="more-action-icon"><ArrowDown /></ElIcon>
-                  </ElButton>
-                  <template #dropdown>
-                    <ElDropdownMenu>
-                      <ElDropdownItem v-if="canLivePreview(row as Task)" command="live"
-                        >带框预览</ElDropdownItem
-                      >
-                      <ElDropdownItem v-if="previewPath" command="preview">相机预览</ElDropdownItem>
-                      <ElDropdownItem command="copy">复制新建</ElDropdownItem>
-                      <ElDropdownItem command="results">查看检测结果</ElDropdownItem>
-                      <ElDropdownItem command="delete" divided class="danger-menu-item">
-                        删除任务
-                      </ElDropdownItem>
-                    </ElDropdownMenu>
-                  </template>
-                </ElDropdown>
+                <ElButton link :disabled="busy" @click="openResults(row as Task)">结果</ElButton>
               </TableActions>
             </template>
           </ElTableColumn>
@@ -930,7 +897,6 @@ onBeforeUnmount(() => clearInterval(timer))
     >
       <TaskEditor
         :initial="initial"
-        :copy="copyMode"
         @cancel="
           () => {
             edit = false
@@ -955,12 +921,12 @@ onBeforeUnmount(() => clearInterval(timer))
       :versions="detailVersions"
       :nodes="detailNodes"
       :loading="busy"
-      :can-preview="Boolean(previewPath)"
-      :can-live-preview="detailInfo ? canLivePreview(detailInfo.task) : false"
+      :preview-label="detailInfo && previewLabel(detailInfo.task)"
       :error="error"
       @refresh="detailInfo && inspect(detailInfo.task)"
       @edit="(t) => openEditor(t)"
       @toggle-run="(t, op) => act(t, op)"
+      @remove="act($event, 'delete')"
       @open-results="(t) => openResults(t)"
       @preview="openTaskPreview"
     />
@@ -983,6 +949,11 @@ onBeforeUnmount(() => clearInterval(timer))
   grid-template-columns: minmax(190px, 240px) minmax(0, 1fr);
   align-items: start;
   gap: 14px;
+}
+
+.task-table-panel {
+  container-type: inline-size;
+  padding-inline: 12px;
 }
 
 @media (max-width: 900px) {
@@ -1111,9 +1082,21 @@ onBeforeUnmount(() => clearInterval(timer))
 /* Card Grid */
 .task-card-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 316px), 1fr));
-  gap: 16px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
   min-height: 120px;
+}
+
+@container (max-width: 840px) {
+  .task-card-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@container (max-width: 560px) {
+  .task-card-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .task-empty-wrap {
@@ -1124,7 +1107,7 @@ onBeforeUnmount(() => clearInterval(timer))
   display: flex;
   flex-direction: column;
   gap: 12px;
-  padding: 16px;
+  padding: 12px;
   border-radius: var(--sf-radius-lg);
   background: var(--sf-surface);
   border: 1px solid var(--sf-border);
@@ -1276,15 +1259,26 @@ onBeforeUnmount(() => clearInterval(timer))
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  flex-wrap: nowrap;
+  gap: 6px;
   margin-top: auto;
-  padding-top: 12px;
+  padding-top: 10px;
   border-top: 1px solid var(--sf-border-light);
 }
 
 .task-card__foot-left {
   display: inline-flex;
   align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.task-card__foot-left :deep(.el-button + .el-button) {
+  margin-left: 0;
+}
+
+.task-card__foot-left :deep(.el-button--small) {
+  padding: 4px 8px;
 }
 
 .draft-hint {
@@ -1295,11 +1289,25 @@ onBeforeUnmount(() => clearInterval(timer))
 .task-card__foot-right {
   display: inline-flex;
   align-items: center;
-  gap: 10px;
+  justify-content: flex-end;
+  gap: 6px;
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .task-card__foot-right :deep(.el-button + .el-button) {
   margin-left: 0;
+}
+
+.task-card__foot-right :deep(.el-button.is-link) {
+  padding: 2px;
+  font-size: 13px;
+}
+
+@container (max-width: 340px) {
+  .task-card__foot {
+    flex-wrap: wrap;
+  }
 }
 
 /* Card Loading Skeleton */
@@ -1419,29 +1427,11 @@ onBeforeUnmount(() => clearInterval(timer))
   gap: 6px;
 }
 
-.more-action-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-}
-
-.more-action-icon {
-  font-size: 12px;
-}
-
-:deep(.danger-menu-item) {
-  color: var(--sf-danger);
-}
-
 @media (max-width: 680px) {
   .task-filter-input,
   .task-filter-select,
   .task-filter-select--wide {
     width: 100%;
-  }
-
-  .task-card-grid {
-    grid-template-columns: minmax(0, 1fr);
   }
 }
 </style>

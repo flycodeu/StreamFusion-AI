@@ -3,36 +3,24 @@ import { computed, onMounted, ref, watch } from 'vue'
 import {
   ElButton,
   ElDatePicker,
-  ElEmpty,
   ElFormItem,
+  ElImageViewer,
   ElInput,
   ElOption,
   ElSelect,
-  ElTable,
-  ElTableColumn,
-  vLoading,
 } from 'element-plus'
 import FilterBar from '../../../components/ui/FilterBar.vue'
 import TablePanel from '../../../components/table/TablePanel.vue'
 import StandardPagination from '../../../components/table/StandardPagination.vue'
 import RequestError from '../../../components/feedback/RequestError.vue'
 import { useAsyncLoader } from '../../../composables/useAsyncLoader'
-import { formatDateTime } from '../../../utils/dateTime'
 import { sessionState } from '../../../session/state'
 import { searchResults } from './api'
-import {
-  allVisible,
-  evidenceLabels,
-  recentWeek,
-  resultType,
-  score,
-  type ResultQuery,
-  type ResultRow,
-} from './model'
-import { useThumbnailDirective } from './thumbnail'
+import { allVisible, evidenceLabels, recentWeek, type ResultQuery, type ResultRow } from './model'
 import ResultOptionSelect from './ResultOptionSelect.vue'
 import ResultScopeTree from './ResultScopeTree.vue'
 import ResultDetail from './ResultDetail.vue'
+import ResultTable from './ResultTable.vue'
 
 const defaults = () => ({
   range: recentWeek(),
@@ -51,9 +39,8 @@ const size = ref(20)
 const total = ref(0)
 const rows = ref<ResultRow[]>([])
 const opened = ref<string | null>(null)
+const previewImageUrl = ref<string | null>(null)
 const treeVersion = ref(0)
-const failures = ref(new Set<string>())
-const vThumbnail = useThumbnailDirective()
 const { loading, error, run } = useAsyncLoader()
 const applied = ref(defaults())
 const query = computed<ResultQuery>(() => {
@@ -75,7 +62,6 @@ const query = computed<ResultQuery>(() => {
 
 function load() {
   rows.value = []
-  failures.value.clear()
   return run(
     () => searchResults(query.value),
     (result) => {
@@ -112,6 +98,7 @@ watch(
   () => sessionState.epoch,
   () => {
     opened.value = null
+    previewImageUrl.value = null
     reset()
   },
 )
@@ -132,7 +119,7 @@ onMounted(load)
             end-placeholder="结束日期"
             :clearable="false"
         /></ElFormItem>
-        <ElFormItem label="事件类型"
+        <ElFormItem label="异常类型"
           ><ResultOptionSelect
             v-model="filters.reasonCode"
             kind="REASON"
@@ -180,57 +167,14 @@ onMounted(load)
       </FilterBar>
       <RequestError v-if="error" :error="error" />
       <TablePanel>
-        <ElTable v-loading="loading" :data="rows" row-key="eventId" border>
-          <template #empty
-            ><ElEmpty
-              :image-size="54"
-              :description="error ? '结果读取失败' : '当前范围内没有识别结果'"
-          /></template>
-          <ElTableColumn label="标注图" width="112">
-            <template #default="{ row }"
-              ><button
-                v-if="row.annotatedImageUrl && !failures.has(row.eventId)"
-                class="thumb"
-                type="button"
-                :aria-label="'查看标注图 ' + row.cameraName"
-                @click="opened = row.eventId"
-              >
-                <img
-                  v-thumbnail="row.annotatedImageUrl"
-                  alt="标注图"
-                  @error="failures.add(row.eventId)"
-                /></button
-              ><span v-else class="muted">{{
-                failures.has(row.eventId)
-                  ? '读取失败'
-                  : (evidenceLabels[row.annotatedState] ?? row.annotatedState)
-              }}</span></template
-            >
-          </ElTableColumn>
-          <ElTableColumn label="发生时间" min-width="150"
-            ><template #default="{ row }">{{
-              formatDateTime(row.observedAt)
-            }}</template></ElTableColumn
-          >
-          <ElTableColumn prop="cameraName" label="相机" min-width="125" show-overflow-tooltip />
-          <ElTableColumn prop="taskName" label="任务" min-width="140" show-overflow-tooltip />
-          <ElTableColumn label="场景 / 识别类型" min-width="145"
-            ><template #default="{ row }"
-              >{{ row.scenarioName }}
-              <div v-if="row.reasonCode" class="muted">
-                {{ resultType(row.reasonCode, row.reasonCode) }}
-              </div></template
-            ></ElTableColumn
-          >
-          <ElTableColumn label="置信度" width="92"
-            ><template #default="{ row }">{{ score(row.confidence) }}</template></ElTableColumn
-          >
-          <ElTableColumn label="操作" fixed="right" width="72"
-            ><template #default="{ row }"
-              ><ElButton link type="primary" @click="opened = row.eventId">详情</ElButton></template
-            ></ElTableColumn
-          >
-        </ElTable>
+        <ResultTable
+          :rows="rows"
+          :loading="loading"
+          :empty-text="error ? '结果读取失败' : '当前范围内没有识别结果'"
+          show-details
+          @open-image="previewImageUrl = $event.annotatedImageUrl"
+          @open-detail="opened = $event.eventId"
+        />
         <template #footer
           ><StandardPagination
             v-model:page="page"
@@ -241,6 +185,13 @@ onMounted(load)
       </TablePanel>
     </div>
     <ResultDetail v-if="opened" :event-id="opened" @close="opened = null" />
+    <ElImageViewer
+      v-if="previewImageUrl"
+      :url-list="[previewImageUrl]"
+      teleported
+      hide-on-click-modal
+      @close="previewImageUrl = null"
+    />
   </section>
 </template>
 <style scoped>
@@ -261,27 +212,6 @@ onMounted(load)
 .results-main :deep(.el-date-editor--daterange) {
   max-width: 100%;
   width: 255px;
-}
-.thumb {
-  display: block;
-  padding: 0;
-  border: 0;
-  background: var(--sf-surface-muted);
-  border-radius: 4px;
-  cursor: zoom-in;
-  width: 86px;
-  height: 52px;
-  overflow: hidden;
-}
-.thumb img {
-  display: block;
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
-}
-.muted {
-  color: var(--el-text-color-secondary);
-  font-size: 12px;
 }
 @media (max-width: 860px) {
   .results-page {

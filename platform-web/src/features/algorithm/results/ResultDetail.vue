@@ -1,6 +1,13 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
-import { ElButton, ElDescriptions, ElDescriptionsItem, ElDrawer, ElSkeleton } from 'element-plus'
+import {
+  ElButton,
+  ElDescriptions,
+  ElDescriptionsItem,
+  ElDrawer,
+  ElImageViewer,
+  ElSkeleton,
+} from 'element-plus'
 import JsonInspector from '../../../components/feedback/JsonInspector.vue'
 import RequestError from '../../../components/feedback/RequestError.vue'
 import { useAsyncLoader } from '../../../composables/useAsyncLoader'
@@ -13,10 +20,12 @@ const emit = defineEmits<{ close: [] }>()
 const data = ref<ResultDetail | null>(null)
 const imageFailed = ref(false)
 const imageKey = ref(0)
+const previewOpen = ref(false)
 const { loading, error, run } = useAsyncLoader()
 function load() {
   data.value = null
   imageFailed.value = false
+  previewOpen.value = false
   imageKey.value++
   return run(
     () => getResult(props.eventId),
@@ -46,6 +55,8 @@ watch(() => props.eventId, load, { immediate: true })
           :key="imageKey"
           :src="data.annotatedImageUrl"
           alt="事件标注大图"
+          class="detail-image__zoomable"
+          @click="previewOpen = true"
           @error="imageFailed = true"
         />
         <span v-else>{{
@@ -60,7 +71,7 @@ watch(() => props.eventId, load, { immediate: true })
         >
       </div>
       <ElDescriptions border :column="2">
-        <ElDescriptionsItem label="识别类型">{{
+        <ElDescriptionsItem label="异常类型">{{
           resultType(data.reasonCode, data.scenarioName)
         }}</ElDescriptionsItem>
         <ElDescriptionsItem label="置信度">{{ score(data.confidence) }}</ElDescriptionsItem>
@@ -69,13 +80,19 @@ watch(() => props.eventId, load, { immediate: true })
         }}</ElDescriptionsItem>
         <ElDescriptionsItem label="相机">{{ data.cameraName }}</ElDescriptionsItem>
         <ElDescriptionsItem label="任务">{{ data.taskName }}</ElDescriptionsItem>
-        <ElDescriptionsItem label="场景">{{ data.scenarioName }}</ElDescriptionsItem>
       </ElDescriptions>
       <details class="advanced-info">
         <summary>高级信息</summary>
         <JsonInspector :value="data" :initially-expanded="false" />
       </details>
     </template>
+    <ElImageViewer
+      v-if="previewOpen && data?.annotatedImageUrl && !imageFailed"
+      :url-list="[data.annotatedImageUrl]"
+      teleported
+      hide-on-click-modal
+      @close="previewOpen = false"
+    />
   </ElDrawer>
 </template>
 <style scoped>
@@ -94,6 +111,9 @@ watch(() => props.eventId, load, { immediate: true })
   max-width: 100%;
   max-height: 50vh;
   object-fit: contain;
+}
+.detail-image__zoomable {
+  cursor: zoom-in;
 }
 :deep(.el-descriptions__content) {
   overflow-wrap: anywhere;

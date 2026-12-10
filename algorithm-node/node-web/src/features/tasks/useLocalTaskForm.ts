@@ -1,4 +1,4 @@
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { errorText, requestJson, uploadFormFile } from '../../api/client'
 import {
   defaultBinding,
@@ -9,12 +9,14 @@ import {
   previewResolutionPresets,
   resolutionPresetKey,
   resolutionPresets,
+  scenarioNameOnly,
   type CatalogResponse,
   type LocalScenarioBinding,
   type LocalTaskConfig,
   type LocalTaskItem,
   type ProbeResult,
   type Region,
+  type ScheduleConfig,
 } from './localTypes'
 
 interface UploadResponse {
@@ -24,6 +26,10 @@ interface UploadResponse {
   videoUrl?: string | null
   probe: ProbeResult | null
   probeWarning?: string | null
+}
+
+interface FocusableInput {
+  focus?: () => void
 }
 
 export function useLocalTaskForm(
@@ -39,6 +45,7 @@ export function useLocalTaskForm(
   const config = ref<LocalTaskConfig>(defaultLocalConfig())
   const probeResult = ref<ProbeResult | null>(null)
   const probing = ref(false)
+  const probeError = ref('')
   const uploading = ref(false)
   const saving = ref(false)
   const formError = ref('')
@@ -46,10 +53,27 @@ export function useLocalTaskForm(
   const activeTab = ref<'scenarios' | 'schedule' | 'more'>('scenarios')
   const expandedId = ref<string | null>(null)
   const canvasScope = ref('')
+  const canvasHighlight = ref(false)
   const customResolutionMode = ref(false)
   const fileInputRef = ref<HTMLInputElement | null>(null)
+  const sourceInputRef = ref<FocusableInput | null>(null)
+
+  let probeSeq = 0
+  let highlightTimer: ReturnType<typeof setTimeout> | null = null
 
   const scenarioOptions = computed(() => localScenarioOptions(props.catalog.scenarios))
+
+  const scenarioBindingCounts = computed<Record<string, number>>(() => {
+    const counts: Record<string, number> = {}
+    for (const b of config.value.scenarios) {
+      counts[b.scenarioCode] = (counts[b.scenarioCode] ?? 0) + 1
+    }
+    return counts
+  })
+
+  const hasScenarioAlerts = computed(() =>
+    config.value.scenarios.some((b) => b.regionMode === 'CUSTOM' && b.regions.length === 0),
+  )
 
   const resolutionKey = computed<string>({
     get: () =>
@@ -141,7 +165,7 @@ export function useLocalTaskForm(
       { value: '', label: '共用区域' },
       ...custom.map((b) => ({
         value: b.taskScenarioId,
-        label: `单独：${b.scenarioName || b.scenarioCode}`,
+        label: `单独：${scenarioNameOnly(b.scenarioCode)}`,
       })),
     ]
   })
@@ -149,13 +173,19 @@ export function useLocalTaskForm(
   const canvasReadonlyMessage = computed(() => {
     if (!targetScenario.value) return ''
     if (targetScenario.value.regionMode === 'FULL') {
-      return '该场景已设为「全画面检测」，如需单独框选请先在右侧切换为「单独画区」。'
+      return '该场景已设为「全画面」，如需单独框选请先在右侧切换为「单独画区」。'
     }
     if (targetScenario.value.regionMode === 'INHERIT') {
       return '该场景当前跟随「共用区域」，请切回「共用区域」编辑，或切换为「单独画区」。'
     }
     return ''
   })
+
+  function scheduleModeLabel(mode: ScheduleConfig['mode']): string {
+    if (mode === 'PATROL') return '定时轮巡'
+    if (mode === 'INTERVAL') return '定点巡检'
+    return '实时监控'
+  }
 
   function suggestAutoName(): string {
     const rawSrc = sourceUrl.value.trim()
@@ -166,14 +196,65 @@ export function useLocalTaskForm(
     }
     const firstScene = config.value.scenarios[0]
     if (firstScene) {
-      return (firstScene.scenarioName || firstScene.scenarioCode).slice(0, 128)
+      return scenarioNameOnly(firstScene.scenarioCode).slice(0, 128)
     }
     return '本地分析任务'
+  }
+
+  function triggerCanvasHighlight(): void {
+    canvasHighlight.value = true
+    if (highlightTimer) clearTimeout(highlightTimer)
+    highlightTimer = setTimeout(() => {
+      canvasHighlight.value = false
+      highlightTimer = null
+    }, 900)
+  }
+
+  async function runProbe(options?: { silentMissing?: boolean }): Promise<void> {
+    const url = sourceUrl.value.trim()
+    if (!url && !props.editingTask) {
+      if (!options?.silentMissing) {
+        formError.value =
+          sourceMode.value === 'UPLOAD'
+            ? '请先选择并上传视频文件再抓帧。'
+            : '请先填写 RTSP 地址或本地视频文件路径再探测画面。'
+      }
+      return
+    }
+    const seq = ++probeSeq
+    probing.value = true
+    probeError.value = ''
+    formError.value = ''
+    formNotice.value = ''
+    try {
+      const body = url ? { sourceUrl: url } : { taskId: props.editingTask?.id }
+      const res = await requestJson<ProbeResult>('/node/api/local-tasks/probe/', {
+        method: 'POST',
+        body,
+      })
+      if (seq !== probeSeq) return
+      probeResult.value = res
+      if (!res.isFile || (url && !uploadedInfo.value)) {
+        activeVideoUrl.value = null
+      }
+      config.value.referenceFrame = { width: res.width, height: res.height }
+      config.value.sourceResolution = { width: res.width, height: res.height }
+    } catch (err) {
+      if (seq !== probeSeq) return
+      probeError.value = errorText(err, '视频源探测失败，请检查地址、网络或编码格式')
+    } finally {
+      if (seq === probeSeq) {
+        probing.value = false
+      }
+    }
   }
 
   watch(
     () => props.editingTask,
     (task) => {
+      probeSeq += 1
+      probing.value = false
+      probeError.value = ''
       formError.value = ''
       formNotice.value = ''
       probeResult.value = null
@@ -187,6 +268,9 @@ export function useLocalTaskForm(
         sourceUrl.value = ''
         activeVideoUrl.value = task.videoUrl ?? null
         config.value = hydrateLocalConfig(task.config, scenarioOptions.value[0])
+        if (!task.videoUrl) {
+          void runProbe({ silentMissing: true })
+        }
       } else {
         sourceMode.value = 'RTSP'
         sourceUrl.value = ''
@@ -196,7 +280,7 @@ export function useLocalTaskForm(
         name.value = suggestAutoName()
       }
       customResolutionMode.value = resolutionPresetKey(config.value.inferenceResolution) === 'CUSTOM'
-      expandedId.value = config.value.scenarios[0]?.taskScenarioId ?? null
+      expandedId.value = null
     },
     { immediate: true },
   )
@@ -210,6 +294,14 @@ export function useLocalTaskForm(
     },
   )
 
+  watch(sourceMode, (next, prev) => {
+    probeError.value = ''
+    if (prev && next !== prev && next === 'RTSP') {
+      activeVideoUrl.value = null
+      uploadedInfo.value = null
+    }
+  })
+
   watch(
     () => config.value.preview.annotatedMode,
     (mode) => {
@@ -217,11 +309,20 @@ export function useLocalTaskForm(
     },
   )
 
-  function addBinding(): void {
+  onBeforeUnmount(() => {
+    probeSeq += 1
+    if (highlightTimer) {
+      clearTimeout(highlightTimer)
+      highlightTimer = null
+    }
+  })
+
+  function addScenarioByCode(code?: string): void {
     if (config.value.scenarios.length >= 32) return
+    const targetCode = code || scenarioOptions.value[0]
     const nextId = nextBindingId(config.value.scenarios)
     const next = defaultBinding(
-      scenarioOptions.value[0],
+      targetCode,
       null,
       config.value.scenarios.length + 1,
       config.value.scenarios,
@@ -232,14 +333,14 @@ export function useLocalTaskForm(
   }
 
   function removeBinding(idx: number): void {
-    if (config.value.scenarios.length <= 1) return
     const removed = config.value.scenarios[idx]
+    if (!removed) return
     config.value.scenarios.splice(idx, 1)
     if (canvasScope.value === removed.taskScenarioId) {
       canvasScope.value = ''
     }
     if (expandedId.value === removed.taskScenarioId) {
-      expandedId.value = config.value.scenarios[0]?.taskScenarioId ?? null
+      expandedId.value = null
     }
   }
 
@@ -250,9 +351,15 @@ export function useLocalTaskForm(
     binding.regionMode = mode
     if (mode === 'CUSTOM') {
       canvasScope.value = binding.taskScenarioId
+      triggerCanvasHighlight()
     } else if (canvasScope.value === binding.taskScenarioId) {
       canvasScope.value = ''
     }
+  }
+
+  function focusScenarioCanvas(binding: LocalScenarioBinding): void {
+    canvasScope.value = binding.taskScenarioId
+    triggerCanvasHighlight()
   }
 
   function formatBytes(bytes: number): string {
@@ -264,6 +371,14 @@ export function useLocalTaskForm(
     fileInputRef.value?.click()
   }
 
+  function handlePickSource(): void {
+    if (sourceMode.value === 'UPLOAD') {
+      triggerFileSelect()
+      return
+    }
+    sourceInputRef.value?.focus?.()
+  }
+
   async function handleFilePicked(ev: { target: unknown }): Promise<void> {
     const input = ev.target as HTMLInputElement | null
     const file = input?.files?.[0]
@@ -271,6 +386,7 @@ export function useLocalTaskForm(
     uploading.value = true
     formError.value = ''
     formNotice.value = ''
+    probeError.value = ''
     try {
       const res = await uploadFormFile<UploadResponse>('/node/api/local-tasks/upload/', file)
       sourceUrl.value = res.filePath
@@ -294,47 +410,6 @@ export function useLocalTaskForm(
     }
   }
 
-  async function runProbe(): Promise<void> {
-    const url = sourceUrl.value.trim()
-    if (!url && !props.editingTask) {
-      formError.value =
-        sourceMode.value === 'UPLOAD'
-          ? '请先选择并上传视频文件再抓帧。'
-          : '请先填写 RTSP 地址或本地视频文件路径再测试。'
-      return
-    }
-    probing.value = true
-    formError.value = ''
-    formNotice.value = ''
-    try {
-      const body = url ? { sourceUrl: url } : { taskId: props.editingTask?.id }
-      const res = await requestJson<ProbeResult>('/node/api/local-tasks/probe/', {
-        method: 'POST',
-        body,
-      })
-      probeResult.value = res
-      config.value.referenceFrame = { width: res.width, height: res.height }
-      config.value.sourceResolution = { width: res.width, height: res.height }
-    } catch (err) {
-      formError.value = errorText(err, '视频源探测失败')
-    } finally {
-      probing.value = false
-    }
-  }
-
-  function handleCanvasCapture(payload: { dataUrl: string; width: number; height: number }): void {
-    probeResult.value = {
-      width: payload.width,
-      height: payload.height,
-      codec: probeResult.value?.codec ?? 'video',
-      fps: probeResult.value?.fps ?? null,
-      isFile: true,
-      imageDataUrl: payload.dataUrl,
-    }
-    config.value.referenceFrame = { width: payload.width, height: payload.height }
-    config.value.sourceResolution = { width: payload.width, height: payload.height }
-  }
-
   async function submit(startImmediately: boolean): Promise<void> {
     formError.value = ''
     if (!name.value.trim()) {
@@ -344,6 +419,10 @@ export function useLocalTaskForm(
     if (!props.editingTask && !sourceUrl.value.trim()) {
       formError.value =
         sourceMode.value === 'UPLOAD' ? '请先上传视频文件。' : '请填写 RTSP 地址或本地视频文件路径。'
+      return
+    }
+    if (!config.value.scenarios.length) {
+      formError.value = '请至少添加一个检测场景。'
       return
     }
     const seenBindingIds = new Set<string>()
@@ -417,6 +496,7 @@ export function useLocalTaskForm(
     config,
     probeResult,
     probing,
+    probeError,
     uploading,
     saving,
     formError,
@@ -424,9 +504,13 @@ export function useLocalTaskForm(
     activeTab,
     expandedId,
     canvasScope,
+    canvasHighlight,
     customResolutionMode,
     fileInputRef,
+    sourceInputRef,
     scenarioOptions,
+    scenarioBindingCounts,
+    hasScenarioAlerts,
     resolutionKey,
     previewResKey,
     sourceReady,
@@ -435,16 +519,18 @@ export function useLocalTaskForm(
     referenceRegions,
     scopeOptions,
     canvasReadonlyMessage,
+    scheduleModeLabel,
     updateCustomWidth,
     updateCustomHeight,
-    addBinding,
+    addScenarioByCode,
     removeBinding,
     setScenarioRegionMode,
+    focusScenarioCanvas,
     formatBytes,
     triggerFileSelect,
+    handlePickSource,
     handleFilePicked,
     runProbe,
-    handleCanvasCapture,
     submit,
   }
 }

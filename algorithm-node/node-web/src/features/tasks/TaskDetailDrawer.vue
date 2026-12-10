@@ -36,9 +36,6 @@ const emit = defineEmits<{
         <ElDescriptionsItem label="来源">
           {{ row.origin === 'LOCAL' ? '节点本地任务' : '平台下发任务' }}
         </ElDescriptionsItem>
-        <ElDescriptionsItem label="任务版本">
-          <span class="sf-mono">{{ row.taskId }} · v{{ row.version }}</span>
-        </ElDescriptionsItem>
         <ElDescriptionsItem label="视频源" :span="2">
           <span class="sf-mono">{{ row.sourceDisplay }}</span>
         </ElDescriptionsItem>
@@ -48,38 +45,49 @@ const emit = defineEmits<{
             {{ runStateLabel(row.actualState, row.phase) }}
           </ElTag>
         </ElDescriptionsItem>
-        <ElDescriptionsItem label="运行阶段 / PID">
-          <span class="sf-mono">
-            {{ row.phase || '—' }}
-            <template v-if="row.workerPid"> · PID {{ row.workerPid }}</template>
-          </span>
-        </ElDescriptionsItem>
-        <ElDescriptionsItem label="运行 ID">
-          <span class="sf-mono">{{ row.runId || '—' }}</span>
-        </ElDescriptionsItem>
       </ElDescriptions>
-      <div class="spec-meta">
-        <span>配置摘要：<strong class="sf-mono">{{ row.digestShort }}</strong></span>
-        <div style="display: flex; gap: 8px; align-items: center;">
-          <ElButton
-            v-if="canPreview"
-            size="small"
-            type="primary"
-            :icon="VideoPlay"
-            @click="emit('openPreview', row)"
-          >
-            实时预览
-          </ElButton>
-          <ElButton
-            size="small"
-            :icon="CopyDocument"
-            @click="copyValue(row.specJson, '已复制脱敏配置')"
-          >
-            复制 JSON
-          </ElButton>
-        </div>
+
+      <div v-if="canPreview">
+        <ElButton size="small" type="primary" :icon="VideoPlay" @click="emit('openPreview', row)">
+          实时预览
+        </ElButton>
       </div>
-      <pre class="sf-code-pre">{{ row.specJson }}</pre>
+
+      <details class="spec-advanced">
+        <summary>高级信息</summary>
+        <div class="spec-advanced-content">
+          <ElDescriptions :column="2" border size="small">
+            <ElDescriptionsItem label="任务 ID">
+              <span class="sf-mono">{{ row.taskId }}</span>
+            </ElDescriptionsItem>
+            <ElDescriptionsItem label="配置版本">
+              <span class="sf-mono">v{{ row.version }}</span>
+            </ElDescriptionsItem>
+            <ElDescriptionsItem label="运行阶段 / PID">
+              <span class="sf-mono">
+                {{ row.phase || '—' }}
+                <template v-if="row.workerPid"> · PID {{ row.workerPid }}</template>
+              </span>
+            </ElDescriptionsItem>
+            <ElDescriptionsItem label="配置摘要">
+              <span class="sf-mono">{{ row.digestShort }}</span>
+            </ElDescriptionsItem>
+            <ElDescriptionsItem label="运行 ID" :span="2">
+              <span class="sf-mono">{{ row.runId || '—' }}</span>
+            </ElDescriptionsItem>
+          </ElDescriptions>
+          <div>
+            <ElButton
+              size="small"
+              :icon="CopyDocument"
+              @click="copyValue(row.specJson, '已复制脱敏配置')"
+            >
+              复制 JSON
+            </ElButton>
+          </div>
+          <pre class="sf-code-pre">{{ row.specJson }}</pre>
+        </div>
+      </details>
     </div>
   </ElDrawer>
 </template>
@@ -91,11 +99,15 @@ const emit = defineEmits<{
   gap: 12px;
 }
 
-.spec-meta {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
+.spec-advanced > summary {
+  cursor: pointer;
   font-size: 13px;
+}
+
+.spec-advanced-content {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 12px;
 }
 </style>

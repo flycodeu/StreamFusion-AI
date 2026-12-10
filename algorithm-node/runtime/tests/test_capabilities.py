@@ -64,3 +64,7 @@ def test_runtime_capabilities_intersect_installed_models_and_plugins(tmp_path: P
         assert info["models"][0]["scenarios"] == ["fire_detect"]
         assert info["scenarios"] == ["fire_detect"]
         assert info["scenarioRevisions"] == {"fire_detect": "standard-1"}
+        assert isinstance(info["inference"], dict)
+        assert info["inference"]["configuredDevice"] == "auto"
+        assert info["inference"]["activeDevice"] in {"cuda", "cpu", "unknown"}
+        assert isinstance(info["inference"]["availableProviders"], list)
