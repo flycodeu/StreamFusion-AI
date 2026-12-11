@@ -24,6 +24,7 @@ public record TaskResultVo(
         @Schema(description = "检测置信度") BigDecimal confidence,
         @Schema(description = "标注图状态") String annotatedState) {
 
+    @Schema(description = "标注图访问地址")
     public String getAnnotatedImageUrl() {
         return "READY".equals(annotatedState)
                 ? "/api/algorithm/results/" + eventId + "/images/annotated"

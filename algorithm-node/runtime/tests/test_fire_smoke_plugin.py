@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
 
 from app.inference.types import BoundingBox, Detection, InferenceResult
@@ -153,3 +155,20 @@ def test_scene_registry_dispatch() -> None:
     assert plugin.scenario_code == "fire_detect"
     with pytest.raises(ValueError, match="unsupported scenarioCode"):
         create_scene_plugin("unknown_scene", expected_model_code="m")
+
+
+def test_vehicle_plugin_returns_a_tracked_recognition_result() -> None:
+    box = BoundingBox(20, 30, 140, 160)
+    result = _fire_result(
+        (
+            Detection(2, "car", 0.94, box, "vehicle-model", "c" * 64),
+            Detection(0, "person", 0.98, box, "vehicle-model", "c" * 64),
+        )
+    )
+    ctx = replace(_ctx(result, scenario_code="vehicle_recognition"), track_ids={0: 21})
+    plugin = create_scene_plugin("vehicle_recognition", expected_model_code="vehicle-model")
+    [car] = plugin.evaluate(ctx)
+    assert car.verdict == "RECOGNIZED"
+    assert car.subject_key == "vehicle:21" and car.identity_stable
+    assert car.output is not None and car.output.data == {"vehicleType": "car"}
+    assert car.overlays[0].bbox == box

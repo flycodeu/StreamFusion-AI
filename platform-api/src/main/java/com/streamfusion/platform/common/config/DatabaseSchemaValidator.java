@@ -68,7 +68,13 @@ public class DatabaseSchemaValidator implements ApplicationRunner {
                         "actual_state"));
         required.put(
                 "algo_task_version",
-                Set.of("task_id", "task_version", "camera_id", "config_json", "target_node_id"));
+                Set.of(
+                        "task_id",
+                        "task_version",
+                        "camera_id",
+                        "stream_profile_id",
+                        "config_json",
+                        "target_node_id"));
         required.put(
                 "algo_task_assignment",
                 Set.of(
@@ -80,6 +86,7 @@ public class DatabaseSchemaValidator implements ApplicationRunner {
                         "node_name_snapshot",
                         "reason_code",
                         "spec_sha256",
+                        "source_fingerprint",
                         "state",
                         "run_id",
                         "lease_until",
@@ -161,6 +168,8 @@ public class DatabaseSchemaValidator implements ApplicationRunner {
                         "last_revision",
                         "annotated_state",
                         "image_error_code",
+                        "result_kind",
+                        "output_json",
                         "boxes_json",
                         "storage_instance_id",
                         "bucket",

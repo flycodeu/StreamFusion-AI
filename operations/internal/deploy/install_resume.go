@@ -11,12 +11,57 @@ import (
 	"github.com/streamfusion-ai/operations/internal/serviceinstall"
 )
 
+// FinalizeInterruptedTargetInstall is the root maintenance counterpart to
+// STATUS when an older installed executor cannot settle a download failure.
+// The controller still acknowledges the normal terminal receipt.
+func FinalizeInterruptedTargetInstall(root, controllerID, targetID, jobID string) error {
+	if !ID.MatchString(jobID) {
+		return errors.New("INSTALL_JOB_ID_INVALID")
+	}
+	if err := VerifyTarget(root, controllerID, targetID); err != nil {
+		return err
+	}
+	lock, err := targetLock(root)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	var req Request
+	if readJSON(filepath.Join(root, "pending.json"), &req) != nil || req.JobID != jobID ||
+		req.ControllerID != controllerID || req.TargetID != targetID || req.Installation == nil ||
+		req.SoftwareOperation != "SOFTWARE_INSTALL" || validateSoftwareInput(req) != nil {
+		return errors.New("TARGET_INTENT_MISMATCH")
+	}
+	x := executor{root: root}
+	dir := filepath.Join(root, "jobs", jobID)
+	file := filepath.Join(dir, "result.json")
+	var previous Result
+	if readJSON(file, &previous) == nil && previous.JobID == jobID && previous.InputHash == req.InputHash &&
+		previous.Status == "FAILED" && previous.ErrorCode == "NATIVE_DOWNLOAD_INTERRUPTED" {
+		return nil
+	}
+	result, ok := x.interruptedNativeDownload(req, dir)
+	if !ok && req.Installation.Definition.Key == "docker" && req.Installation.Official == nil {
+		result = x.reconcileDockerEngine(req, dir)
+		ok = result.Status == "FAILED" && result.ErrorCode == "DOCKER_PACKAGE_APPLY_FAILED"
+	}
+	if !ok {
+		return errors.New("INSTALL_FAILURE_NOT_CONFIRMED")
+	}
+	return atomicJSON(file, result)
+}
+
 // Only replay preparation. Package application, service creation, and native
 // ownership use the existing observation-based recovery instead.
 func (x *executor) installResumeOffset(req Request, dir string) (int64, error) {
 	unsafe := errors.New("INSTALL_RESUME_UNSAFE")
 	i := req.Installation
-	if i == nil || i.Definition.Commands != nil && !serviceinstall.IsBuiltinCommand(i.Definition) || serviceinstall.IsNode(i.Definition) || i.Definition.Key == "docker" && i.Config.Mode() == "NATIVE" && !i.Source.TargetDownload(i.Config) {
+	if i == nil || i.Definition.Commands != nil && !serviceinstall.IsBuiltinCommand(i.Definition) || serviceinstall.IsNode(i.Definition) {
+		return 0, unsafe
+	}
+	official := serviceinstall.IsOfficial(i.Definition)
+	targetDownload := i.Source.TargetDownload(i.Config) || official && i.Definition.Key == "docker"
+	if i.Definition.Key == "docker" && i.Config.Mode() == "NATIVE" && !targetDownload {
 		return 0, unsafe
 	}
 	info, err := os.Lstat(dir)
@@ -32,7 +77,7 @@ func (x *executor) installResumeOffset(req Request, dir string) (int64, error) {
 			return 0, unsafe
 		}
 	}
-	if !serviceinstall.IsOfficial(i.Definition) {
+	if !official {
 		if _, err = os.Lstat(i.InstallRoot(x.root)); !os.IsNotExist(err) {
 			return 0, unsafe
 		}
@@ -67,9 +112,9 @@ func (x *executor) installResumeOffset(req Request, dir string) (int64, error) {
 	}
 	archive := ""
 	switch {
-	case serviceinstall.IsOfficial(i.Definition):
+	case official:
 		allowed["official-update.json"] = true
-	case i.Source.TargetDownload(i.Config):
+	case targetDownload:
 		// Downloaded bytes alone do not imply package or service mutation.
 		// Every part is rehashed before extraction when this job continues.
 	case i.Config.Mode() == "NATIVE":
@@ -90,7 +135,7 @@ func (x *executor) installResumeOffset(req Request, dir string) (int64, error) {
 			}
 			continue
 		}
-		if i.Source.TargetDownload(i.Config) && entry.Name() == "native-download" {
+		if targetDownload && entry.Name() == "native-download" {
 			if !entry.IsDir() || !nativeDownloadCacheSafe(filepath.Join(dir, entry.Name()), i.Definition) {
 				return 0, unsafe
 			}

@@ -100,6 +100,7 @@ class PlatformClient:
         self._evidence_connection = self._make_connection(timeout=max(20, timeout))
         self._evidence_lock = Lock()
         self.result_protocol = 1
+        self.result_evidence_recovery = False
         self._result_resume_at = 0.0
         self._closed = False
 
@@ -180,7 +181,7 @@ class PlatformClient:
         wait = ceil(self._result_resume_at - monotonic())
         if wait > 0:
             raise RejectedRequest(429, "/events/batch", retry_after=wait)
-        evidence = items[0]["revision"] == 2
+        evidence = items[0]["revision"] > 1
         return self._send(
             self._evidence_connection if evidence else self._result_connection,
             self._evidence_lock if evidence else self._result_lock,
@@ -220,6 +221,11 @@ class PlatformClient:
         data = envelope.get("data") if isinstance(envelope, dict) else None
         versions = data.get("resultProtocolVersions") if isinstance(data, dict) else None
         self.result_protocol = 2 if isinstance(versions, list) and "2.0" in versions else 1
+        self.result_evidence_recovery = (
+            self.result_protocol == 2
+            and isinstance(data, dict)
+            and data.get("resultEvidenceRecovery") is True
+        )
 
     def offline(self) -> None:
         headers = {**self._headers, "Connection": "close"}

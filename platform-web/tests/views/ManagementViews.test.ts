@@ -695,18 +695,28 @@ describe('management page interactions', () => {
     await flush()
     await click(button(root, '取消'))
     expect(api.createUser).not.toHaveBeenCalled()
+    api.getRoleOptions.mockResolvedValue([{ id: '3', code: 'AUDIT', name: '审计' }])
+    api.getDepartmentOptions.mockResolvedValue([{ id: '1', name: '技术部', parentId: null }])
     await click(button(root, '新建用户'))
+    expect(api.getRoleOptions).toHaveBeenCalledTimes(2)
+    expect(api.getDepartmentOptions).toHaveBeenCalledTimes(2)
+    expect(findAll(field(root, '角色'), 'ElOption').map((option) => option.props.value)).toEqual([
+      '3',
+    ])
+    expect(findAll(field(root, '所属部门'), 'ElTreeSelect')[0]!.props.data).toEqual([
+      expect.objectContaining({ id: '1', name: '技术部' }),
+    ])
     await input(findAll(field(root, '账号'), 'ElInput')[0]!, 'Worker02')
     ;(
       findAll(field(root, '角色'), 'ElSelect')[0]!.props['onUpdate:modelValue'] as (
         ids: string[],
       ) => void
-    )(['2'])
+    )(['3'])
     await click(button(root, '保存'))
     expect(api.createUser).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({
         username: 'Worker02',
-        roleIds: ['2'],
+        roleIds: ['3'],
         departmentIds: [],
       }),
     )

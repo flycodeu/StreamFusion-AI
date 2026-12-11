@@ -122,6 +122,10 @@ func (x *executor) dockerEnginePreflight(ctx context.Context) error {
 }
 
 func (x *executor) dockerEngineAbsent(ctx context.Context) error {
+	return x.checkDockerEngineAbsence(ctx, "")
+}
+
+func (x *executor) checkDockerEngineAbsence(ctx context.Context, ownedConfig string) error {
 	packages, err := x.installedDockerPackages(ctx)
 	if err != nil {
 		return err
@@ -132,6 +136,9 @@ func (x *executor) dockerEngineAbsent(ctx context.Context) error {
 		}
 	}
 	for _, file := range []string{"/usr/bin/docker", "/usr/bin/dockerd", "/usr/bin/containerd", "/usr/bin/runc", "/run/docker.sock", "/etc/docker/daemon.json", "/etc/containerd/config.toml", "/var/lib/docker", "/var/lib/containerd", "/etc/systemd/system/docker.service", "/etc/systemd/system/docker.socket", "/etc/systemd/system/containerd.service", "/etc/systemd/system/docker.service.d", "/etc/systemd/system/containerd.service.d", "/usr/lib/systemd/system/docker.service", "/usr/lib/systemd/system/containerd.service"} {
+		if file == ownedConfig {
+			continue
+		}
 		if _, err := os.Lstat(file); !os.IsNotExist(err) {
 			return errors.New("DOCKER_EXISTING_CONFIGURATION_OR_DATA")
 		}
@@ -444,9 +451,47 @@ func (x *executor) reconcileDockerEngine(req Request, dir string) Result {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
+	if x.settleUnappliedDockerPackages(ctx, req, dir, marker) {
+		result.Status, result.Phase, result.ErrorCode = "FAILED", "DOCKER_PACKAGES_APPLY", "DOCKER_PACKAGE_APPLY_FAILED"
+		return result
+	}
 	// No apt or service command is retried after uncertainty. Only exact fixed
 	// packages and bytes plus service health can complete a lost receipt.
 	return x.dockerEngineInstalledResult(ctx, req, dir, marker)
+}
+
+// Preserve the job's configuration if APT failed before installing any package.
+// The target lock is held and the existing service or its data must be absent.
+func (x *executor) settleUnappliedDockerPackages(ctx context.Context, req Request, dir string, marker dockerPackageOwnership) bool {
+	if !builtinFlow(req) {
+		return false
+	}
+	var step commandStepReceipt
+	if readJSON(filepath.Join(dir, "builtin-step-DOCKER_PACKAGES_APPLY.json"), &step) != nil || step.State != "FAILED" ||
+		marker.DaemonHash != bytesSHA(dockerDaemonConfig(marker.Root)) {
+		return false
+	}
+	const config = "/etc/docker/daemon.json"
+	if x.checkDockerEngineAbsence(ctx, config) != nil {
+		return false
+	}
+	backup := filepath.Join(dir, "daemon-config-before-apply.json")
+	if _, err := os.Lstat(config); os.IsNotExist(err) {
+		hash, err := fileSHA(backup)
+		return err == nil && hash == marker.DaemonHash
+	}
+	if secureAncestors(config) != nil {
+		return false
+	}
+	hash, err := fileSHA(config)
+	if err != nil || hash != marker.DaemonHash {
+		return false
+	}
+	if _, err = os.Lstat(backup); !os.IsNotExist(err) || os.Rename(config, backup) != nil {
+		return false
+	}
+	x.appendServiceLog(req, "DOCKER_PACKAGES_APPLY", "APT 已退出，未安装 Docker 软件包。原配置已保留在作业目录")
+	return true
 }
 
 func (x *executor) dockerEngineHasNoContainers(ctx context.Context) error {

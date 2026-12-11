@@ -55,11 +55,17 @@ def process_pending_reports(
     client: PlatformClient, *, limit: int = 32, revision: int | None = None
 ) -> int:
     source = source_key(client.settings)
+    recover_evidence = getattr(client, "result_evidence_recovery", False) is True
     if revision == 2:
-        return send_batch(client, source, limit, 2)
+        count = send_batch(client, source, limit, 2)
+        if recover_evidence:
+            count += send_batch(client, source, limit, 3)
+        return count
     count = send_batch(client, source, limit, 1)
     if revision is None:
         count += send_batch(client, source, limit, 2)
+        if recover_evidence:
+            count += send_batch(client, source, limit, 3)
     return count + _send_legacy(client, source, limit)
 
 

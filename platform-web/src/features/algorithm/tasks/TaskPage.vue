@@ -38,19 +38,12 @@ import FilterBar from '../../../components/ui/FilterBar.vue'
 import { useAsyncLoader } from '../../../composables/useAsyncLoader'
 import * as api from './api/api'
 import { ApiRequestError } from '../../../lib/http/error'
-import {
-  actualStatusTag,
-  statusLabel,
-  type NodeOption,
-  type Receipt,
-  type Run,
-  type Task,
-} from './model'
+import { actualStatusTag, statusLabel, type Receipt, type Task } from './model'
 import { findPreviewPath } from '../../../router/menuPath'
 import { sessionState } from '../../../session/state'
 import ResultScopeTree from '../results/ResultScopeTree.vue'
 import { allVisible, type Scope } from '../results/model'
-import type { PublishedVersion, TaskDetailPayload } from './TaskDetailDrawer.vue'
+import type { TaskDetailPayload } from './TaskDetailDrawer.vue'
 
 const TaskDetailDrawer = defineAsyncComponent(() => import('./TaskDetailDrawer.vue'))
 const TaskEditor = defineAsyncComponent(() => import('./TaskEditor.vue'))
@@ -130,9 +123,6 @@ const initial = ref<TaskDetailPayload>()
 const detailOpen = ref(false)
 const detailMounted = ref(false)
 const detailInfo = ref<TaskDetailPayload>()
-const detailRuns = ref<Run[]>([])
-const detailVersions = ref<PublishedVersion[]>([])
-const detailNodes = ref<NodeOption[]>([])
 
 const resultsOpen = ref(false)
 const resultsMounted = ref(false)
@@ -246,16 +236,10 @@ async function openEditor(t?: Task) {
 
 async function inspect(t: Task) {
   await perform(async () => {
-    const [d, r, v, n] = await Promise.all([
-      api.detail(t.id),
-      api.runs(t.id),
-      api.versions(t.id),
-      detailNodes.value.length ? Promise.resolve(detailNodes.value) : api.nodes().catch(() => []),
-    ])
-    detailInfo.value = d
-    detailRuns.value = r
-    detailVersions.value = v
-    detailNodes.value = n
+    const wasOpen = detailOpen.value
+    const info = await api.detail(t.id)
+    if (wasOpen && !detailOpen.value) return
+    detailInfo.value = info
     detailMounted.value = true
     detailOpen.value = true
   })
@@ -278,10 +262,7 @@ async function act(t: Task, op: 'start' | 'stop' | 'delete') {
     } else {
       await write('/' + t.id + '/' + op, 'POST', { version: t.version })
       if (detailOpen.value && detailInfo.value?.task.id === t.id) {
-        const [d, r, v] = await Promise.all([api.detail(t.id), api.runs(t.id), api.versions(t.id)])
-        detailInfo.value = d
-        detailRuns.value = r
-        detailVersions.value = v
+        detailInfo.value = await api.detail(t.id)
       }
     }
     await refresh()
@@ -917,9 +898,6 @@ onBeforeUnmount(() => clearInterval(timer))
       v-if="detailMounted"
       v-model="detailOpen"
       :info="detailInfo"
-      :runs="detailRuns"
-      :versions="detailVersions"
-      :nodes="detailNodes"
       :loading="busy"
       :preview-label="detailInfo && previewLabel(detailInfo.task)"
       :error="error"

@@ -144,6 +144,7 @@ class WorkerControlCommand(BaseModel):
     model_config = ConfigDict(extra="allow")
 
     type: Literal["stop", "windows", "preview"]
+    requestId: str | None = None
     windows: list[dict[str, Any]] | None = None
     enabled: bool | None = None
     pushBaseUrl: str | None = None

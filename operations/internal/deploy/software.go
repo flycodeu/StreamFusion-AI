@@ -394,7 +394,7 @@ func (x *executor) softwareLocked(req Request, output io.Writer) error {
 			result.Status, result.Phase = "UNKNOWN", "INSTALL_TRANSFER_INTERRUPTED"
 		}
 		if req.Installation != nil && err.Error() == "NATIVE_DOWNLOAD_INTERRUPTED" {
-			result.Status, result.Phase = "UNKNOWN", "INSTALL_TRANSFER_INTERRUPTED"
+			result.Phase = "INSTALL_TRANSFER_INTERRUPTED"
 		}
 		if commandInstallation(req) != nil && (err.Error() == "COMMAND_STEP_INTERRUPTED" || err.Error() == "COMMAND_STEP_RECONCILE_REQUIRED") {
 			result.Status, result.Phase = "UNKNOWN", "COMMAND_STEP_UNCONFIRMED"

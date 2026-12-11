@@ -4,6 +4,8 @@ StreamFusion AI 是视频接入与运维平台，支持用户与权限、相机�
 
 在平台录入算法节点并对接后，可查看节点上报的模型、场景、可用容量和运行任务，支持下发火焰检测与安全帽检测等算法任务、按相机分组管理任务并打开平台带框实时预览，同时支持识别结果与标注图回传及按相机权限查看。节点端亦支持本地视频/RTSP 任务调试与控制台事件查图。当前平台带框预览连接与节点图床映射通过平台外部配置登记，后续阶段将继续完善节点接入自动化。[节点启动说明](algorithm-node/README.md) · [识别结果与协议配置](contracts/README.md#recognition-results)
 
+识别结果支持场景定义的结构化输出，标注图可以在识别结果入库后补传。Agent 在启动响应丢失后会按原运行标识对账，Runtime 支持拉流断开后退避重连。
+
 [快速开始](#快速开始) · [开发指南](DEVELOPMENT.md) · [StreamFusion Ops](operations/README.md) · [问题反馈](https://github.com/flycodeu/StreamFusion-AI/issues)
 
 ## 快速开始
@@ -18,6 +20,8 @@ cd StreamFusion-AI
 ### 1. 初始化数据库
 
 创建专用空库，按 [SQL 指南](platform-api/sql/README.md) 导入一次 [完整初始化 SQL](platform-api/sql/streamfusion-mysql.sql)。**初始化文件包含 `DROP TABLE`，仅用于空库。**
+
+尚未应用本批结构变更的旧开发库，请先按 [算法联通阶段升级说明](platform-api/sql/README.md) 备份并执行定向增量，再启动配套的 Platform、Agent 和 Runtime。
 
 复制本地配置，从示例填写 MySQL 账号、密码和 Redis 连接。已有本地配置时跳过复制。
 

@@ -175,7 +175,7 @@ async function negotiateWebRtc(runId: string, seq: number): Promise<void> {
     `/node/api/runs/${encodeURIComponent(runId)}/preview/webrtc/`,
     {
       method: 'POST',
-      body: { sdp, kind: kind.value },
+      body: { sdp, kind: kind.value, viewerId: viewerId.value },
     },
   )
   if (connectSeq !== seq || activePeer !== peer) return

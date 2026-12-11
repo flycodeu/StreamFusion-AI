@@ -49,7 +49,7 @@ def build_evidence_object_key(
     task_folder: str,
     scenario_label: str,
 ) -> str:
-    """Build key: annotated|raw/{task_folder}/{yyyy-MM-dd}/{HHmmss}_{scene}_{short}.jpg."""
+    """Build key: annotated|raw/{scenario}/{task_folder}/{yyyy-MM-dd}/{HHmmss}_{short}.jpg."""
     prefix = "raw" if kind == ImageKind.RAW_IMAGE else "annotated"
     utc_dt = (
         observed_at.replace(tzinfo=UTC)
@@ -59,11 +59,11 @@ def build_evidence_object_key(
     local_dt = utc_dt.astimezone(_SHANGHAI_TZ)
     date_folder = local_dt.strftime("%Y-%m-%d")
     time_tag = local_dt.strftime("%H%M%S")
-    safe_task = sanitize_key_segment(task_folder, max_len=64) or "task"
     scene_text = _SCENARIO_LABELS.get(scenario_label, scenario_label)
     safe_scene = sanitize_key_segment(scene_text, max_len=32) or "event"
+    safe_task = sanitize_key_segment(task_folder, max_len=64) or "task"
     short_id = image_id.lower()[:8]
-    return f"{prefix}/{safe_task}/{date_folder}/{time_tag}_{safe_scene}_{short_id}.jpg"
+    return f"{prefix}/{safe_scene}/{safe_task}/{date_folder}/{time_tag}_{short_id}.jpg"
 
 
 class EventHandoverError(ValueError):

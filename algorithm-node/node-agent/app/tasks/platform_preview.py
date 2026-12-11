@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hmac
 import logging
-import re
 import secrets
 import threading
 import time
@@ -24,6 +23,7 @@ from app.tasks.zlm_bridge import (
     MediaBridgeError,
     close_platform_viewer,
     open_platform_viewer,
+    preview_coordinates,
     resolve_local_media_runtime,
     wait_stream_online,
 )
@@ -89,15 +89,12 @@ def _renew(viewer: Viewer, *, prepare: bool = False) -> None:
         push_base_url=viewer.media.push_base_url if prepare else None,
         ffmpeg_bin=viewer.media.ffmpeg_bin if prepare else None,
     )
-    app, stream, mode = (lease.get(key) for key in ("app", "streamId", "mode"))
+    app, stream = preview_coordinates(lease)
+    mode = lease.get("mode")
     publish_base = lease.get("publishBaseUrl")
     configured_zlm = viewer.media.push_base_url.rsplit("/", 1)[0]
     if (
-        not isinstance(app, str)
-        or not re.fullmatch(r"[A-Za-z0-9._-]{1,64}", app)
-        or not isinstance(stream, str)
-        or not re.fullmatch(r"[A-Za-z0-9._-]{1,128}", stream)
-        or mode not in ("ON_DEMAND", "ALWAYS")
+        mode not in ("ON_DEMAND", "ALWAYS")
         or not isinstance(publish_base, str)
         or publish_base.rstrip("/").rsplit("/", 1)[0] != configured_zlm
     ):

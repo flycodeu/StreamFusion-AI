@@ -151,7 +151,15 @@ func downloadNativePart(ctx context.Context, client *http.Client, part NativePar
 			return offset, nil
 		}
 		if offset == part.ByteSize {
-			return 0, mismatch
+			// A stale complete cache entry must not fail every later job.
+			if err = file.Truncate(0); err != nil {
+				return 0, err
+			}
+			if _, err = file.Seek(0, io.SeekStart); err != nil {
+				return 0, err
+			}
+			offset = 0
+			sum.Reset()
 		}
 	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, part.URL, nil)

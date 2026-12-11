@@ -1,3 +1,6 @@
+import http.client
+import logging
+
 from app.platform.task_sync.assignments import receive_assignment
 from app.platform.task_sync.models import Assignment, Inventory
 from app.platform.task_sync.reconciler import reconcile_runs, reconcile_stops
@@ -6,10 +9,13 @@ from app.supervision.runtime_client import RuntimeClient
 from app.tasks.inbox.repository import TaskInbox
 from app.tasks.runs.repository import RunRepository
 
+LOG = logging.getLogger("streamfusion.task_sync")
+
 
 def _inventory(client: PlatformClient) -> tuple[list[Assignment], int]:
     after, version = 0, 0
     items: list[Assignment] = []
+    revision: int | None = None
     while True:
         raw = client.request(
             "/nodes/sync",
@@ -20,6 +26,9 @@ def _inventory(client: PlatformClient) -> tuple[list[Assignment], int]:
             },
         )
         page = Inventory.model_validate_json(raw)
+        if revision is not None and revision != page.assignmentRevision:
+            raise ValueError("assignment revision changed during inventory scan")
+        revision = page.assignmentRevision
         items.extend(page.assignments)
         if not page.hasMore:
             return items, page.assignmentRevision
@@ -55,8 +64,16 @@ def sync_assignments(
             if deadline:
                 accepted_leases[(item.assignmentId, item.taskVersion)] = deadline
         except RejectedRequest as exc:
-            if exc.status not in (404, 409):
+            if exc.status in (401, 403):
                 raise
+            if exc.status not in (404, 409):
+                LOG.warning(
+                    "Assignment receive failed assignmentId=%s status=%d",
+                    item.assignmentId,
+                    exc.status,
+                )
+        except (OSError, http.client.HTTPException):
+            LOG.warning("Assignment receive interrupted assignmentId=%s", item.assignmentId)
     outcome = reconcile_runs(
         client,
         inbox,

@@ -265,9 +265,6 @@ describe('算法场景与任务页初始渲染', () => {
     const detailHtml = await renderWithElement(
       h(TaskDetailDrawer, {
         modelValue: true,
-        runs: [],
-        versions: [],
-        nodes: [],
         info: {
           task: {
             id: 't-1',

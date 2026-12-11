@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"strings"
 	"time"
@@ -162,33 +163,7 @@ func (x *executor) installOfficialSoftware(req Request, dir string) (Result, err
 }
 
 func (x *executor) prepareOfficialDocker(ctx context.Context, req Request, dir string) ([]string, error) {
-	archive := filepath.Join(dir, "official-material.tar")
-	if err := serviceinstall.PrepareNativeMaterial(ctx, req.Installation.Definition, archive); err != nil {
-		return nil, err
-	}
-	info, err := os.Stat(archive)
-	if err != nil {
-		return nil, err
-	}
-	hash, err := fileSHA(archive)
-	if err != nil {
-		return nil, err
-	}
-	f, err := os.Open(archive)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	// Only the local reader parameters change. The durable request and source
-	// remain OFFICIAL and are never rehashed as an offline material upload.
-	local := *req.Installation
-	local.Source = serviceinstall.Source{Type: "NATIVE_ARCHIVE", SHA256: hash, ByteSize: info.Size()}
-	localReq := req
-	localReq.Installation = &local
-	prior := x.installationInput
-	x.installationInput = f
-	defer func() { x.installationInput = prior }()
-	parts, err := x.receiveNativeMaterial(localReq, dir)
+	parts, err := x.downloadNativeMaterial(ctx, req, dir)
 	if err != nil {
 		return nil, err
 	}
@@ -278,12 +253,32 @@ func (x *executor) verifyOfficialPackages(ctx context.Context, plan serviceinsta
 		}
 	}
 	// dpkg verifies package-owned executable/config metadata from its installed
-	// manifest. Any unexplained change prevents ownership or recovery claims.
+	// manifest. Minimal Ubuntu images can omit documentation at unpack time.
 	out, err := x.softwareRunner(ctx, "/usr/bin/dpkg", append([]string{"--verify"}, direct...)...)
-	if err != nil || strings.TrimSpace(string(out)) != "" {
+	if err != nil || !cleanOfficialPackageVerification(out) {
 		return errors.New("OFFICIAL_PACKAGE_CONTENT_DRIFT")
 	}
 	return nil
+}
+
+func cleanOfficialPackageVerification(output []byte) bool {
+	if len(output) >= 64<<10 {
+		return false
+	}
+	for _, line := range strings.Split(string(output), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) == 0 {
+			continue
+		}
+		if len(fields) != 2 || fields[0] != "missing" {
+			return false
+		}
+		file := fields[1]
+		if path.Clean(file) != file || !(strings.HasPrefix(file, "/usr/share/doc/") || strings.HasPrefix(file, "/usr/share/man/")) {
+			return false
+		}
+	}
+	return true
 }
 
 func (x *executor) verifyOfficialInstalled(ctx context.Context, req Request, marker officialInstallation) error {
@@ -373,7 +368,12 @@ func (x *executor) reconcileOfficialSoftware(req Request, dir string) Result {
 	defer cancel()
 	// A crash immediately after apt may precede the final hashes. Complete
 	// the record from verified dpkg manifests; never install or start again.
-	if x.completeOfficialOwnership(ctx, req, dir, &marker) != nil {
+	if err := x.completeOfficialOwnership(ctx, req, dir, &marker); err != nil {
+		switch err.Error() {
+		case "OFFICIAL_PACKAGE_VERSION_MISMATCH", "OFFICIAL_PACKAGE_CONTENT_DRIFT", "OFFICIAL_BINARY_NOT_PROTECTED",
+			"OFFICIAL_UNIT_UNAVAILABLE", "OFFICIAL_UNIT_IDENTITY_MISMATCH", "OFFICIAL_DOCKER_DAEMON_CONFIG_UNEXPECTED":
+			result.ErrorCode = err.Error()
+		}
 		return result
 	}
 	return x.officialInstalledResult(ctx, req, dir, marker)

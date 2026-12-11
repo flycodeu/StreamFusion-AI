@@ -70,6 +70,19 @@ const hasFailedImages = computed(() =>
   ),
 )
 
+function taskSubtitle(row: EventRecordItem): string {
+  const parts: string[] = []
+  const device = row.deviceName?.trim() || ''
+  const camera = row.cameraName?.trim() || ''
+  if (device && device !== row.taskName) {
+    parts.push(device)
+  }
+  if (camera && camera !== row.taskName && camera !== device) {
+    parts.push(camera)
+  }
+  return parts.join(' / ')
+}
+
 function searchTask() {
   appliedTaskQuery.value = taskQuery.value.trim()
   void load(1)
@@ -197,8 +210,8 @@ onMounted(() => void load(1))
           v-model="taskQuery"
           clearable
           size="small"
-          placeholder="按任务标识筛选"
-          style="width: 170px"
+          placeholder="按任务/相机名称筛选"
+          style="width: 190px"
           @keyup.enter="searchTask"
           @clear="searchTask"
         >
@@ -259,12 +272,12 @@ onMounted(() => void load(1))
             </ElTag>
           </template>
         </ElTableColumn>
-        <ElTableColumn label="任务" min-width="160" show-overflow-tooltip>
+        <ElTableColumn label="任务 / 相机" min-width="210" show-overflow-tooltip>
           <template #default="{ row }">
             <div class="cell-stack">
-              <span>{{ (row as EventRecordItem).taskName }}</span>
-              <span class="cell-sub sf-mono">
-                {{ (row as EventRecordItem).assignmentId }} · v{{ (row as EventRecordItem).taskVersion }}
+              <span class="cell-primary">{{ (row as EventRecordItem).taskName }}</span>
+              <span v-if="taskSubtitle(row as EventRecordItem)" class="cell-sub">
+                {{ taskSubtitle(row as EventRecordItem) }}
               </span>
             </div>
           </template>
@@ -387,10 +400,16 @@ onMounted(() => void load(1))
   flex-direction: column;
   align-items: flex-start;
   gap: 2px;
+  min-width: 0;
+}
+
+.cell-primary {
+  font-weight: 500;
+  color: var(--sf-text-primary);
 }
 
 .cell-sub {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--sf-text-secondary);
 }
 

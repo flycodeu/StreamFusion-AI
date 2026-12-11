@@ -28,6 +28,17 @@
     "items"
   ],
   "$defs": {
+    "outputValue": {
+      "anyOf": [
+        { "type": ["string", "number", "boolean", "null"] },
+        { "type": "array", "maxItems": 64, "items": { "$ref": "#/$defs/outputValue" } },
+        {
+          "type": "object", "maxProperties": 64,
+          "propertyNames": { "minLength": 1, "maxLength": 64 },
+          "additionalProperties": { "$ref": "#/$defs/outputValue" }
+        }
+      ]
+    },
     "box": {
       "type": "object",
       "additionalProperties": false,
@@ -61,6 +72,8 @@
     "open": {
       "type": "object",
       "additionalProperties": false,
+      "if": { "required": ["resultKind"], "properties": { "resultKind": { "const": "RECOGNITION" } } },
+      "then": { "required": ["output"] },
       "properties": {
         "eventId": {
           "type": "string",
@@ -111,6 +124,22 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 64
+        },
+        "resultKind": {
+          "enum": ["ALARM", "RECOGNITION"]
+        },
+        "output": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["schemaVersion", "data"],
+          "properties": {
+            "schemaVersion": { "type": "integer", "minimum": 1, "maximum": 65535 },
+            "data": {
+              "type": "object", "minProperties": 1, "maxProperties": 64,
+              "propertyNames": { "minLength": 1, "maxLength": 64 },
+              "additionalProperties": { "$ref": "#/$defs/outputValue" }
+            }
+          }
         },
         "subjectKey": {
           "type": "string",
@@ -180,6 +209,10 @@
                     "evidenceId": {
                       "type": "string",
                       "format": "uuid"
+                    },
+                    "objectKey": {
+                      "type": "string",
+                      "maxLength": 512
                     }
                   },
                   "required": [
@@ -239,7 +272,7 @@
           "format": "uuid"
         },
         "revision": {
-          "const": 2
+          "enum": [2, 3]
         },
         "operation": {
           "const": "EVIDENCE_UPDATE"
@@ -269,6 +302,10 @@
                     "sha256": {
                       "type": "string",
                       "pattern": "^[0-9a-f]{64}$"
+                    },
+                    "objectKey": {
+                      "type": "string",
+                      "maxLength": 512
                     }
                   },
                   "required": [
@@ -313,6 +350,18 @@
         "revision",
         "operation",
         "evidence"
+      ],
+      "allOf": [
+        {
+          "if": {"properties": {"revision": {"const": 3}}},
+          "then": {
+            "properties": {
+              "evidence": {
+                "properties": {"annotated": {"properties": {"state": {"const": "READY"}}}}
+              }
+            }
+          }
+        }
       ]
     }
   }

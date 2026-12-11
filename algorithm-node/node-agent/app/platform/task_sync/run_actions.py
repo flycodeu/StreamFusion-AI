@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import UTC, datetime
 from time import monotonic
 from typing import Any
@@ -19,7 +20,7 @@ from app.core.enums import (
     RunPhase,
     RunState,
 )
-from app.core.time_utils import parse_iso_utc, safe_pid
+from app.core.time_utils import parse_iso_utc, safe_pid, utc_now_iso
 from app.platform.task_sync.models import Assignment
 from app.platform.transport.client import PlatformClient, RejectedRequest
 from app.supervision.run_helpers import (
@@ -42,6 +43,8 @@ def should_refresh_windows(
     run_id: str,
     windows_expiry: dict[str, str | None],
 ) -> bool:
+    if run_id not in windows_expiry:
+        return True
     valid_until_str = windows_expiry.get(run_id)
     if not valid_until_str:
         return False
@@ -98,7 +101,7 @@ def _confirmed_terminal_run(
     # Short files can exhaust before reconciliation ever sees the RUNNING phase.
     # The platform still validates the original observation against the granted lease.
     try:
-        client.report(item, RunState.RUNNING.value, run_id=run_id, observed_at=first)
+        _report_running(client, item, run_id, None, first)
     except RejectedRequest as exc:
         if exc.status in (400, 404, 409):
             LOG.warning(
@@ -109,7 +112,6 @@ def _confirmed_terminal_run(
             )
             return None
         raise
-    client.confirm_result_run(item, run_id)
     return run_id
 
 
@@ -204,6 +206,38 @@ def handle_failed_run(
     )
 
 
+def _report_running(
+    client: PlatformClient,
+    item: Assignment,
+    run_id: str,
+    lease_until: str | None,
+    observed_at: str | None,
+) -> str | None:
+    if observed_at is not None:
+        receipt = client.report(
+            item, RunState.RUNNING.value, run_id=run_id, observed_at=observed_at
+        )
+    else:
+        receipt = client.report(item, RunState.RUNNING.value, run_id=run_id)
+    if receipt.get("state") == "REVOKING":
+        raise RejectedRequest(409, item.address + "/receipts", "SOURCE_CONFIGURATION_CHANGED")
+    client.confirm_result_run(item, run_id)
+    return (
+        safe_non_empty_str(receipt.get("leaseExpiresAt"))
+        or safe_non_empty_str(receipt.get("leaseUntil"))
+        or lease_until
+    )
+
+
+def _renew_runtime_lease(runtime: RuntimeClient, run_id: str, lease_until: str) -> bool:
+    try:
+        runtime.renew_lease(run_id, lease_until)
+    except (RuntimeUnavailable, RuntimeRejected) as exc:
+        log_runtime_error(LOG, "Runtime lease update failed", exc, runId=run_id)
+        return False
+    return True
+
+
 def handle_active_run(
     *,
     client: PlatformClient,
@@ -235,56 +269,50 @@ def handle_active_run(
     previous_lease = local.lease_until if local else None
     lease_until = accepted_until or previous_lease
     now_mono = clock_fn()
-    need_report = live_state in RENEWABLE_RUNTIME_STATES and (
-        not reported_running
-        or item.state != AssignmentSyncState.RUNNING
-        or (now_mono - last_renewed) >= client.settings.lease_renew_interval_seconds
+    first_observed = safe_non_empty_str(live.get("firstObservedAt"))
+    need_report = (
+        live_state in RENEWABLE_RUNTIME_STATES
+        and (reported_running or first_observed is not None)
+        and (
+            not reported_running
+            or item.state != AssignmentSyncState.RUNNING
+            or (now_mono - last_renewed) >= client.settings.lease_renew_interval_seconds
+        )
     )
     if need_report:
         try:
-            observed_at = safe_non_empty_str(
-                live.get("firstObservedAt") or live.get("lastResultAt")
+            lease_until = _report_running(
+                client, item, run_id, lease_until, None if reported_running else first_observed
             )
-            if not reported_running and observed_at is not None:
-                receipt = client.report(
-                    item,
-                    RunState.RUNNING.value,
-                    run_id=run_id,
-                    observed_at=observed_at,
-                )
-            else:
-                receipt = client.report(item, RunState.RUNNING.value, run_id=run_id)
-            client.confirm_result_run(item, run_id)
             reported_running = True
-            last_renewed = now_mono
-            lease_until = (
-                safe_non_empty_str(receipt.get("leaseExpiresAt"))
-                or safe_non_empty_str(receipt.get("leaseUntil"))
-                or lease_until
-            )
         except RejectedRequest as exc:
             if exc.status in (404, 409):
                 LOG.warning(
-                    "RUNNING receipt conflict; stopping stale worker taskId=%s runId=%s status=%d",
+                    "Stopping worker after rejected receipt taskId=%s runId=%s status=%d code=%s",
                     item.taskId,
                     run_id,
                     exc.status,
+                    exc.code,
                 )
                 try:
                     runtime.stop_run(run_id)
                     already_stopped.add(run_id)
                 except (RuntimeUnavailable, RuntimeRejected):
-                    pass
+                    desired_active_run_ids.add(run_id)
+                    return is_starting
                 expiry_cache.pop(run_id, None)
                 runs.delete(item.assignmentId, item.taskVersion)
                 return is_starting
             raise
 
     if lease_until and lease_until != previous_lease:
-        try:
-            runtime.renew_lease(run_id, lease_until)
-        except (RuntimeUnavailable, RuntimeRejected) as exc:
-            log_runtime_error(LOG, "Runtime lease update failed", exc, runId=run_id)
+        if _renew_runtime_lease(runtime, run_id, lease_until):
+            if need_report:
+                last_renewed = now_mono
+        else:
+            lease_until = previous_lease
+            if need_report:
+                last_renewed = 0.0
 
     if live_state in RENEWABLE_RUNTIME_STATES and reported_running:
         release_upgrade_fn((item.assignmentId, item.taskVersion))
@@ -296,9 +324,9 @@ def handle_active_run(
             if exc.status not in (404, 409):
                 raise
         else:
-            expiry_cache[run_id] = new_valid_until
             try:
-                runtime.update_windows(run_id, new_windows)
+                if runtime.update_windows(run_id, new_windows) is not None:
+                    expiry_cache[run_id] = new_valid_until
             except (RuntimeUnavailable, RuntimeRejected) as exc:
                 log_runtime_error(
                     LOG,
@@ -392,7 +420,7 @@ def start_new_run(
         LOG.warning("Platform returned empty streamUrl taskId=%s", item.taskId)
         return False
 
-    next_run_id = item.runId or str(uuid4())
+    next_run_id = item.runId or run_id or str(uuid4())
     start_payload: dict[str, Any] = {
         "runId": next_run_id,
         "agentInstanceId": client.instance,
@@ -419,6 +447,22 @@ def start_new_run(
                 "pushBaseUrl": media.push_base_url,
                 "ffmpegBin": media.ffmpeg_bin,
             }
+    # Persist the attempt before the request can have any effect in Runtime.
+    runs.upsert(
+        make_run_record(
+            assignment_id=item.assignmentId,
+            version=item.taskVersion,
+            task_id=item.taskId,
+            epoch=item.assignmentEpoch,
+            sha256=item.sha256,
+            instance=client.instance,
+            run_id=next_run_id,
+            actual_state=RunState.PENDING_START,
+            phase=RunPhase.PENDING_START,
+            lease_until=local.lease_until if local else None,
+            reported_running=bool(item.runId) or (local.reported_running if local else False),
+        )
+    )
     try:
         started = runtime.start_run(start_payload)
     except RuntimeRejected as exc:
@@ -471,75 +515,46 @@ def start_new_run(
     started_pid = safe_pid(started.get("pid"))
     is_starting = started_state in STARTING_RUNTIME_STATES
     desired_active_run_ids.add(next_run_id)
-    if valid_until:
-        expiry_cache[next_run_id] = valid_until
-
-    reported_running = bool(item.runId)
-    last_renewed = 0.0
-    record_msg = safe_non_empty_str(started.get("message"))
+    expiry_cache[next_run_id] = valid_until
 
     # Persist run_id BEFORE reporting RUNNING to Platform so crashes never lose the run_id.
-    runs.upsert(
-        make_run_record(
-            assignment_id=item.assignmentId,
-            version=item.taskVersion,
-            task_id=item.taskId,
-            epoch=item.assignmentEpoch,
-            sha256=item.sha256,
-            instance=client.instance,
-            run_id=next_run_id,
-            actual_state=started_state,
-            phase=started_phase,
-            worker_pid=started_pid,
-            lease_until=started_lease_until,
-            last_renewed_at=last_renewed,
-            message=record_msg,
-            reported_running=reported_running,
-            reported_terminal=False,
-        )
+    record = make_run_record(
+        assignment_id=item.assignmentId,
+        version=item.taskVersion,
+        task_id=item.taskId,
+        epoch=item.assignmentEpoch,
+        sha256=item.sha256,
+        instance=client.instance,
+        run_id=next_run_id,
+        actual_state=started_state,
+        phase=started_phase,
+        worker_pid=started_pid,
+        lease_until=started_lease_until,
+        message=safe_non_empty_str(started.get("message")),
+        reported_running=bool(item.runId),
     )
+    runs.upsert(record)
 
-    if started_state in RENEWABLE_RUNTIME_STATES:
+    first_observed = safe_non_empty_str(started.get("firstObservedAt"))
+    if started_state in RENEWABLE_RUNTIME_STATES and (item.runId or first_observed):
         try:
-            first_frame = safe_non_empty_str(
-                started.get("firstObservedAt") or started.get("lastResultAt")
+            started_lease_until = _report_running(
+                client,
+                item,
+                next_run_id,
+                started_lease_until,
+                None if item.runId else first_observed,
             )
-            if first_frame:
-                receipt = client.report(
-                    item, RunState.RUNNING.value, run_id=next_run_id, observed_at=first_frame
-                )
-            else:
-                receipt = client.report(item, RunState.RUNNING.value, run_id=next_run_id)
-            client.confirm_result_run(item, next_run_id)
-            reported_running = True
-            last_renewed = clock_fn()
-            started_lease_until = (
-                safe_non_empty_str(receipt.get("leaseExpiresAt"))
-                or safe_non_empty_str(receipt.get("leaseUntil"))
-                or started_lease_until
+            confirmed = started_lease_until and _renew_runtime_lease(
+                runtime, next_run_id, started_lease_until
             )
-            if started_lease_until:
-                try:
-                    runtime.renew_lease(next_run_id, started_lease_until)
-                except (RuntimeUnavailable, RuntimeRejected) as exc:
-                    log_runtime_error(LOG, "Runtime lease update failed", exc, runId=next_run_id)
             runs.upsert(
-                make_run_record(
-                    assignment_id=item.assignmentId,
-                    version=item.taskVersion,
-                    task_id=item.taskId,
-                    epoch=item.assignmentEpoch,
-                    sha256=item.sha256,
-                    instance=client.instance,
-                    run_id=next_run_id,
-                    actual_state=started_state,
-                    phase=started_phase,
-                    worker_pid=started_pid,
-                    lease_until=started_lease_until,
-                    last_renewed_at=last_renewed,
-                    message=record_msg,
-                    reported_running=reported_running,
-                    reported_terminal=False,
+                replace(
+                    record,
+                    lease_until=started_lease_until if confirmed else record.lease_until,
+                    last_renewed_at=clock_fn() if confirmed else 0.0,
+                    reported_running=True,
+                    updated_at=utc_now_iso(),
                 )
             )
             release_upgrade_fn((item.assignmentId, item.taskVersion))
@@ -549,7 +564,7 @@ def start_new_run(
                     runtime.stop_run(next_run_id)
                     already_stopped.add(next_run_id)
                 except (RuntimeUnavailable, RuntimeRejected):
-                    pass
+                    return is_starting
                 desired_active_run_ids.discard(next_run_id)
                 expiry_cache.pop(next_run_id, None)
                 runs.delete(item.assignmentId, item.taskVersion)

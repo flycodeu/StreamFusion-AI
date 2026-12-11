@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.streamfusion.platform.algorithm.result.ResultObjectKeys;
+import com.streamfusion.platform.algorithm.result.ResultOutput;
 import com.streamfusion.platform.algorithm.task.pojo.dto.ResultBatch;
 import com.streamfusion.platform.algorithm.task.pojo.dto.ResultBatch.*;
 import com.streamfusion.platform.algorithm.task.service.impl.NodeResultRevisions;
@@ -86,7 +87,9 @@ public class NodeResultController {
             if (!validator.validate(item).isEmpty()) throw invalid();
             var image = item.evidence().annotated();
             if (item instanceof Open e) {
-                if (e.boxes().size() != Math.min(16, e.totalBoxCount())
+                if ((e.output() == null && "RECOGNITION".equals(e.resultKind()))
+                        || (e.output() != null && !ResultOutput.valid(e.output()))
+                        || e.boxes().size() != Math.min(16, e.totalBoxCount())
                         || e.boxes().stream()
                                 .anyMatch(
                                         b ->
@@ -103,6 +106,7 @@ public class NodeResultController {
                         || image.sizeBytes() != null
                         || image.sha256() != null) throw invalid();
             } else if (image.evidenceId() == null
+                    || item.revision() == 3 && !"READY".equals(image.state())
                     || !("READY".equals(image.state())
                                     && image.sizeBytes() != null
                                     && image.sha256() != null

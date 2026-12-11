@@ -187,7 +187,8 @@ func reserveManagementResources(tx *sql.Tx, targetID, softwareID, excludePlan st
 			claimed = installationResources(root, item.ID, item.Installation.DirectoryName, item.Installation.Definition, item.Installation.Config)
 		}
 		// A fresh target check can release a failed attempt's unused service
-		// claims. Its files and later management resources remain protected.
+		// claims and verified official system paths. Its private directory and
+		// later management resources remain protected.
 		absentVersion, absent := proof.AbsentInstallations[item.ID]
 		portVersion, portConfirmed := proof.VerifiedPorts[item.ID]
 		if absent || portConfirmed {
@@ -203,7 +204,7 @@ func reserveManagementResources(tx *sql.Tx, targetID, softwareID, excludePlan st
 			}
 			retained := claimed[:0]
 			for _, resource := range claimed {
-				skip := absent && failedInstallServiceResource(resource) || portConfirmed && resource.Type == "PORT" && resourcesConflict(verifiedPorts, []serviceinstall.ResolvedResource{resource})
+				skip := absent && failedInstallReleasableResource(item.Installation, resource) || portConfirmed && resource.Type == "PORT" && resourcesConflict(verifiedPorts, []serviceinstall.ResolvedResource{resource})
 				if !skip {
 					retained = append(retained, resource)
 				}

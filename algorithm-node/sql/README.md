@@ -18,7 +18,7 @@
 | MySQL | [task_config](mysql/任务运行/12-任务收件箱.sql) | 保存已接收的平台任务快照、SHA-256 摘要和 Agent 实例标识。分配 ID 与任务版本联合唯一，用于接单去重和回执重发。 |
 | MySQL | [task_run](mysql/任务运行/13-任务运行状态.sql) | 保存本地 worker 运行标识、阶段、PID、租约截止时间、失败原因及平台回执进度。 |
 | MySQL | [task_history](mysql/任务运行/14-平台任务执行记录.sql) | 以来源、分配及版本联合唯一，长期留存原始快照、摘要、接收时间和撤销时间，便于故障排查与审计追踪。 |
-| MySQL | [node_event_record](mysql/任务运行/15-节点事件记录.sql) | 节点事件台账与平台幂等发件箱，冻结首次出站报文并跟踪 `evidence_ref` 与重放状态。 |
+| MySQL | [node_event_record](mysql/任务运行/15-节点事件记录.sql) | 节点事件台账与平台幂等发件箱。`result_metadata` 保存 `resultKind` 和 `output`，`frozen_payload` 保存首次出站报文。 |
 | MySQL | [node_event_image](mysql/任务运行/16-节点事件图片.sql) | 节点触发帧原图/标注图逐图索引、SHA-256、SeaweedFS 上传核验与暂存回收时间戳。 |
 | MySQL | [local_task](mysql/任务运行/17-本地任务.sql) | 节点本地独立创建的任务名称、加密视频源、配置快照与期望启停状态。 |
 | MySQL | [node_result_run_origin](mysql/任务运行/18-回传运行归属.sql) | 在启动平台 Worker 前冻结原平台来源、节点实例、配置版本、通道和协商的结果版本，持久记录 RUNNING 回执。 |
@@ -26,6 +26,8 @@
 ## 结果回传升级
 
 已有节点库用 `uv run --locked python manage.py migrate --env prod` 增量升级。平台 v1 注册响应声明 `resultProtocolVersions` 包含 `2.0` 后，新运行按批次先发事件，图片核验后用原事件 ID 发修订 2。升级前待发事件按原 v1 正文重试，只绑定能从旧任务历史唯一核实的原平台；无法核实的记录标记 `ORIGINAL_PLATFORM_UNKNOWN`。补报超过 72 小时标记 `RESULT_REPLAY_EXPIRED`，保留事件与原有图片索引。节点改绑后旧平台的积压不会发送至新平台。
+
+结构化结果直接写入 `event_records.0002_result_revisions` 已建立的 `node_event_record.result_metadata` JSON 列。`output.data` 保存场景的识别内容，首次出站时随 `OPEN` 一起冻结。节点库已应用该迁移即可使用本批结构化输出。本机开发库可在 `node-agent` 下执行 `uv run --locked python manage.py showmigrations --plan --env local` 核对，存在待执行项时使用 `manage.py migrate --env local`。Runtime 的结果由 Node Agent 接收并写入节点库。
 
 ## 初始化
 

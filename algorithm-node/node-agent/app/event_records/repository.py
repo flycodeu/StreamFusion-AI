@@ -25,7 +25,11 @@ from app.tasks.models import LocalTask, TaskConfig, TaskHistoryRecord
 __all__ = ["EventHandoverConflict", "EventHandoverError", "ingest_runtime_delivery"]
 
 
-def _extract_spec_labels(spec_text: str | None, binding_id: str) -> tuple[str, str]:
+def _extract_spec_labels(
+    spec_text: str | None,
+    binding_id: str,
+    scenario_code: str = "",
+) -> tuple[str, str]:
     """Return (task_name, scenario_name) extracted safely from a compiled TaskSpec JSON."""
     if not spec_text:
         return "", ""
@@ -43,6 +47,11 @@ def _extract_spec_labels(spec_text: str | None, binding_id: str) -> tuple[str, s
             if isinstance(item, dict) and str(item.get("taskScenarioId") or "") == binding_id:
                 scenario_name = str(item.get("scenarioName") or "").strip()
                 break
+        if not scenario_name and scenario_code:
+            for item in scenarios:
+                if isinstance(item, dict) and str(item.get("scenarioCode") or "") == scenario_code:
+                    scenario_name = str(item.get("scenarioName") or "").strip()
+                    break
     return task_name, scenario_name
 
 
@@ -67,7 +76,9 @@ def _resolve_naming_context(
                 .first()
             )
             if row is not None:
-                spec_task_name, scenario_name = _extract_spec_labels(row[1], binding_id)
+                spec_task_name, scenario_name = _extract_spec_labels(
+                    row[1], binding_id, scenario_code
+                )
                 task_name = str(row[0] or "").strip() or spec_task_name
         clean_name = sanitize_key_segment(task_name, max_len=48)
         id_suffix = sanitize_key_segment(local_id, max_len=24) or "0"
@@ -90,7 +101,7 @@ def _resolve_naming_context(
         )
     spec_task_id = spec_row[0] if spec_row is not None else ""
     spec_text = spec_row[1] if spec_row is not None else None
-    task_name, scenario_name = _extract_spec_labels(spec_text, binding_id)
+    task_name, scenario_name = _extract_spec_labels(spec_text, binding_id, scenario_code)
     task_id = str(origin_task_id or spec_task_id or "").strip()
     clean_name = sanitize_key_segment(task_name, max_len=48)
     if task_id:
@@ -142,6 +153,32 @@ def ingest_runtime_delivery(
         raise EventHandoverError("missing required event metadata")
     observed_at = _parse_observed_at(delivery.get("observedAt"))
 
+    result_metadata = {
+        key: delivery[key] for key in ("resultKind", "output") if delivery.get(key) is not None
+    }
+    result_kind = result_metadata.get("resultKind", "ALARM")
+    output = result_metadata.get("output")
+    if result_kind not in ("ALARM", "RECOGNITION") or (
+        result_kind == "RECOGNITION" and output is None
+    ):
+        raise EventHandoverError("invalid result kind")
+    if output is not None:
+        if (
+            not isinstance(output, dict)
+            or set(output) != {"schemaVersion", "data"}
+            or type(output["schemaVersion"]) is not int
+            or not (1 <= output["schemaVersion"] <= 65535)
+            or not isinstance(output["data"], dict)
+            or not output["data"]
+        ):
+            raise EventHandoverError("invalid structured output")
+        try:
+            encoded = json.dumps(output, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+        except (TypeError, ValueError, RecursionError) as exc:
+            raise EventHandoverError("invalid structured output") from exc
+        if len(encoded.encode("utf-8")) > 8192:
+            raise EventHandoverError("structured output exceeds 8192 bytes")
+
     capture_pending = delivery.get("capturePending") is True
     with db_session():
         existing = NodeEventRecord.objects.filter(event_id=event_id).first()
@@ -154,6 +191,9 @@ def ingest_runtime_delivery(
                 or existing.source_type != source_type
                 or existing.scenario_code != scenario_code
                 or existing.observed_at != observed_at
+                or existing.result_metadata.get("resultKind") != result_metadata.get("resultKind")
+                or json.dumps(existing.result_metadata.get("output"), sort_keys=True)
+                != json.dumps(output, sort_keys=True)
             ):
                 raise EventHandoverConflict(f"conflicting eventId handover: {event_id}")
             if (
@@ -247,25 +287,31 @@ def ingest_runtime_delivery(
                     if len(keys) == 1:
                         origin_key = keys[0]
                 protocol = origin.protocol if origin else 1
-                details: dict[str, Any] = {}
+                details: dict[str, Any] = dict(result_metadata)
                 if origin and protocol == 2:
-                    details = {
-                        "taskId": origin.task_id,
-                        "cameraId": origin.camera_id,
-                        "assignmentEpoch": origin.epoch,
-                        "modelCode": delivery.get("modelCode"),
-                        "sourceWidth": delivery.get("sourceWidth"),
-                        "sourceHeight": delivery.get("sourceHeight"),
-                        "boxes": delivery.get("boxes", []),
-                        "totalBoxCount": delivery.get("totalBoxCount", 0),
-                    }
+                    details.update(
+                        {
+                            "taskId": origin.task_id,
+                            "cameraId": origin.camera_id,
+                            "assignmentEpoch": origin.epoch,
+                            "modelCode": delivery.get("modelCode"),
+                            "sourceWidth": delivery.get("sourceWidth"),
+                            "sourceHeight": delivery.get("sourceHeight"),
+                            "boxes": delivery.get("boxes", []),
+                            "totalBoxCount": delivery.get("totalBoxCount", 0),
+                        }
+                    )
                     initial_state = EventPlatformState.PENDING_SEND.value
                 if source_type == EventSourceType.PLATFORM and not origin_key:
                     initial_state = EventPlatformState.FAILED.value
+                    last_error = "ORIGINAL_PLATFORM_UNKNOWN"
+                elif source_type == EventSourceType.PLATFORM and protocol != 2 and result_metadata:
+                    initial_state = EventPlatformState.FAILED.value
+                    last_error = "RESULT_PROTOCOL_REQUIRED"
+                else:
+                    last_error = None
                 record = NodeEventRecord.objects.create(
-                    last_error="ORIGINAL_PLATFORM_UNKNOWN"
-                    if initial_state == EventPlatformState.FAILED.value
-                    else None,
+                    last_error=last_error,
                     origin_key=origin_key,
                     result_protocol=protocol,
                     result_metadata=details,

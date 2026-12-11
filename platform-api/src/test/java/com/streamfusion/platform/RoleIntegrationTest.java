@@ -554,6 +554,37 @@ class RoleIntegrationTest extends SecureLoginSupport {
                         200);
         assertThat(updated.path("roles").get(0).path("id").asText()).isEqualTo(role);
         assertThat(updated.path("departments").get(0).path("id").asText()).isEqualTo("2003");
+        long persistedId = Long.parseLong(id);
+        String updatedAtSql = "SELECT updated_at FROM sys_user WHERE id=?";
+        var lastUpdate = jdbc.queryForObject(updatedAtSql, java.sql.Timestamp.class, persistedId);
+        JsonNode unchanged =
+                write(
+                        put("/user/" + id),
+                        actor,
+                        json.writeValueAsString(
+                                Map.of(
+                                        "version", updated.path("version").asText(),
+                                        "nickname", "更新",
+                                        "departmentIds", List.of("2003"),
+                                        "roleIds", List.of(role))),
+                        200);
+        assertThat(unchanged.path("version")).isEqualTo(updated.path("version"));
+        assertThat(lastUpdate).isNotNull();
+        assertThat(jdbc.queryForObject(updatedAtSql, java.sql.Timestamp.class, persistedId))
+                .isEqualTo(lastUpdate);
+        JsonNode departmentOnly =
+                write(
+                        put("/user/" + id),
+                        actor,
+                        json.writeValueAsString(
+                                Map.of(
+                                        "version", unchanged.path("version").asText(),
+                                        "nickname", "更新",
+                                        "departmentIds", List.of("2002"))),
+                        200);
+        assertThat(departmentOnly.path("version").asLong())
+                .isEqualTo(unchanged.path("version").asLong() + 1);
+        assertThat(departmentOnly.path("departments").get(0).path("id").asText()).isEqualTo("2002");
         JsonNode cleared =
                 write(
                         put("/user/" + id),
@@ -561,7 +592,7 @@ class RoleIntegrationTest extends SecureLoginSupport {
                         json.writeValueAsString(
                                 Map.of(
                                         "version",
-                                        updated.path("version").asText(),
+                                        departmentOnly.path("version").asText(),
                                         "nickname",
                                         "更新",
                                         "departmentIds",
@@ -572,12 +603,10 @@ class RoleIntegrationTest extends SecureLoginSupport {
         assertThat(cleared.path("roles").size()).isZero();
         assertThat(cleared.path("departments").size()).isZero();
         assertThat(cleared.path("version").asLong())
-                .isGreaterThan(updated.path("version").asLong());
+                .isGreaterThan(departmentOnly.path("version").asLong());
         assertThat(
                         jdbc.queryForObject(
-                                "SELECT version FROM sys_user WHERE id=?",
-                                Long.class,
-                                Long.parseLong(id)))
+                                "SELECT version FROM sys_user WHERE id=?", Long.class, persistedId))
                 .isEqualTo(cleared.path("version").asLong());
     }
 

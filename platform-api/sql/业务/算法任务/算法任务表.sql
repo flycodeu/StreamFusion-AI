@@ -15,7 +15,6 @@ CREATE TABLE algo_task (
     created_by BIGINT NOT NULL,
     updated_by BIGINT NOT NULL,
     updated_at DATETIME(6) NOT NULL,
-    CONSTRAINT fk_algo_task_channel FOREIGN KEY(camera_id) REFERENCES camera_channel(id),
     CONSTRAINT fk_algo_task_profile FOREIGN KEY(camera_id,stream_profile_id) REFERENCES camera_stream_profile(channel_id,id),
     INDEX ix_algo_task_camera(camera_id,updated_at,id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='算法任务工作副本和期望状态';

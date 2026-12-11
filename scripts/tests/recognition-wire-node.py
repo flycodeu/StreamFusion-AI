@@ -10,6 +10,7 @@ import subprocess
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
+from time import monotonic, sleep
 from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -23,7 +24,7 @@ def capture(run_id: str, directory: Path, at: str) -> None:
     from app.evidence.capture_worker import CaptureWorker
     from app.evidence.packager import EvidencePackager
     from app.inference.types import BoundingBox, Detection, DrawPrimitive
-    from app.scenes.base import SubjectJudgment
+    from app.scenes.base import SceneOutput, SubjectJudgment
 
     frame = np.full((96, 128, 3), 24, dtype=np.uint8)
     frame[27:75, 33:81] = (248, 114, 72)
@@ -44,12 +45,17 @@ def capture(run_id: str, directory: Path, at: str) -> None:
         judgments=[
             SubjectJudgment(
                 "label:fire",
-                "VIOLATION",
+                "RECOGNIZED",
                 "FIRE_DETECTED",
                 0.94,
                 box,
                 overlays=(mark,),
                 detections=(det,),
+                output=SceneOutput(data={
+                    "mark": os.environ.get("SF_FIXTURE_OCR_TEXT", "000731"),
+                    "segments": ["A07", "002"],
+                    "values": [12, 34],
+                }),
             )
         ],
         evidence_policy=EvidencePolicy(save_annotated_image=True),
@@ -69,7 +75,7 @@ def capture(run_id: str, directory: Path, at: str) -> None:
     (directory / "runtime.json").write_text(json.dumps(manifest), encoding="utf-8")
 
 
-def send(platform: str, instance: str, camera: str, run_id: str, directory: Path) -> None:
+def send(platform: str, instance: str, camera: str, run_id: str, directory: Path, *, live: bool = False) -> None:
     sys.path.insert(0, str(NODE / "node-agent"))
     os.environ["DJANGO_SETTINGS_MODULE"] = "tests.django_settings"
     import django
@@ -79,7 +85,7 @@ def send(platform: str, instance: str, camera: str, run_id: str, directory: Path
 
     from app.archive.uploader import process_pending_images
     from app.config.settings import Settings
-    from app.event_records.models import NodeEventRecord
+    from app.event_records.models import NodeEventImage, NodeEventRecord
     from app.event_records.repository import ingest_runtime_delivery
     from app.platform.reporting.sender import process_pending_reports
     from app.platform.task_sync.models import Assignment
@@ -94,7 +100,10 @@ def send(platform: str, instance: str, camera: str, run_id: str, directory: Path
         platform_url=platform,
         node_id="edge",
         platform_token="fixture-machine-token-for-result-000001",
-        scenarios={"fire_smoke": "standard-2"},
+        scenarios={"vehicle_recognition": "standard-1"} if live else {"fire_smoke": "standard-2"},
+        runtime_port=int(os.environ.get("SF_RESULT_RUNTIME_PORT", "8101")),
+        runtime_token=os.environ.get("SF_RESULT_RUNTIME_TOKEN"),
+        runtime_staging_dir=os.environ.get("SF_RESULT_RUNTIME_STAGING"),
         s3_host=s3.hostname,
         s3_port=s3.port or 80,
         s3_bucket=os.getenv("SF_FIXTURE_S3_BUCKET", "fixture-results"),
@@ -118,6 +127,10 @@ def send(platform: str, instance: str, camera: str, run_id: str, directory: Path
     try:
         client.register()
         assert client.result_protocol == 2, "result v2 not negotiated"
+        assert client.result_evidence_recovery, "evidence recovery was not negotiated"
+        if live:
+            send_live(cfg, client, directory)
+            return
         client.pin_result_run(item, run_id, camera)
         client.report(item, "RUNNING", run_id=run_id, observed_at=at)
         client.confirm_result_run(item, run_id)
@@ -156,10 +169,17 @@ def send(platform: str, instance: str, camera: str, run_id: str, directory: Path
         assert sent[0] == sent[1] and statuses[1]["status"] == "DUPLICATE", statuses
         assert process_pending_images(cfg) == 0
         assert ingest_runtime_delivery(delivery, **options).pk == event.pk
+        images = NodeEventImage.objects.filter(event=event, kind="ANNOTATED_IMAGE")
+        images.update(storage_state="FAILED", last_error="fixture object store unavailable")
+        assert process_pending_reports(client) == 1, statuses
+        assert sent[-1][0]["revision"] == 2
+        assert sent[-1][0]["evidence"]["annotated"]["state"] == "MISSING"
+
+        images.update(storage_state="STAGED")
         assert process_pending_images(cfg) == 1
         assert process_pending_reports(client) == 1, statuses
         assert (
-            sent[-1][0]["revision"] == 2
+            sent[-1][0]["revision"] == 3
             and sent[-1][0]["evidence"]["annotated"]["state"] == "READY"
         )
         duplicate = json.loads(real_batch(sent[-1]))["data"]["items"][0]
@@ -178,8 +198,55 @@ def send(platform: str, instance: str, camera: str, run_id: str, directory: Path
         client.close()
 
 
+def send_live(settings, client, directory: Path) -> None:
+    from app.archive.uploader import process_pending_images
+    from app.event_records.harvester import harvest_runtime_events
+    from app.event_records.models import NodeEventRecord
+    from app.nodes.sources import source_key
+    from app.platform.reporting.sender import process_pending_reports
+    from app.platform.task_sync.exchange import sync_assignments
+    from app.supervision.runtime_client import RuntimeClient, RuntimeUnavailable
+    from app.tasks.inbox.repository import TaskInbox
+    from app.tasks.runs.repository import RunRepository
+
+    runtime = RuntimeClient(settings)
+    inbox, runs = TaskInbox(source_key(settings)), RunRepository()
+    runtime.fence(client.instance, scope="PLATFORM")
+    start = runtime.start_run
+    attempts = []
+
+    def lose_start_response(payload):
+        state = start(payload)
+        attempts.append(payload["runId"])
+        if len(attempts) == 1:
+            raise RuntimeUnavailable("fixture lost response after starting Worker")
+        return state
+
+    runtime.start_run = lose_start_response
+    waiting, windows = {}, {}
+    end = monotonic() + 55
+    try:
+        while monotonic() < end:
+            sync_assignments(client, inbox, runs, runtime, settings.scenarios, windows)
+            harvest_runtime_events(settings, runtime, upload_images=False, waiting=waiting)
+            process_pending_images(settings)
+            process_pending_reports(client)
+            acked = NodeEventRecord.objects.filter(platform_state="ACKED").first()
+            if acked and acked.result_revision == 2:
+                assert attempts == [acked.run_id], attempts
+                (directory / "receipt.json").write_text(
+                    json.dumps({"eventId": acked.event_id, "runId": acked.run_id}), encoding="utf-8"
+                )
+                return
+            sleep(0.25)
+        raise AssertionError(f"No acknowledged result; Runtime phases: {runtime.list_runs()}")
+    finally:
+        for run_id in set(attempts):
+            runtime.stop_run(run_id)
+
+
 if __name__ == "__main__":
     if sys.argv[1] == "--capture":
         capture(sys.argv[2], Path(sys.argv[3]), sys.argv[4])
     else:
-        send(*sys.argv[1:5], Path(sys.argv[5]))
+        send(*sys.argv[1:5], Path(sys.argv[5]), live="--live" in sys.argv[6:])

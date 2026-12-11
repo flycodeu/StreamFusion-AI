@@ -4,6 +4,7 @@ import sys
 import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
@@ -293,7 +294,9 @@ def test_watchdog_detects_stalled_worker_and_opens_circuit(tmp_path: Path) -> No
         assert failed["phase"] == "CIRCUIT_OPEN"
 
 
-def test_max_workers_503_invalid_spec_exit2_and_live_observation_windows(tmp_path: Path) -> None:
+def test_max_workers_503_invalid_spec_exit2_and_live_observation_windows(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     bad_spec_script = tmp_path / "exit2_worker.py"
     bad_spec_script.write_text("import sys; sys.stdin.readline(); sys.exit(2)\n", encoding="utf-8")
 
@@ -335,7 +338,8 @@ def test_max_workers_503_invalid_spec_exit2_and_live_observation_windows(tmp_pat
     )
     p2 = _sample_run_payload(assignment_id="9043", task_id="1043")
 
-    with TestClient(create_app(settings_cap)) as client:
+    app = create_app(settings_cap)
+    with TestClient(app) as client:
         assert client.post("/internal/runtime/v1/runs", json=p_naive).status_code == 422
         assert client.post("/internal/runtime/v1/runs", json=p1).status_code == 201
         assert client.post("/internal/runtime/v1/runs", json=p2).status_code == 503
@@ -345,13 +349,16 @@ def test_max_workers_503_invalid_spec_exit2_and_live_observation_windows(tmp_pat
         idle = _wait_for_state(client, str(p1["runId"]), {"RUNNING"}, timeout=6.0)
         assert idle["phase"] == "IDLE_WINDOW"
 
-        assert (
-            client.post(
-                f"/internal/runtime/v1/runs/{p1['runId']}/windows",
-                json={"windows": [{"start": now_start, "end": now_end}]},
-            ).status_code
-            == 200
-        )
+        window_route = f"/internal/runtime/v1/runs/{p1['runId']}/windows"
+        new_window = {"windows": [{"start": now_start, "end": now_end}]}
+        with monkeypatch.context() as interrupted:
+            interrupted.setattr(
+                app.state.supervisor, "_send_stdin_command", AsyncMock(return_value=False)
+            )
+            assert client.post(window_route, json=new_window).status_code == 409
+            assert app.state.supervisor._runs[str(p1["runId"])].windows[0].start == past_start
+
+        assert client.post(window_route, json=new_window).status_code == 200
         deadline = time.monotonic() + 5.0
         saw_observing = False
         while time.monotonic() < deadline:

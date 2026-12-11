@@ -2,7 +2,7 @@
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.streamfusion.platform.algorithm.task.mapper.TaskVersionMapper">
   <select id="versions" resultType="com.streamfusion.platform.algorithm.task.pojo.entity.TaskVersionEntity">
-    SELECT task_id, task_version, camera_id, target_node_id, config_json, published_by, published_at
+    SELECT task_id, task_version, camera_id, stream_profile_id, target_node_id, config_json, published_by, published_at
     FROM algo_task_version
     WHERE task_id = #{taskId}
     ORDER BY task_version DESC
@@ -16,9 +16,25 @@
   </select>
 
   <insert id="publishVersion">
-    INSERT INTO algo_task_version (task_id, task_version, camera_id, target_node_id, config_json,
+    INSERT INTO algo_task_version (task_id, task_version, camera_id, stream_profile_id, target_node_id, config_json,
         published_by, published_at)
-    VALUES (#{taskId}, #{taskVersion}, #{cameraId}, #{targetNodeId}, #{configJson}, #{publishedBy},
+    VALUES (#{taskId}, #{taskVersion}, #{cameraId}, #{streamProfileId}, #{targetNodeId}, #{configJson}, #{publishedBy},
         #{publishedAt})
   </insert>
+
+  <select id="cameraReferences" resultType="long">
+    SELECT COUNT(*) FROM algo_task t
+    WHERE t.camera_id IN
+    <foreach collection="cameraIds" item="id" open="(" separator="," close=")">#{id}</foreach>
+      AND (
+        (t.desired_state&lt;&gt;'DELETED'
+          <if test="profileId != null">AND t.stream_profile_id=#{profileId}</if>)
+        OR EXISTS (SELECT 1 FROM algo_task_version v WHERE v.task_id=t.id
+          <if test="profileId != null">AND v.stream_profile_id=#{profileId}</if>
+          AND ((t.desired_state&lt;&gt;'DELETED' AND v.task_version=t.published_version)
+            OR EXISTS (SELECT 1 FROM algo_task_assignment a
+              WHERE a.task_id=v.task_id AND a.task_version=v.task_version
+                AND a.state IN ('ACCEPTED','RUNNING','REVOKING') AND a.lease_until&gt;#{now})))
+      )
+  </select>
 </mapper>

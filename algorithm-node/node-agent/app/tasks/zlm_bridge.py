@@ -6,6 +6,7 @@ import configparser
 import http.client
 import json
 import os
+import re
 import shutil
 import time
 from contextlib import closing
@@ -25,6 +26,19 @@ _MAX_ZLM_BYTES = 256 * 1024
 class MediaBridgeError(NodeApiError, RuntimeError):
     def __init__(self, code: str, message: str, *, status: int = 503) -> None:
         super().__init__(code, message, status=status)
+
+
+def preview_coordinates(lease: dict[str, object], *, raw: bool = False) -> tuple[str, str]:
+    app = lease.get("app")
+    stream = lease.get("rawStreamId" if raw else "streamId")
+    if (
+        not isinstance(app, str)
+        or not re.fullmatch(r"[A-Za-z0-9._-]{1,64}", app)
+        or not isinstance(stream, str)
+        or not re.fullmatch(r"[A-Za-z0-9._-]{1,128}", stream)
+    ):
+        raise MediaBridgeError("PREVIEW_STREAM_NOT_READY", "本次运行的预览输出尚不可用")
+    return app, stream
 
 
 @dataclass(frozen=True)

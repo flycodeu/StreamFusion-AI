@@ -112,6 +112,7 @@ class ManagedRun:
     stderr_task: asyncio.Task[None] | None = None
     stop_event: asyncio.Event = field(default_factory=asyncio.Event)
     lease_timer: asyncio.TimerHandle | None = None
+    pending_windows: tuple[str, asyncio.Future[None]] | None = None
     preview_viewers: dict[str, asyncio.TimerHandle] = field(default_factory=dict)
     preview_push_base_url: str | None = None
     preview_ffmpeg_bin: str | None = None
@@ -208,15 +209,16 @@ async def iter_bounded_lines(
 async def send_stdin_command(
     proc: asyncio.subprocess.Process | None,
     payload: dict[str, Any],
-) -> None:
+) -> bool:
     if proc is None or proc.returncode is not None or proc.stdin is None:
-        return
+        return False
     line = (json.dumps(payload, ensure_ascii=False) + "\n").encode("utf-8")
     try:
         proc.stdin.write(line)
         await asyncio.wait_for(proc.stdin.drain(), timeout=2.0)
     except (BrokenPipeError, ConnectionResetError, OSError, TimeoutError):
-        pass
+        return False
+    return True
 
 
 async def terminate_process(

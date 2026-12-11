@@ -177,52 +177,52 @@ public class UserManagementServiceImpl implements UserManagementService {
             throw BusinessException.error(ErrorCode.PROTECTED_ACCOUNT);
         }
         requireVersion(target, version, ErrorCode.VERSION_CONFLICT);
-        if (protectedTarget) {
-            // Integrated editing exposes only the existing relation actions on protected accounts.
-            // Profile changes still use the personal-account workflow, never this management form.
-            if (!Objects.equals(target.getNickname(), nickname)
-                    || !Objects.equals(target.getAvatarKey(), avatarKey)
-                    || !Objects.equals(target.getPhone(), phone)
-                    || !Objects.equals(target.getEmail(), email)
-                    || !Objects.equals(target.getGender(), gender)) {
-                throw BusinessException.error(ErrorCode.PROTECTED_ACCOUNT);
-            }
-            if (input.getDepartmentIds() != null) {
+        boolean profileChanged =
+                !Objects.equals(target.getNickname(), nickname)
+                        || !Objects.equals(target.getAvatarKey(), avatarKey)
+                        || !Objects.equals(target.getPhone(), phone)
+                        || !Objects.equals(target.getEmail(), email)
+                        || !Objects.equals(target.getGender(), gender);
+        if (protectedTarget && profileChanged) {
+            throw BusinessException.error(ErrorCode.PROTECTED_ACCOUNT);
+        }
+        if (profileChanged
+                && users.updateProfile(
+                                userId,
+                                version,
+                                nickname,
+                                avatarKey,
+                                phone,
+                                email,
+                                gender,
+                                actor.getId(),
+                                now())
+                        != 1) {
+            throw BusinessException.error(ErrorCode.VERSION_CONFLICT);
+        }
+        if (input.getDepartmentIds() != null) {
+            if (profileChanged) {
+                departments.assignForUserWrite(userId, input.getDepartmentIds(), context);
+            } else {
                 var assignment = new UserDepartmentsUpdateDto();
                 assignment.setVersion(target.getVersion().toString());
                 assignment.setDepartmentIds(input.getDepartmentIds());
                 departments.assign(id, assignment, context);
             }
-            assignRoles(userId, input.getRoleIds(), context);
-            return view(find(userId));
-        }
-        if (users.updateProfile(
-                        userId,
-                        version,
-                        nickname,
-                        avatarKey,
-                        phone,
-                        email,
-                        gender,
-                        actor.getId(),
-                        now())
-                != 1) {
-            throw BusinessException.error(ErrorCode.VERSION_CONFLICT);
-        }
-        if (input.getDepartmentIds() != null) {
-            departments.assignForUserWrite(userId, input.getDepartmentIds(), context);
         }
         assignRoles(userId, input.getRoleIds(), context);
         UserEntity updated = find(userId);
-        audit.record(
-                actor.getId(),
-                "USER",
-                userId,
-                "USER_UPDATE",
-                "SUCCESS",
-                null,
-                context,
-                userSummary(updated));
+        if (!protectedTarget) {
+            audit.record(
+                    actor.getId(),
+                    "USER",
+                    userId,
+                    "USER_UPDATE",
+                    "SUCCESS",
+                    null,
+                    context,
+                    userSummary(updated));
+        }
         return view(updated);
     }
 

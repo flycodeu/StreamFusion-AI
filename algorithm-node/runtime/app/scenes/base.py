@@ -6,11 +6,11 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Literal, Protocol
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, JsonValue
 
 from app.inference.types import BoundingBox, Detection, DrawPrimitive, InferenceResult
 
-Verdict = Literal["COMPLIANT", "VIOLATION", "UNDETERMINED"]
+Verdict = Literal["COMPLIANT", "VIOLATION", "UNDETERMINED", "RECOGNIZED"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -48,6 +48,13 @@ class PluginInitContext:
     runtime_defaults: Mapping[str, Any] = field(default_factory=dict)
 
 
+class SceneOutput(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+
+    data: dict[str, JsonValue] = Field(min_length=1)
+    schemaVersion: int = Field(default=1, ge=1, le=65535)
+
+
 @dataclass(frozen=True)
 class SubjectJudgment:
     subject_key: str
@@ -58,6 +65,7 @@ class SubjectJudgment:
     overlays: tuple[DrawPrimitive, ...] = ()
     identity_stable: bool = True
     detections: tuple[Detection, ...] = ()
+    output: SceneOutput | None = None
 
 
 @dataclass(frozen=True)

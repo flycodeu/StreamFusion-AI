@@ -249,6 +249,7 @@ const username = ref("");
 const password = ref("");
 const loginError = ref("");
 const diagnostic = ref<ApiError | null>(null);
+watch(active, () => { diagnostic.value = null; });
 const status = ref<Status>();
 const settings = ref<Settings>();
 const audits = ref<Audit[]>([]);

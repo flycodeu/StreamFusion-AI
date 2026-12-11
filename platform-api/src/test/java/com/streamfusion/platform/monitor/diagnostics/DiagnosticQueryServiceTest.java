@@ -1,12 +1,17 @@
 package com.streamfusion.platform.monitor.diagnostics;
 
 import static org.assertj.core.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.*;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.streamfusion.platform.common.config.PlatformProperties;
 import com.streamfusion.platform.common.exception.BusinessException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.time.*;
+import java.util.Base64;
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -144,10 +149,18 @@ class DiagnosticQueryServiceTest {
         data.append(json.writeValueAsString(event("b".repeat(32), 1))).append('\n');
         data.append(json.writeValueAsString(event("a".repeat(32), 90000))).append('\n');
         Files.writeString(logs.resolve("diagnostics.jsonl"), data);
+        var reader = spy(json);
+        service =
+                new DiagnosticQueryService(
+                        new PlatformProperties(work, Duration.ofSeconds(15)),
+                        reader,
+                        Clock.fixed(now, ZoneOffset.UTC));
         var first =
                 service.query(
                         new DiagnosticQueryService.Query(
                                 null, now, "a".repeat(32), null, null, null, null, 2, null));
+        verify(reader, times(7)).readValue(anyString(), eq(DiagnosticEvent.class));
+        clearInvocations(reader);
         var second =
                 service.query(
                         new DiagnosticQueryService.Query(
@@ -166,6 +179,24 @@ class DiagnosticQueryServiceTest {
         assertThat(second.items()).hasSize(2);
         assertThat(second.total()).isEqualTo(5);
         assertThat(second.totalExact()).isTrue();
+        verify(reader, times(2)).readValue(anyString(), eq(DiagnosticEvent.class));
+
+        String[] parts =
+                new String(
+                                Base64.getUrlDecoder().decode(first.nextCursor()),
+                                StandardCharsets.UTF_8)
+                        .split("\n", 3);
+        String legacy =
+                Base64.getUrlEncoder()
+                        .withoutPadding()
+                        .encodeToString(
+                                (parts[0] + "\n" + parts[1]).getBytes(StandardCharsets.UTF_8));
+        assertThat(service.query(page(legacy, 2)))
+                .satisfies(
+                        result -> {
+                            assertThat(result.items()).isEqualTo(second.items());
+                            assertThat(result.totalExact()).isFalse();
+                        });
     }
 
     @Test

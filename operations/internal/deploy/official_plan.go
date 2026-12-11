@@ -117,7 +117,7 @@ func (x *executor) officialInstallPreflight(i serviceinstall.Request) serviceins
 	}
 	plan, err := x.officialCandidatePlanForDistro(ctx, i.Definition, installed, distro)
 	if err != nil {
-		check("PLAN", err.Error(), "无法生成只新增软件包的官方安装计划；不会升级或删除已有软件，请检查软件源和本机索引")
+		check("PLAN", err.Error(), officialPlanFailureMessage(err))
 		return p
 	}
 	p.Official = plan
@@ -165,6 +165,36 @@ func officialExistingMessage(err error) string {
 	return "软件包已安装；请使用自行安装后的检测登记"
 }
 
+type officialAptPlanChange struct{ code, packageName string }
+
+func (e *officialAptPlanChange) Error() string { return e.code }
+
+func officialPlanFailureMessage(err error) string {
+	var change *officialAptPlanChange
+	switch err.Error() {
+	case "OFFICIAL_PACKAGE_PLAN_UPGRADES_OR_UNTRUSTED":
+		if errors.As(err, &change) {
+			return "APT 安装计划会更改已安装的软件包 " + change.packageName + " 的版本，已停止安装。请核对该包的依赖和版本。"
+		}
+		return "APT 模拟结果包含无法确认的软件包操作，已停止安装。请核对主机的 APT 模拟输出。"
+	case "OFFICIAL_PACKAGE_PLAN_REMOVES_SOFTWARE":
+		if errors.As(err, &change) {
+			return "APT 安装计划会删除或清除软件包 " + change.packageName + "，已停止安装。请核对该包的依赖关系。"
+		}
+		return "APT 安装计划会删除或清除已有软件包，已停止安装。请核对主机的 APT 模拟输出。"
+	case "OFFICIAL_APT_PLAN_UNAVAILABLE":
+		return "APT 安装模拟失败。请核对依赖版本、候选包和主机软件源索引。"
+	case "OFFICIAL_PACKAGE_ORIGIN_UNAVAILABLE", "OFFICIAL_PACKAGE_ORIGIN_UNTRUSTED":
+		return "APT 候选软件包的来源未通过校验。请核对 apt-cache policy 中的软件源和版本。"
+	case "OFFICIAL_PACKAGE_PLAN_TOO_LARGE", "OFFICIAL_PACKAGE_POLICY_TOO_LARGE":
+		return "APT 模拟或软件源信息超出读取上限，已停止安装。"
+	case "OFFICIAL_PACKAGE_PLAN_INCOMPLETE":
+		return "APT 安装计划缺少必需的软件包。请核对主机软件源中的候选版本。"
+	default:
+		return "官方软件包安装计划校验失败。请查看错误码并核对安装方案。"
+	}
+}
+
 // Ubuntu's merged-/usr layout uses a root-owned /lib -> usr/lib link.
 // Accept only that exact system alias; all canonical ancestors must still be
 // root-owned and non-writable by other accounts. Other links stay forbidden.
@@ -206,11 +236,11 @@ func (x *executor) officialCandidatePlanForDistro(ctx context.Context, d service
 		for index, pkg := range packages {
 			plan.Packages = append(plan.Packages, serviceinstall.OfficialPackage{Name: pkg.Name, Version: pkg.Version, Origin: d.Native.Parts[index].URL, Direct: true})
 		}
-		// These are the external Depends/Pre-Depends of the five hash-pinned
-		// DEBs. APT resolves their transitive dependencies; the full DEB plan is
-		// simulated again before applying, so this is not a dependency solver.
-		dependencies := []string{"init-system-helpers", "iptables", "nftables", "libc6", "libseccomp2", "libsystemd0"}
-		output, simulateErr := x.softwareRunner(ctx, "/usr/bin/apt-get", officialAptSimulateArgs(dependencies)...)
+		// Keep these external Depends and Pre-Depends in sync with the pinned DEBs.
+		// APT satisfy keeps installed versions that meet the constraints. The
+		// full DEB plan, including internal dependencies, is checked before apply.
+		const dependencies = "init-system-helpers (>= 1.54~), iptables, nftables, libc6 (>= 2.38), libseccomp2 (>= 2.5.0), libsystemd0"
+		output, simulateErr := x.sourceSoftwareCommand(ctx, "docker-apt-satisfy-simulate", dependencies)
 		if simulateErr != nil {
 			return nil, errors.New("OFFICIAL_APT_PLAN_UNAVAILABLE")
 		}
@@ -270,6 +300,7 @@ func officialAptSimulateArgs(packages []string) []string {
 }
 
 var officialInstLine = regexp.MustCompile(`^Inst ([a-z0-9][a-z0-9+.-]*)(?::amd64)? \(([^ ]+) (Ubuntu:(?:22|24)\.04/[^\[\]]+?)(?: \[(?:amd64|all)\])?\)$`)
+var officialAptActionPackage = regexp.MustCompile(`^(?:Inst|Remv|Purg) ([a-z0-9][a-z0-9+.-]{0,127}(?::[a-z0-9-]{1,16})?)(?: |$)`)
 
 func parseOfficialAptPlan(output []byte, direct []string, installed map[string]string) ([]serviceinstall.OfficialPackage, error) {
 	return parseOfficialAptPlanForDistro(output, direct, installed, ubuntu2404OfficialDistro)
@@ -289,6 +320,9 @@ func parseOfficialAptPlanForDistro(output []byte, direct []string, installed map
 	packages := []serviceinstall.OfficialPackage{}
 	for _, line := range strings.Split(string(output), "\n") {
 		if strings.HasPrefix(line, "Remv ") || strings.HasPrefix(line, "Purg ") {
+			if match := officialAptActionPackage.FindStringSubmatch(line); match != nil {
+				return nil, &officialAptPlanChange{"OFFICIAL_PACKAGE_PLAN_REMOVES_SOFTWARE", match[1]}
+			}
 			return nil, errors.New("OFFICIAL_PACKAGE_PLAN_REMOVES_SOFTWARE")
 		}
 		if !strings.HasPrefix(line, "Inst ") {
@@ -296,6 +330,12 @@ func parseOfficialAptPlanForDistro(output []byte, direct []string, installed map
 		}
 		m := officialInstLine.FindStringSubmatch(line)
 		if len(m) != 4 || seen[m[1]] || installed[m[1]] != "" {
+			if match := officialAptActionPackage.FindStringSubmatch(line); match != nil {
+				name := match[1]
+				if installed[strings.TrimSuffix(name, ":amd64")] != "" || strings.HasPrefix(line, "Inst "+name+" [") {
+					return nil, &officialAptPlanChange{"OFFICIAL_PACKAGE_PLAN_UPGRADES_OR_UNTRUSTED", name}
+				}
+			}
 			return nil, errors.New("OFFICIAL_PACKAGE_PLAN_UPGRADES_OR_UNTRUSTED")
 		}
 		origins := strings.Split(strings.TrimSpace(m[3]), ", ")

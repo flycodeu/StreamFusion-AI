@@ -144,6 +144,9 @@ func installSSHFixture(t *testing.T, s *Store, b *browser, extensions ...func(de
 			return encode(result)
 		case "STATUS", "ACK":
 			result := fixture.Results[req.JobID]
+			if req.Action == "STATUS" && fixture.Unknown.Load() {
+				result.Status = "UNKNOWN"
+			}
 			if req.Action == "ACK" && !fixture.NoAck.Load() && req.ResultHash == deploy.Digest(result) {
 				result.Ack = true
 			}
@@ -282,6 +285,7 @@ func TestServiceInstallUnknownHealthFailureAndCancel(t *testing.T) {
 				t.Fatal(i)
 			}
 			b.call("POST", "/jobs/"+job+"/cancel", map[string]any{}, 409)
+			f.Unknown.Store(false)
 			b.call("POST", "/jobs/"+job+"/recover", map[string]any{}, 200)
 			i, _ = s.readSoftware(id)
 			if i.InstallationStatus != "READY" || f.InstallCount.Load() != 1 {

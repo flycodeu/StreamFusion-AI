@@ -10,8 +10,10 @@ import (
 	"github.com/streamfusion-ai/operations/internal/serviceinstall"
 )
 
-func failedInstallServiceResource(resource serviceinstall.ResolvedResource) bool {
-	return resource.Type == "PORT" || resource.Type == "UNIT" || resource.Type == "CONTAINER"
+func failedInstallReleasableResource(installation *serviceinstall.Request, resource serviceinstall.ResolvedResource) bool {
+	return resource.Type == "PORT" || resource.Type == "UNIT" || resource.Type == "CONTAINER" ||
+		resource.Type == "PATH_WRITE" && installation.Official != nil &&
+			slices.Contains(installation.Official.Paths.OwnedPaths, resource.Value)
 }
 
 type installRetryConflictError struct{ message string }
@@ -28,9 +30,10 @@ func failedDockerServiceInstall(i serviceinstall.Request) bool {
 
 func retryableUnboundFailedInstall(item softwareInstance) bool {
 	i := item.Installation
-	return i != nil && i.SoftwareID == item.ID && (failedCustomInstall(*i) || failedDockerServiceInstall(*i)) &&
+	return i != nil && i.SoftwareID == item.ID &&
 		item.InstallationStatus == "FAILED" && item.ManagementMode == "OBSERVE" && item.InstallationEvidence == nil &&
-		item.IdentityHash == "" && item.Locator == "pending:"+item.ID
+		item.IdentityHash == "" && item.Locator == "pending:"+item.ID &&
+		(failedCustomInstall(*i) || failedDockerServiceInstall(*i) || i.Source.Type == "OFFICIAL" && i.Official.Validate(i.Definition) == nil)
 }
 
 func (s *Store) failedInstallations(hostID string) ([]softwareInstance, error) {
@@ -55,9 +58,8 @@ func (s *Store) failedInstallations(hostID string) ([]softwareInstance, error) {
 	return items, rows.Err()
 }
 
-// Recheck the previous object's identity and ports without running installation
-// steps. The previous job and directory are never reused.
-func (h *HTTP) confirmedFailedInstallResources(ctx context.Context, host target, wanted []serviceinstall.ResolvedResource) (map[string]string, error) {
+// Called after validating a fresh target preflight for definition.
+func (h *HTTP) confirmedFailedInstallResources(ctx context.Context, host target, wanted []serviceinstall.ResolvedResource, definition serviceinstall.Definition) (map[string]string, error) {
 	confirmed := map[string]string{}
 	items, err := h.store.failedInstallations(host.ID)
 	if err != nil {
@@ -67,11 +69,19 @@ func (h *HTTP) confirmedFailedInstallResources(ctx context.Context, host target,
 		i := item.Installation
 		claims := []serviceinstall.ResolvedResource{}
 		for _, resource := range installationResources(host.InstallRoot, item.ID, i.DirectoryName, i.Definition, i.Config) {
-			if failedInstallServiceResource(resource) {
+			if failedInstallReleasableResource(i, resource) {
 				claims = append(claims, resource)
 			}
 		}
 		if !resourcesConflict(wanted, claims) {
+			continue
+		}
+		if i.Source.Type == "OFFICIAL" {
+			// The new official preflight already checked this recipe's
+			// fixed package, system path, service and port footprint.
+			if definition.Key == i.Definition.Key && serviceinstall.IsOfficial(definition) {
+				confirmed[item.ID] = item.Version
+			}
 			continue
 		}
 		var checked serviceinstall.Preflight

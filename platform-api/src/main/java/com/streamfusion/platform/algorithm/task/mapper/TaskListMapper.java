@@ -71,6 +71,7 @@ public interface TaskListMapper {
     List<TaskResultVo> results(
             @Param("visibility") Visibility visibility,
             @Param("taskId") Long taskId,
+            @Param("evidenceTimeoutCutoff") LocalDateTime evidenceTimeoutCutoff,
             @Param("size") int size,
             @Param("offset") long offset);
 

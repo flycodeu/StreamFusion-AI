@@ -40,6 +40,7 @@ public class NodeTaskService {
 
     private final TaskLookupService lookup;
     private final NodeDirectory directory;
+    private final TaskSourceConnection sources;
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public void heartbeat(String node, UUID instance) {
@@ -72,8 +73,16 @@ public class NodeTaskService {
                 && "RUNNING".equals(t.getDesiredState());
     }
 
+    private boolean runningPreviousVersion(AlgorithmTaskEntity task, TaskAssignmentEntity a) {
+        return "RUNNING".equals(task.getDesiredState())
+                && "RUNNING".equals(a.state())
+                && Objects.equals(task.getActiveAssignmentId(), a.id())
+                && Objects.equals(task.getAppliedVersion(), a.version());
+    }
+
     private void requireActive(AlgorithmTaskEntity task, TaskAssignmentEntity a) {
-        if (!current(task, a) || !Set.of("PENDING_SYNC", "ACCEPTED", "RUNNING").contains(a.state()))
+        if ((!current(task, a) && !runningPreviousVersion(task, a))
+                || !Set.of("PENDING_SYNC", "ACCEPTED", "RUNNING").contains(a.state()))
             throw BusinessException.error(ErrorCode.CONFLICT);
     }
 
@@ -120,7 +129,21 @@ public class NodeTaskService {
             }
             return new NodeReceiptVo(next, null);
         }
-        if (!current(task, a)) throw BusinessException.error(ErrorCode.CONFLICT);
+        boolean current = current(task, a);
+        if (!current && !runningPreviousVersion(task, a))
+            throw BusinessException.error(ErrorCode.CONFLICT);
+        if ((report.state() == NodeReceiptState.ACCEPTED
+                        || report.state() == NodeReceiptState.RUNNING)
+                && a.sourceFingerprint() != null) {
+            var camera = docs.read(content(id, version), JsonNode.class).path("camera");
+            var source = sources.current(camera);
+            if (source == null || !a.sourceFingerprint().equals(source.fingerprint())) {
+                assignmentMapper.revokeSource(id, version, now);
+                if (current) taskMapper.waitForNode(task.getId(), "SOURCE_CONFIGURATION_CHANGED");
+                directory.changed(node);
+                return new NodeReceiptVo("REVOKING", null);
+            }
+        }
         if (report.state() == NodeReceiptState.RUNNING) {
             if (a.lease() == null
                     || !a.lease().isAfter(now)
@@ -138,6 +161,7 @@ public class NodeTaskService {
                             : PlatformTime.ofInstant(report.observedAt())
                                     .truncatedTo(ChronoUnit.MICROS);
             var earliest = a.started() == null ? a.accepted() : a.started();
+            if (a.run() == null && observed == null) throw TaskRules.invalid("observedAt");
             if (observed != null
                     && (earliest == null
                             || observed.isBefore(earliest)
@@ -150,6 +174,7 @@ public class NodeTaskService {
             if (a.run() == null) {
                 assignmentMapper.retireOlderVersions(now, task.getId(), id, version);
                 taskMapper.markApplied(version, task.getId());
+                directory.changed(node);
             }
             assignmentMapper.markRunning(
                     run, observed == null ? now : observed, until, id, version);
@@ -187,7 +212,8 @@ public class NodeTaskService {
                 .contains(report.reasonCode())) {
             directory.recordCapacityCooldown(node);
         }
-        taskMapper.recordDecision(error ? next : "STARTING", report.reasonCode(), task.getId());
+        if (current)
+            taskMapper.recordDecision(error ? next : "STARTING", report.reasonCode(), task.getId());
         return new NodeReceiptVo(next, null);
     }
 }

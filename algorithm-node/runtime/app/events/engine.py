@@ -9,7 +9,7 @@ from uuid import uuid4
 
 from app.core.enums import JudgmentVerdict
 from app.inference.types import Detection, DrawPrimitive
-from app.scenes.base import SubjectJudgment
+from app.scenes.base import SceneOutput, SubjectJudgment
 
 _MAX_TIMERS = 4096
 
@@ -42,6 +42,8 @@ class TriggeredEvent:
     overlays: tuple[DrawPrimitive, ...]
     evidence_policy: EvidencePolicy
     detections: tuple[Detection, ...] = ()
+    result_kind: str = "ALARM"
+    output: SceneOutput | None = None
 
 
 @dataclass
@@ -140,6 +142,9 @@ class EventEngine:
             return triggered
 
         def open_event(event_id: str, judgment: SubjectJudgment) -> bool:
+            recognition = judgment.verdict == JudgmentVerdict.RECOGNIZED
+            if recognition and judgment.output is None:
+                return False
             candidate = TriggeredEvent(
                 event_id=event_id,
                 assignment_id=self.assignment_id,
@@ -159,6 +164,8 @@ class EventEngine:
                 overlays=judgment.overlays,
                 detections=judgment.detections,
                 evidence_policy=evidence_policy,
+                result_kind="RECOGNITION" if recognition else "ALARM",
+                output=judgment.output,
             )
             if on_open is not None and not on_open(candidate):
                 return False
@@ -168,7 +175,7 @@ class EventEngine:
         seen_subjects: set[str] = set()
         for judgment in judgments:
             if not judgment.identity_stable:
-                if judgment.verdict != JudgmentVerdict.VIOLATION:
+                if judgment.verdict not in {JudgmentVerdict.VIOLATION, JudgmentVerdict.RECOGNIZED}:
                     continue
                 # Unstable/untracked subjects must NEVER accumulate holdSeconds across frames.
                 if hold > 1e-6:
@@ -204,7 +211,7 @@ class EventEngine:
                         timer.last_violation_pts = None
                 continue
 
-            # Verdict == VIOLATION
+            # Both recognized and alarm-producing subjects use the binding's hold and cooldown.
             timer.absent_since_pts = None
             if (
                 timer.last_violation_pts is not None

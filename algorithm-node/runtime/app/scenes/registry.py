@@ -8,6 +8,7 @@ from typing import Any
 from app.scenes.base import PluginInitContext, ScenarioPlugin, SceneDescriptor
 from app.scenes.plugins.fire_smoke.plugin import DESCRIPTORS as FIRE_SMOKE_DESCRIPTORS
 from app.scenes.plugins.helmet_missing.plugin import DESCRIPTOR as HELMET_DESCRIPTOR
+from app.scenes.plugins.vehicle import DESCRIPTOR as VEHICLE_DESCRIPTOR
 
 _SCENARIO_REGISTRY: dict[str, SceneDescriptor] = {}
 
@@ -16,7 +17,7 @@ def register_descriptor(descriptor: SceneDescriptor) -> None:
     _SCENARIO_REGISTRY[descriptor.code] = descriptor
 
 
-for _desc in (HELMET_DESCRIPTOR, *FIRE_SMOKE_DESCRIPTORS):
+for _desc in (HELMET_DESCRIPTOR, *FIRE_SMOKE_DESCRIPTORS, VEHICLE_DESCRIPTOR):
     register_descriptor(_desc)
 
 

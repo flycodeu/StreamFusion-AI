@@ -187,11 +187,14 @@ def test_reconciler_full_lifecycle_lease_renewal_and_window_refresh(
             "actualState": "RUNNING",
             "phase": "OBSERVING",
             "pid": 43210,
+            "firstObservedAt": "2026-12-06T12:00:01Z",
         }
     ]
     outcome = reconcile_runs(client, inbox, runs, runtime, [item], windows_expiry=windows_expiry)
     assert outcome.has_starting_workers is False
-    client.report.assert_called_once_with(item, "RUNNING", run_id=run_id)
+    client.report.assert_called_once_with(
+        item, "RUNNING", run_id=run_id, observed_at="2026-12-06T12:00:01Z"
+    )
     runtime.renew_lease.assert_called_once_with(run_id, "2026-12-06T12:00:45Z")
     runtime.update_windows.assert_called_once_with(
         run_id, [{"start": "2026-12-06T00:00:00Z", "end": refreshed_end}]
@@ -357,12 +360,22 @@ def test_inplace_upgrade_make_before_break_and_pruning(tmp_path: Path) -> None:
             "agentInstanceId": instance,
             "assignmentId": item_v2.assignmentId,
             "taskVersion": 2,
-            "actualState": "RUNNING",
-            "phase": "OBSERVING",
+            "actualState": "DEGRADED",
+            "phase": "INFERENCE_ERROR",
             "pid": 2222,
         },
     ]
     reconcile_runs(client, inbox, runs, runtime, [item_v2])
+    client.report.assert_not_called()
+    runtime.stop_run.assert_not_called()
+
+    runtime.list_runs.return_value[-1].update(
+        actualState="RUNNING", phase="OBSERVING", firstObservedAt="2026-12-06T12:00:01Z"
+    )
+    reconcile_runs(client, inbox, runs, runtime, [item_v2])
+    client.report.assert_called_once_with(
+        item_v2, "RUNNING", run_id=v2_started_id, observed_at="2026-12-06T12:00:01Z"
+    )
     runtime.stop_run.assert_called_once_with(run_v1)
     assert inbox.list_keys() == [(item_v2.assignmentId, 2)]
 
@@ -485,7 +498,7 @@ def test_reconciler_handles_stopped_loop_404_windows_503_capacity_and_409_lease(
         running_item, "FAILED", "WORKER_CRASHED", run_id=bound_run_id
     )
 
-    # 4. 409 CONFLICT on RUNNING lease renewal stops the stale worker cleanly.
+    # 4. A source change revokes the grant during RUNNING renewal and stops the old worker.
     client.report.reset_mock()
     runtime.stop_run.reset_mock()
     runs.delete(item.assignmentId, item.taskVersion)
@@ -502,7 +515,7 @@ def test_reconciler_handles_stopped_loop_404_windows_503_capacity_and_409_lease(
             "pid": 9001,
         }
     ]
-    client.report.side_effect = RejectedRequest(409)
+    client.report.return_value = {"state": "REVOKING", "leaseExpiresAt": None}
     reconcile_runs(client, inbox, runs, runtime, [active_item])
     runtime.stop_run.assert_called_once_with(live_run_id)
     assert runs.get(item.assignmentId, item.taskVersion) is None
@@ -709,6 +722,8 @@ def test_reconciler_persists_reported_running_even_when_runtime_renew_lease_fail
     client = Mock(spec=PlatformClient)
     client.instance = instance
     client.settings = _settings(tmp_path)
+    refreshed = (datetime.now(UTC) + timedelta(minutes=5)).isoformat()
+    client.fetch_windows.return_value = (refreshed, [])
     client.report.return_value = {
         "leaseExpiresAt": (datetime.now(UTC) + timedelta(seconds=45))
         .isoformat()
@@ -724,9 +739,11 @@ def test_reconciler_persists_reported_running_even_when_runtime_renew_lease_fail
             "actualState": "RUNNING",
             "phase": "OBSERVING",
             "pid": 1234,
+            "firstObservedAt": "2026-12-06T12:00:01Z",
         }
     ]
     runtime.renew_lease.side_effect = RuntimeRejected(409, "run already stopping")
+    runtime.update_windows.side_effect = RuntimeUnavailable("fixture window write failed")
 
     # Save prior RunRecord matching active run_id with reported_running=False.
     from app.supervision.run_helpers import make_run_record
@@ -746,8 +763,51 @@ def test_reconciler_persists_reported_running_even_when_runtime_renew_lease_fail
         )
     )
 
-    reconcile_runs(client, inbox, runs, runtime, [item], accepted_leases=_grant(item))
+    windows_expiry: dict[str, str | None] = {}
+    reconcile_runs(
+        client,
+        inbox,
+        runs,
+        runtime,
+        [item],
+        windows_expiry=windows_expiry,
+        accepted_leases=_grant(item),
+    )
     persisted = runs.get(item.assignmentId, item.taskVersion)
     assert persisted is not None
     assert persisted.reported_running is True
-    assert persisted.last_renewed_at > 0.0
+    assert persisted.last_renewed_at == 0.0 and persisted.lease_until is None
+    assert run_id not in windows_expiry
+
+    runtime.renew_lease.side_effect = None
+    runtime.update_windows.side_effect = None
+    active = item.model_copy(update={"state": "RUNNING", "runId": run_id})
+    reconcile_runs(client, inbox, runs, runtime, [active], windows_expiry=windows_expiry)
+    assert runtime.renew_lease.call_count == runtime.update_windows.call_count == 2
+    assert windows_expiry[run_id] == refreshed
+
+
+@pytest.mark.django_db
+def test_start_reply_loss_keeps_the_same_run_id_in_the_inbox(tmp_path: Path) -> None:
+    item, raw = _item_and_raw()
+    inbox, runs = TaskInbox(), RunRepository()
+    client, runtime = Mock(spec=PlatformClient), Mock(spec=RuntimeClient)
+    client.instance = str(uuid4())
+    client.settings = _settings(tmp_path)
+    client.fetch_stream.return_value = "rtsp://fixture.invalid/stream"
+    client.fetch_windows.return_value = (None, [])
+    inbox.store(item.assignmentId, item.taskVersion, item.taskId, client.instance, item.sha256, raw)
+    runtime.list_runs.return_value = []
+
+    def start(payload: dict[str, object]) -> dict[str, object]:
+        persisted = runs.get(item.assignmentId, item.taskVersion)
+        assert persisted is not None and persisted.run_id == payload["runId"]
+        if runtime.start_run.call_count == 1:
+            raise RuntimeUnavailable("fixture lost start response")
+        return {"runId": payload["runId"], "actualState": "CONNECTING"}
+
+    runtime.start_run.side_effect = start
+    reconcile_runs(client, inbox, runs, runtime, [item], accepted_leases=_grant(item))
+    reconcile_runs(client, inbox, RunRepository(), runtime, [item], accepted_leases=_grant(item))
+    assert runtime.start_run.call_count == 2
+    assert len({call.args[0]["runId"] for call in runtime.start_run.call_args_list}) == 1

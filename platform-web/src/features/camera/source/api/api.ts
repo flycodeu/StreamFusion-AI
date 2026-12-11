@@ -1,5 +1,5 @@
 import { request } from '../../../../api/client'
-import { empty, id, page } from '../../../../api/parse'
+import { empty, id, object, page } from '../../../../api/parse'
 import { parseSource, parseSourceOptions } from './types'
 import type { SourceUpdate, SourceCreate } from './types'
 export async function createSource(input: SourceCreate) {
@@ -9,7 +9,10 @@ export async function createSource(input: SourceCreate) {
       method: 'POST',
       body: input,
       successStatus: 201,
-      decode: parseSource,
+      decode: (value) => {
+        const receipt = object(value)
+        return { sourceId: id(receipt.sourceId), version: id(receipt.version) }
+      },
     })
   ).data
 }

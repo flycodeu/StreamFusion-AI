@@ -54,6 +54,50 @@ class CameraDeviceDeleteIntegrationTest extends CameraTestSupport {
     }
 
     @Test
+    void protectsPublishedProfileAndReleasesCameraAfterTaskDeletion() throws Exception {
+        var auth = admin();
+        var channel = camera(auth, source(auth).path("sourceId").asText(), "算法绑定");
+        String cameraId = channel.path("cameraId").asText();
+        String path = "/cameras/" + cameraId;
+        var profiles = read(path + "/profiles", auth);
+        String draft = profiles.get(0).path("streamProfileId").asText();
+        String published = profiles.get(1).path("streamProfileId").asText();
+        jdbc.update(
+                """
+                INSERT INTO algo_task(id,camera_id,stream_profile_id,name,published_version,desired_state,
+                    actual_state,created_by,updated_by,updated_at)
+                    VALUES(991,?,?, '测试任务',1,'RUNNING','WAITING_NODE',1,1,CURRENT_TIMESTAMP)
+                """,
+                cameraId,
+                draft);
+        jdbc.update(
+                """
+                INSERT INTO algo_task_version(task_id,task_version,camera_id,stream_profile_id,
+                    config_json,published_by,published_at) VALUES (991,1,?,?,'{}',1,CURRENT_TIMESTAMP)
+                """,
+                cameraId,
+                published);
+        mvc.perform(
+                        delete(path + "/profiles/" + published)
+                                .session(auth.session())
+                                .header(auth.header(), auth.token())
+                                .header("If-Match", "\"0\""))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("CAMERA_REFERENCED"))
+                .andExpect(jsonPath("$.data.references[0].type").value("ALGORITHM_TASK"));
+        write(
+                delete("/algorithm/tasks/991")
+                        .header("If-Match", "\"0\"")
+                        .header("Idempotency-Key", java.util.UUID.randomUUID()),
+                auth,
+                Map.of(),
+                200);
+        write(delete(path).header("If-Match", "\"0\""), auth, Map.of(), 200);
+        assertThat(count("SELECT COUNT(*) FROM camera_channel WHERE id=?", cameraId)).isZero();
+        assertThat(count("SELECT COUNT(*) FROM algo_task_version WHERE task_id=991")).isOne();
+    }
+
+    @Test
     void deletesEveryChannelAndExclusiveSourceIncludingConfiguredStreams() throws Exception {
         var auth = admin();
         String sourceId = device(auth, 100);

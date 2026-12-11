@@ -46,6 +46,7 @@ class NodeResultPipelineTest extends CameraTestSupport {
     static final String BATCH = "/internal/algo/v2/events/batch";
     @MockitoBean StorageNetwork network;
     @MockitoBean ResultMediaLocations locations;
+    @MockitoBean NodeStreamAccess streamAccess;
     @Autowired Clock clock;
     @Autowired MeterRegistry metrics;
     @LocalServerPort int port;
@@ -226,10 +227,14 @@ class NodeResultPipelineTest extends CameraTestSupport {
                         .put("sourceHeight", 48)
                         .put("totalBoxCount", 0);
         open.putArray("boxes");
+        open.put("resultKind", "RECOGNITION");
         open.putObject("evidence")
                 .putObject("annotated")
                 .put("state", "PENDING")
                 .put("evidenceId", image.toString());
+        assertThat(batch(instance, open.deepCopy()).at("/0/status").asText()).isEqualTo("REJECTED");
+        var output = open.putObject("output").put("schemaVersion", 1);
+        output.putObject("data").put("mark", "000731").putArray("values").add(12).add(34);
         assertThat(batch(instance, open).at("/0/code").asText()).isEqualTo("RUN_RECEIPT_PENDING");
         var receipt =
                 Map.of(
@@ -277,6 +282,8 @@ class NodeResultPipelineTest extends CameraTestSupport {
         String path = "/algorithm/events/" + id;
         var before = read(path, operator);
         assertThat(before.path("annotatedState").asText()).isEqualTo("PENDING");
+        assertThat(before.path("resultKind").asText()).isEqualTo("RECOGNITION");
+        assertThat(before.path("output")).isEqualTo(output);
         var firstReceived =
                 jdbc.queryForObject(
                         "SELECT received_at FROM algo_task_result WHERE event_id=?",
@@ -312,6 +319,7 @@ class NodeResultPipelineTest extends CameraTestSupport {
         var after = read(path, operator);
         assertThat(after.path("receivedAt")).isEqualTo(before.path("receivedAt"));
         assertThat(after.path("annotatedState").asText()).isEqualTo("READY");
+        assertThat(after.path("output")).isEqualTo(output);
         mvc.perform(get(path + "/images/annotated").session(operator.session()))
                 .andExpect(status().isOk())
                 .andExpect(content().bytes(jpeg.toByteArray()));
@@ -323,7 +331,7 @@ class NodeResultPipelineTest extends CameraTestSupport {
         UUID id = UUID.randomUUID();
         String at = clock.instant().minusSeconds(1).toString();
         String structuredKey =
-                "annotated/烟火任务_T603/2026-12-10/103522_烟火检测_"
+                "annotated/烟火检测/烟火任务_T603/2026-12-10/103522_"
                         + image.toString().substring(0, 8)
                         + ".jpg";
         var receipt =
@@ -375,6 +383,16 @@ class NodeResultPipelineTest extends CameraTestSupport {
         ((com.fasterxml.jackson.databind.node.ObjectNode) open.at("/evidence/annotated"))
                 .put("objectKey", structuredKey);
         assertThat(batch(instance, open).at("/0/status").asText()).isEqualTo("ACCEPTED");
+        jdbc.update(
+                "UPDATE algo_task_result SET received_at=? WHERE event_id=?",
+                PlatformTime.nowMicros(clock).minusHours(73),
+                id.toString());
+        assertThat(read("/algorithm/events/" + id, operator).path("annotatedState").asText())
+                .isEqualTo("EXPIRED");
+        mvc.perform(
+                        get("/algorithm/events/" + id + "/images/annotated")
+                                .session(operator.session()))
+                .andExpect(status().isGone());
 
         var jpeg = new ByteArrayOutputStream();
         ImageIO.write(new BufferedImage(8, 8, BufferedImage.TYPE_INT_RGB), "jpg", jpeg);
@@ -395,7 +413,7 @@ class NodeResultPipelineTest extends CameraTestSupport {
                 .put("sha256", sha)
                 .put(
                         "objectKey",
-                        "annotated/另一任务_T603/2026-12-10/103522_烟火检测_"
+                        "annotated/烟火检测/另一任务_T603/2026-12-10/103522_"
                                 + image.toString().substring(0, 8)
                                 + ".jpg");
         assertThat(batch(instance, mismatchUpdate).at("/0/status").asText()).isEqualTo("CONFLICT");
@@ -422,16 +440,90 @@ class NodeResultPipelineTest extends CameraTestSupport {
     @Test
     @EnabledIfEnvironmentVariable(named = "SF_RESULT_AGENT_PYTHON", matches = ".+")
     void realPythonReporterThroughHttp() throws Exception {
+        runPythonReporter();
+        var received = json.readTree(scratch.resolve("receipt.json").toFile());
+        String path = "/algorithm/events/" + received.path("eventId").asText();
+        var detail = read(path, operator);
+        assertThat(detail.path("annotatedState").asText()).isEqualTo("READY");
+        assertThat(detail.path("resultKind").asText()).isEqualTo("RECOGNITION");
+        assertThat(detail.path("output"))
+                .isEqualTo(
+                        json.readTree(
+                                """
+                {"schemaVersion":1,"data":{"mark":"000731","segments":["A07","002"],"values":[12,34]}}
+                """));
+        mvc.perform(get(path + "/images/annotated").session(operator.session()))
+                .andExpect(status().isOk())
+                .andExpect(content().bytes(Files.readAllBytes(scratch.resolve("result.jpg"))));
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM algo_task_result", Integer.class))
+                .isOne();
+        assertThat(
+                        jdbc.queryForObject(
+                                "SELECT count(*) FROM algo_task_result_receipt", Integer.class))
+                .isEqualTo(3);
+    }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "SF_RESULT_AGENT_PYTHON", matches = ".+")
+    @EnabledIfEnvironmentVariable(
+            named = "SF_RESULT_RTSP_URL",
+            matches = "rtsp://127\\.0\\.0\\.1:.+")
+    void taskSyncProducesVehicleResultFromRtspThroughRealRuntime() throws Exception {
+        var spec =
+                (com.fasterxml.jackson.databind.node.ObjectNode)
+                        json.readTree(
+                                Files.readString(
+                                        Path.of(
+                                                "../contracts/examples/task-spec-v2.2.example.json")));
+        spec.put("taskId", "603")
+                .put("assignmentId", "604")
+                .put("taskVersion", 1)
+                .put("taskName", "车辆识别验收")
+                .put("runMode", "PRODUCTION");
+        spec.withObject("/camera")
+                .put("cameraId", channel)
+                .put("deviceId", deviceOfChannel(channel));
+        spec.withObject("/schedule").put("mode", "CONTINUOUS");
+        spec.withObject("/runtime/preview").put("annotatedMode", "OFF");
+        var scene = (com.fasterxml.jackson.databind.node.ObjectNode) spec.at("/scenarios/0");
+        scene.put("scenarioCode", "vehicle_recognition").put("scenarioName", "车辆识别");
+        scene.withObject("/params").put("holdSeconds", 0);
+        scene.withObject("/evidence").put("saveAnnotatedImage", true);
+        specSha = TaskDocuments.digest(spec.toString());
+        jdbc.update(
+                "UPDATE algo_task_assignment SET spec_text=?,spec_sha256=? WHERE id=604",
+                spec.toString(),
+                specSha);
+        when(streamAccess.resolve("edge", instance, 604L, 1L))
+                .thenReturn(
+                        new com.streamfusion.platform.algorithm.task.pojo.vo.NodeStreamVo(
+                                System.getenv("SF_RESULT_RTSP_URL")));
+
+        runPythonReporter("--live");
+        var received = json.readTree(scratch.resolve("receipt.json").toFile());
+        String path = "/algorithm/events/" + received.path("eventId").asText();
+        var detail = read(path, operator);
+        assertThat(detail.path("resultKind").asText()).isEqualTo("RECOGNITION");
+        assertThat(detail.at("/output/data/vehicleType").asText()).isEqualTo("car");
+        assertThat(detail.path("annotatedState").asText()).isEqualTo("READY");
+        assertThat(detail.path("runId").asText()).isEqualTo(received.path("runId").asText());
+        counts();
+    }
+
+    private void runPythonReporter(String... mode) throws Exception {
         Path repo = Path.of("..").toRealPath();
-        var pb =
-                new ProcessBuilder(
-                        System.getenv("SF_RESULT_AGENT_PYTHON"),
-                        repo.resolve("scripts/tests/recognition-wire-node.py").toString(),
-                        "http://127.0.0.1:" + port,
-                        instance.toString(),
-                        channel,
-                        run.toString(),
-                        scratch.toString());
+        var command =
+                new ArrayList<>(
+                        List.of(
+                                System.getenv("SF_RESULT_AGENT_PYTHON"),
+                                repo.resolve("scripts/tests/recognition-wire-node.py").toString(),
+                                "http://127.0.0.1:" + port,
+                                instance.toString(),
+                                channel,
+                                run.toString(),
+                                scratch.toString()));
+        command.addAll(List.of(mode));
+        var pb = new ProcessBuilder(command);
         pb.directory(repo.resolve("algorithm-node/node-agent").toFile());
         pb.environment().put("SF_FIXTURE_SPEC_SHA256", specSha);
         pb.environment().put("SF_FIXTURE_S3_URL", endpoint);
@@ -445,14 +537,6 @@ class NodeResultPipelineTest extends CameraTestSupport {
         } finally {
             if (child.isAlive()) child.destroyForcibly();
         }
-        var received = json.readTree(scratch.resolve("receipt.json").toFile());
-        String path = "/algorithm/events/" + received.path("eventId").asText();
-        var detail = read(path, operator);
-        assertThat(detail.path("annotatedState").asText()).isEqualTo("READY");
-        mvc.perform(get(path + "/images/annotated").session(operator.session()))
-                .andExpect(status().isOk())
-                .andExpect(content().bytes(Files.readAllBytes(scratch.resolve("result.jpg"))));
-        counts();
     }
 
     private JsonNode batch(UUID sender, JsonNode... items) throws Exception {

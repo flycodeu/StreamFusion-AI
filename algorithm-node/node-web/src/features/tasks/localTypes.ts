@@ -188,6 +188,7 @@ const SCENARIO_LABELS: Record<string, string> = {
   smoke_detect: '烟雾检测',
   fire_smoke: '烟火检测',
   helmet_missing: '未戴安全帽',
+  vehicle_recognition: '车辆识别',
 }
 
 export function localScenarioOptions(available: string[]): string[] {

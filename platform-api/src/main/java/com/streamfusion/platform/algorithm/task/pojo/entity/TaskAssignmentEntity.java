@@ -9,6 +9,7 @@ public record TaskAssignmentEntity(
         long task,
         String state,
         String sha,
+        String sourceFingerprint,
         String run,
         String reason,
         LocalDateTime accepted,

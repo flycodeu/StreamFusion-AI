@@ -110,7 +110,7 @@
     FROM algo_task_result e
     JOIN algo_task_assignment a ON a.id = e.assignment_id AND a.task_version = e.task_version
     JOIN algo_task_version v ON v.task_id = a.task_id AND v.task_version = a.task_version
-    JOIN camera_channel c ON c.id = v.camera_id
+    LEFT JOIN camera_channel c ON c.id = v.camera_id
     WHERE (<include refid="com.streamfusion.platform.camera.scope.mapper.CameraScopeMapper.visibleCamera"/>)
     <if test="taskId!=null">AND v.task_id=#{taskId}</if>
   </sql>
@@ -118,7 +118,8 @@
     SELECT e.event_id, v.task_id, v.camera_id, v.task_version, e.binding_id, a.run_id,
            e.observed_at, e.evidence_ref, e.task_name, e.camera_name, e.scenario_name,
            e.scenario_code, e.run_mode, e.group_id, e.root_group_id,
-           e.reason_code, e.confidence, COALESCE(e.annotated_state, 'LEGACY_UNKNOWN') AS annotated_state
+           e.reason_code, e.confidence,
+           <include refid="com.streamfusion.platform.algorithm.result.mapper.RecognitionResultMapper.effectiveAnnotatedState"/> AS annotated_state
     <include refid="events"/>
     ORDER BY e.observed_at DESC, e.event_id
     LIMIT #{size} OFFSET #{offset}

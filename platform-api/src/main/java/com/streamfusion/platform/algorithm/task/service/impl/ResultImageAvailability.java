@@ -28,7 +28,11 @@ public class ResultImageAvailability {
             return null;
         var row =
                 revisions.pendingImage(
-                        item.eventId().toString(), node, image.evidenceId().toString());
+                        item.eventId().toString(),
+                        node,
+                        image.evidenceId().toString(),
+                        item.revision() - 1,
+                        item.revision() == 3 ? "MISSING" : "PENDING");
         if (row == null) return null;
         var location =
                 row.storageInstanceId() == null

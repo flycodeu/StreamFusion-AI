@@ -343,12 +343,7 @@ def test_independent_track_fps_in_scheduler_and_pipeline(
     monkeypatch.setattr(HelmetMissingPlugin, "evaluate", _counting_eval)
 
     emitted: list[dict[str, object]] = []
-    win_dicts = [
-        {
-            "start": (t0 - timedelta(minutes=1)).isoformat(),
-            "end": (t0 + timedelta(minutes=5)).isoformat(),
-        }
-    ]
+    win_dicts = [(t0 - timedelta(minutes=1), t0 + timedelta(minutes=5))]
     rc = pipeline_mod.run_media_pipeline(
         {
             "assignmentId": "local-track",
@@ -434,12 +429,7 @@ def test_consecutive_inference_errors_log_degrade_and_fail(
     monkeypatch.setattr("app.sources.media.is_file_source", lambda _url: True)
 
     emitted: list[dict[str, object]] = []
-    windows = [
-        {
-            "start": (t0 - timedelta(minutes=1)).isoformat(),
-            "end": (t0 + timedelta(minutes=5)).isoformat(),
-        }
-    ]
+    windows = [(t0 - timedelta(minutes=1), t0 + timedelta(minutes=5))]
     with caplog.at_level(logging.WARNING, logger="streamfusion.worker.pipeline"):
         rc = pipeline_mod.run_media_pipeline(
             {
@@ -537,23 +527,11 @@ def test_event_queue_low_watermark_avoids_per_ack_scan(
     assert queue.list_pending() == []
 
 
-def test_evidence_packager_orphan_cleanup_and_cached_quota(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_evidence_packager_shares_quota_and_reclaims_acked_files(tmp_path: Path) -> None:
     staging_dir = tmp_path / "staging"
     packager = EvidencePackager(staging_dir, max_bytes=1024 * 1024)
     rgb = np.full((64, 64, 3), 120, dtype=np.uint8)
     t0 = datetime(2026, 12, 8, 9, 0, 0, tzinfo=UTC)
-
-    scan_count = 0
-    orig_dir_bytes = packager_mod._dir_bytes
-
-    def _spy_dir_bytes(root: Path) -> int:
-        nonlocal scan_count
-        scan_count += 1
-        return orig_dir_bytes(root)
-
-    monkeypatch.setattr(packager_mod, "_dir_bytes", _spy_dir_bytes)
 
     ev1 = TriggeredEvent(
         event_id=str(uuid4()),
@@ -577,9 +555,14 @@ def test_evidence_packager_orphan_cleanup_and_cached_quota(
     ev2 = TriggeredEvent(**{**ev1.__dict__, "event_id": str(uuid4()), "frame_index": 2})
 
     packager.stage_event(ev1, frame_rgb=rgb)
-    packager.stage_event(ev2, frame_rgb=rgb)
-    # Initial scan once; second event uses cached count without re-walking disk.
-    assert scan_count == 1
+    other_worker = EvidencePackager(staging_dir, max_bytes=packager.max_bytes)
+    used = packager_mod._dir_bytes(staging_dir)
+    extra = staging_dir / "pending-bytes"
+    extra.write_bytes(b"0" * (packager.max_bytes - used))
+    with pytest.raises(packager_mod.StagingQuotaExceeded):
+        other_worker.stage_event(ev2, frame_rgb=rgb)
+    extra.unlink()
+    other_worker.stage_event(ev2, frame_rgb=rgb)
 
     # mark_acked removes leftover .jpg files and empty run_id directory cleanly.
     EvidencePackager.mark_acked(staging_dir, ev1.event_id)

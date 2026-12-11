@@ -10,6 +10,7 @@ from collections.abc import Callable
 from datetime import datetime
 from time import monotonic
 from typing import Any, Literal
+from uuid import uuid4
 
 from app.config.settings import Settings
 from app.core.enums import (
@@ -247,8 +248,8 @@ class WorkerSupervisor:
 
     async def _send_stdin_command(
         self, proc: asyncio.subprocess.Process | None, payload: dict[str, Any]
-    ) -> None:
-        await send_stdin_command(proc, payload)
+    ) -> bool:
+        return await send_stdin_command(proc, payload)
 
     async def acquire_preview_lease(
         self,
@@ -308,16 +309,37 @@ class WorkerSupervisor:
             entry = self._runs.get(run_id)
             if entry is None:
                 return None
+            proc = entry.process
+            if entry.stop_requested or proc is None or proc.returncode is not None:
+                raise SupervisorConflict("worker is unavailable for window updates")
+            if entry.pending_windows is not None:
+                raise SupervisorConflict("another window update is awaiting confirmation")
+            request_id = uuid4().hex
+            applied = asyncio.get_running_loop().create_future()
+            entry.pending_windows = (request_id, applied)
+
+        try:
+            sent = await self._send_stdin_command(
+                proc,
+                {
+                    "type": "windows",
+                    "requestId": request_id,
+                    "windows": [window.model_dump() for window in windows],
+                },
+            )
+            if not sent:
+                raise SupervisorConflict("worker did not receive the windows")
+            try:
+                await asyncio.wait_for(applied, timeout=2.0)
+            except TimeoutError:
+                raise SupervisorConflict("worker did not confirm the windows") from None
+            if entry.process is not proc or entry.stop_requested:
+                raise SupervisorConflict("worker changed while applying the windows")
             entry.windows = list(windows)
             entry.updated_at = _utc_now()
-            proc = entry.process
-            status_snapshot = entry.to_status()
-
-        await self._send_stdin_command(
-            proc,
-            {"type": "windows", "windows": [w.model_dump() for w in windows]},
-        )
-        return status_snapshot
+            return entry.to_status()
+        finally:
+            entry.pending_windows = None
 
     async def stop_run(self, run_id: str) -> RunStatus | None:
         async with self._lock:
@@ -554,6 +576,11 @@ class WorkerSupervisor:
         await read_stdout_loop(entry, stream, on_message=self._apply_worker_event)
 
     def _apply_worker_event(self, entry: _ManagedRun, msg: dict[str, Any]) -> None:
+        if msg.get("type") == "windows_applied":
+            pending = entry.pending_windows
+            if pending and msg.get("requestId") == pending[0] and not pending[1].done():
+                pending[1].set_result(None)
+            return
         apply_worker_event(
             entry,
             msg,

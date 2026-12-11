@@ -334,12 +334,7 @@ def test_run_media_pipeline_loop_playback_and_inference_resolution(
             }
         ],
     }
-    windows = [
-        {
-            "start": (now - timedelta(minutes=1)).isoformat(),
-            "end": (now + timedelta(minutes=5)).isoformat(),
-        }
-    ]
+    windows = [(now - timedelta(minutes=1), now + timedelta(minutes=5))]
     rc = runner._run_media_pipeline(payload, spec, stop_event, threading.Lock(), windows, 0.2)
     assert rc == 0
     assert seen_shapes == [(360, 640, 3), (360, 640, 3)]

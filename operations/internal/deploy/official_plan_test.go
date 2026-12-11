@@ -51,6 +51,36 @@ func TestOfficialAptPlanRejectsUpgradesRemovalsAndUntrustedOrigin(t *testing.T) 
 	}
 }
 
+func TestOfficialAptPlanFailureMessageNamesChangedPackage(t *testing.T) {
+	for _, tt := range []struct{ output, code, want string }{
+		{"Inst libc6 [2.39-0ubuntu8.7] (2.39-0ubuntu8.13 Ubuntu:24.04/noble-updates [amd64])", "OFFICIAL_PACKAGE_PLAN_UPGRADES_OR_UNTRUSTED", "更改已安装的软件包 libc6 的版本"},
+		{"Remv libsystemd0:amd64 [255.4-1ubuntu8.17]", "OFFICIAL_PACKAGE_PLAN_REMOVES_SOFTWARE", "删除或清除软件包 libsystemd0:amd64"},
+		{"Inst helper (1.0 Vendor:24.04/noble [amd64])", "OFFICIAL_PACKAGE_PLAN_UPGRADES_OR_UNTRUSTED", "无法确认的软件包操作"},
+	} {
+		_, err := parseOfficialAptPlan([]byte(tt.output), nil, nil)
+		if err == nil || err.Error() != tt.code || !strings.Contains(officialPlanFailureMessage(err), tt.want) {
+			t.Fatalf("%q: expected %s and %q, got %v", tt.output, tt.code, tt.want, err)
+		}
+	}
+}
+
+func TestOfficialPackageVerificationAllowsOnlyMissingDocumentation(t *testing.T) {
+	for _, output := range []string{"", "missing     /usr/share/man/man1/docker.1.gz\nmissing     /usr/share/doc/docker-ce/README.md\n"} {
+		if !cleanOfficialPackageVerification([]byte(output)) {
+			t.Fatalf("rejected package verification readout %q", output)
+		}
+	}
+	for _, output := range []string{
+		"missing     /usr/bin/docker", "missing     c /etc/docker/daemon.json",
+		"??5??????   /usr/share/doc/docker-ce/README.md", "missing     /usr/share/doc/../../../usr/bin/docker",
+		"missing     /usr/lib/systemd/system/docker.service", strings.Repeat(" ", 64<<10),
+	} {
+		if cleanOfficialPackageVerification([]byte(output)) {
+			t.Fatalf("accepted package drift in verification readout %q", output[:min(len(output), 100)])
+		}
+	}
+}
+
 func TestOfficialPolicyRequiresConfiguredUbuntuIndexForEverySelectedVersion(t *testing.T) {
 	packages := []serviceinstall.OfficialPackage{{Name: "redis-server", Version: "5:7.0.15-1ubuntu0.24.04.5"}}
 	good := "redis-server:\n  Installed: (none)\n  Candidate: 5:7.0.15-1ubuntu0.24.04.5\n  Version table:\n     5:7.0.15-1ubuntu0.24.04.5 500\n        500 http://security.ubuntu.com/ubuntu noble-security/universe amd64 Packages\n        500 http://archive.ubuntu.com/ubuntu noble-updates/universe amd64 Packages\n"
@@ -83,7 +113,8 @@ func TestOfficialDockerPlansMissingDependenciesWithApt(t *testing.T) {
 	calls := 0
 	x := &executor{softwareRun: func(_ time.Duration, command string, args ...string) ([]byte, error) {
 		calls++
-		if command == "/usr/bin/apt-get" && strings.Contains(strings.Join(args, " "), "--simulate") {
+		want := []string{"--simulate", "--no-remove", "--no-install-recommends", "-o", "APT::Get::AllowUnauthenticated=false", "-o", "Acquire::AllowInsecureRepositories=false", "satisfy", "--", "init-system-helpers (>= 1.54~), iptables, nftables, libc6 (>= 2.38), libseccomp2 (>= 2.5.0), libsystemd0"}
+		if command == "/usr/bin/apt-get" && reflect.DeepEqual(args, want) {
 			return []byte("Inst iptables (1.8.10 Ubuntu:24.04/noble [amd64])\n"), nil
 		}
 		if command == "/usr/bin/apt-cache" && reflect.DeepEqual(args, []string{"policy", "iptables"}) {
@@ -105,6 +136,34 @@ func TestOfficialDockerPlansMissingDependenciesWithApt(t *testing.T) {
 	}
 	if plan.Commands[0].Args[len(plan.Commands[0].Args)-1] != "update" || plan.Commands[2].Executable != "/usr/bin/systemctl" || !reflect.DeepEqual(plan.Commands[2].Args, []string{"enable", "--now", "--", "docker.service"}) {
 		t.Fatal("refresh or service start missing from visible commands", plan.Commands)
+	}
+}
+
+func TestOfficialDockerKeepsSatisfiedDependencies(t *testing.T) {
+	d, err := serviceinstall.FindOfficial("docker", "29.9.2-official-ubuntu24.04")
+	if err != nil {
+		t.Fatal(err)
+	}
+	installed := map[string]string{
+		"init-system-helpers": "1.66ubuntu1", "iptables": "1.8.10-3ubuntu2", "nftables": "1.0.9-1build1",
+		"libc6": "2.39-0ubuntu8.7", "libseccomp2": "2.5.5-1ubuntu3.1", "libsystemd0": "255.4-1ubuntu8.17",
+	}
+	calls := 0
+	x := &executor{softwareRun: func(_ time.Duration, command string, args ...string) ([]byte, error) {
+		calls++
+		if command != "/usr/bin/apt-get" || len(args) != 10 || args[0] != "--simulate" || args[7] != "satisfy" {
+			t.Fatalf("unexpected command %s %v", command, args)
+		}
+		return []byte("0 upgraded, 0 newly installed, 0 to remove and 245 not upgraded.\n"), nil
+	}}
+	plan, err := x.officialCandidatePlan(context.Background(), d, installed)
+	if err != nil || calls != 1 || len(plan.Packages) != 5 {
+		t.Fatalf("plan=%+v calls=%d err=%v", plan, calls, err)
+	}
+	for _, p := range plan.Packages {
+		if !p.Direct || installed[p.Name] != "" {
+			t.Fatalf("unexpected addition to installation plan: %+v", p)
+		}
 	}
 }
 

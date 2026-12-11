@@ -45,6 +45,7 @@ const props = defineProps<ServiceInstallationProps & {
   recipes?: ServiceRecipe[];
   officialRecipes?: ServiceRecipe[];
   dockerRecipe?: ServiceRecipe;
+  dockerLibraryRecipe?: ServiceRecipe;
   dockerOfficialRecipes?: ServiceRecipe[];
   knownPythonPaths?: string[];
   knownJavaPaths?: string[];
@@ -171,7 +172,7 @@ watch([() => props.open, () => props.host?.id, () => props.recipe?.key, () => pr
   hostCheckError.value = "";
   manualMode = false;
   engineInstalling.value = false;
-  sourceChoice.value = "ONLINE";
+  sourceChoice.value = catalogKey.value === "docker" && props.dockerLibraryRecipe ? "LIBRARY" : "ONLINE";
   javaVersion.value = props.recipe ? javaVersionOf(props.recipe) : "21";
   if (!props.open) return;
   if (props.existing) {
@@ -272,12 +273,13 @@ async function retryFailedInstallation() {
   const context = checkGeneration;
   const saved = JSON.parse(JSON.stringify(configuration.value));
   const source = existing.value?.installation?.source?.type || sourceType.value;
-  const selected = recipeChoiceId(retryRecipe.value);
+  const library = retryRecipe.value.key === "docker" ? props.dockerLibraryRecipe : undefined;
+  const selected = recipeChoiceId(library || retryRecipe.value);
   const savedExisting = !!existing.value;
   if (!retryInstallation()) return;
   if (savedExisting) {
     retrying.value = true;
-    sourceChoice.value = source === "ARCHIVE" ? "LIBRARY" : "ONLINE";
+    sourceChoice.value = library || source === "ARCHIVE" ? "LIBRARY" : "ONLINE";
     selectedVersion.value = selected;
     await nextTick();
     if (context !== checkGeneration || !props.open || !retrying.value) return;
@@ -295,6 +297,11 @@ async function checkInstallation() {
 watch(() => props.open, () => { touched.value = false; });
 const operationPending = computed(() => busy.value || parameterBusy.value || preparationOpen.value || (submissionAttempted.value && !receipt.value));
 const alreadyInstalled = computed(() => actionError.value?.code === "OFFICIAL_PACKAGE_ALREADY_INSTALLED");
+const canResumeJob = computed(() => {
+  if (job.value?.status !== "UNKNOWN" || job.value.targetAckPending || ["node", "npm", "pnpm", "nvm"].includes(recipe.value.key)) return false;
+  const source = existing.value?.installation?.source?.type ?? sourceType.value;
+  return recipe.value.key !== "docker" || source === "ONLINE";
+});
 async function close(done?: () => void) {
   const revision = checkGeneration;
   if (!operationPending.value && !engineInstalling.value && !(await confirmDiscard())) return;
@@ -467,7 +474,7 @@ async function uploadInstallationPackage() {
       </div>
       <div v-if="actionError" :class="alreadyInstalled ? 'host-readiness' : 'install-error'" :role="alreadyInstalled ? 'status' : 'alert'">
         <strong>{{ alreadyInstalled ? '服务器已安装此软件，无需重复安装。' : actionError.message }}</strong>
-        <BlockingJobAction v-if="actionError.blockingJob?.id" :job="actionError.blockingJob" :disabled="busy" />
+        <BlockingJobAction v-if="actionError.blockingJob?.id" :job="actionError.blockingJob" :disabled="busy" @resolved="preflight" />
         <div class="install-error-actions">
           <button v-if="alreadyInstalled && selfDetectionAvailable" class="secondary" :disabled="busy" @click="emit('register', host.id, recipe.key.toUpperCase())">检测并登记</button>
           <button v-else-if="['COMMAND_TRUST_REQUIRED', 'EXECUTOR_MISSING', 'SUDO_AUTHORIZATION_REQUIRED', 'EXECUTOR_PRIVILEGE_REQUIRED'].includes(actionError.code) || installationNeedsComponentUpdate(actionError.code)" class="secondary" :disabled="busy" @click="preflight">{{ installationNeedsComponentUpdate(actionError.code) ? '重新检查' : '准备权限并继续' }}</button>
@@ -884,7 +891,7 @@ async function uploadInstallationPackage() {
         </p>
         <div v-if="job?.status === 'UNKNOWN' || job?.targetAckPending || job?.status === 'QUEUED'" class="inline-actions">
           <button
-            v-if="job?.status === 'UNKNOWN' && recipe.key !== 'docker' && !['node', 'npm', 'pnpm', 'nvm'].includes(recipe.key)"
+            v-if="canResumeJob"
             class="primary"
             :disabled="busy"
             @click="jobAction('resume')"
@@ -949,7 +956,7 @@ async function uploadInstallationPackage() {
       </aside>
       </div>
     </div>
-    <ServiceInstallDialog v-if="engineInstalling && props.dockerRecipe" embedded :open="true" :recipe="props.dockerRecipe" :recipes="[props.dockerRecipe]" :official-recipes="props.dockerOfficialRecipes" :host="host" @close="resumeSoftware" @submitted="emit('submitted', $event)" @logs="showEngineLogs" />
+    <ServiceInstallDialog v-if="engineInstalling && props.dockerRecipe" embedded :open="true" :recipe="props.dockerRecipe" :recipes="[props.dockerRecipe]" :official-recipes="props.dockerOfficialRecipes" :docker-library-recipe="props.dockerLibraryRecipe" :host="host" @close="resumeSoftware" @submitted="emit('submitted', $event)" @logs="showEngineLogs" />
     <section v-if="preparationOpen && host" class="inline-preparation">
       <h3>准备安装环境</h3>
       <HostPreparationPanel :key="`${host.id}:${automaticUpdate?.mode || 'UPDATE'}`" :host="readinessHost || host" :automatic-update="automaticUpdate" :update-only="!automaticUpdate || automaticUpdate.mode === 'UPDATE'" @updated="preparationChecked" />

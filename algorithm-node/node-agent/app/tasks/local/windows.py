@@ -19,12 +19,16 @@ SCHEDULE_MODES = frozenset({"CONTINUOUS", "PATROL", "INTERVAL"})
 def check_int(raw: Any, default: int, lo: int, hi: int, label: str) -> int:
     if raw is None:
         return default
-    if not isinstance(raw, (int, float)) or isinstance(raw, bool):
+    if (
+        not isinstance(raw, (int, float))
+        or isinstance(raw, bool)
+        or isinstance(raw, float)
+        and not raw.is_integer()
+    ):
         raise ValueError(f"{label}必须是整数")
-    val = int(round(float(raw)))
-    if not (lo <= val <= hi):
+    if not (lo <= raw <= hi):
         raise ValueError(f"{label}必须在 {lo}～{hi} 之间")
-    return val
+    return int(raw)
 
 
 def check_float(raw: Any, default: float, lo: float, hi: float, label: str) -> float:

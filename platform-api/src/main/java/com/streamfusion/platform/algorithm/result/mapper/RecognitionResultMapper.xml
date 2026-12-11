@@ -9,14 +9,18 @@
   </sql>
   <sql id="visibleEvents">
     FROM algo_task_result e
-      JOIN camera_channel c ON c.id=e.camera_id
+      LEFT JOIN camera_channel c ON c.id=e.camera_id
     WHERE (<include refid="visibleCamera"/>)
+  </sql>
+  <sql id="effectiveAnnotatedState">
+    CASE WHEN e.annotated_state='PENDING' AND e.received_at&lt;=#{evidenceTimeoutCutoff}
+      THEN 'EXPIRED' ELSE COALESCE(e.annotated_state,'LEGACY_UNKNOWN') END
   </sql>
   <sql id="summary">
     e.event_id, e.task_id, e.camera_id, e.task_name, e.camera_name, e.scenario_name,
-    e.scenario_code, e.reason_code,e.confidence,e.source_node_id,
+    e.scenario_code, e.reason_code,e.result_kind,e.confidence,e.source_node_id,
     e.source_node_name,e.run_mode,e.observed_at,e.received_at,
-    COALESCE(e.annotated_state,'LEGACY_UNKNOWN') AS annotated_state
+    <include refid="effectiveAnnotatedState"/> AS annotated_state
   </sql>
   <sql id="search">
     <include refid="visibleEvents"/>
@@ -36,7 +40,7 @@
     <if test="f.sourceNodeId != null">AND e.source_node_id=#{f.sourceNodeId}</if>
     <if test="f.reasonCode != null">AND e.reason_code=#{f.reasonCode}</if>
     <if test="f.runMode != null">AND e.run_mode=#{f.runMode}</if>
-    <if test="f.annotatedState != null">AND COALESCE(e.annotated_state,'LEGACY_UNKNOWN')=#{f.annotatedState}</if>
+    <if test="f.annotatedState != null">AND (<include refid="effectiveAnnotatedState"/>)=#{f.annotatedState}</if>
   </sql>
   <select id="list" resultType="com.streamfusion.platform.algorithm.result.RecognitionResult">
     SELECT <include refid="summary"/> FROM algo_task_result e
@@ -53,10 +57,10 @@
       e.assignment_epoch,e.binding_id,e.run_id,
       e.source_instance_id,e.subject_key,e.model_code,e.model_sha256,
       e.source_width,e.source_height,e.total_box_count,e.boxes_json,e.group_path_json,e.last_revision,
-      e.evidence_ref,e.image_error_code,e.time_source <include refid="visibleEvents"/> AND e.event_id=#{id}
+      e.evidence_ref,e.image_error_code,e.time_source,e.output_json <include refid="visibleEvents"/> AND e.event_id=#{id}
   </select>
   <select id="image" resultType="com.streamfusion.platform.algorithm.result.mapper.RecognitionResultMapper$ImageRow">
-    SELECT COALESCE(e.annotated_state,'LEGACY_UNKNOWN') AS annotated_state, e.evidence_ref, e.storage_instance_id,
+    SELECT <include refid="effectiveAnnotatedState"/> AS annotated_state, e.evidence_ref, e.storage_instance_id,
        e.bucket,e.object_key,e.image_size_bytes,e.image_sha256
     <include refid="visibleEvents"/> AND e.event_id=#{id}
   </select>

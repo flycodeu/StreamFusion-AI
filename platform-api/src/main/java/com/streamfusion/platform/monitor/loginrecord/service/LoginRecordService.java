@@ -30,11 +30,15 @@ import java.time.LocalDateTime;
 import java.util.Objects;
 import java.util.function.Consumer;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.CannotAcquireLockException;
+import org.springframework.dao.QueryTimeoutException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
 @RequiredArgsConstructor
+@Slf4j
 public class LoginRecordService {
     public static final String SESSION_ATTRIBUTE = "streamfusion.loginRecord";
     private final LoginRecordMapper mapper;
@@ -150,8 +154,13 @@ public class LoginRecordService {
         Instant now = clock.instant();
         if (activity == null
                 || now.isBefore(activity.recordedAt().plus(properties.activityInterval()))) return;
-        mapper.touch(activity.id(), local(now), local(now.minus(properties.activityInterval())));
-        // Shared through Redis Session. SQL also checks the cutoff for concurrent session copies.
+        try {
+            mapper.touch(
+                    activity.id(), local(now), local(now.minus(properties.activityInterval())));
+        } catch (QueryTimeoutException | CannotAcquireLockException ex) {
+            log.warn("Login activity update timed out recordId={}", activity.id());
+        }
+        // Throttle attempts across requests, including timeouts. SQL checks concurrent copies.
         request.getSession(false).setAttribute(SESSION_ATTRIBUTE, new Activity(activity.id(), now));
     }
 

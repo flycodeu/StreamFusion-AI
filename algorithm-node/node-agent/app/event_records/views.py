@@ -2,14 +2,20 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import math
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from uuid import UUID
 
 from django.conf import settings
+from django.db.backends.base.base import BaseDatabaseWrapper
+from django.db.models import BooleanField, Case, CharField, Exists, Func, OuterRef, Q, Value, When
+from django.db.models.functions import Cast, Concat
+from django.db.models.sql.compiler import SQLCompiler
 from django.http import HttpRequest, HttpResponse, HttpResponseBase
 from django.views.decorators.http import require_GET, require_POST
 
@@ -21,6 +27,7 @@ from app.core.errors import BadGatewayError, ConflictError, ForbiddenError, NotF
 from app.event_records.models import NodeEventImage, NodeEventRecord
 from app.storage.seaweedfs import SeaweedFsClient, StorageError
 from app.tasks.local.models import LocalTask
+from app.tasks.models import TaskHistoryRecord
 
 AUDIT = logging.getLogger("streamfusion.audit")
 _VALID_SOURCES = frozenset({"ALL", "LOCAL", "PLATFORM"})
@@ -84,6 +91,39 @@ def _serialize_image(
     }
 
 
+@dataclass(frozen=True, slots=True)
+class _TaskDisplayMeta:
+    task_name: str | None = None
+    device_name: str | None = None
+    camera_name: str | None = None
+
+
+def _clean_label(value: object) -> str | None:
+    if isinstance(value, str):
+        cleaned = value.strip()
+        if cleaned:
+            return cleaned
+    return None
+
+
+def _parse_spec_display_meta(raw_spec: object) -> _TaskDisplayMeta:
+    if not isinstance(raw_spec, str) or not raw_spec.strip():
+        return _TaskDisplayMeta()
+    try:
+        parsed = json.loads(raw_spec)
+    except ValueError:
+        return _TaskDisplayMeta()
+    if not isinstance(parsed, dict):
+        return _TaskDisplayMeta()
+    camera = parsed.get("camera")
+    cam_dict = camera if isinstance(camera, dict) else {}
+    return _TaskDisplayMeta(
+        task_name=_clean_label(parsed.get("taskName")),
+        device_name=_clean_label(cam_dict.get("deviceName")),
+        camera_name=_clean_label(cam_dict.get("cameraName")),
+    )
+
+
 def _resolve_local_task_names(records: list[NodeEventRecord]) -> dict[str, str]:
     ids: list[int] = []
     for rec in records:
@@ -95,6 +135,63 @@ def _resolve_local_task_names(records: list[NodeEventRecord]) -> dict[str, str]:
         return {}
     rows = LocalTask.objects.filter(id__in=ids).values_list("id", "name")
     return {f"local-{tid}": str(name) for tid, name in rows}
+
+
+def _resolve_platform_task_meta(
+    records: list[NodeEventRecord],
+) -> dict[tuple[str, str, int], _TaskDisplayMeta]:
+    keys = {
+        (rec.origin_key, rec.assignment_id, rec.task_version)
+        for rec in records
+        if rec.source_type == EventSourceType.PLATFORM and rec.origin_key
+    }
+    if not keys:
+        return {}
+    criteria = Q()
+    for source, assignment, version in keys:
+        criteria |= Q(source=source, assignment_id=assignment, version=version)
+    rows = TaskHistoryRecord.objects.filter(criteria).values_list(
+        "source", "assignment_id", "version", "spec"
+    )
+    return {(src, aid, ver): _parse_spec_display_meta(spec) for src, aid, ver, spec in rows}
+
+
+class _JsonText(Func):
+    function = "JSON_EXTRACT"
+    output_field = CharField()
+
+    def as_mysql(
+        self, compiler: SQLCompiler, connection: BaseDatabaseWrapper, **extra_context: Any
+    ) -> tuple[str, Any]:
+        return super().as_sql(
+            compiler,
+            connection,
+            template="JSON_UNQUOTE(JSON_EXTRACT(%(expressions)s))",
+            **extra_context,
+        )
+
+
+def _task_matches(query: str) -> Q:
+    local = (
+        LocalTask.objects.filter(name__icontains=query)
+        .alias(event_assignment=Concat(Value("local-"), Cast("id", CharField())))
+        .filter(event_assignment=OuterRef("assignment_id"))
+    )
+    spec = Case(When(Func("spec", function="JSON_VALID", output_field=BooleanField()), then="spec"))
+    history = (
+        TaskHistoryRecord.objects.filter(
+            source=OuterRef("origin_key"),
+            assignment_id=OuterRef("assignment_id"),
+            version=OuterRef("task_version"),
+        )
+        .alias(task_name=_JsonText(spec, Value("$.taskName")))
+        .filter(Q(task_name__icontains=query) | Q(task_id__icontains=query))
+    )
+    return (
+        Q(assignment_id__icontains=query)
+        | Q(Exists(local), source_type=EventSourceType.LOCAL)
+        | Q(Exists(history), source_type=EventSourceType.PLATFORM)
+    )
 
 
 @require_GET
@@ -113,7 +210,7 @@ def events_api(request: HttpRequest) -> HttpResponseBase:
     if scenario:
         qs = qs.filter(scenario_code=scenario)
     if task_query:
-        qs = qs.filter(assignment_id__icontains=task_query)
+        qs = qs.filter(_task_matches(task_query))
 
     total = qs.count()
     total_pages = max(1, math.ceil(total / page_size))
@@ -121,7 +218,8 @@ def events_api(request: HttpRequest) -> HttpResponseBase:
     offset = (page - 1) * page_size
     records = list(qs[offset : offset + page_size])
 
-    task_names = _resolve_local_task_names(records)
+    local_names = _resolve_local_task_names(records)
+    platform_meta = _resolve_platform_task_meta(records)
     can_view_raw = bool(request.user.is_superuser)
     node_cfg: Settings = settings.NODE
     tz_offset = node_cfg.log_timezone
@@ -129,18 +227,34 @@ def events_api(request: HttpRequest) -> HttpResponseBase:
     items: list[dict[str, Any]] = []
     for rec in records:
         by_kind = {img.kind: img for img in rec.images.all()}
-        task_name = task_names.get(rec.assignment_id) or (
-            rec.assignment_id
-            if rec.source_type == EventSourceType.LOCAL
-            else f"平台任务 {rec.assignment_id}"
-        )
+        device_name: str | None = None
+        camera_name: str | None = None
+        if rec.source_type == EventSourceType.LOCAL:
+            task_name = local_names.get(rec.assignment_id) or rec.assignment_id
+        else:
+            meta = platform_meta.get((rec.origin_key, rec.assignment_id, rec.task_version))
+            if meta is not None:
+                device_name = meta.device_name
+                camera_name = meta.camera_name
+                task_name = (
+                    meta.task_name
+                    or meta.camera_name
+                    or meta.device_name
+                    or f"平台任务 {rec.assignment_id}"
+                )
+            else:
+                task_name = f"平台任务 {rec.assignment_id}"
         items.append(
             {
                 "eventId": rec.event_id,
                 "sourceType": rec.source_type,
                 "assignmentId": rec.assignment_id,
                 "taskName": task_name,
+                "deviceName": device_name,
+                "cameraName": camera_name,
                 "taskVersion": int(rec.task_version),
+                "resultKind": rec.result_metadata.get("resultKind", "ALARM"),
+                "output": rec.result_metadata.get("output"),
                 "runId": rec.run_id,
                 "bindingId": rec.binding_id,
                 "scenarioCode": rec.scenario_code,

@@ -6,6 +6,7 @@ public record TaskVersionEntity(
         long taskId,
         long taskVersion,
         long cameraId,
+        Long streamProfileId,
         String targetNodeId,
         String configJson,
         long publishedBy,

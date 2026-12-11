@@ -57,7 +57,17 @@ func (h *HTTP) processSoftwareInstall(ctx context.Context, id string, req deploy
 	err = h.store.callTarget(execCtx, t, targetReq, archive, &result)
 	stop()
 	<-done
+	if (err != nil || result.Status == "UNKNOWN") && ctx.Err() == nil {
+		// The remote process can still be recording its receipt after SSH closes.
+		// Only query status, with a bounded wait for its execution lock.
+		if settled, ok := h.readSettledInstall(ctx, t, req); ok {
+			result, err = settled, nil
+		}
+	}
 	if err != nil || result.Status == "UNKNOWN" {
+		if err != nil {
+			h.logger.Printf("traceId=%s jobId=%s event=SOFTWARE_INSTALL_RECEIPT_MISSING cause=%s", req.TraceID, id, executorFailureCode(err))
+		}
 		h.jobUnknown(id, "INSTALL_RESULT_UNCONFIRMED")
 		return
 	}
@@ -66,6 +76,46 @@ func (h *HTTP) processSoftwareInstall(ctx context.Context, id string, req deploy
 		return
 	}
 	h.ackResult(ctx, t, req, result)
+	h.refreshDockerHostAfterInstall(ctx, t, req, result)
+}
+
+func (h *HTTP) refreshDockerHostAfterInstall(ctx context.Context, host target, req deploy.Request, result deploy.Result) {
+	if req.Installation == nil || req.Installation.Definition.Key != "docker" || result.Status != "SUCCEEDED" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
+	defer cancel()
+	facts := h.observeHost(ctx, host)
+	if facts.Docker.Status != "AVAILABLE" {
+		return
+	}
+	// Leave a newer manual check or edited connection authoritative.
+	if _, err := h.store.DB.ExecContext(ctx, "UPDATE targets SET capabilities_json=?,observed_at=? WHERE id=? AND CAST(version AS TEXT)=? AND observed_at=?",
+		jsonText(facts), Now(), host.ID, host.Version, host.ObservedAt); err != nil {
+		h.logger.Printf("traceId=%s jobId=%s event=DOCKER_HOST_OBSERVATION_WRITE_FAILED", req.TraceID, req.JobID)
+	}
+}
+
+func (h *HTTP) readSettledInstall(ctx context.Context, host target, req deploy.Request) (deploy.Result, bool) {
+	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	defer cancel()
+	req.Action = "STATUS"
+	for attempt := 0; attempt < 3; attempt++ {
+		var result deploy.Result
+		err := h.store.callTarget(ctx, host, req, "", &result)
+		if err == nil {
+			return result, result.Status == "FAILED" || result.Status == "SUCCEEDED"
+		}
+		if executorFailureCode(err) != "EXECUTOR_BUSY" || attempt == 2 {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return deploy.Result{}, false
+		case <-time.After(3 * time.Second):
+		}
+	}
+	return deploy.Result{}, false
 }
 
 func (h *HTTP) claimSoftwareInstall(id, hostID, deadline string) (claimed, resume bool) {
@@ -225,7 +275,7 @@ func (h *HTTP) commitSoftwareInstallResult(id string, req deploy.Request, result
 				err = errors.New("INSTALL_INSTANCE_REVISION_CONFLICT")
 			}
 		}
-		if err == nil && req.Installation.Official != nil && result.Status == "SUCCEEDED" {
+		if err == nil && (req.Installation.Official != nil || req.Installation.Definition.Key == "docker") && result.Status == "SUCCEEDED" {
 			_, err = tx.Exec("UPDATE software_instances SET software_version=? WHERE id=? AND last_job_id=?", result.Installation.ObservedVersion, req.Installation.SoftwareID, id)
 		}
 	} else {

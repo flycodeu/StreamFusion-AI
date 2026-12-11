@@ -18,6 +18,7 @@ public class RecognitionResult {
     private String scenarioName;
     private String scenarioCode;
     private String reasonCode;
+    private String resultKind;
     private BigDecimal confidence;
     private String sourceNodeId;
     private String sourceNodeName;
@@ -48,8 +49,10 @@ public class RecognitionResult {
         private Integer sourceHeight;
         private Integer totalBoxCount;
         private JsonNode boxes;
+        private JsonNode output;
         private JsonNode groupPath;
         @JsonIgnore private String boxesJson;
+        @JsonIgnore private String outputJson;
         @JsonIgnore private String groupPathJson;
         private Integer lastRevision;
         private String evidenceRef;

@@ -9,10 +9,14 @@ export interface EventImageMeta {
 }
 
 export interface EventRecordItem {
+  resultKind?: 'ALARM' | 'RECOGNITION'
+  output?: { schemaVersion: number; data: Record<string, unknown> } | null
   eventId: string
   sourceType: 'LOCAL' | 'PLATFORM' | string
   assignmentId: string
   taskName: string
+  deviceName?: string | null
+  cameraName?: string | null
   taskVersion: number
   runId: string
   bindingId: string

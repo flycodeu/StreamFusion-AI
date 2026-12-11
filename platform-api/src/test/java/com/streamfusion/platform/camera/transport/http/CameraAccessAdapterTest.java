@@ -473,10 +473,20 @@ class CameraAccessAdapterTest {
                     reply(
                             exchange,
                             200,
-                            "{\"code\":\"0\",\"data\":{\"total\":201,\"list\":[{\"indexCode\":\"region-B\",\"name\":\"B\"}]}}");
+                            "{\"code\":\"0\",\"data\":{\"total\":201,\"list\":[{\"indexCode\":\"region-B\",\"parentIndexCode\":\"root-A\",\"regionName\":\"B\"}]}}");
                 });
         var api = new HikPlatformApi(transport, json);
-        assertThat(api.regions(context, "root-A", 2, 100).path("list")).hasSize(1);
+        var adapter = new HikPlatformCameraAccessAdapter(transport, json, api);
+        var regions = adapter.regions(context, "root-A", 2, 100);
+        assertThat(regions.total()).isEqualTo(201);
+        assertThat(regions.items())
+                .singleElement()
+                .satisfies(
+                        region -> {
+                            assertThat(region.indexCode()).isEqualTo("region-B");
+                            assertThat(region.parentIndexCode()).isEqualTo("root-A");
+                            assertThat(region.name()).isEqualTo("B");
+                        });
     }
 
     @Test

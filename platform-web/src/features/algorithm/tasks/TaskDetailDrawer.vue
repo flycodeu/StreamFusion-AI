@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, ref, shallowRef, watch } from 'vue'
 import {
   ElAlert,
   ElButton,
@@ -8,12 +8,12 @@ import {
   ElDrawer,
   ElEmpty,
   ElMessage,
+  ElSkeleton,
   ElTabPane,
   ElTable,
   ElTableColumn,
   ElTabs,
   ElTag,
-  vLoading,
 } from 'element-plus'
 import {
   Document,
@@ -26,7 +26,9 @@ import {
 import { formatExtraValue, formatHitRule, numericParameters, resolveDefaults } from '../parameters'
 import JsonInspector from '../../../components/feedback/JsonInspector.vue'
 import RequestError from '../../../components/feedback/RequestError.vue'
+import { useAsyncLoader } from '../../../composables/useAsyncLoader'
 import { formatDateTime } from '../../../utils/dateTime'
+import * as api from './api/api'
 import {
   actualStatusTag,
   desiredStatusTag,
@@ -48,17 +50,9 @@ export interface TaskDetailPayload {
   scenes: Scene[]
 }
 
-export interface PublishedVersion {
-  taskVersion: string
-  configuration: unknown
-}
-
 const props = defineProps<{
   modelValue: boolean
   info?: TaskDetailPayload
-  runs: Run[]
-  versions: PublishedVersion[]
-  nodes: NodeOption[]
   loading?: boolean
   previewLabel?: string
   error?: unknown
@@ -76,8 +70,16 @@ const emit = defineEmits<{
 
 const activeTab = ref<'config' | 'advanced'>('config')
 const selectedVersion = ref<string>('')
+const diagnostics = shallowRef<{
+  runs: Run[]
+  versions: Awaited<ReturnType<typeof api.versions>>
+}>()
+const nodes = shallowRef<NodeOption[]>([])
+const { run: load, loading: advancedLoading, error: advancedError } = useAsyncLoader()
+let requestedFor: TaskDetailPayload | undefined
 
-const nodeMap = computed(() => Object.fromEntries(props.nodes.map((n) => [n.id, n.name])))
+const nodeMap = computed(() => Object.fromEntries(nodes.value.map((n) => [n.id, n.name])))
+const versions = computed(() => diagnostics.value?.versions ?? [])
 
 const sceneMap = computed(() =>
   Object.fromEntries((props.info?.scenes ?? []).map((s) => [s.id, s])),
@@ -85,8 +87,8 @@ const sceneMap = computed(() =>
 
 const activeVersionObj = computed(
   () =>
-    props.versions.find((v) => v.taskVersion === selectedVersion.value) ??
-    props.versions[0] ??
+    versions.value.find((v) => v.taskVersion === selectedVersion.value) ??
+    versions.value[0] ??
     null,
 )
 
@@ -97,19 +99,42 @@ const hasPendingSync = computed(() => {
 })
 
 watch(
-  () => props.versions,
+  versions,
   (list) => {
     selectedVersion.value = list[0]?.taskVersion ?? ''
   },
   { immediate: true },
 )
 
-watch(
-  () => props.modelValue,
-  (open) => {
-    if (open) activeTab.value = 'config'
-  },
-)
+watch([() => props.modelValue, () => props.info?.task.id], () => {
+  activeTab.value = 'config'
+  requestedFor = undefined
+  diagnostics.value = undefined
+})
+
+watch([activeTab, () => props.info], ([tab, info]) => {
+  if (tab === 'advanced' && info !== requestedFor) void loadAdvanced()
+})
+
+async function loadAdvanced() {
+  const info = props.info
+  if (!props.modelValue || !info) return
+  requestedFor = info
+  diagnostics.value = undefined
+  await load(
+    () =>
+      Promise.all([
+        api.runs(info.task.id),
+        api.versions(info.task.id),
+        nodes.value.length ? Promise.resolve(nodes.value) : api.nodes().catch(() => []),
+      ]),
+    ([runs, versions, options]) => {
+      if (!props.modelValue || requestedFor !== info || props.info !== info) return
+      diagnostics.value = { runs, versions }
+      nodes.value = options
+    },
+  )
+}
 
 function regionHit(row: Binding) {
   const defaults = resolveDefaults(sceneMap.value[row.scenarioId]?.defaults)
@@ -260,9 +285,7 @@ async function copyText(text: string) {
             </ElDescriptionsItem>
             <ElDescriptionsItem label="算力节点">
               {{
-                info.draft.targetNodeId
-                  ? nodeMap[info.draft.targetNodeId] || info.draft.targetNodeId
-                  : '自动分配'
+                info.draft.targetNodeId ? nodeMap[info.draft.targetNodeId] || '已指定' : '自动分配'
               }}
             </ElDescriptionsItem>
             <ElDescriptionsItem label="监控计划">
@@ -386,6 +409,9 @@ async function copyText(text: string) {
               <ElButton link type="primary" @click="copyText(info.task.id)">复制</ElButton>
             </ElDescriptionsItem>
             <ElDescriptionsItem label="通道 ID">{{ info.task.cameraId }}</ElDescriptionsItem>
+            <ElDescriptionsItem v-if="info.draft.targetNodeId" label="指定节点">
+              {{ nodeMap[info.draft.targetNodeId] || info.draft.targetNodeId }}
+            </ElDescriptionsItem>
           </ElDescriptions>
           <div class="summary-metrics">
             <div class="metric-item">
@@ -411,8 +437,18 @@ async function copyText(text: string) {
               </span>
             </div>
           </div>
-          <h3>运行记录</h3>
-          <ElTable v-loading="loading" :data="runs" border empty-text="暂无节点分配与运行记录">
+          <ElSkeleton v-if="advancedLoading" animated :rows="3" />
+          <template v-else-if="advancedError">
+            <RequestError :error="advancedError" />
+            <ElButton size="small" @click="loadAdvanced">重试加载</ElButton>
+          </template>
+          <h3 v-if="diagnostics">运行记录</h3>
+          <ElTable
+            v-if="diagnostics"
+            :data="diagnostics.runs"
+            border
+            empty-text="暂无节点分配与运行记录"
+          >
             <ElTableColumn label="算力节点" min-width="150">
               <template #default="{ row }">
                 <div class="cell-primary">{{ nodeMap[row.nodeId] || row.nodeId }}</div>
@@ -450,7 +486,7 @@ async function copyText(text: string) {
               </template>
             </ElTableColumn>
           </ElTable>
-          <h3>发布快照</h3>
+          <h3 v-if="diagnostics">发布快照</h3>
           <div v-if="versions.length" class="versions-pane">
             <div class="version-pills">
               <button
@@ -470,7 +506,7 @@ async function copyText(text: string) {
               :initially-expanded="false"
             />
           </div>
-          <ElEmpty v-else :image-size="60" description="此任务尚未发布过版本" />
+          <ElEmpty v-else-if="diagnostics" :image-size="60" description="此任务尚未发布过版本" />
         </ElTabPane>
       </ElTabs>
     </div>

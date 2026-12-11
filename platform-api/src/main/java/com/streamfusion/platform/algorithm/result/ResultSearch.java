@@ -18,6 +18,10 @@ import lombok.Setter;
 @Getter
 @Setter
 public class ResultSearch extends PageQueryDto {
+    public static LocalDateTime evidenceTimeoutCutoff(Clock clock) {
+        return PlatformTime.nowMicros(clock).minusHours(72);
+    }
+
     public enum ScopeMode {
         ALL_VISIBLE,
         SELECTED

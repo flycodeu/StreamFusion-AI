@@ -9,6 +9,7 @@ import com.streamfusion.platform.storage.configuration.service.StorageConfigurat
 import com.streamfusion.platform.storage.s3.S3Signature;
 import com.streamfusion.platform.storage.s3.StorageRemoteException;
 import com.streamfusion.platform.storage.s3.StorageS3Client;
+import java.time.Clock;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.CacheControl;
@@ -24,13 +25,18 @@ public class RecognitionImageService {
     private final CameraAccessService access;
     private final StorageConfigurationService storage;
     private final StorageS3Client s3;
+    private final Clock clock;
 
     public ResponseEntity<byte[]> image(UUID eventId) {
         return image(eventId, access.readActor());
     }
 
     public ResponseEntity<byte[]> image(UUID eventId, Actor actor) {
-        var row = mapper.image(access.visibility(actor), eventId.toString());
+        var row =
+                mapper.image(
+                        access.visibility(actor),
+                        eventId.toString(),
+                        ResultSearch.evidenceTimeoutCutoff(clock));
         if (row == null) throw BusinessException.error(ErrorCode.NOT_FOUND);
         if ("EXPIRED".equals(row.annotatedState()))
             return ResponseEntity.status(410).cacheControl(CacheControl.noStore()).build();

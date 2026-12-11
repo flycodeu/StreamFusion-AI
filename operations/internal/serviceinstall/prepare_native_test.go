@@ -21,6 +21,13 @@ func TestNativeDownloadResumesAndRechecksCompleteCache(t *testing.T) {
 			w.Write(data[:5]) // EOF while the declared response is incomplete.
 			return
 		}
+		if calls == 3 {
+			if r.Header.Get("Range") != "" {
+				t.Error("corrupt cache must be downloaded from the beginning")
+			}
+			w.Write(data)
+			return
+		}
 		if r.Header.Get("Range") != "bytes=5-" {
 			t.Errorf("expected preserved prefix, range=%q", r.Header.Get("Range"))
 		}
@@ -50,8 +57,8 @@ func TestNativeDownloadResumesAndRechecksCompleteCache(t *testing.T) {
 	if err := os.WriteFile(path, make([]byte, len(data)), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := downloadNativePart(context.Background(), server.Client(), part, path, ArchiveLimit, nil); err == nil || calls != 2 {
-		t.Fatal("corrupt complete cache was trusted or sent to network", err, calls)
+	if _, err := downloadNativePart(context.Background(), server.Client(), part, path, ArchiveLimit, nil); err != nil || calls != 3 {
+		t.Fatal("corrupt complete cache was not replaced by a verified download", err, calls)
 	}
 }
 

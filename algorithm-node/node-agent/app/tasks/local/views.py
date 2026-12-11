@@ -8,6 +8,7 @@ from typing import Any
 
 from django.conf import settings
 from django.http import HttpRequest, HttpResponseBase
+from django.utils import timezone
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
 from app.console.api import (
@@ -19,6 +20,7 @@ from app.console.api import (
 from app.core.enums import DesiredState, ErrorCode, RunPhase, RunState
 from app.core.errors import (
     BadRequestError,
+    ConflictError,
     NodeApiError,
     NotFoundError,
     ServiceUnavailableError,
@@ -54,7 +56,7 @@ def _get_task_or_404(task_id: int) -> LocalTask:
 
 def _parse_task_payload(
     request: HttpRequest, *, require_source: bool
-) -> tuple[str, str, dict[str, Any], bool]:
+) -> tuple[str, str, dict[str, Any], bool, int | None]:
     try:
         body = parse_json_body(request, max_bytes=131072)
     except ValueError as exc:
@@ -69,7 +71,16 @@ def _parse_task_payload(
     elif raw_url and len(raw_url) > 2048:
         raise SpecValidationError("视频源地址长度不能超过 2048 字符")
     config = validate_and_normalize_config(body.get("config"))
-    return name, raw_url, config, bool(body.get("startImmediately", False))
+    version = body.get("version")
+    if not require_source and (type(version) is not int or version < 1):
+        raise BadRequestError("请提供任务配置版本", code=ErrorCode.INVALID_LOCAL_TASK)
+    return (
+        name,
+        raw_url,
+        config,
+        bool(body.get("startImmediately", False)),
+        None if require_source else version,
+    )
 
 
 def _scenario_summary(config: dict[str, Any]) -> str:
@@ -342,7 +353,7 @@ def _list_local_tasks(request: HttpRequest) -> HttpResponseBase:
 
 @require_node_admin
 def _create_local_task(request: HttpRequest) -> HttpResponseBase:
-    name, raw_url, config, start_now = _parse_task_payload(request, require_source=True)
+    name, raw_url, config, start_now, _ = _parse_task_payload(request, require_source=True)
 
     encrypted = encrypt_source(settings.NODE, raw_url)
     display = mask_source(raw_url)
@@ -402,33 +413,49 @@ def _get_local_task(request: HttpRequest, task_id: int) -> HttpResponseBase:
 @require_node_admin
 def _update_local_task(request: HttpRequest, task_id: int) -> HttpResponseBase:
     task = _get_task_or_404(task_id)
-    name, raw_url, config, _start_now = _parse_task_payload(request, require_source=False)
+    name, raw_url, config, _, version = _parse_task_payload(request, require_source=False)
+    if task.version != version:
+        raise ConflictError("任务配置已变更，请刷新后编辑")
 
-    old_file_source: str | None = None
+    previous_source: str | None = None
     if raw_url:
-        if task.source_type == "FILE":
-            try:
-                old_file_source = decrypt_source(settings.NODE, task.source_encrypted)
-            except ValueError:
-                old_file_source = None
+        try:
+            previous_source = decrypt_source(settings.NODE, task.source_encrypted)
+        except ValueError:
+            pass  # An explicit replacement can repair an unreadable source.
+    source_changed = bool(raw_url and raw_url != previous_source)
+    config_json = json.dumps(config, ensure_ascii=False, sort_keys=True)
+    if name == task.name and not source_changed:
+        try:
+            previous_config = validate_and_normalize_config(json.loads(task.config_json))
+        except ValueError:
+            previous_config = None
+        if json.dumps(previous_config, ensure_ascii=False, sort_keys=True) == config_json:
+            run = RunRepository().get(f"local-{task.id}", int(task.version))
+            return json_response({"item": _serialize_task(task, run, include_config=True)})
+
+    old_file_source = previous_source if source_changed and task.source_type == "FILE" else None
+    if source_changed:
         task.source_encrypted = encrypt_source(settings.NODE, raw_url)
         task.source_display = mask_source(raw_url)
         task.source_type = classify_source(raw_url)
-        raw_url = ""
+    raw_url = ""
+    previous_source = None
     task.name = name
     task.version = int(task.version) + 1
-    task.config_json = json.dumps(config, ensure_ascii=False)
-    task.save(
-        update_fields=[
-            "name",
-            "source_type",
-            "source_display",
-            "source_encrypted",
-            "version",
-            "config_json",
-            "updated_at",
-        ]
-    )
+    task.config_json = config_json
+    task.updated_at = timezone.now()
+    if not LocalTask.objects.filter(id=task.id, version=version).update(
+        name=task.name,
+        source_type=task.source_type,
+        source_display=task.source_display,
+        source_encrypted=task.source_encrypted,
+        version=task.version,
+        config_json=task.config_json,
+        updated_at=task.updated_at,
+    ):
+        raise ConflictError("任务配置已变更，请刷新后编辑")
+    task.refresh_from_db(fields=["desired_state"])
     if old_file_source:
         delete_uploaded_video_if_unreferenced(settings.NODE, old_file_source)
         old_file_source = None
@@ -445,7 +472,9 @@ def _update_local_task(request: HttpRequest, task_id: int) -> HttpResponseBase:
         try:
             run_rec = start_local_task(settings.NODE, task)
         except CapacityExceededError as exc:
-            LocalTask.objects.filter(id=task.id).update(desired_state=DesiredState.STOPPED.value)
+            LocalTask.objects.filter(id=task.id, version=task.version).update(
+                desired_state=DesiredState.STOPPED.value
+            )
             task.desired_state = DesiredState.STOPPED.value
             start_error = {"code": ErrorCode.CAPACITY_EXCEEDED.value, "message": str(exc)}
         except RuntimeUnavailable:

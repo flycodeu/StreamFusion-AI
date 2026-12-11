@@ -6,10 +6,12 @@ import hashlib
 import json
 import logging
 import os
-from collections.abc import Callable, Sequence
+import sys
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
 from math import isfinite
 from pathlib import Path
-from time import monotonic
+from time import monotonic, sleep
 from typing import Any
 from uuid import uuid4
 
@@ -21,18 +23,49 @@ from app.evidence.capture_worker import CaptureWorker
 from app.rendering.drawer import encode_annotated_jpeg, encode_rgb_jpeg
 
 LOG = logging.getLogger(__name__)
-_RESCAN_INTERVAL_SEC = 30.0
+
+
+class StagingQuotaExceeded(OSError):
+    pass
+
+
+@contextmanager
+def _lock_staging(root: Path) -> Iterator[None]:
+    """Serialize quota checks and writes across Worker processes with a short wait budget."""
+    root.mkdir(parents=True, exist_ok=True)
+    with (root / ".quota.lock").open("a+b") as handle:
+        handle.seek(0)
+        deadline = monotonic() + 0.1
+        while True:
+            try:
+                if sys.platform == "win32":
+                    import msvcrt
+
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+
+                    fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError:
+                if monotonic() >= deadline:
+                    raise
+                sleep(0.01)
+        yield
 
 
 def _atomic_write(target: Path, data: bytes, *, sync: bool = True) -> None:
     target.parent.mkdir(parents=True, exist_ok=True)
     tmp = target.with_name(f".{target.name}.{uuid4().hex[:8]}.tmp")
-    with tmp.open("wb") as handle:
-        handle.write(data)
-        if sync:
-            handle.flush()
-            os.fsync(handle.fileno())
-    os.replace(tmp, target)
+    try:
+        with tmp.open("wb") as handle:
+            handle.write(data)
+            if sync:
+                handle.flush()
+                os.fsync(handle.fileno())
+        os.replace(tmp, target)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def _dir_bytes(root: Path) -> int:
@@ -54,23 +87,16 @@ class EvidencePackager:
     def __init__(self, staging_dir: Path, *, max_bytes: int = 512 * 1024 * 1024) -> None:
         self.staging_dir = staging_dir.resolve()
         self.max_bytes = max(1024 * 1024, max_bytes)
-        self._used_bytes_cache: int | None = None
-        self._last_scan_mono: float = 0.0
 
-    def _current_used_bytes(self, *, additional_bytes: int = 0) -> int:
-        now = monotonic()
-        if (
-            self._used_bytes_cache is None
-            or (now - self._last_scan_mono) >= _RESCAN_INTERVAL_SEC
-            or (self._used_bytes_cache + additional_bytes) > self.max_bytes
-        ):
-            self._used_bytes_cache = _dir_bytes(self.staging_dir)
-            self._last_scan_mono = now
-        return self._used_bytes_cache
-
-    def _record_written_bytes(self, count: int) -> None:
-        if self._used_bytes_cache is not None:
-            self._used_bytes_cache += count
+    def _write_staged(self, path: Path, data: bytes, *, sync: bool = True) -> None:
+        with _lock_staging(self.staging_dir):
+            try:
+                replaced_bytes = path.stat().st_size
+            except FileNotFoundError:
+                replaced_bytes = 0
+            if _dir_bytes(self.staging_dir) - replaced_bytes + len(data) > self.max_bytes:
+                raise StagingQuotaExceeded("runtime result staging quota exceeded")
+            _atomic_write(path, data, sync=sync)
 
     def stage_event(
         self,
@@ -127,6 +153,14 @@ class EvidencePackager:
             "images": [],
             "imageErrors": {},
         }
+        if event.result_kind == "RECOGNITION":
+            delivery["resultKind"] = event.result_kind
+        if event.output is not None:
+            output = event.output.model_dump(mode="json")
+            encoded = json.dumps(output, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+            if len(encoded.encode("utf-8")) > 8192:
+                raise ValueError("structured output exceeds 8192 bytes")
+            delivery["output"] = output
         requests = [
             (kind, str(uuid4()))
             for kind, enabled in (
@@ -138,29 +172,25 @@ class EvidencePackager:
         delivery["reservedImages"] = dict(requests)
         # A terminated encoder leaves a durable event with explicit per-image gaps.
         intent_path = event_dir / "intent.json"
-        if requests:
-            delivery["imageErrors"] = {kind: "CAPTURE_INTERRUPTED" for kind, _ in requests}
-            try:
-                _atomic_write(intent_path, json.dumps(delivery).encode())
-            except OSError:
-                # Also offer the summary to the live Agent if the staging device is unavailable.
-                LOG.exception(
-                    "Cannot stage event intent eventId=%s runId=%s", event.event_id, event.run_id
-                )
-                delivery["imageErrors"] = {kind: "STAGING_IO_ERROR" for kind, _ in requests}
-                if on_delivery is not None:
-                    on_delivery(delivery)
-                return delivery
-
-        def finish(*, skipped: bool = False) -> dict[str, Any]:
-            self._write_images(
-                delivery, event_dir, event, frame_rgb, source, regions, skipped=skipped
-            )
+        final_path = event_dir / "delivery.json"
+        if not requests:
+            self._write_staged(final_path, json.dumps(delivery).encode())
             if on_delivery is not None:
                 on_delivery(delivery)
             return delivery
 
-        if not requests or capture is None or on_delivery is None:
+        delivery["imageErrors"] = {kind: "CAPTURE_INTERRUPTED" for kind, _ in requests}
+        self._write_staged(intent_path, json.dumps(delivery).encode())
+
+        def finish(*, skipped: bool = False) -> dict[str, Any]:
+            completed = self._write_images(
+                delivery, event_dir, event, frame_rgb, source, regions, skipped=skipped
+            )
+            if on_delivery is not None:
+                on_delivery(completed)
+            return completed
+
+        if capture is None or on_delivery is None:
             return finish()
         # Publish the durable metadata before allowing the background encoder to start.
         summary = {**delivery, "images": [], "capturePending": True, "imageErrors": {}}
@@ -180,7 +210,7 @@ class EvidencePackager:
         regions: Sequence[dict[str, Any]],
         *,
         skipped: bool,
-    ) -> None:
+    ) -> dict[str, Any]:
         errors: dict[str, str] = {}
         for kind, image_id in delivery["reservedImages"].items():
             if skipped:
@@ -192,15 +222,8 @@ class EvidencePackager:
                     if kind == "RAW_IMAGE"
                     else encode_annotated_jpeg(frame_rgb, event.overlays, regions=regions)
                 )
-                if (
-                    self._current_used_bytes(additional_bytes=len(data)) + len(data)
-                    > self.max_bytes
-                ):
-                    errors[kind] = "STAGING_QUOTA_EXCEEDED"
-                    continue
                 path = event_dir / f"{image_id}.jpg"
-                _atomic_write(path, data, sync=False)
-                self._record_written_bytes(len(data))
+                self._write_staged(path, data, sync=False)
                 delivery["images"].append(
                     {
                         "imageId": image_id,
@@ -210,6 +233,8 @@ class EvidencePackager:
                         "sha256": hashlib.sha256(data).hexdigest(),
                     }
                 )
+            except StagingQuotaExceeded:
+                errors[kind] = "STAGING_QUOTA_EXCEEDED"
             except Exception as exc:
                 errors[kind] = "IMAGE_CAPTURE_FAILED"
                 LOG.warning(
@@ -219,13 +244,17 @@ class EvidencePackager:
                     type(exc).__name__,
                 )
         delivery["imageErrors"] = errors
+        intent = event_dir / "intent.json"
         try:
-            _atomic_write(event_dir / "delivery.json", json.dumps(delivery).encode())
-            (event_dir / "intent.json").unlink(missing_ok=True)
+            self._write_staged(intent, json.dumps(delivery).encode())
         except OSError:
             LOG.exception(
                 "Cannot finalize delivery eventId=%s runId=%s", event.event_id, event.run_id
             )
+            # Publish the durable intent if final metadata could not replace it.
+            delivery = json.loads(intent.read_bytes())
+        intent.replace(event_dir / "delivery.json")
+        return delivery
 
     @staticmethod
     def recover_intents(staging_dir: Path, run_id: str | None = None) -> None:

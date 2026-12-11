@@ -26,6 +26,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.dao.QueryTimeoutException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockHttpSession;
 import org.springframework.test.context.ActiveProfiles;
@@ -139,6 +140,27 @@ class LoginRecordIntegrationTest extends SecureLoginSupport {
         assertThat(old.path("endReason").asText()).isEqualTo("LOGOUT");
         assertThat(old.path("status").asText()).isEqualTo("ENDED");
         assertThat(old.path("durationSeconds").asLong()).isEqualTo(80);
+    }
+
+    @Test
+    void activityWriteTimeoutPreservesAuthenticationAndThrottlesTheNextAttempt() throws Exception {
+        var session = login("HistoryAdmin");
+        var signedInAt = time.get();
+        doThrow(new QueryTimeoutException("activity write timed out"))
+                .doReturn(1)
+                .when(records)
+                .touch(anyLong(), any(), any());
+
+        time.set(signedInAt.plusSeconds(60));
+        mvc.perform(get("/auth/me").session(session)).andExpect(status().isOk());
+        time.set(signedInAt.plusSeconds(61));
+        mvc.perform(get("/auth/me").session(session)).andExpect(status().isOk());
+        verify(records, times(1)).touch(anyLong(), any(), any());
+
+        time.set(signedInAt.plusSeconds(120));
+        mvc.perform(get("/auth/me").session(session)).andExpect(status().isOk());
+        verify(records, times(2)).touch(anyLong(), any(), any());
+        mvc.perform(get("/auth/me")).andExpect(status().isUnauthorized());
     }
 
     @Test

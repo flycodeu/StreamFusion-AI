@@ -40,17 +40,23 @@ public class RecognitionResultService {
         var tree = new CameraGroupTree(groupMapper.allBounded());
         var scope = access.visibility(access.readActor(), tree);
         var filter = request.filter(tree, clock);
+        var cutoff = ResultSearch.evidenceTimeoutCutoff(clock);
         return new PageResultVo<>(
-                mapper.list(scope, filter, request.getSize(), page.offset()),
+                mapper.list(scope, filter, cutoff, request.getSize(), page.offset()),
                 request.getPage(),
                 request.getSize(),
-                mapper.count(scope, filter));
+                mapper.count(scope, filter, cutoff));
     }
 
     public RecognitionResult.Detail detail(UUID id) {
-        var row = mapper.detail(access.visibility(access.readActor()), id.toString());
+        var row =
+                mapper.detail(
+                        access.visibility(access.readActor()),
+                        id.toString(),
+                        ResultSearch.evidenceTimeoutCutoff(clock));
         if (row == null) throw BusinessException.error(ErrorCode.NOT_FOUND);
         row.setBoxes(array(row.getBoxesJson()));
+        row.setOutput(array(row.getOutputJson()));
         row.setGroupPath(array(row.getGroupPathJson()));
         return row;
     }

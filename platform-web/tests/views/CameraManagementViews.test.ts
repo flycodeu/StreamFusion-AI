@@ -493,10 +493,8 @@ async function settle() {
 beforeEach(() => {
   vi.resetAllMocks()
   api.createSource.mockResolvedValue({
-    ...source,
     sourceId: '70',
     version: '9',
-    adapterType: 'HIK_PLATFORM',
   })
   api.getPlatformRegions.mockResolvedValue({
     items: [{ indexCode: 'region-A', parentIndexCode: null, name: '平台区域A' }],
@@ -2256,6 +2254,11 @@ describe('camera management interaction boundaries', () => {
     expect(api.createAccessJob).not.toHaveBeenCalled()
   })
   it('uses stable saved platform identity after import and discards previous-page selections', async () => {
+    const rootRegion = { indexCode: 'region-root', parentIndexCode: null, name: '厂区' }
+    const childRegion = { indexCode: 'region-A', parentIndexCode: 'region-root', name: '平台区域A' }
+    api.getPlatformRegions
+      .mockResolvedValueOnce({ items: [rootRegion], total: 1, page: 1, size: 100 })
+      .mockResolvedValueOnce({ items: [childRegion], total: 1, page: 1, size: 100 })
     api.createAccessJob
       .mockResolvedValueOnce({ jobId: '900' })
       .mockRejectedValueOnce(new Error('page response lost'))
@@ -2306,7 +2309,33 @@ describe('camera management interaction boundaries', () => {
     await setField(root, '平台地址', 'platform.test')
     await setField(root, 'AppKey', 'test-key')
     await setField(root, 'AppSecret', 'test-secret')
-    await openPlatformRegion(root, false)
+    await click(root, '保存密钥并打开目录')
+    const tree = nodes(root).find((item) => item.type === 'ElTree')!
+    const load = tree.props.load as (
+      node: unknown,
+      resolve: unknown,
+      reject: unknown,
+    ) => Promise<void>
+    const resolve = vi.fn()
+    const reject = vi.fn()
+    await load({ level: 0 }, resolve, reject)
+    expect(resolve).toHaveBeenLastCalledWith([rootRegion])
+    await load({ level: 1, data: rootRegion }, resolve, reject)
+    expect(resolve).toHaveBeenLastCalledWith([childRegion])
+    expect(reject).not.toHaveBeenCalled()
+    expect(api.getPlatformRegions).toHaveBeenLastCalledWith({
+      connection: { method: 'HIK_PLATFORM', sourceId: '70', sourceVersion: '9' },
+      parentCode: rootRegion.indexCode,
+      page: 1,
+      size: 100,
+    })
+    expect(api.createAccessJob).not.toHaveBeenCalled()
+    await (tree.props.onNodeClick as (data: unknown, node: unknown) => Promise<void>)(
+      childRegion,
+      {},
+    )
+    await settle()
+    expect(api.createSource).toHaveBeenCalledOnce()
     expect(api.createSource).toHaveBeenCalledWith({
       clientRequestId: expect.any(String),
       name: '海康平台',
@@ -2323,9 +2352,9 @@ describe('camera management interaction boundaries', () => {
       endpoints: [
         {
           purpose: 'PLATFORM_HTTP',
-          scheme: 'http',
+          scheme: 'https',
           host: 'platform.test',
-          port: 80,
+          port: 443,
           basePath: '/artemis',
           authMode: 'DRIVER_NEGOTIATED',
           credentialPurpose: 'PLATFORM_HTTP',
@@ -2334,6 +2363,7 @@ describe('camera management interaction boundaries', () => {
       ],
     })
     await click(root, '选择可导入通道')
+    expect(text(root)).toContain('已选 1 个')
     await click(root, '查看导入影响')
     await click(root, '确认导入')
     await click(root, '下一页')
@@ -2351,6 +2381,55 @@ describe('camera management interaction boundaries', () => {
     })
     expect(text(root)).toContain('已选 0 个')
     expect(api.createAccessJob.mock.calls[1]![0]).not.toHaveProperty('password')
+  })
+  it('opens the platform directory using a saved source selected in the import dialog', async () => {
+    const platformSource = {
+      ...source,
+      sourceId: '70',
+      version: '9',
+      name: '海康平台',
+      adapterType: 'HIK_PLATFORM',
+      connectionCategory: 'PLATFORM',
+      endpoints: [{ ...source.endpoints[0], purpose: 'PLATFORM_HTTP', scheme: 'https' }],
+    }
+    const legacySource = {
+      ...platformSource,
+      sourceId: '71',
+      endpoints: platformSource.endpoints.map((endpoint) => ({ ...endpoint, scheme: 'http' })),
+    }
+    api.getAccessOptions.mockResolvedValue({
+      ready: true,
+      methods: ['HIK_PLATFORM'],
+      adapters: [{ type: 'HIK_PLATFORM', category: 'PLATFORM', discover: true }],
+      networkPolicies: [],
+      diagnostics: [],
+    })
+    api.getSources.mockResolvedValue({
+      items: [platformSource, legacySource],
+      total: 2,
+      page: 1,
+      size: 100,
+    })
+    api.getSource.mockResolvedValue(platformSource)
+
+    const root = await mount(CreateDialog, { mode: 'platform' })
+    await click(root, '使用已保存连接')
+    expect(api.getSources).toHaveBeenCalledWith(
+      expect.objectContaining({ adapterType: 'HIK_PLATFORM' }),
+    )
+    await setField(root, '已保存连接', platformSource.sourceId, 'ElSelect')
+    const selector = field(root, '已保存连接', 'ElSelect')
+    expect(
+      nodes(selector)
+        .filter((item) => item.type === 'ElOption')
+        .map((item) => item.props.label),
+    ).toEqual(['海康平台 · HTTPS', '海康平台 · HTTP'])
+    await (selector.props.onChange as (value: string) => Promise<void>)(platformSource.sourceId)
+    await click(root, '打开平台目录')
+
+    expect(api.getSource).toHaveBeenCalledWith(platformSource.sourceId)
+    expect(api.createSource).not.toHaveBeenCalled()
+    expect(text(root)).toContain('选择左侧区域后查看相机')
   })
   it('retries the same platform source command when its creation response is uncertain', async () => {
     api.getAccessOptions.mockResolvedValue({

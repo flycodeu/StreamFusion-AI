@@ -70,6 +70,7 @@ class ReasonCode(StrEnum):
 
 class JudgmentVerdict(StrEnum):
     VIOLATION = "VIOLATION"
+    RECOGNIZED = "RECOGNIZED"
     COMPLIANT = "COMPLIANT"
     UNDETERMINED = "UNDETERMINED"
 

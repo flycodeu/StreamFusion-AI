@@ -30,6 +30,7 @@ public class TaskAssignments {
     private final TaskLookupService lookup;
     private final TaskPublication publication;
     private final NodeDirectory directory;
+    private final TaskSourceConnection sources;
 
     List<TaskNodeOptionVo> options() {
         return directory.options();
@@ -48,6 +49,11 @@ public class TaskAssignments {
         if (taskMapper.disabledScenes(task.getId(), version) > 0) {
             revoke(task.getId());
             taskMapper.waitForNode(task.getId(), "SCENARIO_DISABLED");
+            return;
+        }
+        if (sources.current(config.path("camera")) == null) {
+            revoke(task.getId());
+            taskMapper.waitForNode(task.getId(), "SOURCE_UNAVAILABLE");
             return;
         }
         String target = config.path("targetNodeId").asText(null);

@@ -20,6 +20,8 @@ python .\scripts\package-material-library.py --ops .\streamfusion-ops.exe --sour
 
 Docker-save 包的文件 SHA-256 只记录传输完整性。导入时仍核对配方固定镜像 ID、架构和各层摘要；任意 tar 文件不能因此获得可信镜像身份。
 
+本地维护材料库及从该库打包的发行版包含 `mysql-8.4.11-linux-amd64.tar`。控制器启动时导入后，在 MySQL 8.4.11 的 Docker 安装页选择「平台离线包」，即可把固定镜像传到目标机并导入。目标机需要 Docker 和 Linux amd64。重新生成材料库时，为打包命令添加 `--docker-archive 'mysql@8.4.11=D:\packages\mysql-8.4.11-linux-amd64.tar'`，以保留这一项。
+
 ## 随控制器发行包分发
 
 准备好材料后，构建脚本会把 `library.json` 及其列出的文件放到发行程序相邻的 `materials`，并逐项写入发行包 `SHA256SUMS`。暂存只核对清单、路径、文件大小和摘要；固定配方及包内内容仍由运行程序导入时核验。

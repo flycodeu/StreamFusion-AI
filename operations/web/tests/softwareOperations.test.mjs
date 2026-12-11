@@ -250,6 +250,19 @@ function installDialogHarness(properties, respond = () => [], ui = {}) {
   return { calls, requests, props, events, form: module.exports, dispose() { cleanups.forEach(fn => fn()); scope.stop(); } };
 }
 
+test("Docker uses the verified platform package when available and allows online installation without one", async () => {
+  const docker = { ...recipe, key: "docker", name: "Docker Engine", version: "29.9.2-ubuntu24.04",
+    runtimeModes: ["NATIVE"], sourceModes: ["ARCHIVE", "ONLINE"] };
+  for (const library of [docker, undefined]) {
+    const h = installDialogHarness({ recipe: docker, dockerLibraryRecipe: library });
+    await flush();
+    assert.equal(h.form.sourceChoice.value, library ? "LIBRARY" : "ONLINE");
+    assert.equal(h.form.sourceMode.value, library ? "ARCHIVE" : "ONLINE");
+    assert.equal(h.form.recipe.value.version, docker.version);
+    h.dispose();
+  }
+});
+
 test("engine log navigation confirms the outer draft and never rechecks or submits after leaving", async () => {
   let confirm = false;
   const h = installDialogHarness({ recipe }, () => [], { confirm: async () => { if (!confirm) throw new Error("continue editing"); } });

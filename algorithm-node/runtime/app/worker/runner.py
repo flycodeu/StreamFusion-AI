@@ -19,7 +19,7 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 from app.core.enums import RunPhase, RunState
-from app.core.time_utils import utc_now_iso
+from app.core.time_utils import parse_window_pairs, utc_now_iso
 from app.worker.pipeline import resize_for_inference as _resize_for_inference
 from app.worker.pipeline import run_media_pipeline
 from app.worker.spec_models import WorkerControlCommand
@@ -50,26 +50,6 @@ def _emit(payload: dict[str, Any]) -> None:
     line = json.dumps(payload, ensure_ascii=False) + "\n"
     sys.stdout.buffer.write(line.encode("utf-8"))
     sys.stdout.buffer.flush()
-
-
-def _in_observation_window(windows: list[dict[str, Any]], now: datetime) -> bool:
-    if not windows:
-        return False
-    for window in windows:
-        start_raw = window.get("start")
-        end_raw = window.get("end")
-        if not isinstance(start_raw, str) or not isinstance(end_raw, str):
-            continue
-        try:
-            start = datetime.fromisoformat(start_raw.replace("Z", "+00:00"))
-            end = datetime.fromisoformat(end_raw.replace("Z", "+00:00"))
-        except ValueError:
-            continue
-        if start.tzinfo is None or end.tzinfo is None:
-            continue
-        if start <= now < end:
-            return True
-    return False
 
 
 def _validate_payload(
@@ -178,7 +158,7 @@ def _read_stdin_line_utf8(
 def _run_skeleton_loop(
     stop_event: threading.Event,
     windows_lock: threading.Lock,
-    windows_state: list[dict[str, Any]],
+    windows_state: list[tuple[datetime, datetime]],
     interval: float,
 ) -> int:
     while not stop_event.is_set():
@@ -186,7 +166,7 @@ def _run_skeleton_loop(
         now_str = _utc_now(now_dt)
         with windows_lock:
             current_windows = list(windows_state)
-        observing = _in_observation_window(current_windows, now_dt)
+        observing = any(start <= now_dt < end for start, end in current_windows)
         _emit(
             {
                 "type": "heartbeat",
@@ -206,7 +186,7 @@ def _run_media_pipeline(
     spec: dict[str, Any],
     stop_event: threading.Event,
     windows_lock: threading.Lock,
-    windows_state: list[dict[str, Any]],
+    windows_state: list[tuple[datetime, datetime]],
     interval: float,
     preview_lock: threading.Lock | None = None,
     preview_state: dict[str, Any] | None = None,
@@ -255,7 +235,7 @@ def main() -> int:
         sys.stderr.write(f"invalid worker payload: {exc}\n")
         return 2
 
-    windows_state: list[dict[str, Any]] = list(initial_windows)
+    windows_state = parse_window_pairs(initial_windows)
     preview_lock = threading.Lock()
     preview_state: dict[str, Any] = {
         "enabled": None,
@@ -269,8 +249,10 @@ def main() -> int:
             try:
                 line = _read_stdin_line_utf8(stdin_buf, stop_event=stop_event)
             except (OSError, ValueError):
+                stop_event.set()
                 break
             if not line:
+                stop_event.set()
                 break
             try:
                 cmd = WorkerControlCommand.model_validate(json.loads(line))
@@ -280,9 +262,11 @@ def main() -> int:
                 stop_event.set()
                 break
             if cmd.type == "windows" and isinstance(cmd.windows, list):
-                next_windows = [w for w in cmd.windows if isinstance(w, dict)]
+                next_windows = parse_window_pairs(cmd.windows)
                 with windows_lock:
                     windows_state[:] = next_windows
+                if cmd.requestId:
+                    _emit({"type": "windows_applied", "requestId": cmd.requestId})
             elif cmd.type == "preview" and cmd.enabled is not None:
                 enabled = cmd.enabled
                 push_url = cmd.pushBaseUrl

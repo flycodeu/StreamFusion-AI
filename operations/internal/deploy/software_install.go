@@ -502,6 +502,9 @@ func (x *executor) serviceInstallResult(req Request, s SoftwareRequest, version,
 }
 
 func (x *executor) reconcileServiceInstallation(req Request, dir string) Result {
+	if result, ok := x.interruptedNativeDownload(req, dir); ok {
+		return result
+	}
 	if serviceinstall.IsNode(req.Installation.Definition) {
 		return x.reconcileNodeInstall(req, dir)
 	}

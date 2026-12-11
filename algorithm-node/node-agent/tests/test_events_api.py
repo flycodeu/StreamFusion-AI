@@ -374,3 +374,105 @@ def test_event_image_retry_single_and_batch(
         assert batch_body["verified"] == 1
         assert batch_body["failed"] == 0
         assert batch_body["skippedMissing"] == 1
+
+
+@pytest.mark.django_db
+def test_events_api_resolves_platform_task_and_camera_names_and_filters_by_name(
+    client, settings, tmp_path: Path
+) -> None:
+    from app.tasks.models import TaskHistoryRecord
+
+    settings.NODE = _settings(tmp_path)
+    NodeUser.objects.create_user("viewer", password="viewPass123")
+    assert client.login(username="viewer", password="viewPass123")
+
+    spec = {
+        "taskName": "7#棒12m精整冷床翻包机-火焰检测",
+        "camera": {
+            "deviceName": "7#棒12m精整冷床翻包机",
+            "cameraName": "7#棒12m精整冷床翻包机",
+        },
+        "scenarios": [{"scenarioCode": "fire_detect", "scenarioName": "火焰检测"}],
+    }
+    TaskHistoryRecord.objects.create(
+        source="src-plat",
+        assignment_id="2130899005490593793",
+        version=1,
+        task_id="2130899004970500098",
+        epoch=1,
+        digest="c" * 64,
+        spec=json.dumps(spec, ensure_ascii=False),
+        received_at=datetime(2026, 12, 10, 5, 34, 0, tzinfo=UTC),
+        state="STOPPED",
+        stopped_at=datetime(2026, 12, 10, 5, 35, 0, tzinfo=UTC),
+    )
+    NodeEventRecord.objects.create(
+        event_id=str(uuid4()),
+        source_type="PLATFORM",
+        origin_key="src-plat",
+        assignment_id="2130899005490593793",
+        task_version=1,
+        run_id=str(uuid4()),
+        binding_id="bind-fire",
+        scenario_code="fire_detect",
+        observed_at=datetime(2026, 12, 10, 5, 35, 10, tzinfo=UTC),
+        confidence=0.81,
+        reason_code="FIRE_DETECTED",
+        save_raw_image=False,
+        save_annotated_image=True,
+        platform_state="ACKED",
+    )
+
+    events_url = reverse("api_events")
+    res = client.get(events_url, {"taskId": "冷床翻包机"})
+    assert res.status_code == 200
+    body = res.json()
+    assert body["total"] == 1
+    item = body["items"][0]
+    assert item["taskName"] == "7#棒12m精整冷床翻包机-火焰检测"
+    assert item["deviceName"] == "7#棒12m精整冷床翻包机"
+    assert item["cameraName"] == "7#棒12m精整冷床翻包机"
+
+    # Search the event's exact source/version and count all matches before paging.
+    from django.utils.timezone import now
+
+    specs, events = [], []
+    for index in range(205):
+        assignment_id = str(50000 + index)
+        specs.append(
+            TaskHistoryRecord(
+                source="src-plat",
+                assignment_id=assignment_id,
+                version=1,
+                task_id=assignment_id,
+                epoch=1,
+                digest="a" * 64,
+                received_at=now(),
+                state="STOPPED",
+                spec=json.dumps(
+                    {"taskName": f"输送线 {index}", "scenarios": [{"scenarioCode": "hidden_word"}]},
+                    ensure_ascii=False,
+                ),
+            )
+        )
+        events.append(
+            NodeEventRecord(
+                event_id=str(uuid4()),
+                assignment_id=assignment_id,
+                source_type="PLATFORM",
+                origin_key="src-plat",
+                task_version=1,
+                run_id=str(uuid4()),
+                binding_id="bind-fire",
+                scenario_code="fire_detect",
+                observed_at=now(),
+                confidence=0.9,
+                reason_code="FIRE_DETECTED",
+                platform_state="ACKED",
+            )
+        )
+    TaskHistoryRecord.objects.bulk_create(specs)
+    NodeEventRecord.objects.bulk_create(events)
+    names = client.get(events_url, {"taskId": "输送线", "page": 21, "pageSize": 10}).json()
+    assert names["total"] == 205 and len(names["items"]) == 5
+    assert client.get(events_url, {"taskId": "hidden_word"}).json()["total"] == 0

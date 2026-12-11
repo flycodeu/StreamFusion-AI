@@ -431,12 +431,7 @@ def test_evidence_raw_keeps_native_resolution_and_staging_error_does_not_abort(
     )
     monkeypatch.setattr(runner, "_emit", lambda _msg: None)
 
-    windows = [
-        {
-            "start": (t0 - timedelta(minutes=1)).isoformat(),
-            "end": (t0 + timedelta(minutes=5)).isoformat(),
-        }
-    ]
+    windows = [(t0 - timedelta(minutes=1), t0 + timedelta(minutes=5))]
     rc = runner._run_media_pipeline(
         {
             "assignmentId": "local-1",

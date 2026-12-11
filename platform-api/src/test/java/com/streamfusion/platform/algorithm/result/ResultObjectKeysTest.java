@@ -13,6 +13,10 @@ class ResultObjectKeysTest {
         assertThat(ResultObjectKeys.isValidAnnotatedKey("annotated/" + id + ".jpg", id)).isTrue();
         assertThat(
                         ResultObjectKeys.isValidAnnotatedKey(
+                                "annotated/火焰检测/车棚_L2/2026-12-10/103522_" + shortId + ".jpg", id))
+                .isTrue();
+        assertThat(
+                        ResultObjectKeys.isValidAnnotatedKey(
                                 "annotated/火焰检测_T1001/2026-12-10/103522_火焰检测_" + shortId + ".jpg",
                                 id))
                 .isTrue();
@@ -45,6 +49,10 @@ class ResultObjectKeysTest {
                         ResultObjectKeys.isValidAnnotatedKey(
                                 "annotated/火焰检测_T1001/2026-12-10/103522_fire_" + shortId + ".png",
                                 id))
+                .isFalse();
+        assertThat(
+                        ResultObjectKeys.isValidAnnotatedKey(
+                                "annotated/火焰检测/车棚_L2/not-a-date/103522_" + shortId + ".jpg", id))
                 .isFalse();
         assertThat(
                         ResultObjectKeys.isValidAnnotatedKey(

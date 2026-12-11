@@ -41,6 +41,12 @@ public final class ResultObjectKeys {
             return file.endsWith("_" + evidenceRef.substring(0, 8) + ".jpg")
                     || file.endsWith("_" + evidenceRef + ".jpg");
         }
+        if (parts.length == 5) {
+            if (!DATE_FOLDER_PATTERN.matcher(parts[3]).matches()) return false;
+            String file = parts[4];
+            return file.endsWith("_" + evidenceRef.substring(0, 8) + ".jpg")
+                    || file.endsWith("_" + evidenceRef + ".jpg");
+        }
         return false;
     }
 }

@@ -58,7 +58,12 @@ public class DiagnosticQueryService {
         }
     }
 
-    private record Cursor(String fileId, long offset) {}
+    private record Cursor(
+            String fileId, long offset, long total, boolean totalExact, String scope) {
+        Cursor(String fileId, long offset) {
+            this(fileId, offset, 0, false, "");
+        }
+    }
 
     public record Result(
             List<DiagnosticEvent> items,
@@ -88,39 +93,36 @@ public class DiagnosticQueryService {
         Cursor cursor = decode(query.cursor());
         if (!readers.tryAcquire()) throw error(ErrorCode.RATE_LIMITED);
         try {
-            var page = scan(query, start, end, cursor, false);
-            var count =
-                    cursor == null && page.totalExact()
-                            ? page
-                            : scan(query, start, end, null, true);
-            return new Result(
-                    page.items(),
-                    page.truncated(),
-                    page.unavailable(),
-                    page.retentionDays(),
-                    page.limit(),
-                    page.nextCursor(),
-                    page.cursorExpired(),
-                    page.droppedEvents(),
-                    count.total(),
-                    count.totalExact());
+            return scan(query, start, end, cursor);
         } finally {
             readers.release();
         }
     }
 
-    private Result scan(Query query, Instant start, Instant end, Cursor cursor, boolean countOnly) {
+    private Result scan(Query query, Instant start, Instant end, Cursor cursor) {
         var items = new ArrayList<DiagnosticEvent>();
+        boolean firstPage = cursor == null;
+        String scope =
+                String.join(
+                        "|",
+                        start.toString(),
+                        end.toString(),
+                        Objects.toString(query.traceId(), ""),
+                        Objects.toString(query.planId(), ""),
+                        Objects.toString(query.checkId(), ""),
+                        Objects.toString(query.kind(), ""),
+                        Objects.toString(query.level(), ""));
         long matched = 0;
         boolean truncated = false;
         boolean unavailable = false;
         long deadline = System.nanoTime() + Duration.ofSeconds(2).toNanos();
         int remaining = MAX_BYTES;
-        int limit = countOnly ? Integer.MAX_VALUE : query.size() == null ? LIMIT : query.size();
-        String nextCursor = null;
+        int limit = query.size() == null ? LIMIT : query.size();
+        Cursor pageEnd = null;
+        Cursor scanEnd = null;
         var files = new ArrayList<Path>();
         if (!Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS))
-            return result(List.of(), false, true, limit, null, cursor != null, 0);
+            return result(List.of(), false, true, limit, null, !firstPage, 0, false, scope);
         try (var paths = Files.newDirectoryStream(directory, "diagnostics*.jsonl")) {
             for (Path path : paths) {
                 String name = path.getFileName().toString();
@@ -135,7 +137,7 @@ public class DiagnosticQueryService {
             unavailable = true;
         }
         files.sort(Comparator.comparing(DiagnosticQueryService::sortKey).reversed());
-        boolean found = cursor == null;
+        boolean found = firstPage;
         for (Path file : files) {
             String fileId;
             try {
@@ -165,9 +167,11 @@ public class DiagnosticQueryService {
                     continue;
                 }
             }
-            if (remaining <= 0 || items.size() >= limit || System.nanoTime() > deadline) {
+            if (remaining <= 0
+                    || (!firstPage && items.size() >= limit)
+                    || System.nanoTime() > deadline) {
                 truncated = items.size() < limit;
-                nextCursor = encode(new Cursor(fileId, resume ? cursor.offset() : Long.MAX_VALUE));
+                scanEnd = new Cursor(fileId, resume ? cursor.offset() : Long.MAX_VALUE);
                 break;
             }
             if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) {
@@ -180,11 +184,13 @@ public class DiagnosticQueryService {
                 long size = channel.size();
                 long position = resume ? Math.min(cursor.offset(), size) : size;
                 if (resume && cursor.offset() != Long.MAX_VALUE && cursor.offset() > size)
-                    return result(List.of(), false, true, limit, null, true, 0);
+                    return result(List.of(), false, true, limit, null, true, 0, false, scope);
                 while (position > 0) {
-                    if (remaining <= 0 || System.nanoTime() > deadline || items.size() >= limit) {
+                    if (remaining <= 0
+                            || System.nanoTime() > deadline
+                            || (!firstPage && items.size() >= limit)) {
                         truncated = items.size() < limit;
-                        nextCursor = encode(new Cursor(fileId, position));
+                        scanEnd = new Cursor(fileId, position);
                         break;
                     }
                     int length = (int) Math.min(position, Math.min(1024 * 1024, remaining));
@@ -198,14 +204,9 @@ public class DiagnosticQueryService {
                     remaining -= length;
                     if (buffer.hasRemaining()) {
                         unavailable = true;
-                        return result(
-                                items,
-                                true,
-                                true,
-                                limit,
-                                encode(new Cursor(fileId, position)),
-                                false,
-                                matched);
+                        truncated = true;
+                        scanEnd = new Cursor(fileId, position);
+                        break;
                     }
                     int lineEnd = buffer.position() - 1;
                     // Ignore a partially written final record and a partially read first record.
@@ -230,7 +231,7 @@ public class DiagnosticQueryService {
                                         && !event.occurredAt().isAfter(end)
                                         && selected(query, event)) {
                                     matched++;
-                                    if (!countOnly) items.add(event);
+                                    if (items.size() < limit) items.add(event);
                                 }
                             } catch (IOException | RuntimeException ex) {
                                 unavailable = true;
@@ -238,12 +239,18 @@ public class DiagnosticQueryService {
                         } else if (lineLength > MAX_LINE) unavailable = true;
                         lineEnd = index;
                         if (index >= 0 || blockStart == 0) position = blockStart + index + 1;
-                        if (items.size() >= limit || System.nanoTime() > deadline) break;
+                        if (items.size() == limit) {
+                            if (!firstPage) break;
+                            // Keep the page boundary while the initial scan counts the remaining
+                            // matches.
+                            if (pageEnd == null) pageEnd = new Cursor(fileId, position);
+                        }
+                        if (System.nanoTime() > deadline) break;
                     }
                     if (position == blockStart + length) {
                         if (blockStart > 0 && length <= MAX_LINE) {
                             // A budget boundary can cut a valid record. Retry it on the next page.
-                            nextCursor = encode(new Cursor(fileId, position));
+                            scanEnd = new Cursor(fileId, position);
                             truncated = true;
                             break;
                         }
@@ -252,12 +259,20 @@ public class DiagnosticQueryService {
                         unavailable = true;
                     }
                 }
-                if (nextCursor != null) break;
+                if (scanEnd != null) break;
             } catch (IOException ex) {
                 unavailable = true;
             }
         }
-        return result(items, truncated, unavailable, limit, nextCursor, !found, matched);
+        Cursor next = pageEnd != null && (matched > limit || scanEnd != null) ? pageEnd : scanEnd;
+        boolean sameSearch = !firstPage && found && scope.equals(cursor.scope());
+        long total = sameSearch ? Math.max(cursor.total(), matched) : matched;
+        boolean totalExact =
+                !unavailable
+                        && (firstPage
+                                ? !truncated && scanEnd == null
+                                : sameSearch && cursor.totalExact());
+        return result(items, truncated, unavailable, limit, next, !found, total, totalExact, scope);
     }
 
     private static Result result(
@@ -265,27 +280,37 @@ public class DiagnosticQueryService {
             boolean truncated,
             boolean unavailable,
             int limit,
-            String nextCursor,
+            Cursor next,
             boolean cursorExpired,
-            long matched) {
+            long total,
+            boolean totalExact,
+            String scope) {
         return new Result(
                 List.copyOf(items),
                 truncated,
                 unavailable,
                 7,
                 limit,
-                nextCursor,
+                next == null ? null : encode(next, total, totalExact, scope),
                 cursorExpired,
                 DiagnosticAsyncAppender.droppedEvents(),
-                matched,
-                !truncated && !unavailable && nextCursor == null && !cursorExpired);
+                total,
+                totalExact);
     }
 
-    private static String encode(Cursor cursor) {
+    private static String encode(Cursor cursor, long total, boolean totalExact, String scope) {
         return Base64.getUrlEncoder()
                 .withoutPadding()
                 .encodeToString(
-                        (cursor.offset() + "\n" + cursor.fileId())
+                        (cursor.offset()
+                                        + "\n"
+                                        + cursor.fileId()
+                                        + "\n"
+                                        + total
+                                        + "\n"
+                                        + totalExact
+                                        + "\n"
+                                        + scope)
                                 .getBytes(StandardCharsets.UTF_8));
     }
 
@@ -320,11 +345,15 @@ public class DiagnosticQueryService {
             if (value.length() > 1024) throw new IllegalArgumentException();
             String[] parts =
                     new String(Base64.getUrlDecoder().decode(value), StandardCharsets.UTF_8)
-                            .split("\n", 2);
+                            .split("\n", 5);
             long offset = Long.parseLong(parts[0]);
-            if (offset < 0 || parts.length != 2 || parts[1].isBlank())
+            if (offset < 0 || (parts.length != 2 && parts.length != 5) || parts[1].isBlank())
                 throw new IllegalArgumentException();
-            return new Cursor(parts[1], offset);
+            if (parts.length == 2) return new Cursor(parts[1], offset);
+            long total = Long.parseLong(parts[2]);
+            if (total < 0 || total > MAX_BYTES || !parts[3].matches("true|false"))
+                throw new IllegalArgumentException();
+            return new Cursor(parts[1], offset, total, Boolean.parseBoolean(parts[3]), parts[4]);
         } catch (RuntimeException ex) {
             throw error(ErrorCode.VALIDATION_ERROR);
         }

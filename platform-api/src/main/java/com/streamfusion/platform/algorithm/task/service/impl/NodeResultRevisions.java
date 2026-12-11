@@ -109,6 +109,7 @@ public class NodeResultRevisions {
                             open,
                             annotated.state(),
                             docs.encode(open.boxes()),
+                            open.output() == null ? null : docs.encode(open.output()),
                             location == null ? null : location.instanceId(),
                             location == null ? null : location.bucket(),
                             key)
@@ -116,8 +117,9 @@ public class NodeResultRevisions {
         } else {
             if (existing == null) return retry(index, item, "PREVIOUS_REVISION_MISSING");
             var image = item.evidence().annotated();
-            if (!Objects.equals(existing.lastRevision(), 1)
-                    || !"PENDING".equals(existing.annotatedState())
+            String previousState = item.revision() == 3 ? "MISSING" : "PENDING";
+            if (!Objects.equals(existing.lastRevision(), item.revision() - 1)
+                    || !previousState.equals(existing.annotatedState())
                     || !image.evidenceId().toString().equals(existing.evidenceRef()))
                 throw BusinessException.error(ErrorCode.CONFLICT);
             Long instance = existing.storageInstanceId();
@@ -138,8 +140,8 @@ public class NodeResultRevisions {
                 bucket = checked.bucket();
                 key = checked.key();
             }
-            if (revisions.finish(id, image, instance, bucket, key) != 1)
-                throw BusinessException.error(ErrorCode.CONFLICT);
+            if (revisions.finish(id, item.revision(), previousState, image, instance, bucket, key)
+                    != 1) throw BusinessException.error(ErrorCode.CONFLICT);
         }
         revisions.append(id, item.revision(), item.operation(), hash, acceptedAt);
         return new Ack(

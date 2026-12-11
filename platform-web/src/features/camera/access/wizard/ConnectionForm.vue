@@ -76,6 +76,10 @@ function mergeSelected(items: Source[]) {
   if (!selected || selected.sourceId !== model.value.sourceId) return items
   return [selected, ...items.filter((item) => item.sourceId !== selected.sourceId)]
 }
+function sourceLabel(source: Source) {
+  const endpoint = source.endpoints.find((item) => item.purpose === 'PLATFORM_HTTP')
+  return endpoint ? `${source.name} · ${endpoint.scheme.toUpperCase()}` : source.name
+}
 function changeMethod(method: AccessMethod) {
   if (method === model.value.method) return
   const retained =
@@ -232,7 +236,7 @@ watch(
                   v-for="source in sources"
                   :key="source.sourceId"
                   :value="source.sourceId"
-                  :label="source.name"
+                  :label="sourceLabel(source)"
                 />
               </ElSelect>
               <ElButton
@@ -290,6 +294,11 @@ watch(
           <template #brand><slot v-if="!model.reuse" name="brand" /></template>
           <template #group><slot name="group" /></template>
         </LoginConnectionFields>
+        <ElFormItem v-if="platformMode && platform && !model.reuse">
+          <ElButton link type="primary" :disabled="disabled || loading" @click="model.reuse = true"
+            >使用已保存连接</ElButton
+          >
+        </ElFormItem>
         <slot v-if="!model.reuse" />
       </ElForm>
     </div>

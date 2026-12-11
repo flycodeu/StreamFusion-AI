@@ -51,9 +51,9 @@ public interface ResultRevisionMapper {
             """
         SELECT source_node_id,last_revision,annotated_state,evidence_ref,storage_instance_id,bucket,object_key
         FROM algo_task_result WHERE event_id=#{id} AND source_node_id=#{node} AND evidence_ref=#{image}
-          AND last_revision=1 AND annotated_state='PENDING'
+          AND last_revision=#{previous} AND annotated_state=#{state}
         """)
-    Current pendingImage(String id, String node, String image);
+    Current pendingImage(String id, String node, String image, int previous, String state);
 
     record Receipt(String payloadSha256, LocalDateTime acceptedAt) {}
 
@@ -74,6 +74,7 @@ public interface ResultRevisionMapper {
           time_source=#{e.timeSource},subject_key=#{e.subjectKey},confidence=#{e.confidence},model_code=#{e.modelCode},
           model_sha256=#{e.modelSha256},source_width=#{e.sourceWidth},source_height=#{e.sourceHeight},
           total_box_count=#{e.totalBoxCount},boxes_json=#{boxes},storage_instance_id=#{instance},
+          result_kind=COALESCE(#{e.resultKind}, 'ALARM'),output_json=#{output},
           bucket=#{bucket},object_key=#{objectKey} WHERE event_id=#{id} AND last_revision IS NULL
         """)
     int enrich(
@@ -81,16 +82,24 @@ public interface ResultRevisionMapper {
             Open e,
             String state,
             String boxes,
+            String output,
             Long instance,
             String bucket,
             String objectKey);
 
     @Update(
             """
-        UPDATE algo_task_result SET last_revision=2,annotated_state=#{image.state},image_error_code=#{image.errorCode},
+        UPDATE algo_task_result SET last_revision=#{revision},annotated_state=#{image.state},image_error_code=#{image.errorCode},
               image_size_bytes=#{image.sizeBytes},image_sha256=#{image.sha256},storage_instance_id=#{instance},
               bucket=#{bucket},object_key=#{objectKey}
-        WHERE event_id=#{id} AND last_revision=1 AND annotated_state='PENDING'
+        WHERE event_id=#{id} AND last_revision=#{revision}-1 AND annotated_state=#{previousState}
         """)
-    int finish(String id, Annotation image, Long instance, String bucket, String objectKey);
+    int finish(
+            String id,
+            int revision,
+            String previousState,
+            Annotation image,
+            Long instance,
+            String bucket,
+            String objectKey);
 }

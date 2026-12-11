@@ -224,8 +224,8 @@ def test_dual_image_seaweedfs_verify_and_annotated_only_platform_reporting(
 
         # Archive uploads both images to S3, verifies read-back SHA-256, and reclaims local files.
         assert process_pending_images(settings) == 2
-        expected_raw = f"raw/task_T1001/2026-12-06/200005_未戴安全帽_{raw_id[:8]}.jpg"
-        expected_ann = f"annotated/task_T1001/2026-12-06/200005_未戴安全帽_{ann_id[:8]}.jpg"
+        expected_raw = f"raw/未戴安全帽/task_T1001/2026-12-06/200005_{raw_id[:8]}.jpg"
+        expected_ann = f"annotated/未戴安全帽/task_T1001/2026-12-06/200005_{ann_id[:8]}.jpg"
         assert images["RAW_IMAGE"].object_key == expected_raw
         assert images["ANNOTATED_IMAGE"].object_key == expected_ann
         assert f"node-evidence/{expected_raw}" in s3.objects
@@ -399,11 +399,11 @@ def test_structured_object_keys_for_platform_and_local_tasks_with_shanghai_rollo
     raw_id = plat_imgs["RAW_IMAGE"].image_id
     assert (
         plat_imgs["ANNOTATED_IMAGE"].object_key
-        == f"annotated/东区_锅炉房_火焰检测_T1001/2026-12-10/003005_明火告警_{ann_id[:8]}.jpg"
+        == f"annotated/明火告警/东区_锅炉房_火焰检测_T1001/2026-12-10/003005_{ann_id[:8]}.jpg"
     )
     assert (
         plat_imgs["RAW_IMAGE"].object_key
-        == f"raw/东区_锅炉房_火焰检测_T1001/2026-12-10/003005_明火告警_{raw_id[:8]}.jpg"
+        == f"raw/明火告警/东区_锅炉房_火焰检测_T1001/2026-12-10/003005_{raw_id[:8]}.jpg"
     )
 
     # Local task resolves LocalTask.name and uses _L{id} suffix.
@@ -431,8 +431,8 @@ def test_structured_object_keys_for_platform_and_local_tasks_with_shanghai_rollo
     )
     local_ann = NodeEventImage.objects.get(event=local_rec, kind="ANNOTATED_IMAGE")
     expected_local = (
-        f"annotated/仓库入口监控_L{local_task.id}/2026-12-10/"
-        f"100509_安全帽检测_{local_ann.image_id[:8]}.jpg"
+        f"annotated/安全帽检测/仓库入口监控_L{local_task.id}/2026-12-10/"
+        f"100509_{local_ann.image_id[:8]}.jpg"
     )
     assert local_ann.object_key == expected_local
 

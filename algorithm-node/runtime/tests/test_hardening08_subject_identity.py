@@ -333,12 +333,7 @@ def test_pipeline_track_fps_zero_abb_logs_warning_and_emits_no_event(
     monkeypatch.setattr("app.sources.media.is_file_source", lambda _u: True)
 
     emitted: list[dict[str, object]] = []
-    windows = [
-        {
-            "start": (t0 - timedelta(minutes=1)).isoformat(),
-            "end": (t0 + timedelta(minutes=5)).isoformat(),
-        }
-    ]
+    windows = [(t0 - timedelta(minutes=1), t0 + timedelta(minutes=5))]
     with caplog.at_level(logging.WARNING, logger="streamfusion.worker.pipeline"):
         rc = pipeline_mod.run_media_pipeline(
             {

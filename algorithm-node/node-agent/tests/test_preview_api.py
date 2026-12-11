@@ -229,7 +229,7 @@ def test_preview_webrtc_rbac_and_signaling_proxy(
     assert (
         client.post(
             rtc_url,
-            data=json.dumps({"sdp": "v=0", "kind": "invalid"}),
+            data=json.dumps({"viewerId": "viewer-1", "sdp": "v=0", "kind": "invalid"}),
             content_type="application/json",
         ).status_code
         == 400
@@ -237,7 +237,7 @@ def test_preview_webrtc_rbac_and_signaling_proxy(
     assert (
         client.post(
             rtc_url,
-            data=json.dumps({"sdp": "v=0", "kind": "raw"}),
+            data=json.dumps({"viewerId": "viewer-1", "sdp": "v=0", "kind": "raw"}),
             content_type="application/json",
         ).status_code
         == 403
@@ -245,16 +245,23 @@ def test_preview_webrtc_rbac_and_signaling_proxy(
     assert (
         client.post(
             rtc_url,
-            data=json.dumps({"sdp": "invalid", "kind": "annotated"}),
+            data=json.dumps({"viewerId": "viewer-1", "sdp": "invalid", "kind": "annotated"}),
             content_type="application/json",
         ).status_code
         == 400
     )
 
+    fake_rt = Mock(spec=RuntimeClient)
+    fake_rt.acquire_preview_lease.return_value = {
+        "app": "custom-preview",
+        "streamId": "annotated-test",
+        "rawStreamId": "raw-test",
+    }
+    monkeypatch.setattr("app.tasks.preview_views.RuntimeClient", lambda _settings: fake_rt)
     monkeypatch.setattr("app.tasks.preview_views.wait_stream_online", lambda *_a, **_k: False)
     not_ready = client.post(
         rtc_url,
-        data=json.dumps({"sdp": "v=0\r\n", "kind": "annotated"}),
+        data=json.dumps({"viewerId": "viewer-1", "sdp": "v=0\r\n", "kind": "annotated"}),
         content_type="application/json",
     )
     assert not_ready.status_code == 503
@@ -266,18 +273,18 @@ def test_preview_webrtc_rbac_and_signaling_proxy(
 
     ok_ann = client.post(
         rtc_url,
-        data=json.dumps({"sdp": "v=0\r\n", "kind": "annotated"}),
+        data=json.dumps({"viewerId": "viewer-1", "sdp": "v=0\r\n", "kind": "annotated"}),
         content_type="application/json",
     )
     assert ok_ann.status_code == 200
     assert ok_ann.json()["type"] == "answer"
-    assert mock_exchange.call_args.args[2] == run_id
+    assert mock_exchange.call_args.args[1:3] == ("custom-preview", "annotated-test")
 
     assert client.login(username="admin", password="adminPass123")
     ok_raw = client.post(
         rtc_url,
-        data=json.dumps({"sdp": "v=0\r\n", "kind": "raw"}),
+        data=json.dumps({"viewerId": "viewer-1", "sdp": "v=0\r\n", "kind": "raw"}),
         content_type="application/json",
     )
     assert ok_raw.status_code == 200
-    assert mock_exchange.call_args.args[2] == f"{run_id}_raw"
+    assert mock_exchange.call_args.args[1:3] == ("custom-preview", "raw-test")

@@ -2,12 +2,14 @@ package deploy
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/streamfusion-ai/operations/internal/serviceinstall"
 )
@@ -53,16 +55,31 @@ func TestInstallResumeReusesArchivePrefixAndStopsAtCreateMarker(t *testing.T) {
 }
 
 func TestNativeDownloadResumeAcceptsOnlyPartsBeforeMutation(t *testing.T) {
-	for _, recipe := range [][2]string{{"java", "8"}, {"docker", "29.9.2-ubuntu24.04"}} {
-		t.Run(recipe[0], func(t *testing.T) {
+	for _, recipe := range []struct{ key, version, source string }{
+		{"java", "8", "ONLINE"},
+		{"docker", "29.9.2-ubuntu24.04", "ONLINE"},
+		{"docker", "29.9.2-official-ubuntu24.04", "OFFICIAL"},
+	} {
+		t.Run(recipe.version, func(t *testing.T) {
 			x, req := serviceRequestFixture(t)
-			d, err := serviceinstall.Find(recipe[0], recipe[1])
+			find := serviceinstall.Find
+			if recipe.source == "OFFICIAL" {
+				find = serviceinstall.FindOfficial
+			}
+			d, err := find(recipe.key, recipe.version)
 			if err != nil {
 				t.Fatal(err)
 			}
 			req.Installation.Definition = d
-			req.Installation.Config = serviceinstall.Config{Name: recipe[0], RuntimeMode: "NATIVE", MemoryMiB: 512}
-			req.Installation.Source = serviceinstall.Source{Type: "ONLINE"}
+			req.Installation.Config = serviceinstall.Config{Name: recipe.key, RuntimeMode: "NATIVE", MemoryMiB: 512}
+			req.Installation.Source = serviceinstall.Source{Type: recipe.source}
+			if recipe.source == "OFFICIAL" {
+				x.softwareRun = func(_ time.Duration, _ string, _ ...string) ([]byte, error) { return nil, nil }
+				req.Installation.Official, err = x.officialCandidatePlan(context.Background(), d, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
 			req.InputHash = ""
 			req.InputHash = Digest(req)
 			if err = validateSoftwareInput(req); err != nil {
@@ -85,7 +102,7 @@ func TestNativeDownloadResumeAcceptsOnlyPartsBeforeMutation(t *testing.T) {
 			if offset, err := x.installResumeOffset(req, dir); err != nil || offset != 0 {
 				t.Fatal("target download should resume without controller upload offset", offset, err)
 			}
-			for _, marker := range []string{"native-owned.json", "docker-packages.json", "unknown-file"} {
+			for _, marker := range []string{"native-owned.json", "docker-packages.json", "official-apply.json", "unknown-file"} {
 				file := filepath.Join(dir, marker)
 				if err = os.WriteFile(file, []byte("{}"), 0600); err != nil {
 					t.Fatal(err)
@@ -102,6 +119,46 @@ func TestNativeDownloadResumeAcceptsOnlyPartsBeforeMutation(t *testing.T) {
 			}
 			if _, err = x.installResumeOffset(req, dir); err == nil {
 				t.Fatal("unexpected cache file allowed replay")
+			}
+			if runtime.GOOS != "linux" {
+				return
+			}
+			if err = os.Remove(filepath.Join(cache, "unexpected")); err != nil {
+				t.Fatal(err)
+			}
+			if err = os.MkdirAll(filepath.Join(x.root, "packages"), 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err = x.checkpoint(req, "NATIVE_DOWNLOAD"); err != nil {
+				t.Fatal(err)
+			}
+			old := softwareResult(req)
+			old.Phase, old.ErrorCode = "INSTALL_TRANSFER_INTERRUPTED", "NATIVE_DOWNLOAD_INTERRUPTED"
+			if err = atomicJSON(filepath.Join(dir, "result.json"), old); err != nil {
+				t.Fatal(err)
+			}
+			req.Action = "STATUS"
+			var output bytes.Buffer
+			if err = x.softwareLocked(req, &output); err != nil {
+				t.Fatal(err)
+			}
+			var result Result
+			if err = json.Unmarshal(output.Bytes(), &result); err != nil || result.Status != "FAILED" || result.ErrorCode != "NATIVE_DOWNLOAD_INTERRUPTED" {
+				t.Fatalf("download failure not finalized: %s %v", output.String(), err)
+			}
+			req.Action, req.ResultHash = "ACK", Digest(result)
+			output.Reset()
+			if err = x.softwareLocked(req, &output); err != nil {
+				t.Fatal(err)
+			}
+			if _, err = os.Stat(filepath.Join(x.root, "pending.json")); !os.IsNotExist(err) {
+				t.Fatal("settled failure still blocks the target", err)
+			}
+			if recipe.key == "docker" {
+				cache = x.dockerDownloadCache(d)
+			}
+			if contents, readErr := os.ReadFile(filepath.Join(cache, d.Native.Parts[0].Name)); readErr != nil || string(contents) != "partial" {
+				t.Fatalf("download cache missing: %q %v", contents, readErr)
 			}
 		})
 	}

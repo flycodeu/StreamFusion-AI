@@ -44,10 +44,11 @@ public class AlgorithmNodeController {
 
     @Operation(summary = "注册节点实例")
     @PostMapping("/nodes/register")
-    public R<Map<String, List<String>>> register(
+    public R<Map<String, Object>> register(
             Principal node, @Valid @RequestBody NodeRegistrationDto request) {
         service.register(node.getName(), request);
-        return R.success(Map.of("resultProtocolVersions", List.of("2.0")));
+        return R.success(
+                Map.of("resultProtocolVersions", List.of("2.0"), "resultEvidenceRecovery", true));
     }
 
     @Operation(summary = "节点实例优雅下线")

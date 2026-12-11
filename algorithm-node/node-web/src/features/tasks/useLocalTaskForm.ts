@@ -446,6 +446,7 @@ export function useLocalTaskForm(
           {
             method: 'PUT',
             body: {
+              version: props.editingTask.version,
               name: name.value.trim(),
               sourceUrl: sourceUrl.value.trim(),
               config: config.value,

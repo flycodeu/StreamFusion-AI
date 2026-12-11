@@ -43,6 +43,10 @@ class MediaSource(Protocol):
     def close(self) -> None: ...
 
 
+class MediaSourceError(RuntimeError):
+    """Opening or reading the source failed."""
+
+
 def is_file_source(url_or_path: str) -> bool:
     cleaned = url_or_path.strip()
     if not cleaned:
@@ -179,7 +183,7 @@ class PyAvMediaSource:
         except Exception as exc:
             self.health.state = "FAILED"
             self.health.last_error = redact(f"{type(exc).__name__}")
-            raise RuntimeError(f"failed to open media source: {type(exc).__name__}") from None
+            raise MediaSourceError(f"failed to open media source: {type(exc).__name__}") from None
 
         self._container = container
         try:
@@ -288,7 +292,7 @@ class PyAvMediaSource:
             if not self._closed:
                 self.health.state = "RECONNECTING" if not self._is_file else "FAILED"
                 self.health.last_error = redact(type(exc).__name__)
-                raise RuntimeError(f"media decode error: {type(exc).__name__}") from None
+                raise MediaSourceError(f"media decode error: {type(exc).__name__}") from None
         finally:
             self._close_container()
 

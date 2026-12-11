@@ -581,5 +581,6 @@ func (h *HTTP) reconcile(w http.ResponseWriter, r *http.Request, actor *session,
 		return
 	}
 	h.ackResult(ctx, t, req, result)
+	h.refreshDockerHostAfterInstall(ctx, t, req, result)
 	h.success(w, r, map[string]string{"jobId": id})
 }

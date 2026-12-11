@@ -78,6 +78,8 @@ def test_lost_open_ack_late_image_and_restart_keep_the_same_event_and_destinatio
                 sourceHeight=480,
                 totalBoxCount=1,
                 boxes=[dict(labelCode="hat", confidence=0.91, xyxy=[0.1, 0.1, 0.3, 0.4])],
+                resultKind="RECOGNITION",
+                output={"schemaVersion": 1, "data": {"mark": "000731", "values": [12, 34]}},
             )
             item = Assignment(
                 assignmentId="9001",
@@ -108,6 +110,8 @@ def test_lost_open_ack_late_image_and_restart_keep_the_same_event_and_destinatio
             assert process_pending_reports(original) == 0 and len(received) == 1
             first = received[0][1]["items"][0]
             assert first["evidence"]["annotated"]["state"] == "PENDING"
+            assert first["resultKind"] == "RECOGNITION"
+            assert first["output"] == delivery["output"]
             assert (
                 first["taskId"] == "1001"
                 and first["cameraId"] == "2192"
@@ -128,7 +132,7 @@ def test_lost_open_ack_late_image_and_restart_keep_the_same_event_and_destinatio
             image = NodeEventImage.objects.get(event=event, kind="ANNOTATED_IMAGE")
             assert first["evidence"]["annotated"]["objectKey"] == image.object_key
             assert image.object_key == (
-                f"annotated/task_T1001/2026-12-06/200005_未戴安全帽_{image.pk[:8]}.jpg"
+                f"annotated/未戴安全帽/task_T1001/2026-12-06/200005_{image.pk[:8]}.jpg"
             )
             assert second == dict(
                 eventId=first["eventId"],

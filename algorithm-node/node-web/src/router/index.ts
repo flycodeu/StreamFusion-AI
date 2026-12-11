@@ -21,13 +21,13 @@ export const router = createRouter({
       path: '/tasks',
       name: 'tasks',
       component: () => import('../features/tasks/TasksPage.vue'),
-      meta: { title: '节点任务', breadcrumbs: ['节点任务'] },
+      meta: { title: '节点任务', breadcrumbs: ['节点管理', '节点任务'] },
     },
     {
       path: '/events',
       name: 'events',
       component: () => import('../features/events/EventsPage.vue'),
-      meta: { title: '告警记录', breadcrumbs: ['告警记录'] },
+      meta: { title: '告警记录', breadcrumbs: ['节点管理', '告警记录'] },
     },
     {
       path: '/registry',

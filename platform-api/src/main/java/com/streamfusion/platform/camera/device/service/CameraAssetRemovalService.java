@@ -5,6 +5,7 @@ import static com.streamfusion.platform.camera.device.service.CameraAssetRules.r
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.streamfusion.platform.algorithm.task.service.TaskCameraReferences;
 import com.streamfusion.platform.audit.pojo.dto.AuditContextDto;
 import com.streamfusion.platform.camera.device.entity.CameraChannelEntity;
 import com.streamfusion.platform.camera.device.entity.CameraDeviceEntity;
@@ -49,6 +50,7 @@ public class CameraAssetRemovalService {
     private final CameraSourceService sources;
     private final CameraSourceQueries sourceQueries;
     private final CameraAssetAudit assetAudit;
+    private final TaskCameraReferences taskReferences;
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public CameraDeviceDeleteVo previewDeviceDelete(String deviceId) {
@@ -95,6 +97,7 @@ public class CameraAssetRemovalService {
 
     void deleteChannel(CameraChannelEntity camera, Actor actor, AuditContextDto context) {
         long id = camera.getId();
+        taskReferences.requireRemovable(List.of(id), null);
         if (camera.getDeviceId() != null
                 && channels.selectCount(
                                 new LambdaQueryWrapper<CameraChannelEntity>()
@@ -136,6 +139,7 @@ public class CameraAssetRemovalService {
                         && rows.stream().allMatch(row -> row.getSourceId() == sourceId)
                         && sources.isExclusiveToAsset(sourceId, rows.size(), true);
         List<Long> ids = rows.stream().map(CameraChannelEntity::getId).toList();
+        taskReferences.requireRemovable(ids, null);
         List<CameraProfileEntity> members = new ArrayList<>();
         for (int offset = 0; offset < ids.size(); offset += 500) {
             members.addAll(

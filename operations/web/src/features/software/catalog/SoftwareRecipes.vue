@@ -18,7 +18,7 @@ import {
 } from "../../service-installation/serviceInstallation";
 import { hostObservationExpired, type Host } from "../../hosts/hosts";
 import { softwareHasInstallationRecord, softwareIsDockerEngine, softwareState, type SoftwareInstance } from "../software";
-import { catalogDefaultRecipe, catalogInstances, catalogInstallState, catalogPending, catalogPendingRecords, catalogVersionMatches, installedJavaPaths, installedPythonPaths } from "./softwareCatalog";
+import { catalogDefaultRecipe, catalogInstalled, catalogInstances, catalogInstallState, catalogPending, catalogPendingRecords, catalogVersionMatches, installedJavaPaths, installedPythonPaths } from "./softwareCatalog";
 import { softwareWebAccess } from "../actions/webAccess";
 import "./software-recipes.css";
 
@@ -55,9 +55,19 @@ const serviceRecipe = ref<ServiceRecipe>();
 const serviceRecord = ref<SoftwareInstance>();
 const installations = ref<Installation[]>([]);
 const softwareInstances = ref<SoftwareInstance[]>([]);
+const installationMaterials = ref<InstallationMaterial[]>([]);
 const dockerRecipe = computed(() => serviceDefinitions.value.find((item) => item.key === "docker"));
-const dockerInstance = computed(() => softwareInstances.value.find((item) => item.hostId === targetId.value &&
+const dockerLibraryRecipe = computed(() => {
+  const recipe = dockerRecipe.value;
+  return recipe && installationMaterials.value.some(item => item.available && item.runtimeMode === "NATIVE" &&
+    item.recipeKey === recipe.key && item.recipeVersion === recipe.version && item.recipeRevision === recipe.revision)
+    ? recipe : undefined;
+});
+const dockerInstances = computed(() => softwareInstances.value.filter((item) => item.hostId === targetId.value &&
   item.managementMode !== "RELEASED" && softwareIsDockerEngine(item)));
+const dockerInstance = computed(() => dockerInstances.value.find(catalogInstalled) ??
+  dockerInstances.value.find(item => item.installationEvidence || ["INSTALLING", "UNKNOWN"].includes(item.installationStatus || "")));
+const failedDocker = computed(() => dockerInstances.value.find(item => item.installationStatus === "FAILED"));
 const targetId = ref("");
 const pythonPaths = computed(() => installedPythonPaths(softwareInstances.value, targetId.value));
 const javaPaths = computed(() => installedJavaPaths(softwareInstances.value, targetId.value));
@@ -300,6 +310,7 @@ async function refresh() {
     installations.value = rows;
     serviceDefinitions.value = services;
     officialDefinitions.value = official;
+    installationMaterials.value = materials;
     if (selectedVersions.value.ytlabel === undefined) {
       const preferred = catalogDefaultRecipe(services.filter(item => recipeCatalogKey(item) === "ytlabel"));
       if (preferred) selectedVersions.value.ytlabel = preferred.version;
@@ -511,12 +522,14 @@ onUnmounted(() => {
       <div>
         <strong>容器引擎环境 · Docker Engine</strong>
         <p>{{ dockerInstance ? `已在当前服务器登记 · ${softwareState(dockerInstance).label}` :
-          currentDockerCapability?.status === 'AVAILABLE' ? '宿主 Docker 已就绪，支持所有 Docker 模式软件安装' : currentDockerCapability?.message || '尚未确认宿主 Docker 状态（支持原生或 Docker 安装）' }}</p>
+          currentDockerCapability?.status === 'AVAILABLE' ? '宿主 Docker 已就绪，支持所有 Docker 模式软件安装' :
+            failedDocker ? '最近一次安装失败' : currentDockerCapability?.message || '尚未确认宿主 Docker 状态（支持原生或 Docker 安装）' }}</p>
       </div>
       <button v-if="dockerInstance" class="secondary" :disabled="busy" @click="emit('openInstance', dockerInstance.id)">管理容器引擎</button>
       <button v-else-if="dockerCanInstall" class="secondary" :disabled="busy || !dockerRecipe || currentTarget.maintenance"
         @click="serviceRecord = undefined; serviceRecipe = dockerRecipe">一键部署 Docker Engine</button>
       <button v-else-if="currentDockerCapability?.status !== 'AVAILABLE'" class="secondary" :disabled="busy" @click="probe">检测 Docker 状态</button>
+      <button v-if="!dockerInstance && failedDocker" class="secondary" :disabled="busy" @click="openInstallationHistory(failedDocker)">查看失败记录</button>
     </section>
     <div class="catalog-toolbar">
       <div class="catalog-categories" aria-label="软件分类">
@@ -654,6 +667,7 @@ onUnmounted(() => {
     :known-python-paths="pythonPaths"
     :known-java-paths="javaPaths"
     :docker-recipe="dockerRecipe"
+    :docker-library-recipe="dockerLibraryRecipe"
     :docker-official-recipes="officialDefinitions.filter((item) => item.key === 'docker')"
     :host="currentTarget"
     @close="serviceRecord = undefined; serviceRecipe = undefined"

@@ -7,7 +7,7 @@
       JOIN algo_task_assignment a ON a.task_id=t.id AND a.id=t.active_assignment_id
         AND a.task_version=t.applied_version
       JOIN algo_node n ON n.node_id=a.node_id AND n.instance_id=a.instance_id
-      WHERE t.id=#{taskId} AND t.desired_state='RUNNING' AND t.actual_state='RUNNING'
+      WHERE t.id=#{taskId} AND t.desired_state='RUNNING'
         AND a.state='RUNNING' AND a.run_id IS NOT NULL AND a.lease_until&gt;#{now}
   </select>
   <select id="eventAuthority" resultType="com.streamfusion.platform.algorithm.task.mapper.TaskAssignmentMapper$EventAuthority">
@@ -34,19 +34,22 @@
       AND lease_until>#{now}
   </select>
 
+  <sql id="desiredAllocation">
+    t.desired_state='RUNNING'
+      AND a.id=t.active_assignment_id
+      AND (a.task_version=t.published_version
+        OR (a.state='RUNNING' AND a.task_version=t.applied_version))
+  </sql>
+
   <select id="inventory" resultType="com.streamfusion.platform.algorithm.task.pojo.vo.NodeAssignmentVo">
     SELECT a.id AS assignment_id, a.task_version, a.epoch AS assignment_epoch, a.task_id,
-        CASE WHEN t.desired_state='RUNNING'
-      AND a.id=t.active_assignment_id
-      AND a.task_version=t.published_version THEN 'RUNNING' ELSE 'STOPPED' END AS desired_state,
+        CASE WHEN <include refid="desiredAllocation"/> THEN 'RUNNING' ELSE 'STOPPED' END AS desired_state,
         a.state, a.spec_sha256 AS sha256, a.run_id
     FROM algo_task_assignment a
     JOIN algo_task t ON t.id = a.task_id
     WHERE a.node_id = #{node}
       AND a.instance_id = #{instance}
-      AND (a.state = 'REVOKING' OR (a.id = t.active_assignment_id
-      AND a.task_version = t.published_version
-      AND t.desired_state = 'RUNNING'))
+      AND (a.state = 'REVOKING' OR (<include refid="desiredAllocation"/>))
     AND (a.id>#{afterId} OR (a.id = #{afterId} AND a.task_version>#{afterVersion}))
     ORDER BY a.id, a.task_version
     LIMIT 101
@@ -54,7 +57,8 @@
 
   <select id="owned" resultType="com.streamfusion.platform.algorithm.task.pojo.entity.TaskAssignmentEntity">
     SELECT a.id, a.task_version AS version, a.epoch, a.task_id AS task, a.state, a.spec_sha256 AS sha,
-        a.run_id AS run, a.reason_code AS reason, a.accepted_at AS accepted, a.started_at AS started, a.lease_until AS lease
+        a.source_fingerprint, a.run_id AS run, a.reason_code AS reason, a.accepted_at AS accepted,
+        a.started_at AS started, a.lease_until AS lease
     FROM algo_task_assignment a
     JOIN algo_node n ON n.node_id = a.node_id AND n.instance_id = a.instance_id
     WHERE a.node_id = #{node}
@@ -68,6 +72,18 @@
     FROM algo_task_assignment
     WHERE id = #{id} AND task_version = #{version}
   </select>
+
+  <update id="bindSource">
+    UPDATE algo_task_assignment SET source_fingerprint=#{fingerprint}
+    WHERE id=#{id} AND task_version=#{version} AND state IN ('ACCEPTED','RUNNING')
+      AND lease_until&gt;#{now} AND source_fingerprint IS NULL
+  </update>
+
+  <update id="revokeSource">
+    UPDATE algo_task_assignment SET state='REVOKING', stopped_at=#{now},
+        reason_code='SOURCE_CONFIGURATION_CHANGED'
+    WHERE id=#{id} AND task_version=#{version}
+  </update>
 
   <update id="confirmStopped">
     UPDATE algo_task_assignment
@@ -83,7 +99,7 @@
 
   <update id="retireOlderVersions">
     UPDATE algo_task_assignment
-    SET state = 'STOPPED', stopped_at = #{now}
+    SET state = 'REVOKING', stopped_at = #{now}
     WHERE task_id = #{taskId} AND id = #{id} AND task_version&lt;#{version} AND state = 'RUNNING'
   </update>
 

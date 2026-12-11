@@ -34,6 +34,8 @@ public record ResultBatch(
             @NotBlank @Size(max = 64) String bindingId,
             @NotBlank @Size(max = 64) String scenarioCode,
             @NotBlank @Size(max = 64) String reasonCode,
+            @Pattern(regexp = "ALARM|RECOGNITION") String resultKind,
+            JsonNode output,
             @NotBlank @Size(max = 128) String subjectKey,
             @NotNull Instant observedAt,
             @NotNull @Pattern(regexp = "NODE_OBSERVED") String timeSource,
@@ -55,7 +57,7 @@ public record ResultBatch(
 
     public record Update(
             @NotNull UUID eventId,
-            @Min(2) @Max(2) int revision,
+            @Min(2) @Max(3) int revision,
             @NotNull @Pattern(regexp = "EVIDENCE_UPDATE") String operation,
             @NotNull @Valid Evidence evidence)
             implements Item {}

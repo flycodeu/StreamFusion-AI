@@ -48,6 +48,15 @@ public interface TaskAssignmentMapper {
 
     String content(@Param("id") long id, @Param("version") long version);
 
+    int bindSource(
+            @Param("id") long id,
+            @Param("version") long version,
+            @Param("fingerprint") String fingerprint,
+            @Param("now") LocalDateTime now);
+
+    int revokeSource(
+            @Param("id") long id, @Param("version") long version, @Param("now") LocalDateTime now);
+
     int confirmStopped(
             @Param("now") LocalDateTime now, @Param("id") long id, @Param("version") long version);
 

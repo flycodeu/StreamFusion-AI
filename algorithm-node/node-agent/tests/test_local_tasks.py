@@ -204,6 +204,7 @@ def test_local_task_crud_rbac_and_secret_redaction(
         data=json.dumps(
             {
                 "name": "东门安全帽-改名",
+                "version": 1,
                 "sourceUrl": "",
                 "config": {"scenarios": [{"scenarioCode": "helmet_missing"}]},
             }
@@ -258,9 +259,8 @@ def test_local_task_capacity_protection_and_start_stop(
     assert LocalTask.objects.get(id=task_id).desired_state == "STOPPED"
 
     # Normal start succeeds and stop clears running state.
-    fake_rt.start_run.side_effect = None
-    fake_rt.start_run.return_value = {
-        "runId": str(uuid4()),
+    fake_rt.start_run.side_effect = lambda payload: {
+        "runId": payload["runId"],
         "agentInstanceId": "local-test",
         "actualState": "RUNNING",
         "phase": "OBSERVING",
@@ -268,16 +268,50 @@ def test_local_task_capacity_protection_and_start_stop(
     }
     ok_start = client.post(start_url)
     assert ok_start.status_code == 200
-    assert ok_start.json()["item"]["desiredState"] == "RUNNING"
-    assert ok_start.json()["item"]["actualState"] == "RUNNING"
+    active = ok_start.json()["item"]
+    assert active["desiredState"] == "RUNNING"
+    assert active["actualState"] == "RUNNING"
 
     fake_rt.list_runs.return_value = [
         {
-            "runId": ok_start.json()["item"]["runId"],
+            "runId": active["runId"],
             "assignmentId": f"local-{task_id}",
             "actualState": "RUNNING",
         }
     ]
+    detail_url = reverse("api_local_task_detail", args=[task_id])
+    fake_rt.start_run.reset_mock()
+    for source in ("", str(tmp_path / "a.mp4")):
+        same = client.put(
+            detail_url,
+            {**_minimal_body(source_url=source), "version": active["version"]},
+            content_type="application/json",
+        )
+        assert same.status_code == 200
+        item = same.json()["item"]
+        for key in ("version", "runId", "workerPid", "updatedAt", "digest"):
+            assert item[key] == active[key]
+    fake_rt.start_run.assert_not_called()
+    fake_rt.stop_run.assert_not_called()
+
+    changed = client.put(
+        detail_url,
+        {**_minimal_body(source_url=str(tmp_path / "b.mp4")), "version": active["version"]},
+        content_type="application/json",
+    )
+    assert changed.status_code == 200
+    assert changed.json()["item"]["version"] == active["version"] + 1
+    assert changed.json()["item"]["runId"] != active["runId"]
+    stale = client.put(
+        detail_url,
+        {**_minimal_body(source_url=str(tmp_path / "a.mp4")), "version": active["version"]},
+        content_type="application/json",
+    )
+    assert stale.status_code == 409
+    fake_rt.stop_run.assert_called_once_with(active["runId"])
+    fake_rt.start_run.assert_called_once()
+    fake_rt.list_runs.return_value[0]["runId"] = changed.json()["item"]["runId"]
+    fake_rt.stop_run.reset_mock()
     ok_stop = client.post(reverse("api_local_task_stop", args=[task_id]))
     assert ok_stop.status_code == 200
     assert ok_stop.json()["item"]["desiredState"] == "STOPPED"

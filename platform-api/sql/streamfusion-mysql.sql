@@ -1422,7 +1422,6 @@ CREATE TABLE algo_task (
     created_by BIGINT NOT NULL,
     updated_by BIGINT NOT NULL,
     updated_at DATETIME(6) NOT NULL,
-    CONSTRAINT fk_algo_task_channel FOREIGN KEY(camera_id) REFERENCES camera_channel(id),
     CONSTRAINT fk_algo_task_profile FOREIGN KEY(camera_id,stream_profile_id) REFERENCES camera_stream_profile(channel_id,id),
     INDEX ix_algo_task_camera(camera_id,updated_at,id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='算法任务工作副本和期望状态';
@@ -1444,6 +1443,7 @@ CREATE TABLE algo_task_version (
     task_id BIGINT NOT NULL,
     task_version BIGINT NOT NULL,
     camera_id BIGINT NOT NULL,
+    stream_profile_id BIGINT,
     target_node_id VARCHAR(64) CHARACTER SET ascii,
     config_json MEDIUMTEXT NOT NULL,
     published_by BIGINT NOT NULL,
@@ -1463,6 +1463,7 @@ CREATE TABLE algo_task_assignment (
     instance_id CHAR(36) CHARACTER SET ascii NOT NULL,
     spec_text MEDIUMTEXT NOT NULL,
     spec_sha256 CHAR(64) CHARACTER SET ascii NOT NULL,
+    source_fingerprint VARCHAR(128) CHARACTER SET ascii,
     state VARCHAR(24) NOT NULL,
     reason_code VARCHAR(64) CHARACTER SET ascii,
     run_id VARCHAR(64),
@@ -1576,6 +1577,8 @@ CREATE TABLE algo_task_result (
     last_revision INT NULL,
     annotated_state VARCHAR(24) CHARACTER SET ascii NULL,
     image_error_code VARCHAR(64) NULL,
+    result_kind VARCHAR(16) NOT NULL DEFAULT 'ALARM',
+    output_json TEXT NULL,
     storage_instance_id BIGINT NULL,
     bucket VARCHAR(63) NULL,
     object_key VARCHAR(1024) NULL,

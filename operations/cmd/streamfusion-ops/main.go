@@ -169,6 +169,24 @@ func run(args []string) error {
 		fmt.Println("TARGET_PERMISSIONS_REPAIRED")
 		return nil
 	}
+	if args[0] == "target-finish-install" {
+		f := flag.NewFlagSet("target-finish-install", flag.ContinueOnError)
+		root := f.String("root", "", "已有受管目标目录")
+		cid := f.String("controller-id", "", "已有控制器ID")
+		tid := f.String("target-id", "", "已有目标ID")
+		job := f.String("job", "", "下载中断的原安装作业ID")
+		if err := f.Parse(args[1:]); err != nil {
+			return err
+		}
+		if f.NArg() != 0 {
+			return errors.New("NO_POSITIONAL_ARGUMENTS")
+		}
+		if err := deploy.FinalizeInterruptedTargetInstall(*root, *cid, *tid, *job); err != nil {
+			return err
+		}
+		fmt.Println("INSTALL_INTERRUPTION_FINALIZED")
+		return nil
+	}
 	if args[0] == "target-verify" {
 		f := flag.NewFlagSet("target-verify", flag.ContinueOnError)
 		root := f.String("root", "", "已有受管目标目录")

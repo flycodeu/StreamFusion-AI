@@ -12,6 +12,7 @@ import com.streamfusion.platform.support.CameraTestSupport;
 import com.sun.net.httpserver.HttpServer;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.*;
 import org.junit.jupiter.api.Test;
@@ -490,7 +491,9 @@ class NodeManagementIntegrationTest extends CameraTestSupport {
                                                         "sha256",
                                                         sha256,
                                                         "runId",
-                                                        runId))))
+                                                        runId,
+                                                        "observedAt",
+                                                        Instant.now().toString()))))
                 .andExpect(status().isOk());
         // RUNNING task remains counted in node acceptedAssignments.
         assertThat(read(registry + "/" + dbNode, auth).path("acceptedAssignments").asInt())

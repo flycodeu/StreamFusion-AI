@@ -12,6 +12,12 @@
 
 批量请求使用 UTF-8 JSON，按实际字节数发送 `Content-Length`。节点提交前冻结正文并控制批大小。超限的批次收到 413 时拆分重发。
 
+`OPEN` 可携带 `resultKind` 和 `output`。未指定类型时按 `ALARM` 处理。普通识别使用 `RECOGNITION`，必须提供 `output`。`output.schemaVersion` 由场景定义，`output.data` 为业务对象，例如 `{"mark":"000731","segments":["A07","002"],"values":[12,34]}`。字符串保留前导零，数组保留顺序。单份 `output` 最大 8 KiB，`data` 最深 8 层，每个对象或数组最多 64 项。首次提交即保存识别内容，`EVIDENCE_UPDATE` 只更新图片。部署带结构化输出的节点前，平台需支持同一份结果契约。
+
+注册回执 `data.resultEvidenceRecovery=true` 表示平台支持补图恢复。修订 2 已确认 `MISSING` 且同一张图片随后上传校验成功时，节点可以发送 `EVIDENCE_UPDATE` 修订 3，状态为 `READY`。平台校验原节点、图片 ID 和已固定的对象位置，按事件 ID 与修订号幂等回执。修订 1 的识别内容和修订 2 的回执仍可追溯。
+
+节点收到首报回执后最多等待 5 分钟再上报仍未完成的图片为 `MISSING`。平台首报接收 72 小时后仍无图片结论时，查询显示 `EXPIRED`，收到有效的后续证据后仍可显示 `READY`。
+
 ```yaml
 platform:
   algorithm:
@@ -53,7 +59,7 @@ $env:SF_RESULT_AGENT_PYTHON = (Resolve-Path '../algorithm-node/node-agent/.venv/
 
 节点控制台通过同一路径的 `GET` 读取平台已保存的当前实例视图，返回 `connectionState`、`reportStatus`、`reportedAt`、`scenarios`、`capability` 和 `assignmentCounts`。能力状态为 `PENDING`（尚无报告）、`CURRENT`（已同步）、`REJECTED`（上报被拒）或 `STALE`（最近成功报告已过期）。无成功样本时能力及成功接收时间为 null。被拒样本保留原成功报告，后续有效上报恢复状态。查询其他实例返回 409。
 
-任务页通过会话操作草稿、发布、启停和删除。平台冻结 TaskSpec 2.1 的 UTF-8 字节及 SHA-256。没有兼容节点时，发布成功后进入等待分配。同通道可改码流并复核区域，跨通道复制为新任务。结果和运行引用保留原任务版本，停用和删除均按原分配撤销。
+任务页通过会话操作草稿、发布、启停和删除。平台冻结 TaskSpec 2.2 的 UTF-8 字节及 SHA-256。没有兼容节点时，发布成功后进入等待分配。同通道可改码流并复核区域，跨通道复制为新任务。结果和运行引用保留原任务版本，停用和删除均按原分配撤销。
 
 算法节点主动连接平台 HTTP/HTTPS 下的 `/internal/algo/v1`，所有请求携带 `X-Node-Id` 和独立的 Bearer 凭据。每次开机生成实例 UUID，后续取快照、回执、观察窗口、取址和事件请求在 `X-Agent-Instance` 提交它。注册和同步使用正文中的 `instanceId`。同一节点的旧实例仍有心跳或执行租期时，新实例注册返回 409。节点校验任务快照后本地持久化存储并回报 `ACCEPTED`。
 
@@ -63,7 +69,7 @@ $env:SF_RESULT_AGENT_PYTHON = (Resolve-Path '../algorithm-node/node-agent/.venv/
 | POST /nodes/sync | 上报 instanceId，以 afterId、afterVersion 游标分页。返回 1.1 清单、服务端时间、assignmentRevision、分配和 hasMore。每页最多 100 项。 |
 | GET /nodes/watch | sinceRevision 与可选 seconds（0～25）。提交分配后唤醒同实例内等待的请求，周期同步从数据库补齐变更。 |
 | GET /assignments/{id}/versions/{version}/spec 或 /windows | spec 返回原始 JSON 字节和摘要 ETag。推理分辨率只使用 inferenceResolution，指定时包含 width 和 height，原画质为 null。windows 返回从当前时刻起的有限 UTC 半开观察窗口，周期锚定在冻结的 scheduleAnchor。 |
-| POST /assignments/{id}/versions/{version}/receipts | 每条回执带 assignmentEpoch 和 sha256。ACCEPTED 表示接单，RUNNING 携带节点自己的 runId 和可选 observedAt。两者签发 45 秒租期。REJECTED、FAILED 携带 reasonCode，STOPPED 确认原分配撤销。 |
+| POST /assignments/{id}/versions/{version}/receipts | 每条回执带 assignmentEpoch 和 sha256。ACCEPTED 表示接单，首次 RUNNING 必须带 runId 和成功观察时间 observedAt，后续续租沿用 runId。两者签发 45 秒租期。已交付的相机连接发生变化时返回 REVOKING，由同步清单安排停旧运行和重新取址。REJECTED、FAILED 携带 reasonCode，STOPPED 确认原分配撤销。 |
 | POST /assignments/{id}/versions/{version}/stream | 当前分配在有效租期内按冻结档案兑换地址。含相机用户名密码的地址仅向部署配置 `platform.algorithm.credentialed-stream-nodes` 明确指定的节点发放。静态相机口令遵循相机本身的轮换策略。 |
 | POST /events | 携带 eventId、assignmentId、taskVersion、runId、bindingId、observedAt 及可选 evidenceRef。服务端复核原运行的观察时段和取证开关。同事件 ID 同内容重报只保存一条。 |
 
@@ -77,7 +83,7 @@ uv run --project algorithm-node/node-agent --locked python -m pytest contracts/t
 
 ### 场景扩展参数和设备归属
 
-任务仍使用 TaskSpec 2.1。节点在注册的场景能力中声明 `standard-2` 即可接收基础参数和扩展的数值、布尔或文本字段，也可处理 `standard-1`。任务显式覆盖优先于场景默认，没有默认值或任务覆盖值的扩展项在 `scenarios[].params` 中省略。实际只下发基础字段时使用 `standard-1`。旧版本重新启动时，平台在新分配上用启动时的场景默认值补全缺失的扩展字段。旧值、已发布配置和正在运行的分配保持冻结。仅支持旧修订的节点仍可执行原来按旧修订发布的任务。
+任务使用 TaskSpec 2.2。节点在注册的场景能力中声明 `standard-2` 即可接收基础参数和扩展的数值、布尔或文本字段，也可处理 `standard-1`。任务显式覆盖优先于场景默认，没有默认值或任务覆盖值的扩展项在 `scenarios[].params` 中省略。实际只下发基础字段时使用 `standard-1`。旧版本重新启动时，平台在新分配上用启动时的场景默认值补全缺失的扩展字段。旧值、已发布配置和正在运行的分配保持冻结。仅支持旧修订的节点仍可执行原来按旧修订发布的任务。
 
 例如场景定义了最小面积与反光过滤，某任务单独调整置信度后，`scenarios[]` 中该绑定的参数片段如下。
 

@@ -18,7 +18,8 @@ class TaskFlowTest extends CameraTestSupport {
     @Test
     void publishReconcileReplaceDeleteAndReadHistoricalResult() throws Exception {
         var auth = admin();
-        var channel = camera(auth, source(auth).path("sourceId").asText(), "测试通道");
+        String sourceId = source(auth).path("sourceId").asText();
+        var channel = camera(auth, sourceId, "测试通道");
         var cameraId = channel.path("cameraId").asText();
         jdbc.update(
                 "UPDATE camera_device SET lifecycle='ENABLED' WHERE id=?",
@@ -290,6 +291,11 @@ class TaskFlowTest extends CameraTestSupport {
         node(post(address + "/receipts"), instance, report);
         report.put("state", "RUNNING");
         report.put("runId", UUID.randomUUID());
+        mvc.perform(
+                        machine(post(address + "/receipts"), instance)
+                                .contentType("application/json")
+                                .content(json.writeValueAsBytes(report)))
+                .andExpect(status().isBadRequest());
         var accepted =
                 jdbc.queryForObject(
                                 "SELECT accepted_at FROM algo_task_assignment WHERE id=? AND task_version=1",
@@ -352,6 +358,8 @@ class TaskFlowTest extends CameraTestSupport {
                 "/assignments/" + second.path("assignmentId").asText() + "/versions/2";
         node(post(secondAddress + "/receipts"), instance, rejection);
         assertThat(read(path, auth).at("/task/appliedVersion").asText()).isEqualTo("1");
+        report.remove("observedAt");
+        node(post(address + "/receipts"), instance, report);
         var deletion =
                 delete(path)
                         .header("If-Match", "\"" + v2.get("version").asText() + "\"")
@@ -420,6 +428,88 @@ class TaskFlowTest extends CameraTestSupport {
         assertThat(actualParams.path("holdSeconds").asInt()).isEqualTo(2);
         assertThat(read(scenePath, auth).at("/contract/defaults/confidence").asDouble())
                 .isEqualTo(0.80);
+
+        String runningAddress = "/assignments/" + assignedOverride + "/versions/1";
+        var work = read(otherPath + "/runs", auth).get(0);
+        var acceptance =
+                Map.of(
+                        "state",
+                        "ACCEPTED",
+                        "sha256",
+                        work.get("sha256"),
+                        "assignmentEpoch",
+                        work.get("epoch"));
+        var acceptedOther = node(post(runningAddress + "/receipts"), instance, acceptance);
+        assertThat(
+                        node(post(runningAddress + "/stream"), instance, Map.of())
+                                .at("/data/url")
+                                .asText())
+                .startsWith("rtsp://10.0.1.5:554/");
+        var renewal = new HashMap<String, Object>(acceptance);
+        renewal.put("state", "RUNNING");
+        renewal.put("runId", UUID.randomUUID());
+        renewal.put(
+                "observedAt",
+                java.time.Instant.parse(acceptedOther.at("/data/leaseExpiresAt").asText())
+                        .minusSeconds(45)
+                        .toString());
+        node(post(runningAddress + "/receipts"), instance, renewal);
+        renewal.remove("observedAt");
+        String sourcePath = "/camera-sources/" + sourceId;
+        write(
+                put(sourcePath),
+                auth,
+                Map.of(
+                        "version",
+                        read(sourcePath, auth).get("version"),
+                        "endpointsUpsert",
+                        List.of(
+                                Map.of(
+                                        "purpose",
+                                        "RTSP",
+                                        "scheme",
+                                        "rtsp",
+                                        "host",
+                                        "10.0.1.6",
+                                        "port",
+                                        8554,
+                                        "basePath",
+                                        "",
+                                        "tlsPolicy",
+                                        "SYSTEM_CA",
+                                        "authMode",
+                                        "NONE"))),
+                200);
+        assertThat(
+                        node(post(runningAddress + "/receipts"), instance, renewal)
+                                .at("/data/state")
+                                .asText())
+                .isEqualTo("REVOKING");
+        var shutdown = new HashMap<>(renewal);
+        shutdown.put("state", "STOPPED");
+        node(post(runningAddress + "/receipts"), instance, shutdown);
+        var newAssignment =
+                node(post("/nodes/sync"), instance, Map.of("instanceId", instance))
+                        .at("/assignments/0");
+        assertThat(newAssignment.get("assignmentId").asText()).isNotEqualTo(assignedOverride);
+        String replacement =
+                "/assignments/" + newAssignment.get("assignmentId").asText() + "/versions/1";
+        node(
+                post(replacement + "/receipts"),
+                instance,
+                Map.of(
+                        "state",
+                        "ACCEPTED",
+                        "sha256",
+                        newAssignment.get("sha256"),
+                        "assignmentEpoch",
+                        newAssignment.get("assignmentEpoch")));
+        assertThat(node(post(replacement + "/stream"), instance, Map.of()).at("/data/url").asText())
+                .startsWith("rtsp://10.0.1.6:8554/");
+        var before = read(otherPath, auth).path("task");
+        action(otherPath + "/publish", auth, Map.of("version", before.get("version")));
+        assertThat(read(otherPath, auth).at("/task/publishedVersion"))
+                .isEqualTo(before.get("publishedVersion"));
     }
 
     @Test

@@ -20,7 +20,7 @@ public class DiagnosticController {
     @Operation(
             summary = "查询本机接口和相机检查诊断日志",
             description =
-                    "按时间、请求标识或检查任务筛选，倒序游标分页，每页最多200条、跨度最多7天。total为匹配计数；totalExact为false时仅表示扫描范围内的下限，分页和计数各受16MiB及2秒扫描预算约束。")
+                    "按时间、请求标识或检查任务筛选，倒序游标分页，每页最多200条、跨度最多7天。首次扫描统计匹配记录，同一查询翻页复用统计。totalExact为false时，total表示匹配数的下限。每次扫描预算为16MiB及2秒。")
     public R<DiagnosticQueryService.Result> events(
             @ParameterObject @ModelAttribute DiagnosticQueryService.Query query) {
         return R.success(service.query(query));

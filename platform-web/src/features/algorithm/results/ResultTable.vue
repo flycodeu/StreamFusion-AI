@@ -56,7 +56,7 @@ watch(
     </ElTableColumn>
     <ElTableColumn prop="cameraName" label="相机" min-width="112" show-overflow-tooltip />
     <ElTableColumn prop="taskName" label="任务" min-width="132" show-overflow-tooltip />
-    <ElTableColumn label="异常类型" min-width="110" show-overflow-tooltip>
+    <ElTableColumn label="结果类型" min-width="110" show-overflow-tooltip>
       <template #default="{ row }">{{ resultType(row.reasonCode, row.scenarioName) }}</template>
     </ElTableColumn>
     <ElTableColumn label="置信度" width="90">

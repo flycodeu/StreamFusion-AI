@@ -61,6 +61,8 @@ export type ResultTableRow = Pick<
 >
 
 export interface ResultDetail extends ResultRow {
+  resultKind?: 'ALARM' | 'RECOGNITION'
+  output?: { schemaVersion: number; data: Record<string, unknown> } | null
   taskVersion: string | null
   assignmentId: string | null
   assignmentEpoch: string | null
@@ -109,6 +111,7 @@ const resultTypes: Record<string, string> = {
   SMOKE_DETECTED: '烟雾检测',
   NO_HELMET_DETECTED: '未佩戴安全帽',
   HELMET_NOT_WORN: '未佩戴安全帽',
+  VEHICLE_RECOGNIZED: '车辆识别',
 }
 
 export function resultType(code: string | null, fallback = '—') {

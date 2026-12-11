@@ -34,6 +34,8 @@ CREATE TABLE algo_task_result (
     last_revision INT NULL,
     annotated_state VARCHAR(24) CHARACTER SET ascii NULL,
     image_error_code VARCHAR(64) NULL,
+    result_kind VARCHAR(16) NOT NULL DEFAULT 'ALARM',
+    output_json TEXT NULL,
     storage_instance_id BIGINT NULL,
     bucket VARCHAR(63) NULL,
     object_key VARCHAR(1024) NULL,

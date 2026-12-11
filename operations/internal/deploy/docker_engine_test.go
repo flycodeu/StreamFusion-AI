@@ -42,7 +42,7 @@ func TestDockerPackageCommandsNeverDownloadOrAutoremove(t *testing.T) {
 	for _, remove := range []bool{false, true} {
 		for _, simulate := range []bool{false, true} {
 			args := strings.Join(dockerAptArgs(simulate, remove, []string{"/private/package.deb"}), " ")
-			for _, want := range []string{"--no-download", "--no-install-recommends", "APT::Get::AutomaticRemove=false", "DPkg::Lock::Timeout=15", "-- /private/package.deb"} {
+			for _, want := range []string{"--no-install-recommends", "APT::Get::AutomaticRemove=false", "DPkg::Lock::Timeout=15", "-- /private/package.deb"} {
 				if !strings.Contains(args, want) {
 					t.Fatalf("missing bounded offline option %s", args)
 				}
@@ -50,8 +50,13 @@ func TestDockerPackageCommandsNeverDownloadOrAutoremove(t *testing.T) {
 			if strings.Contains(args, " purge ") || strings.Contains(args, " autoremove ") {
 				t.Fatal(args)
 			}
-			if !remove && !strings.Contains(args, "--no-remove") {
-				t.Fatal(args)
+			if remove {
+				if !strings.Contains(args, "--no-download") {
+					t.Fatal(args)
+				}
+			} else if strings.Contains(args, "--no-download") || !strings.Contains(args, "--no-remove") ||
+				!strings.Contains(args, "Dir::Etc::sourcelist=/dev/null") || !strings.Contains(args, "Dir::Etc::sourceparts=-") {
+				t.Fatal("local files must be acquired while repository sources are disabled", args)
 			}
 		}
 	}

@@ -67,12 +67,12 @@ func TestFailedCommandInstallCanCreateFreshPlanOnlyAfterObjectCheck(t *testing.T
 				case "SOFTWARE_INSTALL":
 					runs++
 					result := deploy.Result{ProtocolVersion: 1, ExecutorVersion: deploy.Version, ControllerID: req.ControllerID, TargetID: req.TargetID, JobID: req.JobID, InputHash: req.InputHash, Status: "FAILED", Phase: "SOFTWARE_REJECTED", ErrorCode: "COMMAND_STEP_FAILED", ObservedAt: Now()}
-					fixture.mu.Lock()
-					fixture.Results[req.JobID] = result
-					fixture.mu.Unlock()
 					if state == "unknown" {
 						result.Status = "UNKNOWN"
 					}
+					fixture.mu.Lock()
+					fixture.Results[req.JobID] = result
+					fixture.mu.Unlock()
 					return encode(result)
 				}
 				return nil, false
@@ -223,12 +223,12 @@ func TestFailedDockerInstallCanRetryOnlyAfterOriginalResourcesAreConfirmedFree(t
 				case "SOFTWARE_INSTALL":
 					runs++
 					result := deploy.Result{ProtocolVersion: 1, ExecutorVersion: deploy.Version, ControllerID: req.ControllerID, TargetID: req.TargetID, JobID: req.JobID, InputHash: req.InputHash, Status: "FAILED", Phase: "SERVICE_IMAGE_PULL", ErrorCode: "SERVICE_IMAGE_PULL_FAILED", ObservedAt: Now()}
-					fixture.mu.Lock()
-					fixture.Results[req.JobID] = result
-					fixture.mu.Unlock()
 					if state == "unknown" {
 						result.Status = "UNKNOWN"
 					}
+					fixture.mu.Lock()
+					fixture.Results[req.JobID] = result
+					fixture.mu.Unlock()
 					return encode(result)
 				}
 				return nil, false

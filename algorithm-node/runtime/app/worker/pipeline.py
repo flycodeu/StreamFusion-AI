@@ -12,7 +12,7 @@ from time import monotonic
 from typing import TYPE_CHECKING, Any
 
 from app.core.enums import ReasonCode, RunPhase, RunState, SpecFailureCode
-from app.core.time_utils import parse_window_pairs, utc_now_iso
+from app.core.time_utils import utc_now_iso
 from app.worker.binding_setup import (
     PreparedBinding,
     SpecValidationFailed,
@@ -37,6 +37,7 @@ if TYPE_CHECKING:
 
 LOG = logging.getLogger("streamfusion.worker.pipeline")
 _DEFAULT_MAX_CONSECUTIVE_INFERENCE_ERRORS = 10
+_MAX_SOURCE_RECONNECTS = 5
 
 __all__ = [
     "PreparedBinding",
@@ -267,7 +268,7 @@ def run_media_pipeline(
     spec: dict[str, Any],
     stop_event: threading.Event,
     windows_lock: threading.Lock,
-    windows_state: list[dict[str, Any]],
+    windows_state: list[tuple[datetime, datetime]],
     interval: float,
     *,
     emit_fn: Callable[[dict[str, Any]], None],
@@ -307,7 +308,7 @@ def run_media_pipeline(
     from app.evidence.packager import EvidencePackager
     from app.sampling.scheduler import BindingSchedule, SamplingScheduler
     from app.scenes.registry import requires_subject_tracking
-    from app.sources.media import PyAvMediaSource, is_file_source
+    from app.sources.media import MediaSourceError, PyAvMediaSource, is_file_source
     from app.tracking.iou_tracker import IoUTracker
 
     for b in bindings.values():
@@ -359,6 +360,7 @@ def run_media_pipeline(
     latest_overlays_by_binding: dict[str, tuple[float, list[DrawPrimitive], float]] = {}
 
     reconnect_backoff = 1.0
+    reconnect_attempts = 0
     last_hb = monotonic()
     reported_first_running = False
     was_in_window: bool | None = None
@@ -394,8 +396,10 @@ def run_media_pipeline(
                     if stop_event.is_set():
                         break
                     frames_in_pass += 1
+                    reconnect_backoff = 1.0
+                    reconnect_attempts = 0
                     with windows_lock:
-                        window_pairs = parse_window_pairs(list(windows_state))
+                        window_pairs = tuple(windows_state)
                     decision = scheduler.evaluate_frame(
                         source_session_id=decoded.source_session_id,
                         pts_sec=decoded.pts_sec,
@@ -515,7 +519,8 @@ def run_media_pipeline(
                             hb_payload["lastInferenceAt"] = now_str
                         emit_fn(hb_payload)
 
-                reconnect_backoff = 1.0
+                if not is_file and not stop_event.is_set():
+                    raise MediaSourceError("live media source ended")
                 _reset_session_state()
                 if preview_pub is not None:
                     preview_pub.clear_frame()
@@ -549,7 +554,7 @@ def run_media_pipeline(
                         }
                     )
                     break
-            except Exception as exc:
+            except MediaSourceError as exc:
                 _reset_session_state()
                 if preview_pub is not None:
                     preview_pub.clear_frame()
@@ -566,8 +571,12 @@ def run_media_pipeline(
                         "phase": RunPhase.RECONNECTING_SOURCE.value,
                         "at": now_str,
                         "lastHealthyAt": now_str,
+                        "message": str(exc),
                     }
                 )
+                if reconnect_attempts >= _MAX_SOURCE_RECONNECTS:
+                    return 1
+                reconnect_attempts += 1
                 stop_event.wait(reconnect_backoff)
                 reconnect_backoff = min(30.0, reconnect_backoff * 2.0)
             finally:

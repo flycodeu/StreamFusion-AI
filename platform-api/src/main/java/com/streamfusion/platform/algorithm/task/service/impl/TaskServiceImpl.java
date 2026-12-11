@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.toolkit.IdWorker;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.streamfusion.platform.algorithm.result.RecognitionImageService;
+import com.streamfusion.platform.algorithm.result.ResultSearch;
 import com.streamfusion.platform.algorithm.task.mapper.AlgorithmTaskMapper;
 import com.streamfusion.platform.algorithm.task.mapper.TaskAssignmentMapper;
 import com.streamfusion.platform.algorithm.task.mapper.TaskListMapper;
@@ -46,6 +47,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
@@ -240,7 +242,10 @@ public class TaskServiceImpl implements TaskService {
         var p = new PageQueryDto(page, size).toPage();
         var v = access.cameras().visibility(access.actor(false));
         return new PageResultVo<>(
-                lists.results(v, id, size, p.offset()), page, size, lists.resultCount(v, id));
+                lists.results(v, id, ResultSearch.evidenceTimeoutCutoff(clock), size, p.offset()),
+                page,
+                size,
+                lists.resultCount(v, id));
     }
 
     @Override
@@ -422,16 +427,27 @@ public class TaskServiceImpl implements TaskService {
             throw TaskRules.invalid(
                     field.matches("[A-Za-z][A-Za-z0-9_]{0,63}") ? field : "scenarios");
         }
-        long version = row.getPublishedVersion() + 1;
         if (expectedDigest != null && !expectedDigest.equals(check.configurationDigest()))
             throw BusinessException.error(ErrorCode.VERSION_CONFLICT);
         var config = (ObjectNode) check.effective();
+        if (row.getPublishedVersion() > 0
+                && "RUNNING".equals(row.getDesiredState())
+                && Set.of("RUNNING", "PENDING_SYNC", "STARTING", "WAITING_NODE")
+                        .contains(row.getActualState())) {
+            var published =
+                    docs.readSnapshotObject(
+                            versionMapper.configuration(row.getId(), row.getPublishedVersion()));
+            published.remove("scheduleAnchor");
+            if (published.equals(config)) return;
+        }
+        long version = row.getPublishedVersion() + 1;
         config.put("scheduleAnchor", clock.instant().toString());
         versionMapper.publishVersion(
                 new TaskVersionEntity(
                         row.getId(),
                         version,
                         row.getCameraId(),
+                        DecimalInput.id(c.streamProfileId(), "streamProfileId"),
                         c.targetNodeId(),
                         docs.encode(config),
                         actor,

@@ -43,7 +43,7 @@ export function useAccessWizard(
 ) {
   const captureScope = usePageScope()
   const options = ref<AccessOptions | null>(null),
-    connection = ref(newConnection()),
+    connection = ref(newConnection(mode === 'platform' ? 'https' : 'http')),
     job = ref<AccessJob | null>(null)
   const jobId = ref<string | null>(null),
     selections = ref<CandidateSelection[]>([]),
@@ -413,7 +413,7 @@ export function useAccessWizard(
         const command = saving.capture(platformSourceInput(connection.value, config))
         const source = await createSource(command)
         saved = {
-          method: source.adapterType!,
+          method: command.adapterType,
           sourceId: source.sourceId,
           sourceVersion: source.version,
         }

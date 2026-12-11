@@ -302,6 +302,8 @@ export const softwareActualLabels = {
   FAILED: "运行异常",
 };
 export const softwareJobErrorMessages: Record<string, string> = {
+  NATIVE_DOWNLOAD_INTERRUPTED: "下载中断，尚未安装软件包。可重新安装，Docker 会校验并复用已下载的文件。",
+  DOCKER_PACKAGE_APPLY_FAILED: "APT 安装失败，Docker 软件包尚未安装。查看作业日志后可重新安装。",
   TERMINAL_TOOLS_PLATFORM: "无法确认宿主机系统，请检查 /etc/os-release 中的发行版和版本。",
   TERMINAL_TOOLS_LAUNCHER: "无法安装 sf-docker，请检查 /usr/local/bin 的所有者、权限和同名文件。",
   TERMINAL_TOOLS_DPKG: "请在主机运行 sudo dpkg --audit，处理未完成的软件包操作后重试。",

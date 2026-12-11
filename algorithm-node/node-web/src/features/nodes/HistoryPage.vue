@@ -52,12 +52,6 @@ interface HistoryPayload {
   hasNext: boolean
 }
 
-const STREAM_USAGE_LABELS: Record<string, string> = {
-  MAIN: '主码流',
-  SUB: '子码流',
-  THIRD: '三码流',
-}
-
 const data = ref<HistoryPayload | null>(null)
 const page = ref(1)
 const loading = ref(false)
@@ -91,29 +85,8 @@ function secondaryDeviceMeta(row: HistoryRow): string {
   return parts.join(' · ')
 }
 
-function streamUsageLabel(usage: string | null | undefined): string {
-  if (!usage) return ''
-  return STREAM_USAGE_LABELS[usage.toUpperCase()] ?? usage
-}
-
 function primaryResolutionText(row: HistoryRow): string {
   return formatResolution(row.sourceResolution) || formatResolution(row.referenceResolution) || '—'
-}
-
-function resolutionSubtext(row: HistoryRow): string {
-  const hints: string[] = []
-  if (!row.sourceResolution && row.referenceResolution) {
-    hints.push('参考帧')
-  } else {
-    const usage = streamUsageLabel(row.streamUsage)
-    if (usage) hints.push(usage)
-  }
-  const infer = formatResolution(row.inferenceResolution)
-  const src = formatResolution(row.sourceResolution || row.referenceResolution)
-  if (infer && infer !== src) {
-    hints.push(`推理 ${infer}`)
-  }
-  return hints.join(' · ')
 }
 
 async function load(targetPage = page.value): Promise<void> {
@@ -227,17 +200,6 @@ onMounted(() => void load(1))
               </ElTooltip>
             </div>
             <span v-else class="history-muted">—</span>
-          </template>
-        </ElTableColumn>
-
-        <ElTableColumn label="源分辨率" width="144" align="center">
-          <template #default="{ row }">
-            <div class="history-res-cell">
-              <span class="sf-mono">{{ primaryResolutionText(row as HistoryRow) }}</span>
-              <span v-if="resolutionSubtext(row as HistoryRow)" class="history-sub">
-                {{ resolutionSubtext(row as HistoryRow) }}
-              </span>
-            </div>
           </template>
         </ElTableColumn>
 
@@ -386,13 +348,6 @@ onMounted(() => void load(1))
   align-items: center;
   flex-wrap: wrap;
   gap: 4px;
-}
-
-.history-res-cell {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 2px;
 }
 
 .history-muted {

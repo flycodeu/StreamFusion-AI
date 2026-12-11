@@ -51,38 +51,9 @@ func fileSHA(filename string) (string, error) {
 func (x *executor) receiveNativeMaterial(req Request, dir string) (map[string]string, error) {
 	i := req.Installation
 	if i.Source.TargetDownload(i.Config) {
-		if i.Definition.Native == nil {
-			return nil, errors.New("NATIVE_RECIPE_UNAVAILABLE")
-		}
-		var downloadBytes uint64
-		for _, part := range i.Definition.Native.Parts {
-			downloadBytes += uint64(part.ByteSize)
-		}
-		if free, err := availableBytes(dir); err != nil || free < downloadBytes {
-			return nil, errors.New("SERVICE_SPACE_INSUFFICIENT")
-		}
-		if err := x.checkpoint(req, "NATIVE_DOWNLOAD"); err != nil {
-			return nil, err
-		}
-		for _, part := range i.Definition.Native.Parts {
-			x.appendServiceLog(req, "NATIVE_DOWNLOAD", "下载来源: "+part.URL+"\n")
-		}
 		ctx, cancel := context.WithTimeout(context.Background(), nativeDeadline(req))
 		defer cancel()
-		parts, err := serviceinstall.DownloadNativeParts(ctx, i.Definition, filepath.Join(dir, "native-download"), func(name string, size, total int64) {
-			x.appendServiceLog(req, "NATIVE_DOWNLOAD", fmt.Sprintf("%s: %d / %d bytes\n", name, size, total))
-		})
-		if err != nil {
-			if err.Error() == "NATIVE_DOWNLOAD_INTERRUPTED" {
-				x.appendServiceLog(req, "NATIVE_DOWNLOAD", "下载中断，已保留已接收的文件，可继续安装\n")
-			}
-			return nil, err
-		}
-		if err = x.checkpoint(req, "NATIVE_VERIFY"); err != nil {
-			return nil, err
-		}
-		x.appendServiceLog(req, "NATIVE_VERIFY", "安装文件 SHA-256 校验通过\n")
-		return parts, nil
+		return x.downloadNativeMaterial(ctx, req, dir)
 	}
 	if x.installationInput == nil || i.Source.ByteSize < 1 || !Hex.MatchString(i.Source.SHA256) {
 		return nil, errors.New("NATIVE_MATERIAL_REQUIRED")
@@ -132,6 +103,79 @@ func (x *executor) receiveNativeMaterial(req Request, dir string) (map[string]st
 		parts[header.Name] = out
 	}
 	return parts, nil
+}
+
+func (x *executor) downloadNativeMaterial(ctx context.Context, req Request, dir string) (map[string]string, error) {
+	d := req.Installation.Definition
+	if d.Native == nil {
+		return nil, errors.New("NATIVE_RECIPE_UNAVAILABLE")
+	}
+	var downloadBytes uint64
+	for _, part := range d.Native.Parts {
+		downloadBytes += uint64(part.ByteSize)
+	}
+	if free, err := availableBytes(dir); err != nil || free < downloadBytes {
+		return nil, errors.New("SERVICE_SPACE_INSUFFICIENT")
+	}
+	if err := x.checkpoint(req, "NATIVE_DOWNLOAD"); err != nil {
+		return nil, err
+	}
+	for _, part := range d.Native.Parts {
+		x.appendServiceLog(req, "NATIVE_DOWNLOAD", "下载来源: "+part.URL+"\n")
+	}
+	cache := filepath.Join(dir, "native-download")
+	if d.Key == "docker" {
+		cache = x.dockerDownloadCache(d)
+	}
+	parts, err := serviceinstall.DownloadNativeParts(ctx, d, cache, func(name string, size, total int64) {
+		x.appendServiceLog(req, "NATIVE_DOWNLOAD", fmt.Sprintf("%s: %d / %d bytes\n", name, size, total))
+	})
+	if err != nil {
+		if err.Error() == "NATIVE_DOWNLOAD_INTERRUPTED" {
+			x.appendServiceLog(req, "NATIVE_DOWNLOAD", "下载中断，尚未安装软件包。重新安装时将校验并复用可用缓存\n")
+		}
+		return nil, err
+	}
+	if err = x.checkpoint(req, "NATIVE_VERIFY"); err != nil {
+		return nil, err
+	}
+	x.appendServiceLog(req, "NATIVE_VERIFY", "安装文件 SHA-256 校验通过\n")
+	return parts, nil
+}
+
+func (x *executor) dockerDownloadCache(d serviceinstall.Definition) string {
+	return filepath.Join(x.root, "packages", "docker-debs-"+Digest(d.Native.Parts))
+}
+
+// STATUS holds the target lock. Reuse the same durable preparation checks
+// as continuation so a lost response after package mutation stays unresolved.
+func (x *executor) interruptedNativeDownload(req Request, dir string) (Result, bool) {
+	i := req.Installation
+	var progress Result
+	if i.Definition.Native == nil || readJSON(filepath.Join(dir, "progress.json"), &progress) != nil ||
+		progress.JobID != req.JobID || progress.InputHash != req.InputHash || progress.Phase != "NATIVE_DOWNLOAD" {
+		return Result{}, false
+	}
+	if _, err := x.installResumeOffset(req, dir); err != nil {
+		return Result{}, false
+	}
+	if i.Definition.Key == "docker" {
+		old := filepath.Join(dir, "native-download")
+		cache := x.dockerDownloadCache(i.Definition)
+		if nativeDownloadCacheSafe(old, i.Definition) {
+			if _, err := os.Lstat(cache); os.IsNotExist(err) {
+				// The next download hashes each complete part and checks any
+				// partial part after resuming it from the vendor.
+				if err = os.Rename(old, cache); err != nil {
+					x.appendServiceLog(req, "NATIVE_DOWNLOAD", "旧缓存保留在原作业目录")
+				}
+			}
+		}
+	}
+	x.appendServiceLog(req, "NATIVE_DOWNLOAD", "已核对下载中断，软件包安装尚未开始")
+	result := softwareResult(req)
+	result.Status, result.Phase, result.ErrorCode = "FAILED", "INSTALL_TRANSFER_INTERRUPTED", "NATIVE_DOWNLOAD_INTERRUPTED"
+	return result, true
 }
 
 // extractNativePart only consumes already hash-verified vendor bytes. All links

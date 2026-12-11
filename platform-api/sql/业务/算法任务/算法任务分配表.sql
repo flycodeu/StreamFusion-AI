@@ -8,6 +8,7 @@ CREATE TABLE algo_task_assignment (
     instance_id CHAR(36) CHARACTER SET ascii NOT NULL,
     spec_text MEDIUMTEXT NOT NULL,
     spec_sha256 CHAR(64) CHARACTER SET ascii NOT NULL,
+    source_fingerprint VARCHAR(128) CHARACTER SET ascii,
     state VARCHAR(24) NOT NULL,
     reason_code VARCHAR(64) CHARACTER SET ascii,
     run_id VARCHAR(64),

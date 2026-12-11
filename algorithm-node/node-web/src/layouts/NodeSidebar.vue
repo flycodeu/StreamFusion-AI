@@ -46,6 +46,7 @@ const runtimeStatusText = computed(() => {
     <nav class="sidebar-nav" aria-label="功能菜单">
       <ElMenu
         :default-active="activePath"
+        :default-openeds="['node-group']"
         :collapse="collapsed"
         :collapse-transition="false"
         router
@@ -55,21 +56,19 @@ const runtimeStatusText = computed(() => {
           <template #title><span>资源总览</span></template>
         </ElMenuItem>
 
-        <ElMenuItem index="/tasks">
-          <ElIcon><Tickets /></ElIcon>
-          <template #title><span>节点任务</span></template>
-        </ElMenuItem>
-
-        <ElMenuItem index="/events">
-          <ElIcon><Bell /></ElIcon>
-          <template #title><span>告警记录</span></template>
-        </ElMenuItem>
-
         <ElSubMenu index="node-group">
           <template #title>
             <ElIcon><Connection /></ElIcon>
             <span>节点管理</span>
           </template>
+          <ElMenuItem index="/tasks">
+            <ElIcon><Tickets /></ElIcon>
+            <span>节点任务</span>
+          </ElMenuItem>
+          <ElMenuItem index="/events">
+            <ElIcon><Bell /></ElIcon>
+            <span>告警记录</span>
+          </ElMenuItem>
           <ElMenuItem index="/registry">
             <ElIcon><Link /></ElIcon>
             <span>平台接入</span>

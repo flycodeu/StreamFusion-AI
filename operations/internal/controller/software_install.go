@@ -16,6 +16,10 @@ import (
 	"github.com/streamfusion-ai/operations/internal/serviceinstall"
 )
 
+// One request negotiates capabilities and then checks the selected recipe.
+// Official APT planning alone can use up to 40 seconds on the target.
+const softwareInstallCheckTimeout = 50 * time.Second
+
 func (h *HTTP) softwareInstallRoute(w http.ResponseWriter, r *http.Request, s *session, path string) bool {
 	if h.commandTemplateRoute(w, r, s, path) {
 		return true
@@ -278,7 +282,7 @@ func (h *HTTP) createSoftwareInstallPlan(w http.ResponseWriter, r *http.Request,
 		h.fail(w, r, 409, "TOOL_ALREADY_INSTALLED", "该Docker工具已有安装记录，请在工具安装记录中使用或核对；原生安装可选择独立目录")
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
+	ctx, cancel := context.WithTimeout(r.Context(), softwareInstallCheckTimeout)
 	defer cancel()
 	if err = h.installTargetReady(ctx, t, in.Config, source.Source, d); err != nil {
 		code, message := installTargetError(err)
@@ -354,7 +358,7 @@ func (h *HTTP) createSoftwareInstallPlan(w http.ResponseWriter, r *http.Request,
 		}
 		p.Checks = append(p.Checks, installplan.Check{Key: check.Key, Status: status, Message: check.Message})
 	}
-	available, err := h.confirmedFailedInstallResources(ctx, t, installationResources(t.InstallRoot, p.SoftwareID, p.DirectoryName, d, in.Config))
+	available, err := h.confirmedFailedInstallResources(ctx, t, installationResources(t.InstallRoot, p.SoftwareID, p.DirectoryName, d, in.Config), d)
 	if err != nil {
 		code, message := installTargetError(err)
 		h.fail(w, r, 409, code, message)
@@ -404,6 +408,15 @@ func (h *HTTP) createSoftwareInstallPlan(w http.ResponseWriter, r *http.Request,
 	if locked.blocksInstall() {
 		h.operationBlocked(w, r, locked)
 		return
+	}
+	if d.Key == "docker" {
+		// A new Docker preview replaces this operator's earlier preview on
+		// the same host. Active jobs and other operators' plans still reserve resources.
+		if _, err = tx.Exec(`UPDATE software_install_plans SET status='SUPERSEDED'
+			WHERE actor_id=? AND target_id=? AND status='DRAFT' AND json_extract(snapshot_json,'$.definition.key')='docker'`, s.AdminID, t.ID); err != nil {
+			h.internal(w, r, err)
+			return
+		}
 	}
 	var n int
 	if err = tx.QueryRow("SELECT count(*) FROM software_install_plans WHERE target_id=? AND status='DRAFT' AND expires_at>?", t.ID, time.Now().UTC().Format(time.RFC3339)).Scan(&n); err != nil {
@@ -502,7 +515,7 @@ func (h *HTTP) submitSoftwareInstallPlan(w http.ResponseWriter, r *http.Request,
 		h.fail(w, r, 409, err.Error(), installSecretMessage(err))
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
+	ctx, cancel := context.WithTimeout(r.Context(), softwareInstallCheckTimeout)
 	defer cancel()
 	if err = h.installTargetReady(ctx, t, p.Config, p.Source.Source, p.Definition); err != nil {
 		code, message := installTargetError(err)
@@ -532,7 +545,7 @@ func (h *HTTP) submitSoftwareInstallPlan(w http.ResponseWriter, r *http.Request,
 		h.fail(w, r, 409, "INSTALL_PREFLIGHT_MISMATCH", "执行器返回的目标路径不匹配，请重新预检")
 		return
 	}
-	available, err := h.confirmedFailedInstallResources(ctx, t, installationResources(t.InstallRoot, p.SoftwareID, p.DirectoryName, p.Definition, p.Config))
+	available, err := h.confirmedFailedInstallResources(ctx, t, installationResources(t.InstallRoot, p.SoftwareID, p.DirectoryName, p.Definition, p.Config), p.Definition)
 	if err != nil {
 		code, message := installTargetError(err)
 		h.fail(w, r, 409, code, message)

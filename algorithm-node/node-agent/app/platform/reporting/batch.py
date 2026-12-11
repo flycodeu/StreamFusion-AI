@@ -22,6 +22,7 @@ from app.tasks.db import db_session
 MAX_BATCH = 32
 MAX_BYTES = 128 * 1024
 HORIZON = timedelta(hours=72)
+EVIDENCE_WAIT = timedelta(minutes=5)
 
 
 def _freeze(record: NodeEventRecord, ann: NodeEventImage | None) -> dict[str, Any] | None:
@@ -52,9 +53,16 @@ def _freeze(record: NodeEventRecord, ann: NodeEventImage | None) -> dict[str, An
         else:
             annotated = {"state": "DISABLED"}
     else:
-        if not ann or ann.storage_state in (ImageStorageState.CAPTURING, ImageStorageState.STAGED):
+        if not ann:
             return None
-        body = {"operation": "EVIDENCE_UPDATE", "eventId": record.event_id, "revision": 2}
+        waiting = ann.storage_state in (ImageStorageState.CAPTURING, ImageStorageState.STAGED)
+        if waiting and (record.acked_at or record.created_at) > datetime.now(UTC) - EVIDENCE_WAIT:
+            return None
+        body = {
+            "operation": "EVIDENCE_UPDATE",
+            "eventId": record.event_id,
+            "revision": record.result_revision,
+        }
         annotated = {"evidenceId": ref}
         if (
             ann.storage_state == ImageStorageState.VERIFIED
@@ -64,6 +72,8 @@ def _freeze(record: NodeEventRecord, ann: NodeEventImage | None) -> dict[str, An
             if ann.object_key:
                 annotated["objectKey"] = ann.object_key
         else:
+            if record.result_revision == 3:
+                return None
             known = {
                 "CAPTURE_INTERRUPTED",
                 "EVIDENCE_QUEUE_FULL",
@@ -84,6 +94,37 @@ def _freeze(record: NodeEventRecord, ann: NodeEventImage | None) -> dict[str, An
     return body
 
 
+def _queue_recovered_images(source: str, now: datetime, limit: int) -> None:
+    verified = NodeEventImage.objects.filter(
+        event_id=OuterRef("event_id"),
+        kind=ImageKind.ANNOTATED_IMAGE,
+        storage_state=ImageStorageState.VERIFIED,
+        size_bytes__range=(1, 16 * 1024 * 1024),
+        verified_at__gte=now - HORIZON,
+    )
+    missing = NodeEventRecord.objects.filter(
+        source_type="PLATFORM",
+        origin_key=source,
+        result_protocol=2,
+        result_revision=2,
+        platform_state=EventPlatformState.ACKED,
+        frozen_payload__contains='"state":"MISSING"',
+    )
+    ready = list(
+        missing.filter(Exists(verified))
+        .order_by("created_at", "event_id")
+        .values_list("event_id", flat=True)[:limit]
+    )
+    missing.filter(event_id__in=ready).update(
+        result_revision=3,
+        platform_state=EventPlatformState.PENDING_EVIDENCE,
+        frozen_payload=None,
+        retry_count=0,
+        next_retry_at=None,
+        last_error=None,
+    )
+
+
 def _due(source: str, now: datetime, limit: int, revision: int) -> list[str]:
     confirmed = ResultRunOrigin.objects.filter(
         run_id=OuterRef("run_id"), source_key=source, running_confirmed=True
@@ -98,16 +139,24 @@ def _due(source: str, now: datetime, limit: int, revision: int) -> list[str]:
         result_revision=revision,
         platform_state__in=(EventPlatformState.PENDING_SEND, EventPlatformState.PENDING_EVIDENCE),
     )
-    queue.filter(created_at__lt=now - HORIZON).update(
+    expiry = Q(created_at__lt=now - HORIZON)
+    if revision == 2:
+        expiry = Q(acked_at__lt=now - HORIZON)
+    elif revision == 3:
+        expiry = Q(~Exists(image.filter(verified_at__gte=now - HORIZON)))
+    queue.filter(expiry).update(
         platform_state=EventPlatformState.FAILED, last_error="RESULT_REPLAY_EXPIRED"
     )
+    eligible = Q(result_revision=1) | Q(frozen_payload__isnull=False) | Q(Exists(image))
+    if revision == 2:
+        eligible = eligible | Q(acked_at__lte=now - EVIDENCE_WAIT)
     due = (
         queue.filter(Exists(confirmed))
         .filter(Q(next_retry_at__isnull=True) | Q(next_retry_at__lte=now))
-        .filter(Q(result_revision=1) | Q(frozen_payload__isnull=False) | Exists(image))
+        .filter(eligible)
         .order_by("created_at", "event_id")
     )
-    if revision == 2:
+    if revision > 1:
         return list(due.values_list("event_id", flat=True)[:limit])
     recent = list(
         due.filter(result_revision=1, created_at__gte=now - timedelta(minutes=1))
@@ -136,7 +185,7 @@ def _outcome(record: NodeEventRecord, status: str, code: str, retry_after: int =
     )
     now = datetime.now(UTC)
     if status in ("ACCEPTED", "DUPLICATE"):
-        if record.result_revision == 1 and record.save_annotated_image:
+        if record.result_revision == 1 and record.evidence_ref:
             qs.update(
                 platform_state="PENDING_EVIDENCE",
                 result_revision=2,
@@ -161,7 +210,10 @@ def _outcome(record: NodeEventRecord, status: str, code: str, retry_after: int =
 def send_batch(client: PlatformClient, source: str, limit: int, revision: int) -> int:
     limit = min(MAX_BATCH, max(1, limit))
     with db_session():
-        ids = _due(source, datetime.now(UTC), limit, revision)
+        now = datetime.now(UTC)
+        if revision == 3:
+            _queue_recovered_images(source, now, limit)
+        ids = _due(source, now, limit, revision)
     records: list[NodeEventRecord] = []
     items: list[dict[str, Any]] = []
     body_bytes = 64

@@ -11,6 +11,7 @@ import {
   getImportItems,
 } from './api'
 import { parseAccessJob, parseAccessOptions } from './types'
+import { createSource } from '../../source/api/api'
 import { parseSource } from '../../source/api/types'
 import { clearIdentity, sessionState } from '../../../../session/state'
 
@@ -70,6 +71,28 @@ afterEach(() => {
 })
 
 describe('camera access HTTP and bounded safe view', () => {
+  it('reads the minimal platform source creation receipt without requiring source details', async () => {
+    const receipt = { sourceId: '9007199254740993', version: '0' }
+    const fetch = vi.fn().mockResolvedValue(response(receipt, 201))
+    vi.stubGlobal('fetch', fetch)
+
+    await expect(
+      createSource({
+        clientRequestId: '1791244800000-platform',
+        name: '海康平台',
+        adapterType: 'HIK_PLATFORM',
+        connectionCategory: 'PLATFORM',
+        enabled: true,
+        credentials: [],
+        endpoints: [],
+      }),
+    ).resolves.toEqual(receipt)
+    expect(fetch).toHaveBeenCalledWith(
+      '/api/camera-sources',
+      expect.objectContaining({ method: 'POST' }),
+    )
+  })
+
   it('uses persistent bulk task endpoints with signed scope and a stable client request', async () => {
     const bulk = {
       ...job,

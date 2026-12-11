@@ -48,13 +48,13 @@ export interface ConnectionDraft {
   sourceId: string | null
   sourceVersion: string | null
 }
-export function newConnection(): ConnectionDraft {
+export function newConnection(scheme: ConnectionDraft['scheme'] = 'http'): ConnectionDraft {
   return {
     method: 'AUTO',
     name: '',
     host: '',
-    port: 80,
-    scheme: 'http',
+    port: scheme === 'https' ? 443 : 80,
+    scheme,
     username: '',
     password: '',
     rtspPort: 554,

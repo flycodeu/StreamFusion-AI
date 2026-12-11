@@ -144,8 +144,14 @@ func (h *HTTP) internal(w http.ResponseWriter, r *http.Request, err error) {
 		h.fail(w, r, 401, "AUTH_REQUIRED", "请重新登录")
 		return
 	}
-	h.logger.Printf("traceId=%s error=STATE_OPERATION_FAILED", r.Context().Value(traceKey{}))
-	h.fail(w, r, 500, "STATE_OPERATION_FAILED", "状态操作失败，请检查控制器日志和磁盘")
+	var stateError interface{ Code() int }
+	sqliteCode := 0
+	if errors.As(err, &stateError) {
+		sqliteCode = stateError.Code()
+	}
+	h.logger.Printf("traceId=%s method=%s path=%q error=STATE_OPERATION_FAILED cause=%T sqliteCode=%d requestError=%v",
+		r.Context().Value(traceKey{}), r.Method, r.URL.Path, err, sqliteCode, r.Context().Err())
+	h.fail(w, r, 500, "STATE_OPERATION_FAILED", "控制器处理状态失败，请按请求标识查看控制器日志")
 }
 
 var errSessionRevoked = errors.New("SESSION_REVOKED")

@@ -56,7 +56,7 @@ watch(
 <template>
   <ElDrawer
     :model-value="Boolean(item)"
-    :title="`告警详情 · ${item?.taskName ?? ''}`"
+    :title="`${item?.resultKind === 'RECOGNITION' ? '识别详情' : '告警详情'} · ${item?.taskName ?? ''}`"
     size="min(760px, 95vw)"
     destroy-on-close
     @close="emit('close')"
@@ -72,7 +72,17 @@ watch(
         <ElDescriptionsItem label="触发时间">
           <span class="sf-mono">{{ item.observedAt }}</span>
         </ElDescriptionsItem>
-        <ElDescriptionsItem label="任务 / 版本">
+        <ElDescriptionsItem label="任务名称">
+          {{ item.taskName }}
+        </ElDescriptionsItem>
+        <ElDescriptionsItem label="设备 / 相机">
+          {{
+            [item.deviceName, item.cameraName]
+              .filter((v, i, arr) => Boolean(v) && arr.indexOf(v) === i)
+              .join(' / ') || '—'
+          }}
+        </ElDescriptionsItem>
+        <ElDescriptionsItem label="任务标识 / 版本">
           <span class="sf-mono">{{ item.assignmentId }} · v{{ item.taskVersion }}</span>
         </ElDescriptionsItem>
         <ElDescriptionsItem label="运行 ID">
@@ -91,6 +101,9 @@ watch(
         </ElDescriptionsItem>
         <ElDescriptionsItem label="留存 / 上报">
           {{ platformStateLabel(item.platformState) }}
+        </ElDescriptionsItem>
+        <ElDescriptionsItem v-if="item.output" label="识别内容" :span="2">
+          <pre class="result-output">{{ JSON.stringify(item.output.data, null, 2) }}</pre>
         </ElDescriptionsItem>
       </ElDescriptions>
 
@@ -199,6 +212,13 @@ watch(
 </template>
 
 <style scoped>
+.result-output {
+  max-height: 240px;
+  margin: 0;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .detail-drawer {
   display: flex;
   flex-direction: column;

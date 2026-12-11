@@ -4,6 +4,7 @@ import static com.streamfusion.platform.camera.device.service.CameraAssetRules.*
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.streamfusion.platform.algorithm.task.service.TaskCameraReferences;
 import com.streamfusion.platform.audit.pojo.dto.AuditContextDto;
 import com.streamfusion.platform.audit.service.AuditService;
 import com.streamfusion.platform.camera.device.dto.CameraCreateDto;
@@ -53,6 +54,7 @@ class CameraProfileWriteService {
     private final CameraAssetRelations relations;
     private final AuditService audit;
     private final CameraAssetAudit assetAudit;
+    private final TaskCameraReferences taskReferences;
     private final Clock clock;
 
     void validateInitialProfiles(CameraCreateDto input) {
@@ -280,6 +282,7 @@ class CameraProfileWriteService {
                             List.of(
                                     new CameraReferenceDetails.Reference(
                                             "DEFAULT_PREVIEW_PROFILE", 1))));
+        taskReferences.requireRemovable(List.of(id), pid);
         locators.delete(pid);
         requireWrite(profiles.deleteById(pid));
         record(actor, "CAMERA_PROFILE", pid, "CAMERA_PROFILE_DELETE", profile.getLabel(), context);

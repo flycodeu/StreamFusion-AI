@@ -107,6 +107,7 @@ def test_uploaded_video_deleted_on_replace_delete_and_aged_gc(
         data=json.dumps(
             {
                 "name": "Task A Updated",
+                "version": task_a.version,
                 "sourceUrl": str(path2),
                 "config": {"scenarios": [{"scenarioCode": "helmet_missing"}]},
             }
@@ -122,6 +123,7 @@ def test_uploaded_video_deleted_on_replace_delete_and_aged_gc(
         data=json.dumps(
             {
                 "name": "Task B RTSP",
+                "version": task_b.version,
                 "sourceUrl": "rtsp://192.168.1.20/stream",
                 "config": {"scenarios": [{"scenarioCode": "helmet_missing"}]},
             }

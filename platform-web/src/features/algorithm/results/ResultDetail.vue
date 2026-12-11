@@ -71,7 +71,7 @@ watch(() => props.eventId, load, { immediate: true })
         >
       </div>
       <ElDescriptions border :column="2">
-        <ElDescriptionsItem label="异常类型">{{
+        <ElDescriptionsItem :label="data.resultKind === 'RECOGNITION' ? '识别类型' : '异常类型'">{{
           resultType(data.reasonCode, data.scenarioName)
         }}</ElDescriptionsItem>
         <ElDescriptionsItem label="置信度">{{ score(data.confidence) }}</ElDescriptionsItem>
@@ -80,6 +80,9 @@ watch(() => props.eventId, load, { immediate: true })
         }}</ElDescriptionsItem>
         <ElDescriptionsItem label="相机">{{ data.cameraName }}</ElDescriptionsItem>
         <ElDescriptionsItem label="任务">{{ data.taskName }}</ElDescriptionsItem>
+        <ElDescriptionsItem v-if="data.output" label="识别内容" :span="2">
+          <JsonInspector :value="data.output.data" />
+        </ElDescriptionsItem>
       </ElDescriptions>
       <details class="advanced-info">
         <summary>高级信息</summary>

@@ -68,10 +68,7 @@ async def synchronize(settings: Settings, open_ready: asyncio.Event | None = Non
 
 
 def _fence_runtime(runtime: RuntimeClient, instance: str) -> None:
-    try:
-        runtime.fence(instance, scope="PLATFORM")
-    except RuntimeUnavailable:
-        pass
+    runtime.fence(instance, scope="PLATFORM")
 
 
 def _stop_owned_runs(runtime: RuntimeClient, instance: str) -> None:
@@ -167,6 +164,7 @@ async def _sync_loop(
             OSError,
             http.client.HTTPException,
             RejectedRequest,
+            RuntimeUnavailable,
             DatabaseError,
             ValueError,
             KeyError,

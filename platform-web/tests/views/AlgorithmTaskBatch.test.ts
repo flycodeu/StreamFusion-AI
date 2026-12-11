@@ -3,12 +3,18 @@ import { expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 import { renderer, node, nodes, text } from '../support/renderer'
 import TaskPage from '../../src/features/algorithm/tasks/TaskPage.vue'
+import { fresh } from '../../src/features/algorithm/tasks/model'
 
-const api = vi.hoisted(() => ({ tasks: vi.fn(), writer: vi.fn(), confirm: vi.fn() }))
-vi.mock('../../src/features/algorithm/tasks/api/api', () => api)
-vi.mock('../../src/features/algorithm/tasks/TaskDetailDrawer.vue', () => ({
-  default: { render: () => null },
+const api = vi.hoisted(() => ({
+  tasks: vi.fn(),
+  writer: vi.fn(),
+  confirm: vi.fn(),
+  detail: vi.fn(),
+  runs: vi.fn(),
+  versions: vi.fn(),
+  nodes: vi.fn(),
 }))
+vi.mock('../../src/features/algorithm/tasks/api/api', () => api)
 vi.mock('../../src/features/algorithm/tasks/TaskResultsDrawer.vue', () => ({
   default: { render: () => null },
 }))
@@ -28,7 +34,10 @@ vi.mock('element-plus', async () => {
     'ElAlert',
     'ElButton',
     'ElCheckbox',
+    'ElDescriptions',
+    'ElDescriptionsItem',
     'ElDialog',
+    'ElDrawer',
     'ElDropdown',
     'ElDropdownItem',
     'ElDropdownMenu',
@@ -38,8 +47,11 @@ vi.mock('element-plus', async () => {
     'ElInput',
     'ElOption',
     'ElSelect',
+    'ElSkeleton',
     'ElTable',
     'ElTableColumn',
+    'ElTabs',
+    'ElTabPane',
     'ElTag',
     'ElTooltip',
     'ElSpace',
@@ -50,12 +62,61 @@ vi.mock('element-plus', async () => {
       defineComponent({
         inheritAttrs: false,
         setup(_, { attrs, slots }) {
-          return () => h(name, attrs, slots.default?.())
+          return () => h(name, attrs, name === 'ElTableColumn' ? undefined : slots.default?.())
         },
       }),
     ]),
   )
   return { ...components, ElMessageBox: { confirm: api.confirm }, vLoading: {} }
+})
+
+it('loads diagnostics on demand and can retry them without reopening task details', async () => {
+  const task = {
+    id: '1',
+    name: '一号任务',
+    version: '1',
+    desiredState: 'STOPPED',
+    actualState: 'STOPPED',
+    publishedVersion: '1',
+    scenarios: [],
+  }
+  api.tasks.mockResolvedValue({ items: [task], total: 1 })
+  api.writer.mockReturnValue(vi.fn())
+  api.detail.mockResolvedValue({ task, draft: fresh(), scenes: [] })
+  api.runs.mockRejectedValueOnce(new Error('节点数据暂不可用')).mockResolvedValue([])
+  api.versions.mockResolvedValue([{ taskVersion: '1', configuration: {} }])
+  api.nodes.mockResolvedValue([])
+  const app = renderer.createApp(TaskPage)
+  const root = node('root')
+  const find = (type: string, label?: string) =>
+    nodes(root).find((n) => n.type === type && (!label || text(n) === label))!
+  const selectTab = async (tab: string) => {
+    ;(find('ElTabs').props['onUpdate:modelValue'] as (value: string) => void)(tab)
+    await nextTick()
+  }
+  try {
+    app.mount(root)
+    await vi.waitFor(() => expect(find('ElButton', '详情')).toBeDefined())
+    await (find('ElButton', '详情').props.onClick as () => Promise<void>)()
+    await vi.dynamicImportSettled()
+    expect(api.detail).toHaveBeenCalledExactlyOnceWith('1')
+    expect(api.runs).not.toHaveBeenCalled()
+    expect(api.versions).not.toHaveBeenCalled()
+    expect(api.nodes).not.toHaveBeenCalled()
+
+    await selectTab('advanced')
+    await vi.waitFor(() => expect(find('ElButton', '重试加载')).toBeDefined())
+    expect(find('ElTabs').props.modelValue).toBe('advanced')
+    await (find('ElButton', '重试加载').props.onClick as () => Promise<void>)()
+    expect(text(root)).toContain('发布版本 v1')
+    await selectTab('config')
+    await selectTab('advanced')
+    expect(api.runs).toHaveBeenCalledTimes(2)
+    expect(api.versions).toHaveBeenCalledTimes(2)
+    expect(api.detail).toHaveBeenCalledTimes(1)
+  } finally {
+    app.unmount()
+  }
 })
 
 it('retries only failed deletions and keeps the successful receipt', async () => {

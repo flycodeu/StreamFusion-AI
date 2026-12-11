@@ -7,7 +7,15 @@ from datetime import datetime
 from typing import Any, Literal
 from uuid import UUID
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, SecretStr, field_validator
+from pydantic import (
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    SecretStr,
+    field_validator,
+    model_validator,
+)
 
 from app.core.enums import RunState
 
@@ -30,6 +38,12 @@ class ObservationWindow(BaseModel):
         if parsed.tzinfo is None:
             raise ValueError("timestamp must include timezone offset or Z")
         return value
+
+    @model_validator(mode="after")
+    def window_order(self) -> ObservationWindow:
+        if datetime.fromisoformat(self.end) <= datetime.fromisoformat(self.start):
+            raise ValueError("observation window end must be after its start")
+        return self
 
 
 class PreviewTarget(BaseModel):

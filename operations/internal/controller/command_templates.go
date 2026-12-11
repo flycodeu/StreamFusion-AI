@@ -89,8 +89,65 @@ func (s *Store) seedBuiltinCommandTemplates() error {
 		if _, err = tx.Exec("INSERT OR IGNORE INTO command_templates(id,recipe_key,draft_json,published_json,revision,updated_at,builtin) VALUES(?,?,?,?,1,?,1)", id, key, jsonText(d), jsonText(d), Now()); err != nil {
 			return err
 		}
+		if d.Key == "docker" && !serviceinstall.IsOfficial(d) {
+			if err = repairBuiltinDockerInstall(tx, key, d); err != nil {
+				return err
+			}
+		}
 	}
 	return tx.Commit()
+}
+
+func repairBuiltinDockerInstall(tx *sql.Tx, key string, seed serviceinstall.Definition) error {
+	var script string
+	for _, step := range seed.Commands.Steps {
+		if step.ID == "DOCKER_PACKAGES_APPLY" {
+			script = step.Script
+			break
+		}
+	}
+	previous := strings.Replace(script, "-o Dir::Etc::sourcelist=/dev/null -o Dir::Etc::sourceparts=-", "--no-download", 1)
+	previous = strings.TrimRight(previous, "\n")
+	var id, draft, published string
+	var revision int64
+	if err := tx.QueryRow("SELECT id,draft_json,published_json,revision FROM command_templates WHERE recipe_key=?", key).Scan(&id, &draft, &published, &revision); err != nil {
+		return err
+	}
+	repair := func(raw string, next int64) (string, error) {
+		if raw == "" {
+			return raw, nil
+		}
+		var definition serviceinstall.Definition
+		if err := deploy.StrictJSON([]byte(raw), &definition); err != nil {
+			return raw, err
+		}
+		if !serviceinstall.IsBuiltinCommand(definition) {
+			return raw, nil
+		}
+		for index, step := range definition.Commands.Steps {
+			if step.ID == "DOCKER_PACKAGES_APPLY" && strings.TrimRight(serviceinstall.NormalizeScript(step.Script), "\n") == previous {
+				definition.Commands.Steps[index].Script = script
+				definition.Commands.Revision = next
+				return jsonText(definition), definition.ValidateCommands()
+			}
+		}
+		return raw, nil
+	}
+	newPublished, err := repair(published, revision+1)
+	if err != nil {
+		return err
+	}
+	if newPublished != published {
+		revision++
+	}
+	newDraft, err := repair(draft, revision)
+	if err != nil || (newDraft == draft && newPublished == published) {
+		return err
+	}
+	if _, err = tx.Exec("UPDATE command_templates SET draft_json=?,published_json=?,revision=?,version=version+1,updated_at=? WHERE id=?", newDraft, newPublished, revision, Now(), id); err != nil {
+		return err
+	}
+	return auditTx(tx, "SYSTEM", "DOCKER_APT_TEMPLATE_REPAIRED", id, "SUCCESS", "docker-apt-"+id)
 }
 
 func (s *Store) publishedDefinitions() ([]serviceinstall.Definition, error) {

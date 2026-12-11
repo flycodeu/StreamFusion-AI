@@ -79,6 +79,7 @@ public class HikPlatformCameraAccessAdapter implements CameraPlatformAccessAdapt
         String code = value.path("indexCode").asText();
         HikPlatformApi.requireCode(code);
         String name = value.path("name").asText();
+        if (name.isBlank()) name = value.path("regionName").asText();
         if (name.isBlank() || name.length() > 512)
             throw new CameraAdapterException("INVALID_PROTOCOL_RESPONSE");
         return new Region(code, value.path("parentIndexCode").asText(null), name);

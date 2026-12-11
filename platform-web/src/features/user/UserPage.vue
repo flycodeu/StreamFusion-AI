@@ -72,7 +72,8 @@ const resetCandidates = computed(() =>
 )
 
 let detailSequence = 0
-let optionsLoaded = false
+let pendingOptions:
+  { promise: Promise<[DepartmentOption[], RoleOption[]]>; inScope: () => boolean } | undefined
 
 function isProtectedAccount(row: UserSummary): boolean {
   return (
@@ -140,43 +141,34 @@ function resetSearch(): void {
 }
 
 function refresh(): void {
-  optionsLoaded = false
   void load()
 }
 
-async function ensureOptions(): Promise<void> {
-  if (optionsLoaded) return
-  const [options, roles] = await Promise.all([api.getDepartmentOptions(), api.getRoleOptions()])
-  departmentOptions.value = options
-  roleOptions.value = roles
-  optionsLoaded = true
+function readOptions(inScope: () => boolean) {
+  if (pendingOptions?.inScope()) return pendingOptions.promise
+  const promise = Promise.all([api.getDepartmentOptions(), api.getRoleOptions()]).finally(() => {
+    if (pendingOptions?.promise === promise) pendingOptions = undefined
+  })
+  pendingOptions = { promise, inScope }
+  return promise
 }
 
 function editSelected(): void {
-  if (singleSelected.value && canEdit(singleSelected.value)) void openEdit(singleSelected.value)
+  if (singleSelected.value && canEdit(singleSelected.value)) void openEditor(singleSelected.value)
 }
 
-async function openCreate(): Promise<void> {
+async function openEditor(row?: UserSummary): Promise<void> {
   const current = ++detailSequence
   const inScope = captureScope()
   error.value = null
   try {
-    await ensureOptions()
+    const [user, [departments, roles]] = await Promise.all([
+      row ? api.getUser(row.id) : null,
+      readOptions(inScope),
+    ])
     if (current !== detailSequence || !inScope()) return
-  } catch (cause) {
-    if (current === detailSequence && inScope()) error.value = cause
-    return
-  }
-  editorDialog.value?.openEditor(null)
-}
-
-async function openEdit(row: UserSummary): Promise<void> {
-  const current = ++detailSequence
-  const inScope = captureScope()
-  error.value = null
-  try {
-    const [user] = await Promise.all([api.getUser(row.id), ensureOptions()])
-    if (current !== detailSequence || !inScope()) return
+    departmentOptions.value = departments
+    roleOptions.value = roles
     editorDialog.value?.openEditor(user)
   } catch (cause) {
     if (current === detailSequence && inScope()) error.value = cause
@@ -233,7 +225,7 @@ onMounted(load)
     <RequestError :error="error" />
     <TablePanel :initial-loading="loading && !rows.length">
       <template #actions>
-        <ElButton type="primary" :disabled="resetting" @click="openCreate">新建用户</ElButton>
+        <ElButton type="primary" :disabled="resetting" @click="openEditor()">新建用户</ElButton>
         <ElButton
           :disabled="!resetCandidates.length || loading"
           :loading="resetting"
@@ -284,7 +276,7 @@ onMounted(load)
             <ElButton v-else-if="keyword || status !== null" @click="resetSearch"
               >重置筛选</ElButton
             >
-            <ElButton v-else type="primary" @click="openCreate">新建用户</ElButton>
+            <ElButton v-else type="primary" @click="openEditor()">新建用户</ElButton>
           </ElEmpty>
         </template>
         <ElTableColumn
@@ -353,7 +345,7 @@ onMounted(load)
                 link
                 type="primary"
                 :disabled="!canEdit(asUser(row)) || resetting"
-                @click="openEdit(asUser(row))"
+                @click="openEditor(asUser(row))"
                 >编辑</ElButton
               >
               <ElDropdown trigger="click" class="table-action-end">

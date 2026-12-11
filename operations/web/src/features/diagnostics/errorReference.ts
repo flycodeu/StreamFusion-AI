@@ -42,7 +42,7 @@ export const errorReference: ErrorReferenceEntry[] = [
   {code:"INSTALL_REQUEST_TOO_LARGE",name:"命令与参数过长",category:"软件安装",meaning:"安装命令与参数合计超过允许大小。",steps:["精简安装方案中的脚本，再重新检查安装条件。"]},
   {code:"COMMAND_ACCOUNT_REQUIRED",name:"需要安装账号",category:"软件安装",meaning:"方案包含使用普通账号执行的步骤。",steps:["选择目标服务器上用于执行此步骤的账号，再重新检查安装条件。"]},
   {code:"COMMAND_ACCOUNT_INVALID",name:"安装账号不可用",category:"软件安装",meaning:"所选账号不存在或不符合命令的执行要求。",steps:["检查目标服务器上的账号及其目录权限，再重新检查安装条件。"]},
-  {code:"NATIVE_DOWNLOAD_INTERRUPTED",name:"安装文件下载中断",category:"软件安装",meaning:"目标服务器下载安装文件时连接中断。",steps:["恢复网络后，从“软件安装”的“查看进度”继续原任务。"]},
+  {code:"NATIVE_DOWNLOAD_INTERRUPTED",name:"安装文件下载中断",category:"软件安装",meaning:"目标服务器下载时连接中断，尚未开始安装软件包。",steps:["恢复网络后，从失败记录重新安装。"]},
   {code:"SERVICE_IMAGE_INSPECT_FAILED",name:"固定镜像无法读取",category:"软件安装",meaning:"执行器未能读取目标主机上已拉取或导入的镜像信息。",steps:["查看执行日志，检查 Docker Engine 状态，并按日志中的镜像引用确认镜像是否存在。"]},
   {code:"SERVICE_IMAGE_PLATFORM_MISMATCH",name:"镜像平台不匹配",category:"软件安装",meaning:"镜像的操作系统或 CPU 架构与安装方案不符。",steps:["核对目标主机架构，选择匹配的安装方案或离线镜像包。"]},
   {code:"SERVICE_IMAGE_IDENTITY_MISMATCH",name:"固定镜像摘要核对未通过",category:"软件安装",meaning:"执行器无法确认目标主机上的镜像与方案锁定的镜像一致。",steps:["在主机的“安装准备”中检查接入组件是否需要更新。", "查看执行日志，核对安装方案的固定镜像摘要和目标主机镜像；确认后重新安装。"]},
