@@ -37,7 +37,6 @@ export interface UnifiedRow {
   runId?: string | null
   workerPid?: number | null
   previewMode?: string
-  previewRawEnabled?: boolean
   leaseUntil?: string | null
   reasonCode?: string | null
   traceId?: string | null

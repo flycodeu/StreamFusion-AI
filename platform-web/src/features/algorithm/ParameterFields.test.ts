@@ -149,7 +149,7 @@ describe('算法场景与任务页初始渲染', () => {
   it('任务页默认渲染筛选栏、卡片/列表视图切换与操作入口', async () => {
     const html = await renderWithElement(h(Tasks))
     expect(html).toContain('新增任务')
-    expect(html).toContain('检测结果')
+    expect(html).toContain('全部结果')
     expect(html).toContain('卡片')
     expect(html).toContain('列表')
     expect(html).toContain('运行状态')
@@ -317,7 +317,7 @@ describe('算法场景与任务页初始渲染', () => {
     expect(editorHtml).toContain('正式运行')
     expect(editorHtml).not.toMatch(/确认并启动|未选相机|视频画质|切换相机|请从上方选择/)
     expect(editorHtml).toContain('检测时间与频率')
-    expect(editorHtml).toContain('取证与运行设置')
+    expect(editorHtml).toContain('运行与取证')
     expect(editorHtml).not.toContain('请先选择要检测的相机')
     expect(editorHtml).not.toContain('绘制工具')
     const unpublished = {
@@ -351,10 +351,9 @@ describe('算法场景与任务页初始渲染', () => {
       h(EvidenceFields, { modelValue: fresh().evidence }),
     )
     expect(evidenceHtml).toContain('保存原图')
-    expect(evidenceHtml).toContain('告警录像已关闭')
-    expect(evidenceHtml).toContain('告警前录像（秒）')
-    expect(evidenceHtml).toContain('告警后录像（秒）')
-    expect(evidenceHtml).toContain('0～300 秒')
+    expect(evidenceHtml).toContain('aria-label="告警录像"')
+    expect(evidenceHtml).not.toContain('告警前（秒）')
+    expect(evidenceHtml).not.toContain('告警后（秒）')
     expect(evidenceHtml).not.toContain('当前仅上报检测事件')
   })
 
@@ -375,10 +374,10 @@ describe('算法场景与任务页初始渲染', () => {
     expect(legacy).toContain('取帧超时（秒）')
     expect(legacy).not.toContain('单次时长（秒）')
     const evidence = await renderWithElement(h(EvidenceFields, { modelValue: draft.evidence }))
-    expect(evidence).toContain('告警前 2 秒、告警后 7 秒')
-    expect(evidence).toContain('点位须单独授权')
-    expect(evidence).toContain('已触发的后录可继续')
-    expect(evidence).toContain('el-input-number')
+    expect(evidence).toContain('告警前（秒）')
+    expect(evidence).toContain('告警后（秒）')
+    expect(evidence).toMatch(/aria-checked="true"[^>]*aria-label="告警录像"/)
+    expect(evidence).not.toContain('已触发的后录可继续')
     expect(draft).toEqual(saved)
   })
 

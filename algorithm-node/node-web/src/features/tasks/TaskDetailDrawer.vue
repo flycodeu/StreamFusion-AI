@@ -15,6 +15,8 @@ defineProps<{
   metricsStale: boolean
   notice?: QueueNotice | null
   canPreview: boolean
+  canRemove: boolean
+  busy: boolean
   subscriptions: Subscription[]
 }>()
 
@@ -23,6 +25,7 @@ const router = useRouter()
 const emit = defineEmits<{
   close: []
   openPreview: [row: UnifiedRow]
+  remove: [row: UnifiedRow]
 }>()
 </script>
 
@@ -65,7 +68,7 @@ const emit = defineEmits<{
 
       <div v-if="canPreview">
         <ElButton size="small" type="primary" :icon="VideoPlay" @click="emit('openPreview', row)">
-          实时预览
+          预览
         </ElButton>
       </div>
 
@@ -123,6 +126,9 @@ const emit = defineEmits<{
         </div>
       </details>
     </div>
+    <template v-if="row && canRemove" #footer>
+      <ElButton type="danger" link :disabled="busy" @click="emit('remove', row)">删除任务</ElButton>
+    </template>
   </ElDrawer>
 </template>
 

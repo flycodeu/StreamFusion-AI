@@ -115,18 +115,17 @@ const emit = defineEmits<{
     </section>
 
     <section class="panel-card">
-      <h4 class="panel-card__title">证据留存</h4>
+      <h4 class="panel-card__title">图片留存</h4>
       <div class="evidence-toggles">
         <div class="toggle-item">
-          <span class="toggle-item__label">保存标注图</span>
-          <ElSwitch :model-value="true" disabled />
+          <span class="toggle-item__label">标注图自动保存</span>
         </div>
         <div class="toggle-item">
           <span class="toggle-item__label">保存原图</span>
           <ElSwitch v-model="config.evidence.saveRawImage" />
         </div>
       </div>
-      <small>{{ recordingHint(config.evidence) }}</small>
+      <small v-if="recordingHint(config.evidence)">{{ recordingHint(config.evidence) }}</small>
     </section>
   </div>
 </template>

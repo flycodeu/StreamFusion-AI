@@ -1718,7 +1718,7 @@ describe('camera management interaction boundaries', () => {
     expect(field(dialog, '视频分组', 'ElTreeSelect').props['show-checkbox']).toBeUndefined()
     await setField(dialog, '相机名称', '设备档案')
     await setField(root, '设备IP', '192.0.2.20')
-    await click(root, '直接保存资料')
+    await click(root, '仅保存资料')
     expect(api.createCameraDevice.mock.calls[0]![0]).toEqual({
       clientRequestId: expect.any(String),
       localName: '设备档案',
@@ -1740,7 +1740,7 @@ describe('camera management interaction boundaries', () => {
   it('saves a name-only device or an addressed device using its current connection fields', async () => {
     const root = await mount(CreateDialog, { adding: true })
     await setField(root, '相机名称', '北门录像机')
-    await click(root, '直接保存资料')
+    await click(root, '仅保存资料')
     expect(api.createCameraDevice.mock.calls[0]![0]).toEqual({
       clientRequestId: expect.any(String),
       localName: '北门录像机',
@@ -1755,7 +1755,7 @@ describe('camera management interaction boundaries', () => {
     await setField(second, '用户名', 'operator')
     await setField(second, '密码', 'fixture')
     await setField(second, '视频端口', 8554, 'ElInputNumber')
-    await click(second, '直接保存资料')
+    await click(second, '仅保存资料')
     expect(api.createCameraDevice.mock.lastCall![0]).toMatchObject({
       localName: '192.0.2.41',
       firstChannel: {
@@ -1780,20 +1780,20 @@ describe('camera management interaction boundaries', () => {
     const dialog = nodes(root).find((n) => n.type === 'ElDialog')
     const continueCheckbox = () =>
       nodes(root).find((n) => n.type === 'ElCheckbox' && text(n) === '保存后继续录入下一台')!
-    await click(root, '连接并读取信息')
+    await click(root, '读取通道')
     expect(nodes(root).find((n) => n.props.label === '设备IP')?.props.error).toContain('请填写')
     ;(continueCheckbox().props['onUpdate:modelValue'] as (value: boolean) => void)(true)
     await nextTick()
-    await click(root, '直接保存资料')
+    await click(root, '仅保存资料')
     expect(nodes(root).find((n) => n.props.label === '相机名称')?.props.error).toContain('相机名称')
     expect(text(root)).not.toContain('排查信息')
     expect(api.createCameraDevice).not.toHaveBeenCalled()
     await setField(root, '设备IP', '192.0.2.31')
     await setField(root, '用户名', 'operator')
-    await click(root, '直接保存资料')
+    await click(root, '仅保存资料')
     expect(nodes(root).find((n) => n.props.label === '密码')?.props.error).toContain('密码')
     await setField(root, '密码', 'temporary')
-    await click(root, '直接保存资料')
+    await click(root, '仅保存资料')
     await settle()
     expect(changed).toHaveBeenCalledOnce()
     expect(api.createCameraDevice).toHaveBeenCalledOnce()
@@ -1804,7 +1804,7 @@ describe('camera management interaction boundaries', () => {
     ;(continueCheckbox().props['onUpdate:modelValue'] as (value: boolean) => void)(false)
     await nextTick()
     await setField(root, '相机名称', '下一台')
-    await click(root, '直接保存资料')
+    await click(root, '仅保存资料')
     const [first, second] = api.createCameraDevice.mock.calls
     expect(first![0].clientRequestId).not.toBe(second![0].clientRequestId)
     expect(second![0]).not.toHaveProperty('firstChannel')
@@ -1832,7 +1832,7 @@ describe('camera management interaction boundaries', () => {
     )!
     ;(continueCheck.props['onUpdate:modelValue'] as (value: boolean) => void)(true)
     await nextTick()
-    await click(root, '直接保存资料')
+    await click(root, '仅保存资料')
     await settle()
     expect(changed).not.toHaveBeenCalled()
     await click(root, '下一步：确认影响')
@@ -1859,18 +1859,18 @@ describe('camera management interaction boundaries', () => {
       diagnostic: { reasonCode: 'NETWORK_UNREACHABLE', actionHint: '检查设备网络' },
     })
     const root = await mount(CreateDialog, { adding: true })
-    expect(text(root)).toContain('直接保存资料不会检查画面')
-    expect(button(root, '连接并读取信息').props.type).toBe('primary')
-    expect(button(root, '直接保存资料').props.type).not.toBe('primary')
+    expect(text(root)).not.toContain('直接保存资料不会检查画面')
+    expect(button(root, '读取通道').props.type).toBe('primary')
+    expect(button(root, '仅保存资料').props.type).not.toBe('primary')
     await setField(root, '设备IP', '192.0.2.7')
     await setField(root, '用户名', 'operator')
     await setField(root, '密码', 'fixture')
-    await click(root, '连接并读取信息')
+    await click(root, '读取通道')
     await settle()
-    expect(button(root, '直接保存资料').props.disabled).toBe(false)
+    expect(button(root, '仅保存资料').props.disabled).toBe(false)
     expect(text(root)).toContain('检查设备网络')
     expect(field(root, '密码').props.modelValue).toBe('fixture')
-    await click(root, '直接保存资料')
+    await click(root, '仅保存资料')
     expect(api.createCameraDevice.mock.lastCall![0].firstChannel.connection).toMatchObject({
       host: '192.0.2.7',
       username: 'operator',
@@ -1907,7 +1907,7 @@ describe('camera management interaction boundaries', () => {
     expect(field(dialog, '视频分组', 'ElTreeSelect').props['show-checkbox']).toBeUndefined()
     await setField(dialog, '相机名称', '仓库相机')
     await setField(root, '设备IP', '192.0.2.20')
-    const saving = click(root, '直接保存资料')
+    const saving = click(root, '仅保存资料')
     await nextTick()
     const dismiss = dialog.props['before-close'] as () => Promise<void>
     expect(accessMethod(dialog, '按 IP 添加').props.disabled).toBe(true)
@@ -1960,14 +1960,14 @@ describe('camera management interaction boundaries', () => {
     expect(field(root, '管理端口', 'ElInputNumber').props.modelValue).toBe(8443)
     await setField(root, '用户名', 'operator')
     await setField(root, '密码', 'first')
-    await click(root, '连接并读取信息')
-    expect(button(root, '直接保存资料')).toBeDefined()
+    await click(root, '读取通道')
+    expect(button(root, '仅保存资料')).toBeDefined()
     expect(api.importCandidates).not.toHaveBeenCalled()
     expect(field(root, '设备IP').props.modelValue).toBe('192.0.2.2')
     expect(field(root, '密码').props.modelValue).toBe('')
     await setField(root, '用户名', 'operator')
     await setField(root, '密码', 'second')
-    await click(root, '连接并读取信息')
+    await click(root, '读取通道')
     expect(api.createAccessJob.mock.calls[1]![0].connection.password).toBe('second')
   })
   it('resets device pagination when the user changes the page size', async () => {
@@ -2012,12 +2012,12 @@ describe('camera management interaction boundaries', () => {
     await setField(root, '设备IP', '192.0.2.20')
     await setField(root, '用户名', 'operator')
     await setField(root, '密码', 'example-only')
-    await click(root, '直接保存资料')
+    await click(root, '仅保存资料')
     expect(text(root)).toContain('暂时无法保存设备资料')
     expect(api.createCameraDevice).not.toHaveBeenCalled()
     await setField(root, '用户名', '')
     await setField(root, '密码', '')
-    await click(root, '直接保存资料')
+    await click(root, '仅保存资料')
     expect(api.createCameraDevice).not.toHaveBeenCalled()
     expect(api.createAccessJob).not.toHaveBeenCalled()
   })
@@ -2033,10 +2033,10 @@ describe('camera management interaction boundaries', () => {
     await setField(root, '相机名称', '待归档档案')
     await setField(root, '设备IP', '192.0.2.20')
     await setField(root, '视频分组', '30', 'ElTreeSelect')
-    await click(root, '直接保存资料')
+    await click(root, '仅保存资料')
     await settle()
     expect(nodes(root).filter((item) => item.type === 'ElDialog')).toHaveLength(1)
-    expect(button(root, '直接保存资料')).toBeUndefined()
+    expect(button(root, '仅保存资料')).toBeUndefined()
     expect(api.createCameraDevice).toHaveBeenCalledOnce()
     await click(root, '取消')
     await click(root, '完成')
@@ -2128,11 +2128,11 @@ describe('camera management interaction boundaries', () => {
     const root = await mount(CreateDialog, { adding: true })
     await setField(root, '相机名称', '档案')
     await setField(root, '设备IP', 'bad-host')
-    await click(root, '直接保存资料')
+    await click(root, '仅保存资料')
     await click(root, '继续上次保存')
     expect(api.createCameraDevice.mock.calls[1]).toEqual(api.createCameraDevice.mock.calls[0])
     await setField(root, '设备IP', '192.0.2.20')
-    await click(root, '直接保存资料')
+    await click(root, '仅保存资料')
     expect(api.createCameraDevice.mock.calls[2]![0].clientRequestId).not.toBe(
       api.createCameraDevice.mock.calls[0]![0].clientRequestId,
     )
@@ -2347,7 +2347,7 @@ describe('camera management interaction boundaries', () => {
     expect(field(root, '密码').props.modelValue).toBe('')
     await setField(root, '用户名', 'operator')
     await setField(root, '密码', 'fixture')
-    await click(root, '连接并读取信息')
+    await click(root, '读取通道')
     expect(api.createScanJob).toHaveBeenCalledOnce()
     expect(api.createScanJob.mock.calls[0]![0]).toMatchObject({
       startAddress: '192.0.2.0',
@@ -2427,7 +2427,7 @@ describe('camera management interaction boundaries', () => {
     expect(text(root)).not.toContain('读取主动接入配置')
     expect(text(root)).not.toContain('高级设置')
     await select('按 IP 添加')
-    expect(button(root, '直接保存资料')).toBeDefined()
+    expect(button(root, '仅保存资料')).toBeDefined()
     expect(field(dialog, '设备IP')).toBeDefined()
     await select('使用视频流地址')
     expect(accessMethod(dialog, '登记主动接入设备')).toBeUndefined()

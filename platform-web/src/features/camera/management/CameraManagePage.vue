@@ -505,6 +505,7 @@ onMounted(() => {
           :rows="rows"
           :loading="loading"
           :can-manage="canManage"
+          :deleting="deviceDeleting"
           :can-preview="Boolean(previewPath)"
           @preview="openPreview"
           @detail="selectedDevice = $event"

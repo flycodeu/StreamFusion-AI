@@ -52,9 +52,6 @@ vi.mock('element-plus', async () => {
     'ElDescriptionsItem',
     'ElDialog',
     'ElDrawer',
-    'ElDropdown',
-    'ElDropdownItem',
-    'ElDropdownMenu',
     'ElEmpty',
     'ElFormItem',
     'ElIcon',
@@ -96,7 +93,7 @@ vi.mock('element-plus', async () => {
   }
 })
 
-it('任务行保留当前动作和详情，更多菜单可编辑、预览、查看结果或删除', async () => {
+it('任务行直接提供停止、编辑、预览和结果', () => {
   const task = {
     id: '9',
     name: '入口',
@@ -114,36 +111,32 @@ it('任务行保留当前动作和详情，更多菜单可编辑、预览、查�
     onPreview: vi.fn(),
     onEdit: vi.fn(),
     onResults: vi.fn(),
-    onRemove: vi.fn(),
-    onInspect: vi.fn(),
     onToggleRun: vi.fn(),
   }
   const app = renderer.createApp(TaskRowActions, {
     task,
     busy: false,
-    previewLabel: '检测预览',
+    canPreview: true,
     ...handlers,
   })
   const root = node('root')
   try {
     app.mount(root)
-    const click = (type: string, label: string) => {
-      const item = nodes(root).find((n) => n.type === type && text(n).trim() === label)!
+    const click = (label: string) => {
+      const item = nodes(root).find((n) => n.type === 'ElButton' && text(n).trim() === label)!
       ;(item.props.onClick as () => void)()
     }
-    click('ElButton', '停止')
+    click('停止')
     expect(handlers.onToggleRun).toHaveBeenCalledWith('stop')
-    click('ElButton', '详情')
-    expect(handlers.onInspect).toHaveBeenCalledOnce()
     for (const [label, handler] of [
       ['编辑', handlers.onEdit],
-      ['检测预览', handlers.onPreview],
-      ['检测结果', handlers.onResults],
-      ['删除任务', handlers.onRemove],
+      ['预览', handlers.onPreview],
+      ['结果', handlers.onResults],
     ] as const) {
-      click('ElDropdownItem', label)
+      click(label)
       expect(handler).toHaveBeenCalledOnce()
     }
+    expect(text(root)).toBe('停止编辑预览结果')
   } finally {
     app.unmount()
   }
@@ -209,8 +202,8 @@ it('loads diagnostics on demand and can retry them without reopening task detail
   }
   try {
     app.mount(root)
-    await vi.waitFor(() => expect(find('ElButton', '详情')).toBeDefined())
-    await (find('ElButton', '详情').props.onClick as () => Promise<void>)()
+    await vi.waitFor(() => expect(find('button', '一号任务')).toBeDefined())
+    await (find('button', '一号任务').props.onClick as () => Promise<void>)()
     await vi.dynamicImportSettled()
     expect(api.detail).toHaveBeenCalledExactlyOnceWith('1')
     expect(text(root)).toContain('已发布设置')
@@ -313,8 +306,9 @@ it('启动响应中断后只查询状态，明确说明未开始的原因和草�
     nodes(root).find((n) => n.type === 'ElButton' && text(n).trim() === label)
   try {
     app.mount(root)
-    await vi.waitFor(() => expect(text(root)).toContain('启动已发布设置'))
-    await (button('启动已发布设置')!.props.onClick as () => Promise<void>)()
+    await vi.waitFor(() => expect(button('启动')).toBeDefined())
+    expect(button('启动')!.props.title).toContain('使用上次发布的配置启动')
+    await (button('启动')!.props.onClick as () => Promise<void>)()
     await vi.waitFor(() => expect(text(root)).toContain('暂时无法确认这次启动结果'))
     expect(text(root)).not.toContain('草稿已保存')
     await (button('查看任务状态')!.props.onClick as () => Promise<void>)()
@@ -323,7 +317,7 @@ it('启动响应中断后只查询状态，明确说明未开始的原因和草�
     expect(text(root)).toContain('已请求启动')
     expect(text(root)).toContain('检测尚未开始')
     expect(text(root)).toMatch(/正式运行试运行\s*有差异/)
-    expect(button('查看场景')).toBeDefined()
+    expect(button('编辑')).toBeDefined()
     expect(text(root)).toContain('新设置尚未确认生效')
     expect(text(root)).toContain('无法比较')
     expect(text(root)).not.toContain('任务名称')
@@ -342,7 +336,7 @@ it('启动响应中断后只查询状态，明确说明未开始的原因和草�
   }
 })
 
-it('未发布的任务在卡片与详情保持草稿状态，不能启动已发布设置', async () => {
+it('任务草稿可直接编辑，卡片和详情都没有启动按钮', async () => {
   const task = {
     id: '4',
     name: '新任务',
@@ -360,7 +354,7 @@ it('未发布的任务在卡片与详情保持草稿状态，不能启动已发�
   try {
     app.mount(root)
     await vi.waitFor(() => expect(text(root)).toContain('草稿，尚未启动'))
-    const open = nodes(root).find((n) => n.type === 'ElButton' && text(n).trim() === '详情')!
+    const open = nodes(root).find((n) => n.props['aria-label'] === '新任务 · 任务详情')!
     await (open.props.onClick as () => Promise<void>)()
     await vi.dynamicImportSettled()
     const drawer = nodes(root).find((n) => n.type === 'ElDrawer')!
@@ -369,6 +363,11 @@ it('未发布的任务在卡片与详情保持草稿状态，不能启动已发�
     expect(text(drawer)).not.toContain('已停止')
     expect(text(drawer)).not.toContain('无法比较')
     expect(text(drawer)).toContain('草稿设置明细')
+    const buttons = nodes(root).filter((n) => n.type === 'ElButton')
+    expect(buttons.filter((n) => text(n).trim() === '编辑')).toHaveLength(2)
+    expect(buttons.filter((n) => text(n).trim() === '删除任务')).toHaveLength(1)
+    expect(buttons.some((n) => text(n).trim() === '启动')).toBe(false)
+    expect(buttons.some((n) => text(n).trim() === '预览')).toBe(false)
   } finally {
     app.unmount()
   }

@@ -1,6 +1,13 @@
 <!-- Single live-preview tile rendering WebRTC video, overlays, error recovery, and controls. -->
 <script setup lang="ts">
-import { Close, Headset, MoreFilled, MuteNotification, VideoPlay } from '@element-plus/icons-vue'
+import {
+  Close,
+  FullScreen,
+  Headset,
+  MoreFilled,
+  MuteNotification,
+  VideoPlay,
+} from '@element-plus/icons-vue'
 import { ElButton } from 'element-plus'
 import type { PreviewStats } from '../../api/types'
 import { defaultPlaybackProfile, usageLabels } from '../../model'
@@ -10,7 +17,6 @@ const props = defineProps<{
   slotData: PreviewSlot
   index: number
   selected: boolean
-  guide: boolean
   maximized: boolean
   lead: boolean
   dense: boolean
@@ -163,10 +169,6 @@ function rateDetails(stats: PreviewStats | null) {
     </div>
     <div v-if="!slotData.channel && !slotData.player" class="tile-empty">
       <VideoPlay /><span>{{ index + 1 }}</span>
-      <template v-if="guide">
-        <p class="guide-wide">展开左侧相机，点选要看的画面</p>
-        <p class="guide-narrow">打开下方“相机列表”，点选要看的画面</p>
-      </template>
     </div>
     <button
       v-if="slotData.channel && slotData.state === 'PLAYING'"
@@ -180,6 +182,18 @@ function rateDetails(stats: PreviewStats | null) {
       @dblclick.stop
     >
       <MuteNotification v-if="slotData.muted" /><Headset v-else />
+    </button>
+    <button
+      v-if="slotData.channel && !maximized && !dense"
+      class="tile-enlarge"
+      type="button"
+      aria-label="放大画面"
+      title="放大画面"
+      :disabled="openingView"
+      @click.stop="emit('toggleMaximize')"
+      @dblclick.stop
+    >
+      <FullScreen />
     </button>
     <button
       v-if="slotData.channel && maximized"

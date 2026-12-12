@@ -262,9 +262,7 @@ onMounted(load)
             <ElFormItem v-if="canSetRecording" label="允许告警录像">
               <div class="recording-setting">
                 <ElSwitch v-model="form.recordingAllowed" aria-label="允许告警录像" />
-                <span
-                  >仅对已配置录像的告警任务生效。关闭后，相关任务在授权更新或租约到期时停止。</span
-                >
+                <span>撤销授权会停止依赖录像的任务。</span>
               </div>
             </ElFormItem>
           </ElForm>

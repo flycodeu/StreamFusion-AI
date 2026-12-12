@@ -44,7 +44,7 @@ it('只在实际运行时显示运行中，等待原因按场景解释', () => {
   expect(taskListStatus({ ...task, reason: 'SOURCE_UNAVAILABLE' })).toBe('相机画面不可用')
   const denied = { ...task, reason: 'RECORDING_NOT_AUTHORIZED' }
   expect(taskListStatus(denied)).toBe('点位未授权录像')
-  expect(taskHint(denied)).toContain('前后录像时长设为 0 秒')
+  expect(taskHint(denied)).toContain('关闭相关告警录像')
   expect(taskListStatus({ ...task, reason: 'UNKNOWN' })).toBe('检测尚未开始')
   expect(taskListStatus({ ...task, actualState: 'RUNNING' })).toBe('运行中')
   expect(taskHint({ ...task, reason: 'SCENARIO_DISABLED' })).toContain('更换可用场景')

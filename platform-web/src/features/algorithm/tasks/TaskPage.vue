@@ -117,8 +117,8 @@ function canLivePreview(row: Task) {
   )
 }
 
-function previewLabel(row: Task) {
-  return canLivePreview(row) ? '检测预览' : previewPath.value ? '原始预览' : undefined
+function canPreview(row: Task) {
+  return canLivePreview(row) || Boolean(previewPath.value)
 }
 
 function openTaskPreview(row: Task) {
@@ -199,11 +199,11 @@ function refresh() {
 }
 
 function openCameraPreview(task: Task) {
-  if (previewPath.value)
-    void router.push({
-      path: previewPath.value,
-      query: { mode: 'device', channelId: task.cameraId, profileId: task.streamProfileId },
-    })
+  if (!previewPath.value) return
+  void router.push({
+    path: previewPath.value,
+    query: { mode: 'device', channelId: task.cameraId, profileId: task.streamProfileId },
+  })
 }
 
 function clearList() {
@@ -612,7 +612,7 @@ onBeforeUnmount(() => {
       >
         <template #actions>
           <ElButton type="primary" :icon="Plus" @click="openEditor()">新增任务</ElButton>
-          <ElButton :icon="Document" @click="openResults()">检测结果</ElButton>
+          <ElButton :icon="Document" @click="openResults()">全部结果</ElButton>
           <span v-if="total > 0" class="sf-count-pill">共 {{ total }} 个任务</span>
           <span v-if="runningCount !== null" class="table-secondary"
             >运行中 {{ runningCount }} 个</span
@@ -737,6 +737,8 @@ onBeforeUnmount(() => {
                       type="button"
                       class="task-card__title"
                       :title="row.name"
+                      :aria-label="`${row.name} · 任务详情`"
+                      :disabled="busy"
                       @click="inspect(row)"
                     >
                       {{ row.name }}
@@ -811,13 +813,11 @@ onBeforeUnmount(() => {
                 <TaskRowActions
                   :task="row"
                   :busy="busy"
-                  :preview-label="previewLabel(row)"
+                  :can-preview="canPreview(row)"
                   @toggle-run="act(row, $event)"
-                  @inspect="inspect(row)"
                   @edit="openEditor(row)"
                   @results="openResults(row)"
                   @preview="openTaskPreview(row)"
-                  @remove="act(row, 'delete')"
                 />
               </footer>
             </article>
@@ -865,6 +865,8 @@ onBeforeUnmount(() => {
                     type="button"
                     class="task-name-cell__link"
                     :title="row.name"
+                    :aria-label="`${row.name} · 任务详情`"
+                    :disabled="busy"
                     @click="inspect(row as Task)"
                   >
                     {{ row.name }}
@@ -936,18 +938,16 @@ onBeforeUnmount(() => {
             </template>
           </ElTableColumn>
 
-          <ElTableColumn label="操作" width="205" :resizable="false">
+          <ElTableColumn label="操作" width="205" fixed="right" :resizable="false">
             <template #default="{ row }"
               ><TaskRowActions
                 :task="row as Task"
                 :busy="busy"
-                :preview-label="previewLabel(row as Task)"
+                :can-preview="canPreview(row as Task)"
                 @toggle-run="act(row as Task, $event)"
-                @inspect="inspect(row as Task)"
                 @edit="openEditor(row as Task)"
                 @results="openResults(row as Task)"
                 @preview="openTaskPreview(row as Task)"
-                @remove="act(row as Task, 'delete')"
               />
             </template>
           </ElTableColumn>
@@ -996,7 +996,7 @@ onBeforeUnmount(() => {
       v-model="detailOpen"
       :info="detailInfo"
       :loading="busy"
-      :preview-label="detailInfo && previewLabel(detailInfo.task)"
+      :can-preview="detailInfo && canPreview(detailInfo.task)"
       :error="error ?? detailRefreshError"
       :uncertain-advice="
         uncertain?.advice ??
@@ -1307,7 +1307,7 @@ onBeforeUnmount(() => {
   padding: 0;
   border: 0;
   background: transparent;
-  color: var(--sf-text-primary);
+  color: var(--sf-primary);
   font-size: 15px;
   font-weight: 600;
   text-align: left;
@@ -1317,8 +1317,9 @@ onBeforeUnmount(() => {
   cursor: pointer;
 }
 
-.task-card__title:hover {
-  color: var(--sf-primary);
+.task-card__title:hover:not(:disabled),
+.task-card__title:focus-visible {
+  text-decoration: underline;
 }
 
 .task-card__camera {
@@ -1471,6 +1472,14 @@ onBeforeUnmount(() => {
   border: 1px solid var(--sf-border);
   border-radius: var(--sf-radius-md);
   overflow: hidden;
+}
+
+@media (681px <= width <= 1024px) {
+  /* Keep task actions visible when the other columns need horizontal scrolling. */
+  .tasks-table
+    :deep(:is(.el-table__header-wrapper, .el-table__body-wrapper) .el-table-fixed-column--right) {
+    position: sticky !important;
+  }
 }
 
 .task-name-cell {

@@ -5,9 +5,6 @@ import {
   ElAlert,
   ElButton,
   ElDialog,
-  ElDropdown,
-  ElDropdownItem,
-  ElDropdownMenu,
   ElEmpty,
   ElMessage,
   ElMessageBox,
@@ -86,7 +83,6 @@ const allRows = computed<UnifiedRow[]>(() => {
     runId: t.runId,
     workerPid: t.workerPid,
     previewMode: t.previewMode,
-    previewRawEnabled: t.previewRawEnabled,
     reasonCode: t.reasonCode,
     traceId: t.traceId,
     digestShort: t.digestShort,
@@ -107,7 +103,6 @@ const allRows = computed<UnifiedRow[]>(() => {
     runId: p.runId,
     workerPid: p.workerPid,
     previewMode: p.previewMode,
-    previewRawEnabled: p.previewRawEnabled,
     leaseUntil: p.leaseUntil,
     reasonCode: p.reasonCode,
     traceId: p.traceId,
@@ -123,8 +118,8 @@ const rows = computed(() => allRows.value
   .filter((r) => !modelFilter.value || r.models.some((s) => s.model.modelCode === modelFilter.value)),
 )
 const actionsWidth = computed(() => {
-  if (isAdmin.value && rows.value.some((row) => row.origin === 'LOCAL')) return 214
-  return rows.value.some(canLivePreview) ? 136 : 80
+  if (isAdmin.value && rows.value.some((row) => row.origin === 'LOCAL')) return 154
+  return 76
 })
 
 function clearFilters(): void {
@@ -201,9 +196,6 @@ function openLivePreview(row: UnifiedRow): void {
     taskId: row.taskId,
     name: row.name,
     runId: row.runId,
-    origin: row.origin,
-    previewMode: row.previewMode,
-    previewRawEnabled: row.previewRawEnabled,
   }
   livePreviewVisible.value = true
 }
@@ -365,7 +357,12 @@ onUnmounted(() => clearInterval(timer))
         </template>
         <ElTableColumn label="任务与来源" min-width="172">
           <template #default="{ row }">
-            <div class="task-name">{{ row.name }}</div>
+            <button
+              type="button"
+              class="task-name"
+              :aria-label="`${row.name} · 任务详情`"
+              @click="selected = row as UnifiedRow"
+            >{{ row.name }}</button>
             <div class="run-sub">{{ row.origin === 'LOCAL' ? '本地任务' : '平台下发' }}</div>
           </template>
         </ElTableColumn>
@@ -393,7 +390,7 @@ onUnmounted(() => clearInterval(timer))
           <template #default="{ row }">
             <div class="task-actions">
               <ElButton v-if="canLivePreview(row as UnifiedRow)" link type="primary" @click="openLivePreview(row as UnifiedRow)">
-                实时预览
+                预览
               </ElButton>
               <ElButton
                 v-if="row.origin === 'LOCAL' && isAdmin"
@@ -405,16 +402,14 @@ onUnmounted(() => clearInterval(timer))
               >
                 {{ row.desiredState === 'RUNNING' ? '停止' : '启动' }}
               </ElButton>
-              <ElButton link type="primary" @click="selected = row as UnifiedRow">详情</ElButton>
-              <ElDropdown v-if="row.origin === 'LOCAL' && isAdmin" trigger="click">
-                <ElButton link type="primary" :disabled="Boolean(busyKey)">更多</ElButton>
-                <template #dropdown>
-                  <ElDropdownMenu>
-                    <ElDropdownItem @click="openEdit(row as UnifiedRow)">编辑</ElDropdownItem>
-                    <ElDropdownItem @click="removeTask(row as UnifiedRow)">删除</ElDropdownItem>
-                  </ElDropdownMenu>
-                </template>
-              </ElDropdown>
+              <ElButton
+                v-if="row.origin === 'LOCAL' && isAdmin"
+                link
+                type="primary"
+                :disabled="Boolean(busyKey)"
+                @click="openEdit(row as UnifiedRow)"
+              >编辑</ElButton>
+              <span v-else-if="!canLivePreview(row as UnifiedRow)" class="run-sub">—</span>
             </div>
           </template>
         </ElTableColumn>
@@ -447,8 +442,11 @@ onUnmounted(() => clearInterval(timer))
       :notice="selectedNotice"
       :subscriptions="selected ? modelsFor(selected) : []"
       :can-preview="Boolean(selected && canLivePreview(selected))"
+      :can-remove="Boolean(isAdmin && selected?.origin === 'LOCAL')"
+      :busy="Boolean(busyKey)"
       @close="selected = null"
       @open-preview="openLivePreview"
+      @remove="removeTask"
     />
   </div>
 </template>
@@ -458,7 +456,17 @@ onUnmounted(() => clearInterval(timer))
 .run-stats span { font-size: 13px; }
 .run-stats b { font-size: 17px; padding-left: 4px; }
 .issue, .run-sub.issue { color: var(--el-color-warning-dark-2); }
-.task-name { font-weight: 600; overflow-wrap: anywhere; }
+.task-name {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--el-color-primary);
+  font-weight: 600;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.task-name:hover { text-decoration: underline; }
 .task-actions { display: flex; align-items: center; justify-content: center; gap: 10px; flex-wrap: wrap; }
 .task-actions :deep(.el-button) { margin: 0; padding: 3px 0; }
 .run-state-cell {

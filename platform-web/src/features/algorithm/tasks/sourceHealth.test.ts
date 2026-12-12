@@ -144,7 +144,7 @@ it('前台批量轮询，抽屉只更新当前任务，后台暂停并保留运�
     await vi.advanceTimersByTimeAsync(6000)
     expect(api.tasks).toHaveBeenCalledTimes(2)
     doc.hidden = false
-    const inspect = nodes(root).find((n) => n.type === 'ElButton' && text(n) === '详情')!
+    const inspect = nodes(root).find((n) => n.props['aria-label'] === '东门检测 · 任务详情')!
     ;(inspect.props.onClick as () => void)()
     await vi.advanceTimersByTimeAsync(0)
     await vi.dynamicImportSettled()

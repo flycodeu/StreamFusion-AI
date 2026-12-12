@@ -54,7 +54,9 @@ watch(() => props.eventId, load, { immediate: true })
       </div>
       <div class="result-context">
         <span>{{ data.cameraName }}</span>
+        <span>任务 {{ data.taskName }}</span>
         <time :datetime="data.observedAt">{{ formatDateTime(data.observedAt) }}</time>
+        <span>置信度 {{ score(data.confidence) }}</span>
       </div>
       <section v-if="fields.length" aria-label="识别内容" class="output">
         <dl>
@@ -73,7 +75,7 @@ watch(() => props.eventId, load, { immediate: true })
           {{ showAllFields ? '收起' : `查看全部 ${fields.length} 项` }}
         </ElButton>
       </section>
-      <p v-else-if="data.resultKind === 'RECOGNITION'">这条记录暂无识别内容。</p>
+      <p v-else-if="data.resultKind === 'RECOGNITION'">暂无识别内容</p>
       <div class="detail-image">
         <button
           v-if="data.annotatedImageUrl && !imageFailed"
@@ -97,12 +99,8 @@ watch(() => props.eventId, load, { immediate: true })
           link
           type="primary"
           @click="load"
-          >重新查看</ElButton
+          >刷新标注图</ElButton
         >
-      </div>
-      <div class="result-context">
-        <span>任务 {{ data.taskName }}</span
-        ><span>置信度 {{ score(data.confidence) }}</span>
       </div>
       <AlarmVideoPlayer v-if="data.video" :key="data.eventId" :video="data.video" @refresh="load" />
       <details class="advanced-info">

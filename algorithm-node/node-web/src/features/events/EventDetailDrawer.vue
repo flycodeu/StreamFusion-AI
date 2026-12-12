@@ -45,7 +45,7 @@ const pictures = computed(() => {
       enabled: item.saveRawImage,
       restricted: !props.canViewRaw && item.saveRawImage,
     },
-  ]
+  ].filter(({ enabled, image }) => enabled || image)
 })
 const previewUrls = computed(() =>
   pictures.value.flatMap(({ image }) => (image?.available && image.url ? [image.url] : [])),
@@ -91,7 +91,7 @@ watch(
           <span>置信度</span><strong>{{ Number((item.confidence * 100).toFixed(1)) }}%</strong>
         </div>
       </div>
-      <div class="img-grid" :class="{ 'has-pictures': previewUrls.length > 1 }">
+      <div v-if="pictures.length" class="img-grid" :class="{ 'has-pictures': pictures.length > 1 }">
         <div
           v-for="{ label, image, enabled, restricted } in pictures"
           :key="label"

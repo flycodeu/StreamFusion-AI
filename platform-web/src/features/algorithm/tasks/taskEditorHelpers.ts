@@ -74,8 +74,7 @@ export function startupIssue(
   if (match?.[2] === 'evidence') {
     return {
       message:
-        name +
-        '所在点位未授权告警录像。请将前后录像时长都设为 0 秒，或请超级管理员在「相机管理 → 通道基本资料」开启「允许告警录像」。',
+        name + '通道未授权。请关闭告警录像，或请超级管理员在通道基本资料中开启「允许告警录像」。',
       actionLabel: binding.evidence ? '调整场景录像' : '调整任务录像',
       action: () => locate('evidence', binding.evidence ? index : undefined),
     }

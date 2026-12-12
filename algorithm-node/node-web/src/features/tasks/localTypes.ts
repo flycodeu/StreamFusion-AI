@@ -176,9 +176,7 @@ export function resolutionPresetKey(r: ResolutionConfig | null | undefined): str
 
 export function recordingHint(evidence: EvidenceConfig): string {
   const { preRecordSeconds: before, postRecordSeconds: after } = evidence
-  return before || after
-    ? `当前仅保存图片。历史录像设置（告警前 ${before} 秒、告警后 ${after} 秒）保留但不生效。`
-    : '当前仅保存图片，不录制视频。'
+  return before || after ? '历史录像配置在本地任务中不生效。' : ''
 }
 
 export function formatDurationHint(seconds: number | null | undefined): string {

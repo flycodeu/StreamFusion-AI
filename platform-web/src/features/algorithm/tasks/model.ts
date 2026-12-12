@@ -266,9 +266,7 @@ export function runModeLabel(mode: string | null | undefined): string {
 
 export function recordingHint(evidence: Evidence): string {
   const { preRecordSeconds: before, postRecordSeconds: after } = evidence
-  return before || after
-    ? `录像设置为告警前 ${before} 秒、告警后 ${after} 秒。`
-    : '告警录像已关闭。'
+  return before || after ? `告警录像 · 前 ${before} 秒 / 后 ${after} 秒` : '告警录像关闭'
 }
 
 export function nextTimePoint(times: string[]): string | undefined {

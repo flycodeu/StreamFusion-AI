@@ -18,7 +18,7 @@ const total = ref(0)
 const rows = ref<ResultTableRow[]>([])
 const imageUrl = ref<string | null>(null)
 const { loading, error, run } = useAsyncLoader()
-const title = computed(() => (props.taskName ? `「${props.taskName}」检测结果` : '全部检测结果'))
+const title = computed(() => (props.taskName ? `${props.taskName} · 结果` : '全部结果'))
 
 function load() {
   rows.value = []
@@ -54,7 +54,7 @@ watch(
     @update:model-value="emit('update:modelValue', $event)"
   >
     <div class="results-toolbar">
-      <ElButton v-if="taskId" link type="primary" @click="emit('showAll')">查看全部任务</ElButton>
+      <ElButton v-if="taskId" link type="primary" @click="emit('showAll')">全部结果</ElButton>
       <ElButton v-if="!error" size="small" :icon="Refresh" :loading="loading" @click="load"
         >刷新</ElButton
       >

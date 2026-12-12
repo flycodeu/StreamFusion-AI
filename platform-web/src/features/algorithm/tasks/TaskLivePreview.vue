@@ -196,12 +196,15 @@ onBeforeUnmount(() => {
       <div class="task-live-header">
         <div class="task-live-header__title">
           <span class="task-live-header__name">{{ task.name }} · {{ task.cameraName }}</span>
-          <ElTag size="small" type="primary" effect="plain">检测预览</ElTag>
+          <ElTag size="small" type="primary" effect="plain">带框画面</ElTag>
           <span v-if="resolution" class="task-live-header__meta sf-mono">{{ resolution }}</span>
         </div>
-        <div v-if="ready" class="task-live-header__actions">
+        <div class="task-live-header__actions">
+          <ElButton v-if="canViewOriginal" size="small" @click="emit('original', task)">
+            原始画面
+          </ElButton>
           <ElButton
-            v-if="canFullscreen"
+            v-if="ready && canFullscreen"
             size="small"
             :icon="FullScreen"
             :disabled="!ready"
@@ -209,9 +212,7 @@ onBeforeUnmount(() => {
           >
             {{ isFullscreen ? '退出全屏' : '全屏' }}
           </ElButton>
-          <ElButton size="small" :icon="Refresh" :loading="connecting" @click="play">
-            重新连接
-          </ElButton>
+          <ElButton v-if="ready" size="small" :icon="Refresh" @click="play"> 重新连接 </ElButton>
         </div>
       </div>
     </template>
@@ -230,9 +231,7 @@ onBeforeUnmount(() => {
         <RequestError :error="error" action="查看带检测框的画面" />
         <div class="live-feedback__actions">
           <ElButton type="primary" :icon="Refresh" @click="play">重新连接</ElButton>
-          <ElButton v-if="canViewOriginal" @click="emit('original', task)">看原始画面</ElButton>
         </div>
-        <p v-if="canViewOriginal">原始画面不带检测框。</p>
       </div>
       <span v-else-if="!ready" role="status">正在连接检测画面</span>
     </div>

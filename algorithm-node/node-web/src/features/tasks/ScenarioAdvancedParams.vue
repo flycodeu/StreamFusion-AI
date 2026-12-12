@@ -187,15 +187,14 @@ function removeCustomExtra(key: string): void {
         </div>
         <div v-if="item.evidence" class="evidence-grid">
           <div class="switch-row">
-            <span>保存标注图</span>
-            <ElSwitch :model-value="true" size="small" disabled />
+            <span>标注图自动保存</span>
           </div>
           <div class="switch-row">
             <span>保存原图</span>
             <ElSwitch v-model="item.evidence.saveRawImage" size="small" />
           </div>
         </div>
-        <small v-if="item.evidence">{{ recordingHint(item.evidence) }}</small>
+        <small v-if="item.evidence && recordingHint(item.evidence)">{{ recordingHint(item.evidence) }}</small>
       </div>
 
       <div class="override-block">

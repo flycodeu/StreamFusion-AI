@@ -622,9 +622,6 @@ onBeforeUnmount(() => {
         <ElButton :disabled="busy" :icon="Close" text @click="handleClose">关闭</ElButton>
         <span class="header-sep" aria-hidden="true" />
         <h2 class="workbench__title">{{ headerTitle }}</h2>
-        <ElTag :type="fixed ? 'success' : 'warning'" effect="plain" size="small">
-          {{ fixed ? '编辑草稿' : '草稿' }}
-        </ElTag>
         <ElTag v-if="isDirty" type="info" effect="plain" size="small">未保存</ElTag>
       </div>
 
@@ -764,7 +761,7 @@ onBeforeUnmount(() => {
                       }
                     "
                   >
-                    更多
+                    加载更多
                   </ElButton>
                 </div>
 
@@ -815,16 +812,7 @@ onBeforeUnmount(() => {
               </div>
             </ElTabPane>
 
-            <!-- TAB 3: 取证与运行设置 -->
-            <ElTabPane name="more">
-              <template #label>
-                <span class="tab-label">
-                  <span>取证与运行设置</span>
-                  <ElTag v-if="draft.runMode === 'SHADOW'" size="small" effect="plain" type="info">
-                    试运行
-                  </ElTag>
-                </span>
-              </template>
+            <ElTabPane name="more" label="运行与取证">
               <div class="tab-content more-stack">
                 <section class="more-card">
                   <h4 class="more-card__title">默认图片与告警录像</h4>
@@ -848,7 +836,7 @@ onBeforeUnmount(() => {
 
                     <div class="form-cell">
                       <label class="form-cell__label">
-                        <span>实时预览</span>
+                        <span>带框预览</span>
                         <HelpTip content="选择何时提供带检测框的画面。" />
                       </label>
                       <ElSelect v-model="draft.previewPolicy">

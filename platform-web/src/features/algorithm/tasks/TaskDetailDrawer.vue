@@ -13,19 +13,12 @@ import {
   ElTableColumn,
   ElTabs,
   ElTag,
-  ElTooltip,
 } from 'element-plus'
-import {
-  Document,
-  Edit,
-  Refresh,
-  VideoCamera,
-  VideoPause,
-  VideoPlay,
-} from '@element-plus/icons-vue'
+import { Refresh } from '@element-plus/icons-vue'
 import { formatExtraValue, formatHitRule, numericParameters, resolveDefaults } from '../parameters'
 import JsonInspector from '../../../components/feedback/JsonInspector.vue'
 import RequestError from '../../../components/feedback/RequestError.vue'
+import TaskRowActions from './TaskRowActions.vue'
 import { useAsyncLoader } from '../../../composables/useAsyncLoader'
 import { formatDateTime } from '../../../utils/dateTime'
 import { sourceDisplay, sourceTime } from './sourceHealth'
@@ -63,7 +56,7 @@ const props = defineProps<{
   modelValue: boolean
   info?: TaskDetailPayload
   loading?: boolean
-  previewLabel?: string
+  canPreview?: boolean
   error?: unknown
   uncertainAdvice?: string
 }>()
@@ -243,57 +236,24 @@ async function copyText(text: string) {
             </div>
           </div>
 
-          <div class="summary-card__actions">
-            <ElButton size="small" :icon="Refresh" :loading="loading" @click="emit('refresh')">
-              {{ uncertainAdvice ? '查看任务状态' : '刷新状态' }}
-            </ElButton>
-            <ElButton
-              v-if="info.task.desiredState === 'RUNNING'"
-              size="small"
-              :icon="VideoPause"
-              :disabled="loading"
-              @click="emit('toggleRun', info.task, 'stop')"
-            >
-              {{ info.task.actualState === 'WAITING_NODE' ? '取消启动' : '停止' }}
-            </ElButton>
-            <ElTooltip
-              v-else-if="info.task.publishedVersion !== '0'"
-              content="使用上次发布的设置启动。要启用草稿，请先编辑并选择“保存并启动”。"
-            >
-              <ElButton
-                size="small"
-                type="primary"
-                plain
-                :icon="VideoPlay"
-                :disabled="loading"
-                @click="emit('toggleRun', info.task, 'start')"
-              >
-                启动已发布设置
-              </ElButton></ElTooltip
-            >
-            <ElTooltip
-              v-if="info.task.reason !== 'SCENARIO_DISABLED'"
-              content="保存草稿后，选择“保存并启动”才会启用新设置。"
-            >
-              <ElButton size="small" :icon="Edit" @click="emit('edit', info.task)">编辑</ElButton>
-            </ElTooltip>
-            <ElButton
-              v-if="previewLabel"
-              size="small"
-              type="primary"
-              plain
-              :icon="VideoCamera"
-              @click="emit('preview', info.task)"
-            >
-              {{ previewLabel === '原始预览' ? '查看相机画面' : previewLabel }}
-            </ElButton>
-            <ElButton size="small" :icon="Document" @click="emit('openResults', info.task)">
-              结果
-            </ElButton>
-            <ElButton link type="danger" :disabled="loading" @click="emit('remove', info.task)">
-              删除任务
-            </ElButton>
-          </div>
+          <ElButton size="small" :icon="Refresh" :loading="loading" @click="emit('refresh')">
+            {{ uncertainAdvice ? '查看任务状态' : '刷新状态' }}
+          </ElButton>
+        </div>
+
+        <div class="summary-card__actions">
+          <TaskRowActions
+            :task="info.task"
+            :busy="loading"
+            :can-preview="canPreview"
+            @toggle-run="emit('toggleRun', info.task, $event)"
+            @edit="emit('edit', info.task)"
+            @preview="emit('preview', info.task)"
+            @results="emit('openResults', info.task)"
+          />
+          <ElButton link type="danger" :disabled="loading" @click="emit('remove', info.task)">
+            删除任务
+          </ElButton>
         </div>
 
         <section v-if="source" class="source-health" aria-label="视频源健康">
@@ -337,15 +297,7 @@ async function copyText(text: string) {
           </div>
         </section>
         <div v-if="taskHint(info.task)" role="status" class="reason-alert">
-          <span>{{ taskHint(info.task) }}</span>
-          <ElButton
-            v-if="info.task.reason === 'SCENARIO_DISABLED'"
-            size="small"
-            type="primary"
-            :disabled="loading"
-            @click="emit('edit', info.task)"
-            >查看场景</ElButton
-          >
+          {{ taskHint(info.task) }}
         </div>
       </section>
 
@@ -353,7 +305,7 @@ async function copyText(text: string) {
 
       <!-- Detail Tabs -->
       <ElTabs v-model="activeTab" class="detail-tabs">
-        <ElTabPane label="任务设置" name="config">
+        <ElTabPane label="配置" name="config">
           <template v-if="info.task.publishedVersion !== '0'">
             <div class="compare-heading">
               <span v-if="!visibleSettings.length">这 5 项设置没有差异</span>
@@ -364,7 +316,7 @@ async function copyText(text: string) {
                 type="primary"
                 :aria-expanded="showAllSettings"
                 @click="showAllSettings = !showAllSettings"
-                >{{ showAllSettings ? '收起对比' : '查看全部 5 项' }}</ElButton
+                >{{ showAllSettings ? '收起对比' : `查看全部 ${settings.length} 项` }}</ElButton
               >
             </div>
             <table v-if="visibleSettings.length" class="settings-compare">
@@ -413,7 +365,7 @@ async function copyText(text: string) {
               <ElDescriptionsItem label="分析分辨率">
                 <span class="sf-mono">{{ formatResolution(info.draft.inferenceResolution) }}</span>
               </ElDescriptionsItem>
-              <ElDescriptionsItem label="实时预览">
+              <ElDescriptionsItem label="带框预览">
                 {{
                   info.draft.previewPolicy === 'ALWAYS'
                     ? '始终开启'
@@ -748,12 +700,9 @@ async function copyText(text: string) {
 .summary-card__actions {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   flex-wrap: wrap;
-  gap: 8px;
-}
-
-.summary-card__actions :deep(.el-button + .el-button) {
-  margin-left: 0;
+  gap: 4px 12px;
 }
 
 .summary-metrics {
@@ -790,10 +739,6 @@ async function copyText(text: string) {
 }
 
 .reason-alert {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 10px;
   border-radius: var(--sf-radius-sm);
   padding: 8px 12px;
   background: var(--sf-warning-soft);

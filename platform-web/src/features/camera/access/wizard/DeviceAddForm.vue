@@ -291,7 +291,7 @@ onBeforeUnmount(() => {
               :closable="false"
               :title="
                 storageReady
-                  ? '暂时无法读取设备，可以直接保存资料。'
+                  ? '暂时无法读取通道，可先保存资料。'
                   : '相机接入配置未就绪，请联系管理员。'
               "
             />
@@ -334,9 +334,6 @@ onBeforeUnmount(() => {
               /></ElFormItem>
             </template>
           </ConnectionForm>
-          <p v-if="!editing && !connection.reuse && !frozen && !readPending" class="save-hint">
-            连接后可选择要添加的通道。直接保存资料不会检查画面。
-          </p>
         </template>
       </div>
       <template
@@ -366,7 +363,7 @@ onBeforeUnmount(() => {
             :disabled="reading || readPending"
             :loading="saving"
             @click="save(continueMode)"
-            >{{ frozen ? '继续上次保存' : '直接保存资料' }}</ElButton
+            >{{ frozen ? '继续上次保存' : '仅保存资料' }}</ElButton
           >
           <ElButton
             v-if="!options?.ready"
@@ -381,7 +378,7 @@ onBeforeUnmount(() => {
             :loading="reading"
             :disabled="locked || loading || !options.methods.includes(connection.method)"
             @click="readDevice"
-            >{{ readPending ? '继续上次读取' : '连接并读取信息' }}</ElButton
+            >{{ readPending ? '继续上次读取' : '读取通道' }}</ElButton
           >
         </template>
       </template>
@@ -398,13 +395,6 @@ onBeforeUnmount(() => {
 .device-form-stage {
   width: 100%;
   margin: auto 0;
-}
-.save-hint {
-  margin: 6px auto 0;
-  max-width: 640px;
-  color: var(--sf-text-secondary);
-  font-size: var(--sf-fs-sub);
-  text-align: center;
 }
 .device-alerts {
   width: 100%;

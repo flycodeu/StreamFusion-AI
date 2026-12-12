@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
-import { ElAlert, ElButton, ElDialog, ElRadioButton, ElRadioGroup, ElTag } from 'element-plus'
+import { ElAlert, ElButton, ElDialog, ElRadioButton, ElRadioGroup } from 'element-plus'
 import { Refresh } from '@element-plus/icons-vue'
 import { ApiError, errorText, requestJson } from '../../api/client'
 import ErrorDetails from '../../components/ErrorDetails.vue'
@@ -10,9 +10,6 @@ export interface LivePreviewTarget {
   taskId: string
   name: string
   runId: string
-  origin: 'LOCAL' | 'PLATFORM'
-  previewMode?: string
-  previewRawEnabled?: boolean
 }
 
 interface PreviewLeaseResponse {
@@ -47,7 +44,7 @@ const videoRef = ref<{
 
 const kind = ref<'annotated' | 'raw'>('annotated')
 const viewerId = ref<string | null>(null)
-const leaseMode = ref<string>('ON_DEMAND')
+const leaseMode = ref<string | null>(null)
 const rawEnabled = ref(false)
 const activeViewers = ref<number | null>(null)
 const connecting = ref(false)
@@ -95,6 +92,8 @@ async function releaseLease(): Promise<void> {
   const vid = viewerId.value
   activeRunId = null
   viewerId.value = null
+  leaseMode.value = null
+  activeViewers.value = null
   clearRenewTimer()
   closePeer()
   if (!rid || !vid) return
@@ -193,6 +192,8 @@ async function acquireAndPlay(): Promise<void> {
   clearRenewTimer()
   closePeer()
   connecting.value = true
+  leaseMode.value = null
+  activeViewers.value = null
   errorMsg.value = ''
   noticeMsg.value = ''
   previewError.value = null
@@ -338,16 +339,7 @@ onBeforeUnmount(() => {
       <div class="preview-header">
         <div class="preview-header__title">
           <span class="preview-name">{{ target?.name ?? '实时预览' }}</span>
-          <ElTag size="small" :type="target?.origin === 'LOCAL' ? 'success' : 'info'" effect="plain">
-            {{ target?.origin === 'LOCAL' ? '本地' : '平台' }}
-          </ElTag>
-          <ElTag size="small" type="primary" effect="light">
-            {{ leaseMode === 'ALWAYS' ? '常开' : '按需' }}
-          </ElTag>
           <span v-if="resolutionText" class="preview-meta sf-mono">{{ resolutionText }}</span>
-          <span v-if="activeViewers !== null" class="preview-meta">
-            观看端 {{ activeViewers }}
-          </span>
         </div>
 
         <div class="preview-header__actions">
@@ -384,7 +376,9 @@ onBeforeUnmount(() => {
 
       <details v-if="target?.runId" class="preview-footer">
         <summary>播放信息</summary>
-        <span class="sf-mono">运行编号 {{ target.runId }}</span>
+        <span v-if="leaseMode"> · {{ leaseMode === 'ALWAYS' ? '常开' : '按需' }}</span>
+        <span v-if="activeViewers !== null"> · 观看端 {{ activeViewers }}</span>
+        <span class="sf-mono"> · 运行编号 {{ target.runId }}</span>
       </details>
     </div>
   </ElDialog>

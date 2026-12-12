@@ -1,20 +1,37 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import { ElInputNumber, ElSwitch } from 'element-plus'
-import { recordingHint, type Evidence } from './model'
+import HelpTip from '../../../components/ui/HelpTip.vue'
+import type { Evidence } from './model'
 
 const value = defineModel<Evidence>({ required: true })
+const recordingEnabled = computed(
+  () => value.value.preRecordSeconds > 0 || value.value.postRecordSeconds > 0,
+)
 const durations = [
-  { key: 'preRecordSeconds', label: '告警前录像（秒）' },
-  { key: 'postRecordSeconds', label: '告警后录像（秒）' },
+  { key: 'preRecordSeconds', label: '告警前（秒）' },
+  { key: 'postRecordSeconds', label: '告警后（秒）' },
 ] as const
+
+function toggleRecording(enabled: boolean) {
+  if (enabled === recordingEnabled.value) return
+  value.value = {
+    ...value.value,
+    preRecordSeconds: 0,
+    postRecordSeconds: enabled ? 1 : 0,
+  }
+}
+
+function setDuration(key: (typeof durations)[number]['key'], seconds?: number | null) {
+  value.value = { ...value.value, [key]: seconds ?? 0 }
+}
 </script>
 
 <template>
   <div class="evidence-fields">
     <div class="evidence-toggles">
       <div class="toggle-item">
-        <span class="toggle-item__label">保存标注图</span>
-        <ElSwitch :model-value="true" disabled />
+        <span class="toggle-item__label">标注图自动保存</span>
       </div>
 
       <div class="toggle-item">
@@ -23,26 +40,37 @@ const durations = [
       </div>
     </div>
 
-    <div class="durations">
-      <label v-for="field in durations" :key="field.key">
-        {{ field.label }}
-        <ElInputNumber
-          v-model="value[field.key]"
-          :aria-label="field.label"
-          :min="0"
-          :max="300"
-          :precision="0"
-          :value-on-clear="0"
-          controls-position="right"
+    <section class="recording-fields" aria-label="告警录像设置">
+      <div class="toggle-item">
+        <span class="toggle-item__label">
+          告警录像
+          <HelpTip
+            label="录像授权说明"
+            content="超级管理员可在「相机管理 → 通道详情 → 基本资料」开启「允许告警录像」。"
+          />
+        </span>
+        <ElSwitch
+          :model-value="recordingEnabled"
+          aria-label="告警录像"
+          @update:model-value="toggleRecording($event === true)"
         />
-      </label>
-    </div>
-    <div class="recording-hint">
-      {{ recordingHint(value) }}仅告警触发录像，前后各可设 0～300 秒，设为 0 则不录该段。
-      <template v-if="value.preRecordSeconds || value.postRecordSeconds">
-        点位须单独授权录像才能启动。按帧采样达标后停止推理，已触发的后录可继续，最晚在本轮观察窗或授权结束时停止。
-      </template>
-    </div>
+      </div>
+      <div v-if="recordingEnabled" class="durations">
+        <label v-for="field in durations" :key="field.key">
+          {{ field.label }}
+          <ElInputNumber
+            :model-value="value[field.key]"
+            :aria-label="field.label"
+            :min="0"
+            :max="300"
+            :precision="0"
+            :value-on-clear="0"
+            @update:model-value="setDuration(field.key, $event)"
+          />
+        </label>
+        <span class="duration-hint">0 秒跳过该段 · 最长各 300 秒</span>
+      </div>
+    </section>
   </div>
 </template>
 
@@ -51,6 +79,11 @@ const durations = [
   display: flex;
   flex-direction: column;
   gap: 12px;
+}
+
+.recording-fields {
+  display: grid;
+  gap: 10px;
 }
 
 .evidence-toggles,
@@ -83,14 +116,17 @@ const durations = [
 }
 
 .toggle-item__label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   font-size: var(--sf-fs-sub);
   font-weight: 500;
   color: var(--sf-text-regular);
 }
 
-.recording-hint {
+.duration-hint {
+  grid-column: 1 / -1;
   font-size: var(--sf-fs-sub);
   color: var(--sf-text-secondary);
-  line-height: 1.6;
 }
 </style>

@@ -1,14 +1,5 @@
 <script setup lang="ts">
-import {
-  ElButton,
-  ElDropdown,
-  ElDropdownItem,
-  ElDropdownMenu,
-  ElTable,
-  ElTableColumn,
-  ElTag,
-  vLoading,
-} from 'element-plus'
+import { ElButton, ElTable, ElTableColumn, ElTag, vLoading } from 'element-plus'
 import type { CameraDeviceGroup } from '../api/types'
 import TableActions from '../../../../components/table/TableActions.vue'
 import { deviceStatus } from '../../status/model/deviceStatus'
@@ -135,17 +126,17 @@ const asDevice = (value: unknown): CameraDeviceGroup => value as CameraDeviceGro
           <ElButton v-if="canManage" link type="primary" @click="emit('edit', asDevice(row))"
             >编辑</ElButton
           >
-          <ElDropdown v-if="canManage" trigger="click"
-            ><ElButton link :aria-label="`更多操作：${row.name}`">更多 ▾</ElButton>
-            <template #dropdown
-              ><ElDropdownMenu>
-                <ElDropdownItem @click="emit('move', asDevice(row))">管理分组</ElDropdownItem>
-                <ElDropdownItem divided :disabled="deleting" @click="emit('remove', asDevice(row))"
-                  >删除</ElDropdownItem
-                >
-              </ElDropdownMenu></template
-            >
-          </ElDropdown>
+          <ElButton v-if="canManage" link type="primary" @click="emit('move', asDevice(row))"
+            >分组</ElButton
+          >
+          <ElButton
+            v-if="canManage"
+            link
+            type="danger"
+            :disabled="deleting"
+            @click="emit('remove', asDevice(row))"
+            >删除</ElButton
+          >
         </TableActions>
       </template>
     </ElTableColumn>

@@ -733,6 +733,7 @@ function handleAddScenarioSelect(val: unknown): void {
 
   .workbench__body {
     grid-template-columns: minmax(0, 1fr);
+    grid-auto-rows: max-content;
     overflow-y: auto;
   }
 
@@ -747,7 +748,11 @@ function handleAddScenarioSelect(val: unknown): void {
     border-top: 1px solid var(--sf-border);
   }
 
+  .config-tabs-wrap,
+  .workbench-tabs,
   .workbench-tabs :deep(.el-tabs__content) {
+    height: auto;
+    flex: none;
     overflow: visible;
   }
 }

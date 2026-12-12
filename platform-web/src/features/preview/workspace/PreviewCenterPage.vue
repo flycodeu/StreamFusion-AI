@@ -199,9 +199,9 @@ const nextEmptySlot = computed(() => {
 })
 const targetNote = computed(() => {
   if (openingView.value) return '正在打开收藏…'
-  const target = nextEmptySlot.value >= 0 ? nextEmptySlot.value : activeSlot.value
-  const name = slots[target]?.channel?.name
-  return name ? `新画面将替换第 ${target + 1} 格「${name}」` : `新画面将放入第 ${target + 1} 格`
+  if (nextEmptySlot.value >= 0) return ''
+  const name = slots[activeSlot.value]?.channel?.name
+  return name ? `替换第 ${activeSlot.value + 1} 格 · ${name}` : ''
 })
 const closingCount = computed(() =>
   pendingLayout.value
@@ -465,13 +465,6 @@ onBeforeUnmount(() => {
             :slot-data="slot"
             :index="index"
             :selected="activeSlot === index"
-            :guide="
-              !deviceMode &&
-              !openingView &&
-              !workspaceOccupied &&
-              activeSlot === index &&
-              devices.length > 0
-            "
             :maximized="maximizedSlot === index"
             :lead="Boolean(layoutDefinition.leadSpan) && index === 0"
             :dense="layoutDefinition.columns >= 5"

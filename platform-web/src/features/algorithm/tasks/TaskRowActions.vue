@@ -1,14 +1,13 @@
 <script setup lang="ts">
-import { ElButton, ElDropdown, ElDropdownItem, ElDropdownMenu } from 'element-plus'
+import { ElButton } from 'element-plus'
 import type { Task } from './model'
-defineProps<{ task: Task; busy: boolean; previewLabel?: string }>()
+
+defineProps<{ task: Task; busy?: boolean; canPreview?: boolean }>()
 defineEmits<{
   toggleRun: [op: 'start' | 'stop']
-  inspect: []
   edit: []
   preview: []
   results: []
-  remove: []
 }>()
 </script>
 <template>
@@ -26,47 +25,28 @@ defineEmits<{
       link
       type="success"
       :disabled="busy"
+      title="使用上次发布的配置启动。应用草稿请先编辑，再选择「保存并启动」。"
       @click="$emit('toggleRun', 'start')"
-      >启动已发布设置</ElButton
+      >启动</ElButton
     >
-    <ElButton v-else link type="primary" :disabled="busy" @click="$emit('edit')">编辑草稿</ElButton>
-    <ElButton link type="primary" :disabled="busy" @click="$emit('inspect')">详情</ElButton>
-    <ElDropdown trigger="click" :disabled="busy">
-      <ElButton link :disabled="busy">更多 ▾</ElButton>
-      <template #dropdown
-        ><ElDropdownMenu>
-          <ElDropdownItem
-            v-if="task.publishedVersion !== '0' || task.desiredState === 'RUNNING'"
-            @click="$emit('edit')"
-            >编辑</ElDropdownItem
-          >
-          <ElDropdownItem v-if="previewLabel" @click="$emit('preview')">{{
-            previewLabel
-          }}</ElDropdownItem>
-          <ElDropdownItem @click="$emit('results')">检测结果</ElDropdownItem>
-          <ElDropdownItem divided @click="$emit('remove')"
-            ><span class="remove-task">删除任务</span></ElDropdownItem
-          >
-        </ElDropdownMenu></template
-      ></ElDropdown
+    <ElButton link type="primary" :disabled="busy" @click="$emit('edit')">编辑</ElButton>
+    <ElButton v-if="canPreview" link type="primary" :disabled="busy" @click="$emit('preview')"
+      >预览</ElButton
     >
+    <ElButton link type="primary" :disabled="busy" @click="$emit('results')">结果</ElButton>
   </div>
 </template>
 <style scoped>
 .task-actions {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 2px 14px;
   flex-wrap: wrap;
-  width: 100%;
 }
 .task-actions :deep(.el-button.is-link) {
   margin: 0;
   padding: 4px 0;
   min-height: 30px;
   font-size: var(--sf-fs-sub);
-}
-.remove-task {
-  color: var(--sf-danger);
 }
 </style>

@@ -65,7 +65,7 @@ export function taskHint(task: Task): string {
     case 'SOURCE_CONFIGURATION_CHANGED':
       return '相机设置已更新，请检查画面。'
     case 'RECORDING_NOT_AUTHORIZED':
-      return '请联系超级管理员核对点位录像授权，或将任务和场景的前后录像时长设为 0 秒后重新发布。'
+      return '请由超级管理员在通道基本资料中授权，或关闭相关告警录像后重新发布。'
     case 'NO_COMPATIBLE_NODE':
       return '正在等待可用的处理设备。'
   }

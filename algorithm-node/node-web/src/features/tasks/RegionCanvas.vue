@@ -407,14 +407,14 @@ function enableBlankCanvas(): void {
               {{ sourceMode === 'UPLOAD' ? '上传视频' : '填写视频源' }}
             </ElButton>
             <ElButton size="small" text class="stage-empty__ghost" @click="enableBlankCanvas">
-              先在空白画布画区
+              空白画区
             </ElButton>
           </div>
         </div>
       </div>
 
       <div v-else-if="!drawable && probing" class="stage-overlay stage-overlay--soft">
-        <div class="stage-connecting">正在连接并抓取参考画面…</div>
+        <div class="stage-connecting">正在获取画面…</div>
       </div>
 
       <div v-else-if="!drawable && probeError" class="stage-overlay">
@@ -425,7 +425,7 @@ function enableBlankCanvas(): void {
               重新获取画面
             </ElButton>
             <ElButton size="small" text class="stage-empty__ghost" @click="enableBlankCanvas">
-              空白画布画区
+              空白画区
             </ElButton>
           </div>
         </div>
@@ -439,7 +439,7 @@ function enableBlankCanvas(): void {
               获取画面
             </ElButton>
             <ElButton size="small" text class="stage-empty__ghost" @click="enableBlankCanvas">
-              先在空白画布画区
+              空白画区
             </ElButton>
           </div>
         </div>
@@ -1229,6 +1229,10 @@ function enableBlankCanvas(): void {
 }
 
 @media (max-width: 1120px) {
+  .roi-studio {
+    flex: none;
+  }
+
   .roi-stage {
     flex: none;
     aspect-ratio: 16 / 9;

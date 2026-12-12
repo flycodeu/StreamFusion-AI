@@ -262,8 +262,8 @@ describe('preview actions and diagnostics', () => {
     const root = await mount()
     expect(text(root)).toContain('已加载 1 台')
     expect(text(root)).toContain('共 500 台')
-    expect(text(root)).toContain('展开左侧相机，点选要看的画面')
-    expect(text(root)).toContain('新画面将放入第 1 格')
+    expect(text(root)).not.toContain('点选要看的画面')
+    expect(text(root)).not.toContain('新画面将放入')
     expect(api.children).not.toHaveBeenCalled()
     expect(api.connect).not.toHaveBeenCalled()
     expect(nodes(root).filter((item) => item.type === 'article')).toHaveLength(4)
@@ -401,7 +401,7 @@ describe('preview actions and diagnostics', () => {
     const tiles = () => nodes(root).filter((item) => item.type === 'article')
     ;(tiles()[2]!.props.onClick as () => void)()
     await nextTick()
-    expect(text(root)).toContain('新画面将放入第 3 格')
+    expect(text(root)).not.toContain('替换第 3 格')
     await add(root)
     await pick('添加通道2')
     await nextTick()
@@ -419,7 +419,7 @@ describe('preview actions and diagnostics', () => {
     await pick('切换布局')
     await nextTick()
     expect(tiles()).toHaveLength(1)
-    expect(text(root)).toContain('新画面将替换第 1 格「通道2」')
+    expect(text(root)).toContain('替换第 1 格 · 通道2')
   })
   it('removes old camera names when permission is lost on refresh', async () => {
     const root = await mount()
@@ -463,13 +463,13 @@ describe('preview actions and diagnostics', () => {
     expect(api.catalog.mock.calls[1]![0]).toMatchObject({ page: 1, name: '入口' })
     expect(api.children).not.toHaveBeenCalled()
   })
-  it('maximizes an occupied tile on double click and restores it from the visible control', async () => {
+  it('maximizes an occupied tile from its visible control and restores it', async () => {
     const root = await mount()
     await add(root)
-    let tile = nodes(root).find((item) => item.type === 'article')!
-    await (tile.props.onDblclick as () => void)()
+    const enlarge = nodes(root).find((item) => item.props['aria-label'] === '放大画面')!
+    await (enlarge.props.onClick as (event: unknown) => void)({ stopPropagation: vi.fn() })
     await nextTick()
-    tile = nodes(root).find((item) => item.type === 'article')!
+    let tile = nodes(root).find((item) => item.type === 'article')!
     expect(tile.props.class).toContain('maximized')
     const exit = nodes(root).find((item) => item.props['aria-label'] === '退出大屏')!
     await (exit.props.onClick as (event: unknown) => void)({ stopPropagation: vi.fn() })

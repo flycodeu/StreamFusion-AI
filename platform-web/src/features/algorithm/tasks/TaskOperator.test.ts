@@ -1,9 +1,10 @@
 // @vitest-environment vue-renderer
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { nextTick } from 'vue'
+import { h, nextTick, ref } from 'vue'
 import { renderer, node, nodes, text, type Host } from '../../../../tests/support/renderer'
 import { ApiRequestError } from '../../../lib/http/error'
 import SourcePicker from './SourcePicker.vue'
+import EvidenceFields from './EvidenceFields.vue'
 import TaskEditor from './TaskEditor.vue'
 import TaskLivePreview from './TaskLivePreview.vue'
 import { binding, fresh, type NodeOption } from './model'
@@ -38,7 +39,6 @@ vi.mock('./TaskScenarioCard.vue', async () => {
   return { default: (props: { tracking: string }) => h('card', props.tracking) }
 })
 vi.mock('./ScheduleFields.vue', () => ({ default: { render: () => null } }))
-vi.mock('./EvidenceFields.vue', () => ({ default: { render: () => null } }))
 vi.mock('./TaskPublishNoticeDialog.vue', async () => {
   const { h } = await import('vue')
   return {
@@ -114,6 +114,44 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
+it('告警录像开关和时长始终写入同一组字段，关闭后仍保留图片配置', async () => {
+  const evidence = ref({ ...fresh().evidence, saveRawImage: true, postRecordSeconds: 12 })
+  const app = renderer.createApp({
+    render: () =>
+      h(EvidenceFields, {
+        modelValue: evidence.value,
+        'onUpdate:modelValue': (value) => (evidence.value = value),
+      }),
+  })
+  const root = node('root')
+  const field = (label: string) => nodes(root).find((item) => item.props['aria-label'] === label)
+  const toggle = async (enabled: boolean) => {
+    ;(field('告警录像')!.props['onUpdate:modelValue'] as (v: boolean) => void)(enabled)
+    await nextTick()
+  }
+  try {
+    app.mount(root)
+    expect(field('告警录像')?.props['model-value']).toBe(true)
+    expect(field('告警后（秒）')?.props['model-value']).toBe(12)
+    await toggle(false)
+    expect(field('告警前（秒）')).toBeUndefined()
+    expect(evidence.value).toMatchObject({
+      preRecordSeconds: 0,
+      postRecordSeconds: 0,
+      saveRawImage: true,
+    })
+    await toggle(true)
+    expect(field('告警前（秒）')?.props['model-value']).toBe(0)
+    expect(field('告警后（秒）')?.props['model-value']).toBe(1)
+    ;(field('告警后（秒）')!.props['onUpdate:modelValue'] as (v: number) => void)(0)
+    await nextTick()
+    expect(field('告警录像')?.props['model-value']).toBe(false)
+    expect(field('告警后（秒）')).toBeUndefined()
+  } finally {
+    app.unmount()
+  }
+})
+
 it('相机列表区分首次读取失败、成功后搜索无结果、清除搜索和更新失败', async () => {
   vi.useFakeTimers()
   const unavailable = new ApiRequestError('HTTP_502', 'upstream error', { status: 502 })
@@ -180,8 +218,8 @@ it('检测预览只显示一个重连操作，有原始画面权限时提供切�
     expect(
       nodes(root).filter((n) => n.type === 'ElButton' && text(n).trim() === '重新连接'),
     ).toHaveLength(1)
-    expect(text(root)).toContain('原始画面不带检测框')
-    await click(find(root, '看原始画面'))
+    expect(text(root)).toContain('带框画面')
+    await click(find(root, '原始画面'))
     expect(original).toHaveBeenCalledOnce()
   } finally {
     app.unmount()
