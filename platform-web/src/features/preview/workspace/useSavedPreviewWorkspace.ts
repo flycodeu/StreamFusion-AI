@@ -148,7 +148,7 @@ export function useSavedPreviewWorkspace(
       await Promise.all(starts)
       if (isCurrent()) {
         const failed = targets.filter((target) => slots[target.index]?.state === 'ERROR').length
-        if (failed) ElMessage.info(`已应用收藏，${failed} 个窗口需重新选择或重试；其余按队列连接`)
+        if (failed) ElMessage.info(`已打开收藏，其中 ${failed} 路画面暂时无法播放。`)
       }
     } catch {
       if (isCurrent()) ElMessage.info('收藏未能完整打开，请保留当前画面并重试')

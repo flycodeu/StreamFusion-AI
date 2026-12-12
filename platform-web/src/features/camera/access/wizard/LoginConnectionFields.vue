@@ -61,7 +61,9 @@ watch(
             v-model="model.host"
             maxlength="253"
             :placeholder="isPlatform ? '平台域名或 IP，例如 10.20.1.50' : '例如 192.168.1.10'"
-          />
+          >
+            <template v-if="isPlatform" #prefix>{{ model.scheme.toUpperCase() }}</template>
+          </ElInput>
         </ElFormItem>
         <span class="address-row__colon" aria-hidden="true">:</span>
         <ElFormItem
@@ -144,6 +146,9 @@ watch(
           <ElOption label="HTTP" value="http" />
           <ElOption label="HTTPS" value="https" />
         </ElSelect>
+        <p v-if="isPlatform" class="address-row__hint">
+          如平台使用其他端口（例如 442），请修改平台地址旁的端口号。
+        </p>
       </ElFormItem>
       <ElFormItem v-if="addingDevice && !model.reuse" label="识别方式">
         <ElSelect
@@ -268,6 +273,12 @@ watch(
   color: var(--el-color-danger);
   font-size: 12px;
   line-height: 1.4;
+}
+.address-row__hint {
+  margin: 4px 0 0;
+  color: var(--sf-text-muted);
+  font-size: var(--sf-fs-caption);
+  line-height: 1.45;
 }
 .advanced-section {
   margin-top: 2px;

@@ -54,6 +54,11 @@ vi.mock('element-plus', async () => {
   return {
     vLoading: {},
     ElButton: component('button'),
+    ElDialog: defineComponent({
+      setup(_, { slots }) {
+        return () => h('dialog', [...(slots.default?.() || []), ...(slots.footer?.() || [])])
+      },
+    }),
     ElEmpty: component('empty'),
     ElInput: component('input'),
     ElMessage: { info: vi.fn() },
@@ -88,9 +93,17 @@ vi.mock('../../src/features/preview/catalog/PreviewCameraTree.vue', async () => 
 vi.mock('../../src/features/preview/workspace/PreviewCapacity.vue', () => ({
   default: { render: () => null },
 }))
-vi.mock('../../src/features/preview/workspace/PreviewLayoutPicker.vue', () => ({
-  default: { render: () => null },
-}))
+vi.mock('../../src/features/preview/workspace/PreviewLayoutPicker.vue', async () => {
+  const { defineComponent, h } = await import('vue')
+  return {
+    default: defineComponent({
+      emits: ['update:modelValue'],
+      setup(_, { emit }) {
+        return () => h('button', { onClick: () => emit('update:modelValue', '1') }, '选择单屏')
+      },
+    }),
+  }
+})
 const savedView: SavedView = {
   id: 'local-1',
   name: '测试收藏',
@@ -193,7 +206,7 @@ async function add(root: Host) {
   await (button(root, '展开设备1').props.onClick as () => void)()
   await vi.waitFor(() => expect(button(root, '添加通道1')).toBeDefined())
   await (button(root, '添加通道1').props.onClick as () => void)()
-  await vi.waitFor(() => expect(text(root)).toContain('媒体连接被拒绝'))
+  await vi.waitFor(() => expect(text(root)).toContain('暂时无法连接相机'))
 }
 beforeEach(() => {
   vi.clearAllMocks()
@@ -241,16 +254,35 @@ describe('preview actions and diagnostics', () => {
     await nextTick()
 
     expect(text(root)).toContain('添加通道1')
-    expect(text(root)).toContain('媒体连接被拒绝')
+    expect(text(root)).toContain('暂时无法连接相机')
+    expect(text(root)).not.toContain('媒体连接被拒绝')
     expect(api.close).toHaveBeenCalledTimes(closeCount)
   })
   it('loads the root by device and leaves channel and media requests idle', async () => {
     const root = await mount()
     expect(text(root)).toContain('已加载 1 台')
     expect(text(root)).toContain('共 500 台')
+    expect(text(root)).toContain('展开左侧相机，点选要看的画面')
+    expect(text(root)).toContain('新画面将放入第 1 格')
     expect(api.children).not.toHaveBeenCalled()
     expect(api.connect).not.toHaveBeenCalled()
     expect(nodes(root).filter((item) => item.type === 'article')).toHaveLength(4)
+  })
+  it('shows the total once after all cameras have loaded', async () => {
+    api.catalog.mockResolvedValueOnce({
+      items: [device('1')],
+      page: 1,
+      size: 100,
+      total: 1,
+      groups: [],
+    })
+    const root = node('root')
+    app = renderer.createApp(Center)
+    app.mount(root)
+    await vi.waitFor(() => expect(text(root)).toContain('共 1 台'))
+    expect(text(root)).not.toContain('已加载')
+    expect(text(root).match(/共 1 台/g)).toHaveLength(1)
+    expect(button(root, '加载更多')).toBeUndefined()
   })
   it('paginates only the active search after its first page succeeds', async () => {
     const root = await mount()
@@ -267,6 +299,9 @@ describe('preview actions and diagnostics', () => {
     await vi.waitFor(() => expect(api.catalog).toHaveBeenCalledTimes(2))
     expect(api.catalog.mock.calls[1]![0]).toMatchObject({ page: 1, name: '车间' })
     expect(button(root, '加载更多')).toBeUndefined()
+    expect(text(root)).not.toContain('展开设备1')
+    expect(text(root)).not.toContain('共 500 台')
+    expect(text(root)).toContain('暂时无法加载相机列表')
 
     api.catalog.mockResolvedValueOnce({
       items: [device('3')],
@@ -291,6 +326,130 @@ describe('preview actions and diagnostics', () => {
     await vi.waitFor(() => expect(text(root)).toContain('展开设备4'))
     expect(api.catalog.mock.calls[3]![0]).toMatchObject({ page: 2, name: '车间' })
     expect(button(root, '加载更多')).toBeUndefined()
+  })
+  it('keeps failed, empty and unmatched searches distinct and recoverable', async () => {
+    api.catalog.mockRejectedValueOnce(new ApiRequestError('HTTP_502', '请求失败（HTTP 502）'))
+    const root = node('root')
+    app = renderer.createApp(Center)
+    app.mount(root)
+    await vi.waitFor(() => expect(text(root)).toContain('暂时无法加载相机列表'))
+    expect(text(root)).not.toContain('共 0 台')
+    expect(text(root)).not.toContain('HTTP 502')
+    expect(nodes(root).some((item) => item.type === 'empty')).toBe(false)
+    const toggle = () =>
+      nodes(root).find((item) => item.props.class?.toString().includes('catalog-toggle'))!
+    expect(text(toggle())).toContain('加载失败，点此处理')
+    await (toggle().props.onClick as () => void)()
+    await nextTick()
+    expect(toggle().props['aria-expanded']).toBe(true)
+    expect(text(toggle())).not.toContain('加载失败')
+    const empty = { items: [], page: 1, size: 100, total: 0, groups: [] }
+    api.catalog.mockResolvedValueOnce(empty)
+    await (button(root, '重新加载').props.onClick as () => void)()
+    await vi.waitFor(() =>
+      expect(nodes(root).find((item) => item.type === 'empty')?.props.description).toBe(
+        '当前账号暂无可查看的相机',
+      ),
+    )
+    expect(text(root)).toContain('共 0 台')
+    api.catalog.mockResolvedValueOnce(empty)
+    const search = nodes(root).find((item) => item.props.placeholder === '搜索相机')!
+    ;(search.props['onUpdate:modelValue'] as (value: string) => void)('西门')
+    await vi.waitFor(() =>
+      expect(nodes(root).find((item) => item.type === 'empty')?.props.description).toBe(
+        '没找到“西门”',
+      ),
+    )
+    await (button(root, '清空搜索').props.onClick as () => void)()
+    await vi.waitFor(() => expect(text(root)).toContain('展开设备1'))
+    await (toggle().props.onClick as () => void)()
+    await nextTick()
+    expect(text(toggle()).trim()).toBe('相机列表')
+  })
+  it('shows a loading hint instead of an empty catalog while the initial request is pending', async () => {
+    api.catalog.mockReturnValueOnce(new Promise(() => {}))
+    const root = node('root')
+    app = renderer.createApp(Center)
+    app.mount(root)
+    await nextTick()
+    const toggle = nodes(root).find((item) =>
+      item.props.class?.toString().includes('catalog-toggle'),
+    )!
+    expect(text(toggle)).toContain('正在加载')
+    expect(text(root)).not.toContain('暂无可查看')
+    expect(text(root)).not.toContain('共 0 台')
+  })
+  it('marks previous results during failed updates and retries the correct page', async () => {
+    const root = await mount()
+    api.catalog.mockRejectedValueOnce(new Error('failed'))
+    const refresh = nodes(root).find((item) => item.props['aria-label'] === '刷新相机')!
+    await (refresh.props.onClick as () => void)()
+    await vi.waitFor(() => expect(text(root)).toContain('以下是上次加载的相机'))
+    expect(text(root)).toContain('展开设备1')
+    expect(text(root)).not.toContain('共 500 台')
+    await (button(root, '重新加载').props.onClick as () => void)()
+    await vi.waitFor(() => expect(text(root)).toContain('共 500 台'))
+    api.catalog.mockRejectedValueOnce(new Error('failed'))
+    await (button(root, '加载更多').props.onClick as () => void)()
+    await vi.waitFor(() => expect(text(root)).toContain('暂时无法加载更多相机'))
+    await (button(root, '重新加载').props.onClick as () => void)()
+    expect(api.catalog.mock.calls.at(-1)?.[0]).toMatchObject({ page: 2 })
+  })
+  it('previews a smaller layout and can enlarge without closing other cameras', async () => {
+    const root = await mount()
+    const pick = (label: string) => (button(root, label).props.onClick as () => void)()
+    const tiles = () => nodes(root).filter((item) => item.type === 'article')
+    ;(tiles()[2]!.props.onClick as () => void)()
+    await nextTick()
+    expect(text(root)).toContain('新画面将放入第 3 格')
+    await add(root)
+    await pick('添加通道2')
+    await nextTick()
+    await pick('选择单屏')
+    await nextTick()
+    expect(text(root)).toContain('关闭其余 1 路画面')
+    await pick('仅放大第 1 格')
+    await nextTick()
+    expect(tiles()[0]!.props.class).toContain('maximized')
+    expect(tiles()).toHaveLength(4)
+    expect(text(tiles()[2]!)).toContain('通道1')
+    ;(tiles()[0]!.props.onDblclick as () => void)()
+    await pick('选择单屏')
+    await nextTick()
+    await pick('切换布局')
+    await nextTick()
+    expect(tiles()).toHaveLength(1)
+    expect(text(root)).toContain('新画面将替换第 1 格「通道2」')
+  })
+  it('removes old camera names when permission is lost on refresh', async () => {
+    const root = await mount()
+    api.catalog.mockRejectedValueOnce(
+      new ApiRequestError('FORBIDDEN', 'technical failure', { status: 403 }),
+    )
+    const refresh = nodes(root).find((item) => item.props['aria-label'] === '刷新相机')!
+    await (refresh.props.onClick as () => void)()
+    await vi.waitFor(() => expect(text(root)).toContain('请联系管理员'))
+    expect(text(root)).not.toContain('展开设备1')
+    expect(text(root)).not.toContain('technical failure')
+    expect(button(root, '重新加载')).toBeUndefined()
+  })
+  it('keeps device-entry errors separate from a successful empty channel list', async () => {
+    api.query = { mode: 'device', deviceId: '1' }
+    api.children.mockRejectedValueOnce(
+      new ApiRequestError('HTTP_502', 'technical failure', {
+        status: 502,
+        traceId: 'a'.repeat(32),
+      }),
+    )
+    const root = node('root')
+    app = renderer.createApp(Center)
+    app.mount(root)
+    await vi.waitFor(() => expect(text(root)).toContain('暂时无法加载相机画面'))
+    expect(text(root)).toContain('a'.repeat(32))
+    expect(text(root)).not.toContain('technical failure')
+    expect(nodes(root).some((item) => item.type === 'empty')).toBe(false)
+    await (button(root, '重新加载').props.onClick as () => void)()
+    await vi.waitFor(() => expect(text(root)).toContain('通道1'))
   })
   it('retries a failed device-page request when a new search starts', async () => {
     api.catalog.mockRejectedValueOnce(new Error('首屏查询失败'))

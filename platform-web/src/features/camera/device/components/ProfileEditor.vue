@@ -154,12 +154,12 @@ onBeforeUnmount(() => {
     :show-close="!saving"
     @update:model-value="emit('close')"
   >
-    <RequestError :error="error" />
+    <RequestError v-if="!frozen" :error="error" action="处理视频设置" />
     <ElAlert
       v-if="frozen && !saving"
       type="warning"
       :closable="false"
-      title="保存结果未确认，请重试。"
+      title="暂时无法确认设置是否保存，请继续上次保存。"
     />
     <ElForm label-position="top" :disabled="loading || saving || frozen" @submit.prevent="save">
       <div class="sf-form-grid">
@@ -221,7 +221,7 @@ onBeforeUnmount(() => {
     <template #footer
       ><ElButton :disabled="saving" @click="emit('close')">关闭</ElButton
       ><ElButton type="primary" :loading="saving" :disabled="loading || !camera" @click="save">{{
-        frozen ? '重试原请求' : '保存'
+        frozen ? '继续上次保存' : '保存'
       }}</ElButton></template
     >
   </CameraDialogFrame>

@@ -89,14 +89,15 @@ func builtinSystemDetails(req Request, action string) string {
 		return ""
 	}
 	var detail strings.Builder
-	if action == "INSTALL_MATERIAL" && d.Native != nil {
+	i := commandInstallation(req)
+	if action == "INSTALL_MATERIAL" && d.Native != nil && i != nil && i.Config.Mode() == "NATIVE" {
 		for _, part := range d.Native.Parts {
 			fmt.Fprintf(&detail, "\n文件：%s\n来源：%s\nSHA-256：%s", part.Name, part.URL, part.SHA256)
 		}
 	}
-	if i := commandInstallation(req); i != nil {
+	if i != nil {
 		if action == "INSTALL_MATERIAL" && i.Source.Type == "ARCHIVE" {
-			fmt.Fprintf(&detail, "\n接收材料：%d bytes\nSHA-256：%s", i.Source.ByteSize, i.Source.SHA256)
+			fmt.Fprintf(&detail, "\n材料大小：%d bytes\nSHA-256：%s", i.Source.ByteSize, i.Source.SHA256)
 		}
 		if action == "OFFICIAL_PLAN" && i.Official != nil {
 			for _, pkg := range i.Official.Packages {

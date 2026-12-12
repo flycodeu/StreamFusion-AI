@@ -23,7 +23,7 @@ import DeviceAddForm from './DeviceAddForm.vue'
 import AccessJobDiagnostic from '../jobs/AccessJobDiagnostic.vue'
 import CandidateSelection from './CandidateSelection.vue'
 import BulkImportPanel from '../jobs/BulkImportPanel.vue'
-import PlatformDirectory from './PlatformDirectory.vue'
+import PlatformDirectory, { type DirectoryState } from './PlatformDirectory.vue'
 import type { AccessJob } from '../api/types'
 import type { AccessMode, ExistingCameraTarget } from './useAccessWizard'
 import { useAccessWizard } from './useAccessWizard'
@@ -59,6 +59,7 @@ const addingDevice =
   !props.initialConnection
 const deviceForm = ref<InstanceType<typeof DeviceAddForm>>()
 const editingConnection = ref(false)
+const directoryState = ref<DirectoryState>('loading')
 const bulkMode = ref(false)
 const {
   pageNumber,
@@ -104,6 +105,13 @@ const {
 )
 const showDeviceForm = computed(
   () => addingDevice && (step.value === 0 || job.value?.status === 'FAILED'),
+)
+const canBulkImport = computed(
+  () =>
+    !props.targetCamera &&
+    props.mode === 'platform' &&
+    selectable.value &&
+    job.value?.page?.pageNumber === 1,
 )
 const { blocked, dismiss } = useCameraDialogDismiss(
   () => busy.value || importFrozen.value || (createFrozen.value && step.value > 0),
@@ -254,6 +262,7 @@ function retryBulk(value: AccessJob) {
           :disabled="busy || running || createFrozen || importFrozen"
           :selected="region?.indexCode"
           @select="selectRegion"
+          @state="directoryState = $event"
         />
         <div class="access-content">
           <ol v-if="step > 0 || !adding" class="wizard-steps" aria-label="添加进度">
@@ -274,21 +283,26 @@ function retryBulk(value: AccessJob) {
               <span>确认导入</span>
             </li>
           </ol>
-          <RequestError :compact="adding || !!preset" :error="error" />
+          <RequestError
+            v-if="!createFrozen && !importFrozen"
+            :compact="adding || !!preset"
+            :error="error"
+            :action="region && step === 0 ? '加载本页相机' : '读取相机信息'"
+          />
           <ElAlert
             v-if="targetCamera"
             type="info"
             :closable="false"
             :title="`为“${targetCamera.name}”选择一个对应通道。`"
           />
-          <p v-if="loading" role="status">正在读取接入能力…</p>
+          <p v-if="loading" role="status">正在加载可用的添加方式…</p>
           <template v-else-if="options && !options.ready">
             <ElAlert
               type="warning"
               :closable="false"
               :title="
                 options.networkPolicies.length
-                  ? '接入配置未就绪，请管理员检查相机凭据存储密钥。'
+                  ? '暂时无法保存相机连接，请联系管理员。'
                   : '尚未配置接入网络，请联系系统管理员。'
               "
             />
@@ -304,10 +318,14 @@ function retryBulk(value: AccessJob) {
           </p>
           <template v-else-if="step === 0 && options">
             <ElAlert
-              v-if="createFrozen"
+              v-if="createFrozen && !region && !busy"
               type="warning"
               :closable="false"
-              title="读取结果未确认，请重试。"
+              :title="
+                mode === 'platform'
+                  ? '暂时无法确认连接是否已保存，请继续上次操作。'
+                  : '暂时没收到读取结果，请继续上次操作。'
+              "
             />
             <ConnectionForm
               v-if="!platformConnection"
@@ -316,7 +334,15 @@ function retryBulk(value: AccessJob) {
               :disabled="busy || createFrozen"
               @editing="editingConnection = $event"
             />
-            <p v-else class="directory-empty">选择左侧区域后查看相机</p>
+            <p v-else-if="region" class="directory-empty" role="status">
+              {{ region.name }}{{ includeSubRegions ? '（包含下级区域）' : '' }} · 第
+              {{ pageNumber }} 页
+              <span v-if="busy"> · 正在读取目录…</span>
+              <span v-else-if="createFrozen"> · 暂时没收到本页相机列表。</span>
+            </p>
+            <p v-else-if="directoryState === 'ready'" class="directory-empty">
+              选择左侧区域后查看相机
+            </p>
           </template>
           <template v-else-if="result">
             <div class="import-result">
@@ -348,19 +374,19 @@ function retryBulk(value: AccessJob) {
               </dl>
             </div>
             <ElAlert
-              v-if="importFrozen"
+              v-if="importFrozen && !busy"
               type="warning"
               :closable="false"
-              title="导入结果未确认，请重试。"
+              title="暂时无法确认导入结果，请继续上次导入。"
             />
           </template>
           <template v-else-if="job">
             <header v-if="region" class="region-heading">
               <strong>{{ region.name }}</strong>
               <ElCheckbox
-                v-model="includeSubRegions"
+                :model-value="includeSubRegions"
                 :disabled="busy || running || createFrozen || importFrozen"
-                @change="changePage(1)"
+                @change="changePage(1, region, $event === true)"
                 >包含下级区域</ElCheckbox
               >
             </header>
@@ -396,7 +422,7 @@ function retryBulk(value: AccessJob) {
               title="目录不完整，可导入当前已获取的通道。"
             />
             <p v-if="running" role="status">正在读取目录…</p>
-            <p v-if="paused">自动刷新已暂停。</p>
+            <p v-if="paused && !error">自动更新已暂停，请点击“刷新状态”。</p>
             <ElDescriptions v-if="job.device" border :column="2" class="device-summary"
               ><ElDescriptionsItem label="设备名称">{{
                 job.device.name || '未获取'
@@ -444,11 +470,10 @@ function retryBulk(value: AccessJob) {
             v-if="mode === 'platform' && job?.page && !running && !impact"
             class="catalog-pagination"
           >
-            <span
-              >第 {{ job.page.pageNumber }} 页<span v-if="job.page.total != null">
-                · 共 {{ job.page.total }} 个资源</span
-              >；选择仅对当前页生效。</span
-            >
+            <span>
+              第 {{ job.page.pageNumber }} 页
+              <template v-if="job.page.total != null">· 共 {{ job.page.total }} 个资源</template>
+            </span>
             <ElButton
               :disabled="busy || createFrozen || importFrozen || pageNumber <= 1"
               @click="changePage(pageNumber - 1)"
@@ -459,14 +484,19 @@ function retryBulk(value: AccessJob) {
               @click="changePage(pageNumber + 1)"
               >下一页</ElButton
             >
-            <p v-if="selections.length && !result">翻页后清空本页选择。</p>
+            <span
+              v-if="selections.length && !result && (pageNumber > 1 || job.page.hasMore)"
+              role="status"
+            >
+              翻页会清空已选的 {{ selections.length }} 项
+            </span>
           </div>
         </div>
       </div>
     </template>
     <template v-if="!showDeviceForm && !editingConnection && !bulkMode" #footer>
-      <ElButton v-if="createFrozen && step > 0" type="primary" :loading="busy" @click="start()"
-        >重试本页读取请求</ElButton
+      <ElButton v-if="region && step === 0 && !busy" type="primary" @click="start()"
+        >重新加载本页相机</ElButton
       >
       <template v-if="result">
         <ElButton
@@ -508,7 +538,7 @@ function retryBulk(value: AccessJob) {
           @click="start()"
           >{{
             createFrozen
-              ? '重试原读取请求'
+              ? '继续上次操作'
               : addressMode
                 ? '解析视频地址'
                 : mode === 'platform'
@@ -521,12 +551,16 @@ function retryBulk(value: AccessJob) {
         <template v-else-if="impact"
           ><ElButton :disabled="busy || importFrozen" @click="reviseSelection">返回选择</ElButton
           ><ElButton type="primary" :loading="busy" @click="confirmImport">{{
-            importFrozen ? '重试原导入' : '确认导入'
+            importFrozen ? '继续上次导入' : '确认导入'
           }}</ElButton></template
         >
         <template v-else
           ><ElButton :disabled="busy || createFrozen" @click="cancelAndReset()">{{
-            addingDevice ? '返回设备资料' : '重新连接'
+            addingDevice
+              ? '返回设备资料'
+              : platformConnection && !region
+                ? '返回连接设置'
+                : '重新连接'
           }}</ElButton
           ><ElButton
             v-if="running || paused"
@@ -535,11 +569,11 @@ function retryBulk(value: AccessJob) {
             @click="refreshJob"
             >刷新状态</ElButton
           ><ElButton
-            v-if="!targetCamera && mode === 'platform' && selectable && job?.page?.pageNumber === 1"
+            v-if="canBulkImport"
             type="primary"
             plain
             :disabled="busy || createFrozen"
-            @click="bulkMode = true"
+            @click="bulkMode = canBulkImport && !busy && !createFrozen"
             >导入当前区域全部相机</ElButton
           ><ElButton
             v-if="selectable"
@@ -591,8 +625,18 @@ function retryBulk(value: AccessJob) {
   }
 }
 .catalog-pagination {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
   margin: 18px 0;
   color: var(--el-text-color-secondary);
+}
+.catalog-pagination :deep(.el-button + .el-button) {
+  margin-left: 0;
+}
+.catalog-pagination [role='status'] {
+  color: var(--sf-text-regular);
 }
 .wizard-steps {
   display: flex;

@@ -51,6 +51,8 @@ public class RecognitionResult {
         private JsonNode boxes;
         private JsonNode output;
         private JsonNode groupPath;
+        private VideoEvidence.View video;
+        @JsonIgnore private String videoJson;
         @JsonIgnore private String boxesJson;
         @JsonIgnore private String outputJson;
         @JsonIgnore private String groupPathJson;

@@ -3,14 +3,15 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { ElButton, ElDialog, ElTag } from 'element-plus'
 import { FullScreen, Refresh } from '@element-plus/icons-vue'
+import { ApiRequestError } from '../../../lib/http/error'
 import { request } from '../../../api/client'
 import { object, string } from '../../../api/parse'
 import RequestError from '../../../components/feedback/RequestError.vue'
 import { gatherIce } from '../../preview/player/player'
 import type { Task } from './model'
 
-const props = defineProps<{ task: Task }>()
-const emit = defineEmits<{ close: [] }>()
+const props = defineProps<{ task: Task; canViewOriginal?: boolean }>()
+const emit = defineEmits<{ close: []; original: [task: Task] }>()
 const stage = ref<HTMLElement>()
 const video = ref<HTMLVideoElement>()
 const ready = ref(false)
@@ -33,6 +34,7 @@ function syncResolution() {
 }
 
 function handlePlaying() {
+  if (!viewer || error.value) return
   ready.value = true
   connecting.value = false
   syncResolution()
@@ -103,16 +105,26 @@ async function play() {
   connecting.value = true
   if (typeof globalThis.RTCPeerConnection !== 'function') {
     connecting.value = false
-    error.value = new Error('当前浏览器不支持实时预览')
+    error.value = new ApiRequestError('CLIENT_FEEDBACK', '当前浏览器不支持实时预览，请更换浏览器。')
     return
   }
   if (typeof globalThis.crypto?.randomUUID !== 'function') {
     connecting.value = false
-    error.value = new Error('请通过 HTTPS 或本机地址打开平台后重试')
+    error.value = new ApiRequestError(
+      'CLIENT_FEEDBACK',
+      '当前访问方式不支持实时预览，请联系管理员获取安全访问地址。',
+    )
     return
   }
   const path = '/algorithm/tasks/' + props.task.id + '/preview/' + globalThis.crypto.randomUUID()
-  const peer = new globalThis.RTCPeerConnection()
+  let peer: RTCPeerConnection
+  try {
+    peer = new globalThis.RTCPeerConnection()
+  } catch {
+    connecting.value = false
+    error.value = new ApiRequestError('CLIENT_FEEDBACK', '浏览器无法打开检测画面，请更换浏览器。')
+    return
+  }
   const current: NonNullable<typeof viewer> = { peer, path }
   viewer = current
   try {
@@ -124,7 +136,7 @@ async function play() {
     }
     peer.onconnectionstatechange = () => {
       if (viewer !== current || peer.connectionState !== 'failed') return
-      error.value = new Error('无法与算法节点建立媒体连接，请核对节点 ZLM 的 WebRTC 网络配置')
+      error.value = new ApiRequestError('CLIENT_FEEDBACK', '检测画面连接中断。')
       disconnect()
     }
     await peer.setLocalDescription(await peer.createOffer())
@@ -146,7 +158,7 @@ async function play() {
     if (viewer === current) {
       current.firstFrame = window.setTimeout(() => {
         if (viewer !== current || ready.value) return
-        error.value = new Error('未收到检测画面，请确认节点 ZLM 的 WebRTC 地址和端口可达')
+        error.value = new ApiRequestError('CLIENT_FEEDBACK', '暂时看不到带检测框的画面。')
         disconnect()
       }, 12000)
       renew(current)
@@ -183,11 +195,11 @@ onBeforeUnmount(() => {
     <template #header>
       <div class="task-live-header">
         <div class="task-live-header__title">
-          <span class="task-live-header__name">{{ task.name }}</span>
-          <ElTag size="small" type="danger" effect="plain">检测预览</ElTag>
+          <span class="task-live-header__name">{{ task.name }} · {{ task.cameraName }}</span>
+          <ElTag size="small" type="primary" effect="plain">检测预览</ElTag>
           <span v-if="resolution" class="task-live-header__meta sf-mono">{{ resolution }}</span>
         </div>
-        <div class="task-live-header__actions">
+        <div v-if="ready" class="task-live-header__actions">
           <ElButton
             v-if="canFullscreen"
             size="small"
@@ -198,14 +210,13 @@ onBeforeUnmount(() => {
             {{ isFullscreen ? '退出全屏' : '全屏' }}
           </ElButton>
           <ElButton size="small" :icon="Refresh" :loading="connecting" @click="play">
-            重连
+            重新连接
           </ElButton>
         </div>
       </div>
     </template>
 
-    <RequestError v-if="error" :error="error" />
-    <div ref="stage" class="task-live-video">
+    <div ref="stage" class="task-live-video" :class="{ 'has-error': !!error }">
       <video
         ref="video"
         playsinline
@@ -215,10 +226,17 @@ onBeforeUnmount(() => {
         @resize="syncResolution"
         @playing="handlePlaying"
       />
-      <span v-if="!ready && !error" role="status">正在连接检测画面</span>
+      <div v-if="error" class="live-feedback">
+        <RequestError :error="error" action="查看带检测框的画面" />
+        <div class="live-feedback__actions">
+          <ElButton type="primary" :icon="Refresh" @click="play">重新连接</ElButton>
+          <ElButton v-if="canViewOriginal" @click="emit('original', task)">看原始画面</ElButton>
+        </div>
+        <p v-if="canViewOriginal">原始画面不带检测框。</p>
+      </div>
+      <span v-else-if="!ready" role="status">正在连接检测画面</span>
     </div>
     <template #footer>
-      <ElButton v-if="error" @click="play">重试</ElButton>
       <ElButton @click="emit('close')">关闭</ElButton>
     </template>
   </ElDialog>
@@ -241,6 +259,8 @@ onBeforeUnmount(() => {
   gap: 8px;
 }
 .task-live-header__name {
+  min-width: 0;
+  overflow-wrap: anywhere;
   font-size: 15px;
   font-weight: 600;
   color: var(--sf-text-primary);
@@ -256,7 +276,7 @@ onBeforeUnmount(() => {
   justify-content: center;
   width: 100%;
   aspect-ratio: 16 / 9;
-  max-height: 78vh;
+  max-height: calc(94dvh - 146px);
   background: #0f172a;
   color: white;
   border-radius: 4px;
@@ -274,7 +294,51 @@ onBeforeUnmount(() => {
   height: 100%;
   object-fit: contain;
 }
-.task-live-video span {
+.live-feedback {
+  position: absolute;
+  max-width: min(90%, 460px);
+  max-height: 90%;
+  overflow: auto;
+  background: var(--sf-surface);
+  border-radius: var(--sf-radius-md);
+  color: var(--sf-text-primary);
+  padding: 20px 24px;
+  text-align: center;
+}
+.live-feedback :deep(.request-error) {
+  color: var(--sf-text-primary);
+  font-size: var(--sf-fs-body);
+  margin: 0 0 16px;
+}
+.live-feedback p {
+  font-size: var(--sf-fs-sub);
+  margin: 12px 0 0;
+}
+.live-feedback__actions {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+}
+.live-feedback__actions :deep(.el-button + .el-button) {
+  margin-left: 0;
+}
+@media (max-width: 600px) {
+  .task-live-video.has-error {
+    min-height: min(240px, 58dvh);
+  }
+  .live-feedback {
+    width: calc(100% - 20px);
+    max-width: unset;
+    padding: 14px;
+    box-sizing: border-box;
+  }
+  .live-feedback__actions :deep(.el-button) {
+    padding-inline: 10px;
+  }
+}
+.task-live-video > span {
   position: absolute;
   inset: 0;
   display: grid;

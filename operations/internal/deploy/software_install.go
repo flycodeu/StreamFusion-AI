@@ -234,6 +234,7 @@ func (x *executor) readServiceInstallation(req Request, output io.Writer) error 
 		if progress.JobID != req.JobID || progress.InputHash != req.InputHash {
 			return errors.New("PROGRESS_IDENTITY_MISMATCH")
 		}
+		progress.InstallTransfer = x.readInstallTransfer(req, dir, progress.Phase)
 		return json.NewEncoder(output).Encode(progress)
 	}
 	f, err := os.Open(filepath.Join(dir, "service-install.log"))
@@ -276,6 +277,9 @@ func (x *executor) serviceImage(req Request) (string, error) {
 	} else {
 		if x.installationInput == nil {
 			return "", errors.New("SERVICE_ARCHIVE_REQUIRED")
+		}
+		if err := x.checkpoint(req, "SERVICE_IMAGE_TRANSFER"); err != nil {
+			return "", err
 		}
 		packages := filepath.Join(x.root, "packages")
 		if err := os.MkdirAll(packages, 0700); err != nil {
@@ -526,7 +530,7 @@ func (x *executor) reconcileServiceInstallation(req Request, dir string) Result 
 		// be created. A confirmed earlier checkpoint therefore permits a
 		// terminal non-created receipt after transfer/configuration crashes.
 		var progress Result
-		allowed := map[string]bool{"SOFTWARE_PREFLIGHT": true, "SERVICE_IMAGE_PULL": true, "SERVICE_IMAGE_LOAD": true, "SERVICE_IMAGE_VERIFY": true, "SERVICE_CONFIGURE": true}
+		allowed := map[string]bool{"SOFTWARE_PREFLIGHT": true, "SERVICE_IMAGE_PULL": true, "SERVICE_IMAGE_TRANSFER": true, "SERVICE_IMAGE_LOAD": true, "SERVICE_IMAGE_VERIFY": true, "SERVICE_CONFIGURE": true}
 		_, bindingErr := os.Lstat(x.softwareFile(req.Installation.SoftwareID))
 		if os.IsNotExist(bindingErr) && readJSON(filepath.Join(dir, "progress.json"), &progress) == nil && progress.JobID == req.JobID && progress.InputHash == req.InputHash && allowed[progress.Phase] {
 			unknown.Status, unknown.Phase, unknown.ErrorCode = "FAILED", "SERVICE_NOT_CREATED", "SERVICE_INSTALL_INTERRUPTED_BEFORE_CREATE"

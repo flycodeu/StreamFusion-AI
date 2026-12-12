@@ -65,4 +65,12 @@ INSERT INTO auth_permission (id, content_type_id, codename, name) VALUES
   (53, 14, 'add_resultrunorigin', 'Can add result run origin'),
   (54, 14, 'change_resultrunorigin', 'Can change result run origin'),
   (55, 14, 'delete_resultrunorigin', 'Can delete result run origin'),
-  (56, 14, 'view_resultrunorigin', 'Can view result run origin');
+  (56, 14, 'view_resultrunorigin', 'Can view result run origin'),
+  (57, 15, 'add_inferencepolicy', 'Can add 推理配置'),
+  (58, 15, 'change_inferencepolicy', 'Can change 推理配置'),
+  (59, 15, 'delete_inferencepolicy', 'Can delete 推理配置'),
+  (60, 15, 'view_inferencepolicy', 'Can view 推理配置'),
+  (61, 16, 'add_nodeeventvideo', 'Can add 节点事件录像'),
+  (62, 16, 'change_nodeeventvideo', 'Can change 节点事件录像'),
+  (63, 16, 'delete_nodeeventvideo', 'Can delete 节点事件录像'),
+  (64, 16, 'view_nodeeventvideo', 'Can view 节点事件录像');

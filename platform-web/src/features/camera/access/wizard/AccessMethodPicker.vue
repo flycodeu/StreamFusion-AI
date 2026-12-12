@@ -94,4 +94,15 @@ const methods = [
     font-size: var(--sf-fs-sub);
   }
 }
+@media (max-width: 450px) {
+  .access-picker {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0 12px;
+  }
+  .access-tab {
+    justify-content: center;
+    height: 38px;
+  }
+}
 </style>

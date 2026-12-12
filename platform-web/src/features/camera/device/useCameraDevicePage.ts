@@ -7,7 +7,7 @@ import { sessionState } from '../../../session/state'
 export function useCameraDevicePage(
   query: () => CameraSearch,
   setPage: (page: number) => void,
-  onLoaded: (items: CameraDeviceGroup[]) => void,
+  onLoaded: (items: CameraDeviceGroup[], requested: CameraSearch) => void,
 ) {
   const rows = ref<CameraDeviceGroup[]>([])
   const total = ref(0)
@@ -40,7 +40,7 @@ export function useCameraDevicePage(
         }
         rows.value = result.items
         total.value = result.total
-        onLoaded(result.items)
+        onLoaded(result.items, requested)
       },
     )
   }

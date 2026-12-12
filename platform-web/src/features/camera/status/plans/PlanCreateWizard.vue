@@ -10,7 +10,7 @@ import PlanCameraPicker from './PlanCameraPicker.vue'
 import PlanTargetSettings from './PlanTargetSettings.vue'
 import type { PatrolScopeMode } from './usePlanTargets'
 
-const steps = ['选择相机', '在线状态检测', '视频检测', '检测周期']
+const steps = ['选择相机', '连接检查', '视频检测', '检测周期']
 
 defineProps<{
   step: number
@@ -124,37 +124,36 @@ defineExpose({ scrollToTop })
       </div>
       <div v-if="step === 1" class="wizard-stage settings-stage">
         <header class="stage-heading">
-          <h3>配置在线状态检测</h3>
+          <h3>配置连接检查</h3>
         </header>
-        <ElFormItem v-if="layer === 'MEDIA'" label="复用旧任务">
-          <ElButton @click="layer = 'CONTROL'">改为先检测在线状态</ElButton>
+        <ElFormItem v-if="layer === 'MEDIA'" label="沿用原任务设置">
+          <ElButton @click="layer = 'CONTROL'">改为先检测连接</ElButton>
         </ElFormItem>
-        <div class="setting-list" aria-label="在线状态检测调度设置">
-          <ElFormItem label="调度方式" class="setting-row">
+        <div class="setting-list" aria-label="相机检查方式">
+          <ElFormItem label="检查方式" class="setting-row">
             <div class="setting-row-copy">
-              <strong>调度方式</strong>
-              <span>控制设备检查请求的发送节奏</span>
+              <strong>检查方式</strong>
             </div>
-            <ElSelect v-model="dispatchMode" aria-label="调度方式" @change="parallelism = 1">
-              <ElOption value="POLLING" label="逐个轮询" />
-              <ElOption value="PARALLEL" label="有界并行" />
+            <ElSelect v-model="dispatchMode" aria-label="检查方式" @change="parallelism = 1">
+              <ElOption value="POLLING" label="逐台检查" />
+              <ElOption value="PARALLEL" label="同时检查" />
             </ElSelect>
           </ElFormItem>
-          <ElFormItem v-if="dispatchMode === 'PARALLEL'" label="并发请求数" class="setting-row">
+          <ElFormItem v-if="dispatchMode === 'PARALLEL'" label="同时检查数量" class="setting-row">
             <div class="setting-row-copy">
-              <strong>并发请求数</strong>
-              <span>同时发起的在线状态检查数量</span>
+              <strong>同时检查数量</strong>
+              <span v-if="layer === 'MEDIA' || checkVideo">检查视频时，每次检查 1 台</span>
             </div>
             <ElSelect
               v-model="parallelism"
-              aria-label="并发请求数"
+              aria-label="同时检查数量"
               :disabled="layer === 'MEDIA' || checkVideo"
             >
               <ElOption
                 v-for="count in layer === 'MEDIA' || checkVideo ? [1] : [1, 2, 3, 4]"
                 :key="count"
                 :value="count"
-                :label="`${count} 个请求`"
+                :label="`${count} 台`"
               />
             </ElSelect>
           </ElFormItem>
@@ -162,19 +161,19 @@ defineExpose({ scrollToTop })
       </div>
       <div v-else-if="step === 2" class="wizard-stage settings-stage">
         <header class="stage-heading">
-          <h3>按需检查视频收帧</h3>
+          <h3>是否检查视频接收情况</h3>
         </header>
         <div class="video-setting">
           <div>
-            <strong>{{ layer === 'MEDIA' ? '视频收帧检查' : '在线状态通过后检查视频' }}</strong>
+            <strong>{{ layer === 'MEDIA' ? '检查视频接收情况' : '连接成功后检查视频' }}</strong>
           </div>
           <ElFormItem
             v-if="layer === 'CONTROL'"
-            label="在线状态通过后检查视频"
+            label="连接成功后检查视频"
             class="video-check-toggle"
             ><ElSwitch
               v-model="checkVideo"
-              aria-label="在线状态通过后检查视频"
+              aria-label="连接成功后检查视频"
               @change="parallelism = 1"
           /></ElFormItem>
           <span v-else class="config-chip">沿用视频检测</span>
@@ -194,7 +193,7 @@ defineExpose({ scrollToTop })
           <ElFormItem label="检测间隔" class="setting-row">
             <div class="setting-row-copy">
               <strong>检测间隔</strong>
-              <span>每台设备再次执行在线状态检查的时间</span>
+              <span>每台设备相邻两次检查的间隔</span>
             </div>
             <ElSelect v-model="interval" aria-label="检测间隔">
               <ElOption
@@ -222,10 +221,10 @@ defineExpose({ scrollToTop })
         </div>
         <div class="configuration-summary">
           <span class="config-chip">{{
-            layer === 'MEDIA' ? '视频收帧' : checkVideo ? '在线状态 → 视频' : '在线状态'
+            layer === 'MEDIA' ? '视频接收' : checkVideo ? '连接 → 视频' : '连接'
           }}</span>
           <span class="config-chip">{{
-            dispatchMode === 'POLLING' ? '逐个轮询' : `有界并行 · ${parallelism} 个请求`
+            dispatchMode === 'POLLING' ? '逐台检查' : `同时检查 · ${parallelism} 台`
           }}</span>
           <span class="config-chip">{{ hours }} 小时后结束</span>
         </div>
@@ -235,7 +234,7 @@ defineExpose({ scrollToTop })
       </div>
     </ElForm>
     <div class="patrol-feedback">
-      <RequestError :error="inspectionError" />
+      <RequestError :error="inspectionError" action="核对巡检相机" />
       <ElButton
         v-if="inspectionError"
         link
@@ -252,7 +251,7 @@ defineExpose({ scrollToTop })
         class="patrol-target-summary"
         role="status"
       >
-        <span v-if="limitExceeded">授权范围超过 2000 台，请缩小范围；未截取部分设备下发。</span>
+        <span v-if="limitExceeded">已选范围超过 2000 台，请减少相机数量后再提交。</span>
         <span v-else-if="!inspectionError"
           ><strong>{{ eligibleCount }}</strong> 台可检测<span>
             / {{ targets.length }} 台 · {{ blockedTargets.length }} 台跳过</span
@@ -273,8 +272,8 @@ defineExpose({ scrollToTop })
           </li>
         </ul>
       </details>
-      <p v-if="hasPending" class="patrol-warning" role="status">
-        响应未确认，重试将使用原计划请求。
+      <p v-if="hasPending && !busy" class="patrol-warning" role="status">
+        暂时无法确认巡检任务是否创建成功，请继续上次提交。
       </p>
     </div>
   </section>

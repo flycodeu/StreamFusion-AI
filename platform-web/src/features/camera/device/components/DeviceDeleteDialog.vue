@@ -129,7 +129,7 @@ async function confirm() {
           v-if="entry.stage !== 'unconfirmed'"
           compact
           :error="entry.error"
-          :advice="stale(entry) ? '请重新核对删除范围。' : undefined"
+          :advice="stale(entry) ? '设备资料已变化，请重新核对删除范围。' : undefined"
         />
         <ElButton v-if="stale(entry)" type="primary" link :disabled="busy" @click="recheck(entry)"
           >重新核对</ElButton

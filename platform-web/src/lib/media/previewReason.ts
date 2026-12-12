@@ -1,4 +1,7 @@
-export function previewReason(code: string | null): string {
+export function previewReason(
+  code: string | null,
+  fallback = '暂时无法预览，请检查相机和媒体服务',
+): string {
   const reasons: Record<string, string> = {
     INGRESS_NOT_CONFIGURED: '主动接入尚未启用，请管理员配置本机 ZLM 接入与发布鉴权',
     INGRESS_ORIGIN_REJECTED: '接入地址与管理员配置的 ZLM 地址或 RTSP 端口不一致',
@@ -131,5 +134,5 @@ export function previewReason(code: string | null): string {
     CLEANUP_PENDING: '上一次预览正在后台释放，请稍后重试',
     CANCELLED: '预览已取消',
   }
-  return reasons[code || ''] || '暂时无法预览，请检查相机和媒体服务'
+  return code && Object.hasOwn(reasons, code) ? reasons[code]! : fallback
 }

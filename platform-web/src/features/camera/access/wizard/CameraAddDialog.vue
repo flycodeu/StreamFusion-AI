@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { ElDialog, ElMessage } from 'element-plus'
 import AccessMethodPicker from './AccessMethodPicker.vue'
 import CreateDialog from './CreateDialog.vue'
@@ -35,6 +35,14 @@ async function nextDevice(group: string | null) {
   form.value?.focusAddress?.()
 }
 const method = ref(props.initialMethod)
+watch(
+  () => props.initialMethod,
+  (next) => {
+    if (next === method.value) return
+    keepAdding.value = false
+    method.value = next
+  },
+)
 const form = ref<{
   showMethods: boolean
   methodsLocked: boolean
@@ -62,10 +70,17 @@ const dialogWidth = computed(() => {
     :class="{ 'is-tabbed': !!form?.showMethods }"
     :width="dialogWidth"
     align-center
+    append-to-body
+    destroy-on-close
     :close-on-click-modal="!blocked"
     :close-on-press-escape="!blocked"
     :show-close="!blocked"
     :before-close="() => dismiss(() => emit('close'))"
+    @update:model-value="
+      (visible: boolean) => {
+        if (!visible) dismiss(() => emit('close'))
+      }
+    "
   >
     <AccessMethodPicker
       v-if="form?.showMethods"

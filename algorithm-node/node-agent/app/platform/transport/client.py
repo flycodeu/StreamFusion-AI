@@ -86,6 +86,8 @@ class PlatformClient:
         self._cafile = settings.platform_ca
         self._connection: http.client.HTTPConnection = self._make_connection(timeout=timeout)
         self._watch_connection: http.client.HTTPConnection = self._make_connection(timeout=14)
+        self._health_connection = self._make_connection(timeout=2.0)
+        self._health_lock = Lock()
         self._path = base.path.rstrip("/") + "/internal/algo/v1"
         self._headers = {
             "Authorization": "Bearer " + settings.platform_token.get_secret_value(),
@@ -99,6 +101,8 @@ class PlatformClient:
         self._result_connection = self._make_connection(timeout=timeout)
         self._evidence_connection = self._make_connection(timeout=max(20, timeout))
         self._evidence_lock = Lock()
+        self._video_connection = self._make_connection(timeout=max(20, timeout))
+        self._video_lock = Lock()
         self.result_protocol = 1
         self.result_evidence_recovery = False
         self._result_resume_at = 0.0
@@ -122,10 +126,14 @@ class PlatformClient:
         finally:
             with self._watch_lock:
                 self._watch_connection.close()
+            with self._health_lock:
+                self._health_connection.close()
             with self._result_lock:
                 self._result_connection.close()
             with self._evidence_lock:
                 self._evidence_connection.close()
+            with self._video_lock:
+                self._video_connection.close()
 
     def _send(
         self,
@@ -154,7 +162,7 @@ class PlatformClient:
                 with connection.getresponse() as response:
                     if response.status != 200:
                         delay = _retry_seconds(response.getheader("Retry-After"))
-                        if version == 2 and response.status in (401, 403, 429):
+                        if path == "/events/batch" and response.status in (401, 403, 429):
                             delay = max(delay, 1 if response.status == 429 else 30)
                             self._result_resume_at = max(
                                 self._result_resume_at, monotonic() + delay
@@ -176,6 +184,27 @@ class PlatformClient:
 
     def request(self, path: str, body: object | None = None) -> bytes:
         return self._send(self._connection, self._lock, path, body)
+
+    def authorize_video(self, item: dict[str, Any]) -> bytes:
+        return self._send(
+            self._video_connection, self._video_lock, "/events/video/authorize", item, version=2
+        )
+
+    def result_video(self, item: dict[str, Any]) -> bytes:
+        return self._send(
+            self._video_connection, self._video_lock, "/events/video", item, version=2
+        )
+
+    def source_health(self, items: list[dict[str, Any]]) -> set[str]:
+        # This is independent of the long poll, lease renewal and evidence upload.
+        raw = self._send(
+            self._health_connection, self._health_lock, "/nodes/source-health", {"items": items}
+        )
+        response = json.loads(raw)
+        accepted = response.get("data") if isinstance(response, dict) else None
+        if not isinstance(accepted, list) or any(not isinstance(r, str) for r in accepted):
+            raise ValueError("invalid source health acknowledgement")
+        return set(accepted)
 
     def result_batch(self, items: list[dict[str, Any]]) -> bytes:
         wait = ceil(self._result_resume_at - monotonic())

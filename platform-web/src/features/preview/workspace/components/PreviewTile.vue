@@ -10,6 +10,7 @@ const props = defineProps<{
   slotData: PreviewSlot
   index: number
   selected: boolean
+  guide: boolean
   maximized: boolean
   lead: boolean
   dense: boolean
@@ -36,7 +37,7 @@ const emit = defineEmits<{
 
 function soundTitle() {
   if (props.slotData.audio === 'BLOCKED') return '浏览器阻止发声，点击重试'
-  if (props.slotData.audio !== 'AVAILABLE') return '尚未收到可播放音轨'
+  if (props.slotData.audio !== 'AVAILABLE') return '这路画面暂时没有声音'
   return props.slotData.muted ? '打开声音（本页仅一路有声）' : '静音'
 }
 
@@ -90,9 +91,11 @@ function rateDetails(stats: PreviewStats | null) {
     <div v-if="slotData.channel" class="tile-overlays">
       <div class="tile-caption" aria-hidden="true">
         <span class="tile-name" :title="slotData.channel.name">{{ slotData.channel.name }}</span>
-        <span class="tile-usage">{{ usageLabels[slotData.profile?.usage || slotData.usage] }}</span>
+        <span v-if="showStats" class="tile-usage">{{
+          usageLabels[slotData.profile?.usage || slotData.usage]
+        }}</span>
       </div>
-      <div v-if="showStats" class="tile-stats" title="媒体服务观测速率">
+      <div v-if="showStats && slotData.state === 'PLAYING'" class="tile-stats" title="画面传输信息">
         <span>{{ displayRate(slotData.stats) }}</span>
         <span v-if="rateDetails(slotData.stats)" :title="rateDetails(slotData.stats)">{{
           rateDetails(slotData.stats)
@@ -103,7 +106,7 @@ function rateDetails(stats: PreviewStats | null) {
       v-if="(slotData.channel || slotData.player) && slotData.state !== 'PLAYING'"
       class="tile-state"
     >
-      <VideoPlay v-if="slotData.state !== 'ERROR'" class="state-icon" /><span>{{
+      <VideoPlay v-if="slotData.state !== 'ERROR'" class="state-icon" /><span role="status">{{
         slotData.error?.message || '正在连接…'
       }}</span>
       <div v-if="slotData.state === 'ERROR'" class="tile-error-actions">
@@ -115,32 +118,31 @@ function rateDetails(stats: PreviewStats | null) {
             defaultPlaybackProfile(slotData.channel)
           "
           size="small"
-          text
           type="primary"
           :disabled="openingView"
           @click.stop="emit('trialPlay')"
           @dblclick.stop
-          >用可用码流试播</ElButton
+          >尝试其他画质</ElButton
         >
         <ElButton
           v-if="slotData.profile || slotData.savedProfileId"
           size="small"
-          text
           type="primary"
           :disabled="openingView || retrying"
           :loading="retrying"
           @click.stop="emit('retry')"
           @dblclick.stop
-          >{{ slotData.savedProfileId ? '重新检查' : '重连' }}</ElButton
+          >{{ slotData.savedProfileId && !slotData.profile ? '重新检查' : '重新连接' }}</ElButton
         >
         <span
           v-else-if="!slotData.channel || !defaultPlaybackProfile(slotData.channel)"
           class="tile-reselect"
         >
-          请从相机列表重新选择，或重试打开收藏
+          请选择其他画面
         </span>
         <ElButton
           v-if="slotData.error"
+          class="tile-diagnostic"
           size="small"
           text
           @click.stop="emit('showDiagnostics', $event)"
@@ -148,18 +150,32 @@ function rateDetails(stats: PreviewStats | null) {
           >排查信息</ElButton
         >
       </div>
+      <button
+        v-if="slotData.state === 'ERROR' && slotData.channel"
+        type="button"
+        class="compact-failure"
+        :aria-label="`${slotData.channel.name} 播放失败，放大查看原因`"
+        @click.stop="emit('toggleMaximize')"
+        @dblclick.stop
+      >
+        查看原因
+      </button>
     </div>
     <div v-if="!slotData.channel && !slotData.player" class="tile-empty">
       <VideoPlay /><span>{{ index + 1 }}</span>
+      <template v-if="guide">
+        <p class="guide-wide">展开左侧相机，点选要看的画面</p>
+        <p class="guide-narrow">打开下方“相机列表”，点选要看的画面</p>
+      </template>
     </div>
     <button
-      v-if="slotData.channel"
+      v-if="slotData.channel && slotData.state === 'PLAYING'"
       class="tile-audio"
       type="button"
       :aria-label="soundTitle()"
       :title="soundTitle()"
       :aria-pressed="!slotData.muted"
-      :disabled="openingView || slotData.state !== 'PLAYING' || slotData.audio === 'UNKNOWN'"
+      :disabled="openingView || slotData.audio === 'UNKNOWN'"
       @click.stop="emit('toggleAudio')"
       @dblclick.stop
     >

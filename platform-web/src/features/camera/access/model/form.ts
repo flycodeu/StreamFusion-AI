@@ -32,7 +32,9 @@ const warningLabels: Record<string, string> = {
   NO_CHANNEL_IDENTITIES: '已读取设备信息，但没有获得可靠的通道标识。可返回并保存设备。',
 }
 export function accessWarningLabel(code: string): string {
-  return warningLabels[code] ?? `设备返回接入提示：${code}`
+  return Object.hasOwn(warningLabels, code)
+    ? warningLabels[code]!
+    : '部分信息未确认，请核对设备资料。'
 }
 export interface ConnectionDraft {
   method: AccessMethod

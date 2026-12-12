@@ -15,12 +15,7 @@ const { task, error, busy, run } = useStorageJob(
 <template>
   <section class="resource-page">
     <div class="section-heading">
-      <div>
-        <h2>资源概览</h2>
-        <span class="secondary">{{
-          instance.usage.finishedAt ? time(instance.usage.finishedAt) : '未同步'
-        }}</span>
-      </div>
+      <h2>资源概览</h2>
       <ElButton
         type="primary"
         :loading="busy"
@@ -48,29 +43,8 @@ const { task, error, busy, run } = useStorageJob(
         ><strong>{{ instance.usage.complete ? bytes(instance.usage.logicalBytes) : '—' }}</strong
         ><span>当前登记存储</span>
       </article>
-      <article>
-        <span class="metric-icon" aria-hidden="true">◴</span><span>磁盘已用 / 总量</span
-        ><strong class="empty-value">—</strong><span>未同步</span>
-      </article>
     </div>
     <div class="resource-sections">
-      <section>
-        <h3>存储资源</h3>
-        <dl>
-          <div>
-            <dt>磁盘剩余</dt>
-            <dd class="empty-value">—</dd>
-          </div>
-          <div>
-            <dt>存储节点 CPU</dt>
-            <dd class="empty-value">—</dd>
-          </div>
-          <div>
-            <dt>存储节点内存</dt>
-            <dd class="empty-value">—</dd>
-          </div>
-        </dl>
-      </section>
       <section>
         <h3>统计快照</h3>
         <dl>
@@ -118,7 +92,6 @@ h3 {
   font-weight: 600;
   color: var(--sf-text-primary);
 }
-.secondary,
 .job-state {
   color: var(--sf-text-secondary);
   font-size: var(--sf-fs-caption);
@@ -132,7 +105,7 @@ h3 {
 }
 .resource-stats {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 14px;
 }
 article {
@@ -158,9 +131,6 @@ article strong {
   overflow-wrap: anywhere;
 }
 .resource-sections {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 14px;
   margin-top: 14px;
 }
 dl {
@@ -210,9 +180,6 @@ article .metric-icon {
   color: var(--sf-primary);
   font-size: 16px;
 }
-.empty-value {
-  color: #94a3b8;
-}
 .metric-details {
   margin-top: 20px;
 }
@@ -224,8 +191,7 @@ pre {
   .resource-page {
     padding: 16px;
   }
-  .resource-stats,
-  .resource-sections {
+  .resource-stats {
     grid-template-columns: 1fr;
   }
   .section-heading {

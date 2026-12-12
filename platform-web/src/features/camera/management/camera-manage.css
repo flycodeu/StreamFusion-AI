@@ -247,10 +247,6 @@
     margin: 0;
     overflow-wrap: anywhere;
   }
-  .camera-workspace .mobile-empty {
-    text-align: center;
-    color: var(--sf-text-secondary);
-  }
   .workspace-header-bar {
     flex-direction: column;
     align-items: stretch;

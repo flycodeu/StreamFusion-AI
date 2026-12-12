@@ -14,6 +14,7 @@ import com.streamfusion.platform.camera.driver.dahua.DahuaStreamLocatorAdapter;
 import com.streamfusion.platform.camera.driver.hikvision.HikvisionStreamLocatorAdapter;
 import com.streamfusion.platform.camera.driver.onvif.OnvifStreamLocatorAdapter;
 import com.streamfusion.platform.camera.driver.registry.StreamLocatorAdapterRegistry;
+import com.streamfusion.platform.camera.locator.CameraLocatorConfiguration;
 import com.streamfusion.platform.camera.locator.entity.CameraLocatorEntity;
 import com.streamfusion.platform.camera.locator.mapper.CameraLocatorMapper;
 import com.streamfusion.platform.camera.network.CameraNetworkPolicy;
@@ -166,9 +167,39 @@ class CameraRtspTargetServiceTest {
         profile.setVersion(12L);
         source.setName("Renamed source");
         source.setVersion(13L);
+        properties.getNetworkPolicies().get("fixture").setName("Renamed policy");
         encryptLocator("/Streaming/%63hannel/1", "token=a%2Fb&n=1");
         assertThat(locator.getConfigNonce()).isNotEqualTo(oldNonce);
         assertThat(inspect().connectionDigest()).isEqualTo(before);
+    }
+
+    @Test
+    void fixedRtspTargetKeepsTheSameStatusWhenTheSourceMoves() {
+        CameraLocatorConfiguration.write(
+                crypto,
+                locator,
+                Map.of(
+                        "hostMode",
+                        "EXPLICIT",
+                        "fixedEndpoint",
+                        true,
+                        "host",
+                        "10.0.1.20",
+                        "port",
+                        8554,
+                        "transport",
+                        "TCP",
+                        "encodedPath",
+                        "/fixed",
+                        "rawQuery",
+                        ""));
+        var before = inspect();
+        assertThat(before.target().uri().toASCIIString()).isEqualTo("rtsp://10.0.1.20:8554/fixed");
+        endpoint.setHost("10.0.1.9");
+        endpoint.setPort(10554);
+        assertThat(inspect().connectionDigest()).isEqualTo(before.connectionDigest());
+        encryptLocator("/fixed", "");
+        assertThat(inspect().connectionDigest()).isNotEqualTo(before.connectionDigest());
     }
 
     @Test

@@ -148,10 +148,7 @@ public class NodeRegistry {
                             : json.readValue(declared, new TypeReference<>() {});
             String schedulable = r.getString("schedulable");
             Boolean allowCred = r.getObject("allow_credentialed_stream", Boolean.class);
-            boolean allowCredentialed =
-                    allowCred != null
-                            ? allowCred
-                            : settings.getCredentialedStreamNodes().contains(nodeId);
+            boolean allowCredentialed = settings.allowsCredentialedStream(nodeId, allowCred);
             int pendingSync = r.getInt("pending_sync_count");
             int acceptedOnly = r.getInt("accepted_only_count");
             int runningCount = r.getInt("running_count");

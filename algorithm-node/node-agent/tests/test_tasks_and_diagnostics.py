@@ -50,11 +50,37 @@ def test_tasks_page_and_spec_redaction(client, settings, tmp_path: Path) -> None
     assert data["total"] == 1
     item = data["items"][0]
     assert item["taskId"] == "task-cam-01"
+    assert item["taskName"] == item["taskId"]
     assert "helmet_missing" in item["scenario"]
     assert item["desiredState"] == "已接收（期望运行）"
     assert item["actualState"] == "PENDING_START"
     assert item["phase"] == "PENDING_START"
     assert "hidden-rtsp-pass" not in body
+
+
+@pytest.mark.django_db
+def test_platform_task_labels_follow_the_published_version(client) -> None:
+    inbox = TaskInbox()
+    task_id = "1234567890123456789"
+    for version, name in enumerate(("  ", "一号机位烟火检测", "二号机位烟火检测"), start=1):
+        spec = {
+            "taskId": task_id,
+            "taskName": name,
+            "taskVersion": version,
+            "scenarios": [
+                {"scenarioCode": "fire_smoke", "scenarioName": "烟火检测"},
+                {"scenarioCode": "legacy", "scenarioName": " "},
+            ],
+        }
+        inbox.store("101", version, task_id, "inst-01", "a" * 64, json.dumps(spec).encode())
+    client.force_login(NodeUser.objects.create_user("viewer", password="TestPass123"))
+    items = client.get(reverse("api_tasks")).json()["items"]
+    assert {row["version"]: row["taskName"] for row in items} == {
+        1: task_id,
+        2: "一号机位烟火检测",
+        3: "二号机位烟火检测",
+    }
+    assert all(row["taskId"] == task_id and row["scenario"] == "烟火检测、legacy" for row in items)
 
 
 @pytest.mark.django_db

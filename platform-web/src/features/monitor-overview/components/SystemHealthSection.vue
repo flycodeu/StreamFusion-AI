@@ -123,13 +123,6 @@ const sortedServices = computed(() => {
 
         <div class="overview-subhead">
           <span>近 30 分钟资源趋势</span>
-          <span class="overview-panel-note">
-            {{
-              system.data.resourceTrend.length
-                ? `已采样 ${system.data.resourceTrend.length} 个点（内存中自动滚动保留）`
-                : '等待首次资源样本'
-            }}
-          </span>
         </div>
         <EChartBox
           :option="trendOption"
@@ -150,7 +143,6 @@ const sortedServices = computed(() => {
             正常 {{ system.data.serviceSummary.healthy }} / {{ system.data.serviceSummary.total }}
           </span>
         </div>
-        <RouterLink v-if="serverLink" :to="serverLink" class="overview-link">服务配置 →</RouterLink>
       </div>
 
       <div v-if="sortedServices.length" class="overview-list">

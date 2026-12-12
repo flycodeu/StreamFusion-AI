@@ -113,8 +113,12 @@ public class NodeDirectory {
             int assignedTasks,
             NodeCapability capability,
             boolean capabilityFresh) {
-        boolean supports(Map<String, String> required) {
-            return required.entrySet().stream()
+        boolean supports(Requirements needed) {
+            if (needed.alarmVideo()
+                    && (!capabilityFresh
+                            || capability == null
+                            || !Boolean.TRUE.equals(capability.alarmVideo()))) return false;
+            return needed.scenarios().entrySet().stream()
                     .allMatch(
                             entry -> {
                                 String available = scenarios.get(entry.getKey());
@@ -364,6 +368,11 @@ public class NodeDirectory {
                                     res == null ? null : res.vramPercent(),
                                     fresh && cap.admissionStatus() != null
                                             ? cap.admissionStatus().name()
+                                            : null,
+                                    fresh
+                                                    && cap.runtimeState()
+                                                            == NodeCapability.RuntimeState.ONLINE
+                                            ? cap.scenarioTracking()
                                             : null);
                         })
                 .toList();
@@ -388,29 +397,37 @@ public class NodeDirectory {
                 fresh);
     }
 
+    record Requirements(
+            Map<String, String> scenarios, boolean credentialedStream, boolean alarmVideo) {}
+
+    private boolean eligible(CandidateRow row, Requirements needed, Set<String> profileNodes) {
+        return (settings.getNodeTokens().containsKey(row.nodeId())
+                        || profileNodes.contains(row.nodeId()))
+                && (!needed.credentialedStream()
+                        || settings.allowsCredentialedStream(
+                                row.nodeId(), row.allowCredentialedStream()));
+    }
+
     List<Member> selectRanked(
             String target,
-            Map<String, String> needed,
+            Requirements needed,
             Long excludeTaskId,
             String reuseNodeId,
             boolean respectCooldown) {
         var profileNodes = tokenStore.authorizedProfileNodeIds();
         var since = PlatformTime.nowMicros(clock).minusSeconds(45);
         return nodeMapper.candidateRows(since, target, excludeTaskId).stream()
+                .filter(row -> eligible(row, needed, profileNodes))
                 .map(row -> member(row, since))
                 .filter(
                         node -> {
-                            boolean authorized =
-                                    settings.getNodeTokens().containsKey(node.id())
-                                            || profileNodes.contains(node.id());
                             boolean inPlaceReuse =
                                     reuseNodeId != null && reuseNodeId.equals(node.id());
                             boolean cooldownOk =
                                     inPlaceReuse
                                             || !respectCooldown
                                             || !inCapacityCooldown(node.id());
-                            return authorized
-                                    && node.supports(needed)
+                            return node.supports(needed)
                                     && node.admitsDispatch(inPlaceReuse)
                                     && cooldownOk;
                         })
@@ -421,7 +438,8 @@ public class NodeDirectory {
                                 .reversed()
                                 .thenComparing(
                                         Comparator.comparingDouble(
-                                                        (Member m) -> m.dispatchScore(needed))
+                                                        (Member m) ->
+                                                                m.dispatchScore(needed.scenarios()))
                                                 .reversed())
                                 .thenComparingInt(Member::assignedTasks)
                                 .thenComparing(Member::id))
@@ -430,7 +448,7 @@ public class NodeDirectory {
 
     Optional<Member> lockAndVerify(
             String nodeId,
-            Map<String, String> needed,
+            Requirements needed,
             Long excludeTaskId,
             boolean inPlaceReuse,
             boolean respectCooldown) {
@@ -441,12 +459,11 @@ public class NodeDirectory {
         var since = PlatformTime.nowMicros(clock).minusSeconds(45);
         return nodeMapper.candidateRows(since, nodeId, excludeTaskId).stream()
                 .findFirst()
+                .filter(row -> eligible(row, needed, profileNodes))
                 .map(row -> member(row, since))
                 .filter(
                         node ->
-                                (settings.getNodeTokens().containsKey(node.id())
-                                                || profileNodes.contains(node.id()))
-                                        && node.supports(needed)
+                                node.supports(needed)
                                         && node.admitsDispatch(inPlaceReuse)
                                         && (inPlaceReuse
                                                 || !respectCooldown

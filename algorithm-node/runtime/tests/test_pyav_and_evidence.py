@@ -9,6 +9,7 @@ import av
 import numpy as np
 import pytest
 from fastapi.testclient import TestClient
+from pydantic import ValidationError
 
 from app.events.engine import EvidencePolicy, TriggeredEvent
 from app.evidence.packager import EvidencePackager
@@ -34,6 +35,24 @@ def _write_test_mp4(path: Path, *, frames: int = 12, fps: int = 4) -> None:
                 container.mux(pkt)
         for pkt in stream.encode():
             container.mux(pkt)
+
+
+@pytest.mark.parametrize("field", ["preRecordSeconds", "postRecordSeconds"])
+def test_recording_limits_apply_to_task_defaults_and_each_binding(field: str) -> None:
+    for seconds in (0, 300):
+        spec = parse_task_spec(
+            {
+                "runtime": {"evidence": {field: seconds}},
+                "scenarios": [{"evidence": {field: seconds}}],
+            }
+        )
+        assert getattr(spec.scenarios[0].evidence, field) == seconds
+        assert getattr(spec.runtime.evidence, field) == seconds
+    for seconds in (-1, 301):
+        invalid = {"evidence": {field: seconds}}
+        for payload in ({"runtime": invalid}, {"scenarios": [invalid]}):
+            with pytest.raises(ValidationError, match=field):
+                parse_task_spec(payload)
 
 
 @pytest.mark.parametrize("save_raw", [True, False])

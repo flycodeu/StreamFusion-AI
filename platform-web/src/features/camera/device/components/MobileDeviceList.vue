@@ -68,6 +68,5 @@ const emit = defineEmits<{
         </ElDropdown>
       </TableActions>
     </article>
-    <p v-if="!loading && !rows.length" class="mobile-empty">暂无可访问相机</p>
   </div>
 </template>

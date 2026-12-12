@@ -78,7 +78,6 @@ function switchDays(next: 7 | 14) {
               近 14 天
             </button>
           </div>
-          <RouterLink v-if="auditLink" :to="auditLink" class="overview-link">审计记录 →</RouterLink>
         </div>
       </div>
 
@@ -105,7 +104,7 @@ function switchDays(next: 7 | 14) {
         <div class="overview-panel-title-group">
           <h2 class="overview-panel-title">高频模块与近期失败操作</h2>
         </div>
-        <RouterLink v-if="auditLink" :to="auditLink" class="overview-link">全部记录 →</RouterLink>
+        <RouterLink v-if="auditLink" :to="auditLink" class="overview-link">审计记录 →</RouterLink>
       </div>
 
       <template v-if="operations.data">
@@ -118,7 +117,6 @@ function switchDays(next: 7 | 14) {
 
         <div class="overview-subhead">
           <span>最近失败 / 拒绝操作</span>
-          <span class="overview-panel-note">最多展示最近 5 条</span>
         </div>
 
         <div v-if="operations.data.recentFailures.length" class="overview-list">

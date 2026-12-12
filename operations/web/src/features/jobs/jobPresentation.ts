@@ -71,6 +71,9 @@ export const softwareJobPhaseLabels: Record<string, string> = {
   PREFLIGHT: "等待执行",
   TARGET_EXECUTION: "目标执行中",
   SERVICE_IMAGE_PULL: "拉取固定镜像",
+  SERVICE_IMAGE_TRANSFER: "接收离线镜像",
+  INSTALL_MATERIAL_DOCKER: "接收并校验离线镜像",
+  INSTALL_MATERIAL_NATIVE: "准备安装材料",
   SERVICE_IMAGE_LOAD: "导入离线镜像",
   SERVICE_IMAGE_VERIFY: "校验镜像身份",
   SERVICE_CREATE: "创建服务实例",
@@ -79,6 +82,7 @@ export const softwareJobPhaseLabels: Record<string, string> = {
   NATIVE_MATERIAL: "校验与准备原生材料",
   NATIVE_DOWNLOAD: "下载原生安装文件",
   NATIVE_VERIFY: "校验安装文件",
+  COMMAND_ARTIFACT_TRANSFER: "接收自定义安装包",
   COMMAND_INSTALL: "执行安装命令",
   COMMAND_VERIFY: "验证安装结果",
   MANAGEMENT_ROLLBACK: "恢复原配置",
@@ -105,6 +109,28 @@ export const softwareJobPhaseLabels: Record<string, string> = {
   SOFTWARE_RECONCILE_REQUIRED: "需要核对软件状态",
   CANCELLED: "已取消",
 };
+
+export interface InstallTransferStatus {
+  receivedBytes: number;
+  totalBytes: number;
+  observedAt: string;
+  lastChangeAt: string;
+}
+
+export function installTransferPresentation(progress: InstallTransferStatus, now: number) {
+  const { receivedBytes, totalBytes, observedAt, lastChangeAt } = progress;
+  const percentage = Math.floor(receivedBytes / totalBytes * 1000) / 10;
+  if (now - Date.parse(observedAt) >= 15000) {
+    return { percentage, message: "暂未收到新的目标进度，显示最后一次观测。" };
+  }
+  if (receivedBytes === totalBytes) {
+    return { percentage, message: "文件字节已到齐，正在校验材料。" };
+  }
+  if (now - Date.parse(lastChangeAt) >= 30000) {
+    return { percentage, message: "目标仍可查询，已接收大小超过 30 秒未变化。" };
+  }
+  return { percentage, message: "" };
+}
 
 export function softwareJobStatusLabel(status?: string) {
   return softwareJobLabels[status || ""] || "状态待确认";

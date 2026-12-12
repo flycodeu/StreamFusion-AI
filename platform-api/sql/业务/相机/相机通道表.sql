@@ -11,6 +11,7 @@ CREATE TABLE camera_channel (
     name VARCHAR(128) NOT NULL COMMENT '本地相机名称',
     source_name VARCHAR(128) NULL COMMENT '来源通道名称',
     remark VARCHAR(500) NULL COMMENT '本地备注，不含秘密',
+    recording_allowed TINYINT(1) NOT NULL DEFAULT 0 COMMENT '允许算法告警录像，默认关闭',
     lifecycle VARCHAR(24) NOT NULL DEFAULT 'PENDING_ASSIGNMENT' COMMENT 'PENDING_ASSIGNMENT/ENABLED/DISABLED',
     mapping_origin VARCHAR(16) NOT NULL COMMENT 'MANUAL/ADAPTER',
     catalog_observed_at DATETIME(6) NULL COMMENT '目录可靠观测时间，Asia/Shanghai',

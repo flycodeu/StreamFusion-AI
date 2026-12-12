@@ -32,8 +32,10 @@ INSERT INTO django_migrations (app, name, applied) VALUES
   ('sessions', '0001_initial', UTC_TIMESTAMP(6)),
   ('tasks', '0001_initial', UTC_TIMESTAMP(6)),
   ('tasks', '0002_localtask', UTC_TIMESTAMP(6)),
+  ('tasks', '0003_inferencepolicy', UTC_TIMESTAMP(6)),
   ('event_records', '0001_initial', UTC_TIMESTAMP(6)),
-  ('event_records', '0002_result_revisions', UTC_TIMESTAMP(6));
+  ('event_records', '0002_result_revisions', UTC_TIMESTAMP(6)),
+  ('event_records', '0003_nodeeventvideo', UTC_TIMESTAMP(6));
 
 -- django_content_type · 模型所属应用和模型名，供权限和审计引用
 CREATE TABLE `django_content_type` (
@@ -58,7 +60,9 @@ INSERT INTO django_content_type (id, app_label, model) VALUES
   (11, 'event_records', 'nodeeventrecord'),
   (12, 'event_records', 'nodeeventimage'),
   (13, 'tasks', 'localtask'),
-  (14, 'event_records', 'resultrunorigin');
+  (14, 'event_records', 'resultrunorigin'),
+  (15, 'tasks', 'inferencepolicy'),
+  (16, 'event_records', 'nodeeventvideo');
 
 -- auth_permission · 各类模型的权限编码和名称
 CREATE TABLE `auth_permission` (
@@ -127,7 +131,15 @@ INSERT INTO auth_permission (id, content_type_id, codename, name) VALUES
   (53, 14, 'add_resultrunorigin', 'Can add result run origin'),
   (54, 14, 'change_resultrunorigin', 'Can change result run origin'),
   (55, 14, 'delete_resultrunorigin', 'Can delete result run origin'),
-  (56, 14, 'view_resultrunorigin', 'Can view result run origin');
+  (56, 14, 'view_resultrunorigin', 'Can view result run origin'),
+  (57, 15, 'add_inferencepolicy', 'Can add 推理配置'),
+  (58, 15, 'change_inferencepolicy', 'Can change 推理配置'),
+  (59, 15, 'delete_inferencepolicy', 'Can delete 推理配置'),
+  (60, 15, 'view_inferencepolicy', 'Can view 推理配置'),
+  (61, 16, 'add_nodeeventvideo', 'Can add 节点事件录像'),
+  (62, 16, 'change_nodeeventvideo', 'Can change 节点事件录像'),
+  (63, 16, 'delete_nodeeventvideo', 'Can delete 节点事件录像'),
+  (64, 16, 'view_nodeeventvideo', 'Can view 节点事件录像');
 
 -- auth_group · Django 权限组名称
 CREATE TABLE `auth_group` (
@@ -382,4 +394,33 @@ CREATE TABLE `node_result_run_origin` (
   `protocol` smallint unsigned NOT NULL,
   `running_confirmed` tinyint(1) NOT NULL,
   `created_at` datetime(6) NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+-- node_inference_policy · 节点推理限额、降限恢复名单与待确认版本
+CREATE TABLE `node_inference_policy` (
+  `id` smallint unsigned NOT NULL PRIMARY KEY,
+  `version` bigint unsigned NOT NULL,
+  `default_limit` smallint unsigned NOT NULL,
+  `overrides` json NOT NULL,
+  `protected` json NOT NULL,
+  `pending` json NOT NULL,
+  `updated_at` datetime(6) NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+-- node_event_video · 告警录像摘要、暂存上传和补报状态（依赖 node_event_record）
+CREATE TABLE `node_event_video` (
+  `event_id` varchar(36) NOT NULL,
+  `evidence_id` varchar(36) NOT NULL UNIQUE,
+  `manifest` json NOT NULL,
+  `missing_reason` varchar(64) NOT NULL,
+  `bucket` varchar(128) NOT NULL,
+  `state` varchar(16) NOT NULL,
+  `retry_count` smallint UNSIGNED NOT NULL,
+  `next_retry_at` datetime(6) NULL,
+  `last_error` varchar(64) NOT NULL,
+  `created_at` datetime(6) NOT NULL,
+  `acked_at` datetime(6) NULL,
+  PRIMARY KEY (`event_id`),
+  KEY `idx_evt_video_outbox` (`state`, `next_retry_at`),
+  CONSTRAINT `node_event_video_event_id_6068551c_fk_node_event_record_event_id` FOREIGN KEY (`event_id`) REFERENCES `node_event_record` (`event_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;

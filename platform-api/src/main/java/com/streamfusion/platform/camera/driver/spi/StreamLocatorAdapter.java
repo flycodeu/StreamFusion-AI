@@ -80,5 +80,10 @@ public interface StreamLocatorAdapter {
         return true;
     }
 
+    /** True when the locator itself supplies the entire address used to open this stream. */
+    default boolean hasIndependentAddress(JsonNode config) {
+        return false;
+    }
+
     URI resolve(String locatorKind, JsonNode config, CameraAccessContext context);
 }

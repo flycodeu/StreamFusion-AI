@@ -83,11 +83,24 @@ export function useAccessWizard(
   const pageNumber = ref(1),
     accumulatedIds = ref<string[]>([])
   let savedConnection: AccessConnection | null = null
+  let cancelBeforeRead: string | null = null
   let keepJobRunning = false
   let ownerEpoch = sessionState.epoch
   const stopPolling = () => {
     if (timer) clearTimeout(timer)
     timer = undefined
+  }
+  function clearJob() {
+    sequence++
+    stopPolling()
+    refreshing.value = false
+    paused.value = false
+    jobId.value = null
+    job.value = null
+    selections.value = []
+    result.value = null
+    impact.value = null
+    confirmedInput.value = null
   }
   function acceptImport(value: ImportResult) {
     connection.value.password = ''
@@ -151,6 +164,11 @@ export function useAccessWizard(
     try {
       const value = await api.getAccessJob(jobId.value)
       if (!active() || current !== sequence) return
+      if (
+        value.jobId !== jobId.value ||
+        (mode === 'platform' && value.page && value.page.pageNumber !== pageNumber.value)
+      )
+        throw formError('返回的接入任务或目录页与请求不一致，请刷新状态。')
       const received = !job.value || ['QUEUED', 'RUNNING'].includes(job.value.status)
       job.value = value
       if (keepDeviceDraft && value.diagnostic?.reasonCode === 'AUTHENTICATION_FAILED') {
@@ -175,7 +193,7 @@ export function useAccessWizard(
       if (active() && current === sequence) refreshing.value = false
     }
   }
-  async function start(page = 1) {
+  async function start() {
     if (busy.value || !options.value?.ready) return
     if (mode === 'platform' && !region.value) {
       await preparePlatform()
@@ -196,12 +214,17 @@ export function useAccessWizard(
     const active = captureScope()
     busy.value = true
     try {
+      if (cancelBeforeRead) {
+        await api.cancelAccessJob(cancelBeforeRead)
+        if (!active()) return
+        cancelBeforeRead = null
+      }
       const base = savedConnection ?? connectionInput(connection.value, adapter)
       const command = {
         ...base,
         ...(mode === 'platform'
           ? {
-              pageNumber: page,
+              pageNumber: pageNumber.value,
               pageSize: 100,
               regionIndexCode: region.value!.indexCode,
               includeSubRegions: includeSubRegions.value,
@@ -211,16 +234,12 @@ export function useAccessWizard(
       const captured = creation.capture({ connection: command })
       const created = await api.createAccessJob(captured)
       if (!active()) return
+      clearJob()
       savedConnection = mode === 'platform' ? base : null
       pageNumber.value = captured.connection.pageNumber ?? 1
       ownerEpoch = sessionState.epoch
       jobId.value = created.jobId
       keepJobRunning = false
-      job.value = null
-      selections.value = []
-      result.value = null
-      impact.value = null
-      confirmedInput.value = null
       creation.reset()
       if (!keepDeviceDraft) {
         connection.value.password = ''
@@ -244,24 +263,19 @@ export function useAccessWizard(
     busy.value = true
     stopPolling()
     try {
-      if (jobId.value && !result.value) await api.cancelAccessJob(jobId.value)
+      const id = cancelBeforeRead ?? jobId.value
+      if (id && !result.value) await api.cancelAccessJob(id)
       if (!active()) return
-      sequence++
-      jobId.value = null
-      job.value = null
-      selections.value = []
-      impact.value = null
-      confirmedInput.value = null
-      result.value = null
+      clearJob()
+      cancelBeforeRead = null
       creation.reset()
       savedConnection = null
       platformConnection.value = null
       region.value = null
+      includeSubRegions.value = false
       saving.reset()
       pageNumber.value = 1
       error.value = null
-      paused.value = false
-      refreshing.value = false
       if (shouldClose) close()
     } catch (cause) {
       if (active()) {
@@ -360,30 +374,27 @@ export function useAccessWizard(
       if (active()) busy.value = false
     }
   }
-  async function changePage(next: number) {
-    if (busy.value || running.value || createFrozen.value || importFrozen.value || next < 1) return
-    const active = captureScope()
-    stopPolling()
-    busy.value = true
-    if (jobId.value && !result.value) {
-      try {
-        const cancelled = await api.cancelAccessJob(jobId.value)
-        if (active()) {
-          job.value = cancelled
-          selections.value = []
-        }
-      } catch (cause) {
-        if (active()) {
-          error.value = cause
-          busy.value = false
-        }
-        return
-      }
-    }
-    if (!active()) return
-    busy.value = false
-    sequence++
-    await start(next)
+  async function changePage(
+    next: number,
+    selected = region.value,
+    descendants = includeSubRegions.value,
+  ) {
+    if (
+      busy.value ||
+      running.value ||
+      createFrozen.value ||
+      importFrozen.value ||
+      next < 1 ||
+      !selected
+    )
+      return
+    // 切换目录时先撤下旧候选和确认信息。取消超时后只保留待重试的作业 ID。
+    if (jobId.value && !result.value) cancelBeforeRead = jobId.value
+    clearJob()
+    region.value = selected
+    includeSubRegions.value = descendants
+    pageNumber.value = next
+    await start()
   }
   function reviseSelection() {
     if (importFrozen.value || busy.value) return
@@ -439,29 +450,22 @@ export function useAccessWizard(
     }
   }
   async function selectRegion(value: { indexCode: string; name: string }) {
-    if (busy.value || running.value || createFrozen.value || importFrozen.value) return
-    region.value = value
-    await changePage(1)
+    await changePage(1, value)
   }
   function detachJob() {
     keepJobRunning = true
   }
   async function restartFromSource(value: AccessJob) {
     if (busy.value || !value.sourceId || !value.sourceVersion) return
-    sequence++
-    stopPolling()
-    jobId.value = null
-    job.value = null
-    result.value = null
-    impact.value = null
-    confirmedInput.value = null
-    selections.value = []
+    clearJob()
     creation.reset()
     importing.reset()
     saving.reset()
     savedConnection = null
     platformConnection.value = null
     region.value = null
+    includeSubRegions.value = false
+    pageNumber.value = 1
     groupId.value = value.bulk?.groupId ?? null
     Object.assign(connection.value, {
       method: value.method,
@@ -469,7 +473,7 @@ export function useAccessWizard(
       sourceId: value.sourceId,
       sourceVersion: value.sourceVersion,
     })
-    await start(1)
+    await start()
   }
   onMounted(loadOptions)
   onBeforeUnmount(() => {
@@ -483,14 +487,15 @@ export function useAccessWizard(
     creation.reset()
     importing.reset()
     saving.reset()
+    const id = cancelBeforeRead ?? jobId.value
     if (
-      jobId.value &&
+      id &&
       !keepJobRunning &&
       job.value?.kind !== 'BULK_IMPORT' &&
       !result.value &&
       sessionState.epoch === ownerEpoch
     )
-      void api.cancelAccessJob(jobId.value).catch(() => {
+      void api.cancelAccessJob(id).catch(() => {
         /* The bounded server job also expires. */
       })
   })

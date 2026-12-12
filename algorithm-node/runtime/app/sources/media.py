@@ -1,10 +1,11 @@
-"""PyAV media source reader supporting RTSP streams and local MP4/video files."""
+"""PyAV source reader for local files, streaming protocols and pinned HTTP media."""
 
 from __future__ import annotations
 
 import logging
 import threading
 from collections.abc import Callable, Iterator
+from contextlib import ExitStack
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from time import monotonic, sleep
@@ -13,7 +14,8 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 
 from app.decoding.decoder import DecodedFrame
-from app.diagnostics.logging import redact
+from app.sources import HttpMediaError
+from app.sources.pinned_http import PinnedHttp, is_pinned_http
 
 LOG = logging.getLogger("streamfusion.runtime.source")
 
@@ -46,6 +48,17 @@ class MediaSource(Protocol):
 class MediaSourceError(RuntimeError):
     """Opening or reading the source failed."""
 
+    def __init__(
+        self, message: str, *, reason: str = "SOURCE_DISCONNECTED", retry_standard: bool = False
+    ) -> None:
+        super().__init__(message)
+        self.reason = reason
+        self.retry_standard = retry_standard
+
+
+def _reason(exc: Exception) -> str:
+    return str(exc) if isinstance(exc, HttpMediaError) else type(exc).__name__
+
 
 def is_file_source(url_or_path: str) -> bool:
     cleaned = url_or_path.strip()
@@ -56,6 +69,62 @@ def is_file_source(url_or_path: str) -> bool:
         return True
     # Windows drive letter like C:\... or D:/... regardless of current file existence.
     return len(parsed.scheme) == 1 and parsed.scheme.isalpha() and cleaned[1:2] == ":"
+
+
+def is_rtsp_source(url: str) -> bool:
+    return urlsplit(url.strip()).scheme in {"rtsp", "rtsps"}
+
+
+def open_media(
+    resources: ExitStack,
+    url: str,
+    open_timeout: float,
+    read_timeout: float,
+    *,
+    fast_rtsp: bool = False,
+) -> Any:
+    """Use the same source, timeouts and transport for probes and long-running workers."""
+    import av
+
+    options: dict[str, str] = {}
+    if not is_file_source(url):
+        options = {
+            "rw_timeout": str(int(read_timeout * 1_000_000)),
+            "fflags": "nobuffer",
+            "flags": "low_delay",
+        }
+        if is_rtsp_source(url):
+            options["rtsp_transport"] = "tcp"
+            options["stimeout"] = str(int(open_timeout * 1_000_000))
+            if fast_rtsp:
+                # Preserve a keyframe read during this session's short probe. Discarding
+                # it can delay recovery by an entire keyframe interval.
+                options.pop("fflags")
+                options.update(analyzeduration="300000", probesize="262144")
+    timeout = open_timeout, read_timeout
+    if is_pinned_http(url):
+        source = PinnedHttp(url, open_timeout, read_timeout)
+        resources.callback(source.close)
+        # Keep frames consumed during format probing. No native protocol fallback or
+        # connection reuse: every playlist refresh and segment goes through our reader.
+        options.pop("fflags")
+        options.update(protocol_whitelist="none", http_persistent="0", http_multiple="0")
+        # FLV streams can appear during probing. Keep transport options on the
+        # container; per-stream options require a stream count known before probing.
+        container = av.open(
+            source,
+            mode="r",
+            format=source.format,
+            container_options=options,
+            io_open=source.child,
+            timeout=timeout,
+        )
+    elif urlsplit(url).scheme in {"http", "https"}:
+        container = av.open(url, container_options=options, timeout=timeout)
+    else:
+        container = av.open(url, options=options, timeout=timeout)
+    resources.callback(container.close)
+    return container
 
 
 def _extract_raw_pts(raw_frame: Any, stream_time_base: float) -> float | None:
@@ -126,6 +195,7 @@ class PyAvMediaSource:
         *,
         open_timeout_sec: float = 8.0,
         read_timeout_sec: float = 8.0,
+        fast_rtsp: bool = True,
         utc_now: Callable[[], datetime] | None = None,
     ) -> None:
         self._stream_url = stream_url
@@ -133,7 +203,9 @@ class PyAvMediaSource:
         self._read_timeout = max(1.0, read_timeout_sec)
         self._utc_now = utc_now or (lambda: datetime.now(UTC))
         self._is_file = is_file_source(stream_url)
-        self._container: Any = None
+        self._rtsp = is_rtsp_source(stream_url)
+        self._fast_rtsp = self._rtsp and fast_rtsp
+        self._resources = ExitStack()
         self._closed = False
         self._pace_realtime = False
         self._pace_stop: threading.Event | None = None
@@ -160,32 +232,27 @@ class PyAvMediaSource:
                 sleep(step)
 
     def open_session(self) -> Iterator[DecodedFrame]:
-        import av
-
         session_id = str(uuid4())
         self.health = StreamHealth(source_session_id=session_id, is_file=self._is_file)
-        options: dict[str, str] = {}
-        if not self._is_file:
-            options = {
-                "rw_timeout": str(int(self._read_timeout * 1_000_000)),
-                "fflags": "nobuffer",
-                "flags": "low_delay",
-            }
-            if urlsplit(self._stream_url.strip()).scheme.lower() in {"rtsp", "rtsps"}:
-                options["rtsp_transport"] = "tcp"
-                options["stimeout"] = str(int(self._open_timeout * 1_000_000))
         try:
-            container = av.open(
+            container = open_media(
+                self._resources,
                 self._stream_url,
-                options=options,
-                timeout=(self._open_timeout, self._read_timeout),
+                self._open_timeout,
+                self._read_timeout,
+                fast_rtsp=self._fast_rtsp,
             )
         except Exception as exc:
+            self._close_container()
             self.health.state = "FAILED"
-            self.health.last_error = redact(f"{type(exc).__name__}")
-            raise MediaSourceError(f"failed to open media source: {type(exc).__name__}") from None
+            self.health.last_error = _reason(exc)
+            raise MediaSourceError(
+                f"failed to open media source: {self.health.last_error}",
+                reason="SOURCE_OPEN_FAILED",
+                # A missing publisher is not a probe failure. Keep fast mode for its return.
+                retry_standard=self._fast_rtsp and isinstance(exc, ValueError),
+            ) from None
 
-        self._container = container
         try:
             video_streams = container.streams.video
             if not video_streams:
@@ -193,8 +260,8 @@ class PyAvMediaSource:
                 self.health.last_error = "NO_VIDEO_STREAM"
                 raise RuntimeError("media source contains no video stream")
             video_stream = video_streams[0]
-            # Enable codec-level multithreading safely while preserving reference chain order.
-            video_stream.thread_type = "AUTO"
+            # Frame threading buffers multiple decoded frames before the first delivery.
+            video_stream.thread_type = "SLICE" if self._fast_rtsp else "AUTO"
             time_base = float(video_stream.time_base) if video_stream.time_base else (1.0 / 90000.0)
             avg_fps = float(video_stream.average_rate) if video_stream.average_rate else 25.0
             fallback_step = 1.0 / max(1.0, avg_fps)
@@ -203,6 +270,7 @@ class PyAvMediaSource:
             frame_index = 0
             pts_norm = _MonotonicPtsNormalizer(rollback_threshold_sec=max(1.0, fallback_step * 4.0))
             wall_origin: float | None = None
+            decode_deadline = monotonic() + self._read_timeout
 
             for packet in container.demux(video_stream):
                 if self._closed:
@@ -213,7 +281,15 @@ class PyAvMediaSource:
                 if self.health.first_packet_at is None:
                     self.health.first_packet_at = self._utc_now()
 
-                for raw_frame in video_stream.decode(packet):
+                frames = video_stream.decode(packet)
+                # A demux read timeout cannot detect a stream that keeps sending bad packets.
+                if self._rtsp and not frames and monotonic() >= decode_deadline:
+                    raise MediaSourceError(
+                        "no decodable video frame",
+                        reason="SOURCE_NO_FRAME",
+                        retry_standard=self._fast_rtsp and not self.health.decoded_frames,
+                    )
+                for raw_frame in frames:
                     if self._closed:
                         break
                     raw_pts = _extract_raw_pts(raw_frame, time_base)
@@ -236,6 +312,7 @@ class PyAvMediaSource:
                                     break
 
                     now_dt = self._utc_now()
+                    decode_deadline = monotonic() + self._read_timeout
                     self.health.decoded_frames += 1
                     if self.health.first_frame_at is None:
                         self.health.first_frame_at = now_dt
@@ -288,22 +365,36 @@ class PyAvMediaSource:
                     )
                     frame_index += 1
                 self.health.eof_reached = True
+        except MediaSourceError as exc:
+            self.health.state = "RECONNECTING"
+            self.health.last_error = exc.reason
+            raise
         except Exception as exc:
             if not self._closed:
                 self.health.state = "RECONNECTING" if not self._is_file else "FAILED"
-                self.health.last_error = redact(type(exc).__name__)
-                raise MediaSourceError(f"media decode error: {type(exc).__name__}") from None
+                self.health.last_error = self.health.last_error or _reason(exc)
+                error = "SOURCE_DECODE_FAILED"
+                if isinstance(exc, TimeoutError) or type(exc).__name__ == "ExitError":
+                    error = "SOURCE_NO_PACKET"
+                elif isinstance(exc, OSError):
+                    error = "SOURCE_DISCONNECTED"
+                raise MediaSourceError(
+                    f"media decode error: {self.health.last_error}",
+                    reason=error,
+                    retry_standard=(
+                        self._fast_rtsp
+                        and not self.health.decoded_frames
+                        and error == "SOURCE_DECODE_FAILED"
+                    ),
+                ) from None
         finally:
             self._close_container()
 
     def _close_container(self) -> None:
-        container = self._container
-        self._container = None
-        if container is not None:
-            try:
-                container.close()
-            except Exception:
-                pass
+        try:
+            self._resources.close()
+        except Exception:
+            pass
 
     def close(self) -> None:
         self._closed = True

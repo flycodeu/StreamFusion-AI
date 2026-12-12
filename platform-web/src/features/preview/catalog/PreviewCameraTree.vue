@@ -21,6 +21,7 @@ const emit = defineEmits<{
 const tree = ref<InstanceType<typeof ElTree>>()
 const nodes = computed(() => buildPreviewTree(props.devices, props.groups, props.pages))
 const expanded = new Set<string>()
+const searchExpanded = new Set<string>()
 let synchronizing = false
 interface ExpandableNode {
   expanded: boolean
@@ -45,9 +46,10 @@ function onCollapse(data: PreviewCatalogNode) {
   remember(data, false)
 }
 function remember(data: PreviewCatalogNode, open: boolean) {
-  if (synchronizing || props.searching) return
-  if (open) expanded.add(data.key)
-  else expanded.delete(data.key)
+  if (synchronizing) return
+  const current = props.searching ? searchExpanded : expanded
+  if (open) current.add(data.key)
+  else current.delete(data.key)
 }
 watch(
   [nodes, () => props.searching],
@@ -58,7 +60,12 @@ watch(
       for (const item of items) {
         if (!item.children.length) continue
         const node = tree.value?.getNode(item.key)
-        if ((props.searching && item.kind === 'group') || expanded.has(item.key)) node?.expand()
+        if (
+          props.searching
+            ? item.kind === 'group' || searchExpanded.has(item.key)
+            : expanded.has(item.key)
+        )
+          node?.expand()
         else node?.collapse()
         sync(item.children)
       }

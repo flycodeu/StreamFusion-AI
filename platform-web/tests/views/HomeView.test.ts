@@ -139,9 +139,10 @@ describe('视频工作台', () => {
     const content = text(root)
     expect(api.getHomeSummary).toHaveBeenCalledTimes(1)
     expect(content).toContain('可见相机2 台')
-    expect(content).toContain('预览会话占用3 / 16')
-    expect(content).toContain('连接检查异常设备2')
-    expect(content).toContain('当前在线会话5 人')
+    expect(content).toContain('全站预览占用3 / 16')
+    expect(content).toContain('上次连接检查异常2')
+    expect(content.match(/查看异常相机/g)).toHaveLength(1)
+    expect(content).toContain('当前在线用户5 人')
     expect(content).toContain('常用入口')
 
     const cards = nodes(root).filter(
@@ -149,22 +150,38 @@ describe('视频工作台', () => {
     )
     ;(cards[0]!.props.onClick as () => void)()
     expect(api.pushRoute).toHaveBeenCalledWith('/video/assets')
+    ;(cards[2]!.props.onClick as () => void)()
+    expect(api.pushRoute).toHaveBeenCalledWith({
+      path: '/video/checks',
+      query: { observation: 'FAILED' },
+    })
 
     expect(
       nodes(root)
         .filter((item) => item.type === 'a')
         .map((item) => item.props.targetRoute),
     ).toEqual([
-      '/video/assets',
       '/video/live',
       { path: '/video/checks', query: { observation: 'FAILED' } },
-      '/monitor/OnlineUsers',
-      '/monitor/Overview',
-      '/video/live',
       '/video/assets',
       '/monitor/Overview',
       '/monitor/OnlineUsers',
+      '/video/assets',
+      '/video/live',
+      '/monitor/OnlineUsers',
+      '/monitor/Overview',
     ])
+  })
+
+  it('shows the actual result route first for a result-only account and respects hidden menu entries', async () => {
+    identity([
+      route('1', '/history', '/algorithm/Results', 'algorithm_result'),
+      { ...route('2', '/hide', '/algorithm/Tasks', 'algorithm_task'), visible: false },
+    ])
+    const root = await mount()
+    expect(text(root)).toContain('查询识别结果')
+    expect(text(root)).not.toContain('任务管理')
+    expect(nodes(root).find((item) => item.type === 'a')?.props.targetRoute).toBe('/history')
   })
 
   it('hides unauthorized cards and shortcuts when sections are denied', async () => {
@@ -182,7 +199,18 @@ describe('视频工作台', () => {
     expect(nodes(root).filter((item) => item.type === 'a')).toHaveLength(0)
   })
 
+  it('clears the summary without starting a second request on sign-out', async () => {
+    identity([route('1', '/video/assets', '/camera/Manage')])
+    const root = await mount()
+    expect(text(root)).toContain('可见相机2 台')
+    clearIdentity()
+    await nextTick()
+    expect(text(root)).not.toContain('可见相机2 台')
+    expect(api.getHomeSummary).toHaveBeenCalledTimes(1)
+  })
+
   it('keeps the request identifier available when home summary fails', async () => {
+    identity([route('3', '/video/checks', '/camera/Status')])
     const traceId = 'a'.repeat(32)
     api.getHomeSummary.mockRejectedValue(
       new ApiRequestError('CONNECT_REFUSED', '平台后台未响应，无法连接服务', {
@@ -191,7 +219,16 @@ describe('视频工作台', () => {
       }),
     )
     const root = await mount()
-    expect(text(root)).toContain('平台服务连接异常')
+    expect(text(root)).toContain('暂时无法加载运行概况')
+    const shortcut = nodes(root).find(
+      (item) => item.type === 'a' && text(item).includes('查看异常相机'),
+    )
+    expect(shortcut?.props.targetRoute).toEqual({
+      path: '/video/checks',
+      query: { observation: 'FAILED' },
+    })
+    expect(text(root)).not.toContain('平台服务连接异常')
+    expect(text(root)).not.toContain('平台后台未响应')
     expect(text(root)).toContain('CONNECT_REFUSED')
     expect(text(root)).toContain(traceId)
     const refresh = nodes(root).find((item) => item.type === 'button' && text(item) === '刷新')!

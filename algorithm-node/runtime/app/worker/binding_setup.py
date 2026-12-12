@@ -6,6 +6,7 @@ import sys
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -18,9 +19,12 @@ if TYPE_CHECKING:
     from numpy.typing import NDArray
 
     from app.events.engine import EvidencePolicy
-    from app.inference.backends.onnx import OnnxDetectorBackend
+    from app.inference.backends.base import DetectorBackend
+    from app.model_loading.registry import InstalledModel
     from app.preview import PreviewPublisher
     from app.scenes.base import ScenarioPlugin
+    from app.worker.model_pool import ModelPool
+    from app.worker.spec_models import ScenarioBindingSpec
 
 
 class SpecValidationFailed(Exception):
@@ -98,10 +102,12 @@ def prepare_bindings(
     *,
     parsed_spec: ParsedTaskSpec,
     cfg: dict[str, Any],
+    model_pool: ModelPool | None = None,
+    run_id: str = "",
 ) -> tuple[
     dict[str, PreparedBinding],
     dict[str, ScenarioPlugin],
-    dict[str, OnnxDetectorBackend],
+    dict[str, DetectorBackend],
     dict[str, frozenset[str]],
 ]:
     from app.events.engine import EvidencePolicy
@@ -126,13 +132,11 @@ def prepare_bindings(
         )
 
     seen_ids: set[str] = set()
-    resolved_items: list[tuple[str, Any, Any]] = []
-    for idx, scene in enumerate(parsed_spec.scenarios, start=1):
-        binding_id = (
-            scene.taskScenarioId.strip()
-            if isinstance(scene.taskScenarioId, str) and scene.taskScenarioId.strip()
-            else f"bind-{idx:02d}"
-        )
+    resolved_items: list[tuple[str, ScenarioBindingSpec, InstalledModel]] = []
+    selected_models: dict[str, InstalledModel] = {}
+    models = registry.resolve_bindings(parsed_spec.scenarios)
+    for idx, (scene, installed) in enumerate(zip(parsed_spec.scenarios, models, strict=True), 1):
+        binding_id = scene.binding_id(idx)
         if binding_id in seen_ids:
             raise SpecValidationFailed(
                 SpecFailureCode.DUPLICATE_BINDING_ID,
@@ -146,19 +150,31 @@ def prepare_bindings(
                 SpecFailureCode.PLUGIN_MISSING,
                 f"unsupported scenarioCode '{code}' on binding '{binding_id}'",
             )
-        model_code = (
-            scene.modelCode.strip()
-            if isinstance(scene.modelCode, str) and scene.modelCode.strip()
-            else None
-        )
-        installed = registry.resolve_for_scenario(code, model_code=model_code)
         if installed is None:
             raise SpecValidationFailed(
                 SpecFailureCode.MODEL_MISSING,
                 f"no installed model for scenario '{code}' "
-                f"(modelCode={model_code or 'auto'}) on binding '{binding_id}'",
+                f"(modelCode={scene.modelCode or 'auto'}, "
+                f"revision={scene.parameterRevision or 'auto'}) on binding '{binding_id}'",
+            )
+        previous = selected_models.setdefault(installed.manifest.modelCode, installed)
+        if previous.sha256 != installed.sha256 or previous.manifest != installed.manifest:
+            raise SpecValidationFailed(
+                SpecFailureCode.MODEL_MISSING,
+                "conflicting model versions for the same model code",
             )
         resolved_items.append((binding_id, scene, installed))
+
+    if "pinnedModels" in cfg:
+        resolved = {code: model.sha256 for code, model in selected_models.items()}
+        signatures = {code: model.signature for code, model in selected_models.items()}
+        if (
+            cfg["pinnedModels"] != resolved
+            or cfg.get("pinnedModelSignatures", signatures) != signatures
+        ):
+            raise SpecValidationFailed(
+                SpecFailureCode.MODEL_MISSING, "installed model changed after admission"
+            )
 
     device_pref = str(cfg.get("inferenceDevice") or "auto")
     if device_pref not in {"auto", "cuda", "cpu"}:
@@ -190,7 +206,7 @@ def prepare_bindings(
             "minPersonHeightPx": cfg.get("helmetMinPersonHeightPx", 60),
         }
 
-    backends: dict[str, OnnxDetectorBackend] = {}
+    backends: dict[str, DetectorBackend] = {}
     bindings: dict[str, PreparedBinding] = {}
     plugins: dict[str, ScenarioPlugin] = {}
     labels_acc: dict[str, set[str]] = {}
@@ -206,24 +222,15 @@ def prepare_bindings(
             ) from None
 
         model_key = f"{installed.manifest.modelCode}:{installed.sha256}"
-        if model_key not in backends:
-            backend = OnnxDetectorBackend(
-                installed.manifest,
-                installed.artifact_path,
-                installed.sha256,
-                device_preference=device_pref,  # type: ignore[arg-type]
-                intra_threads=intra_threads,
-                inter_threads=inter_threads,
-            )
-            backend.load()
-            backend.warmup()
-            backends[model_key] = backend
 
         policy = EvidencePolicy(
             save_raw_image=scene.evidence.saveRawImage,
             save_annotated_image=scene.evidence.saveAnnotatedImage,
             pre_record_seconds=scene.evidence.preRecordSeconds,
             post_record_seconds=scene.evidence.postRecordSeconds,
+            recording_authorized=parsed_spec.sourceOrigin == "PLATFORM"
+            and parsed_spec.schemaVersion == "2.2"
+            and scene.evidence.recordingAuthorized,
         )
         bindings[binding_id] = PreparedBinding(
             binding_id=binding_id,
@@ -241,8 +248,43 @@ def prepare_bindings(
             code,
             expected_model_code=installed.manifest.modelCode,
             runtime_defaults=plugin_defaults_map.get(code),
+            params=validated_params,
         )
         labels_acc.setdefault(model_key, set()).update(tracked_labels_for_scenario(code))
+
+    # Validate every binding and plugin before taking the first expensive model reference.
+    try:
+        for model_code, installed in selected_models.items():
+            key = f"{model_code}:{installed.sha256}"
+            create = partial(
+                OnnxDetectorBackend,
+                installed.manifest,
+                installed.artifact_path,
+                installed.sha256,
+                device_preference=device_pref,  # type: ignore[arg-type]
+                intra_threads=intra_threads,
+                inter_threads=inter_threads,
+            )
+            if model_pool is not None:
+                signature = (
+                    installed.signature,
+                    device_pref,
+                    str(intra_threads),
+                    str(inter_threads),
+                )
+                backends[key] = model_pool.acquire(run_id, key, signature, create)
+            else:
+                backend: DetectorBackend = create()
+                backends[key] = backend
+                backend.load()
+                backend.warmup()
+    except Exception:
+        if model_pool is not None:
+            model_pool.release(run_id)
+        else:
+            for backend in backends.values():
+                backend.close()
+        raise
 
     tracked_labels_by_model = {mkey: frozenset(lbls) for mkey, lbls in labels_acc.items()}
     return bindings, plugins, backends, tracked_labels_by_model

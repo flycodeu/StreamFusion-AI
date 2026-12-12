@@ -62,6 +62,7 @@ const query = computed<ResultQuery>(() => {
 
 function load() {
   rows.value = []
+  total.value = 0
   return run(
     () => searchResults(query.value),
     (result) => {
@@ -99,7 +100,9 @@ watch(
   () => {
     opened.value = null
     previewImageUrl.value = null
-    reset()
+    rows.value = []
+    total.value = 0
+    if (sessionState.me) reset()
   },
 )
 onMounted(load)
@@ -119,7 +122,7 @@ onMounted(load)
             end-placeholder="结束日期"
             :clearable="false"
         /></ElFormItem>
-        <ElFormItem label="异常类型"
+        <ElFormItem label="结果类型"
           ><ResultOptionSelect
             v-model="filters.reasonCode"
             kind="REASON"
@@ -165,17 +168,20 @@ onMounted(load)
           }}</ElButton></template
         >
       </FilterBar>
-      <RequestError v-if="error" :error="error" />
       <TablePanel>
         <ResultTable
           :rows="rows"
           :loading="loading"
-          :empty-text="error ? '结果读取失败' : '当前范围内没有识别结果'"
+          empty-text="当前范围内没有识别结果"
           show-details
           @open-image="previewImageUrl = $event.annotatedImageUrl"
           @open-detail="opened = $event.eventId"
-        />
-        <template #footer
+        >
+          <template v-if="error" #empty>
+            <RequestError class="result-error" :error="error" action="加载识别结果" @retry="load" />
+          </template>
+        </ResultTable>
+        <template v-if="!error && !loading" #footer
           ><StandardPagination
             v-model:page="page"
             v-model:size="size"
@@ -200,6 +206,10 @@ onMounted(load)
   grid-template-columns: minmax(210px, 250px) minmax(0, 1fr);
   align-items: start;
   gap: 14px;
+}
+.result-error {
+  display: inline-block;
+  padding: 12px 0;
 }
 .results-main {
   min-width: 0;

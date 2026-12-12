@@ -29,11 +29,20 @@ const breadcrumbs = computed(() => {
   return Array.isArray(items) ? items.map(String) : ['节点控制台']
 })
 
-const envTagType = computed<'info' | 'warning' | 'danger'>(() => {
-  const env = (sessionState.node.environment || '').toLowerCase()
-  if (env === 'prod') return 'danger'
-  if (env === 'test' || env === 'staging') return 'warning'
-  return 'info'
+const environmentLabel = computed(() => {
+  switch (sessionState.node.environment?.toLowerCase()) {
+    case 'prod':
+    case 'production':
+      return '生产环境'
+    case 'test':
+      return '测试环境'
+    case 'staging':
+      return '预发布环境'
+    case 'dev':
+      return '开发环境'
+    default:
+      return ''
+  }
 })
 
 const initials = computed(() => {
@@ -88,17 +97,12 @@ async function onAccountCommand(command: string): Promise<void> {
 
     <div class="topbar-actions">
       <ElTag
-        v-if="sessionState.node.platformMode"
+        v-if="environmentLabel"
         size="small"
-        effect="plain"
-        :type="sessionState.node.platformMode === '平台同步' ? 'primary' : 'info'"
-        class="hide-sm"
+        :type="environmentLabel === '生产环境' ? 'danger' : 'warning'"
+        effect="light"
       >
-        {{ sessionState.node.platformMode }}
-      </ElTag>
-
-      <ElTag size="small" :type="envTagType" effect="light" class="hide-sm">
-        {{ (sessionState.node.environment || 'local').toUpperCase() }}
+        {{ environmentLabel }}
       </ElTag>
 
       <ElButton size="small" :icon="Download" @click="exportDiagnostics">导出诊断</ElButton>
@@ -107,13 +111,17 @@ async function onAccountCommand(command: string): Promise<void> {
         <button type="button" class="account-btn" aria-label="账号菜单">
           <span class="account-avatar">{{ initials }}</span>
           <span class="account-name">{{ sessionState.user?.username || '已登录' }}</span>
-          <span class="account-role hide-sm">{{ sessionState.user?.role }}</span>
+          <span class="account-role hide-sm">{{
+            sessionState.user?.isSuperuser ? '管理员' : '只读'
+          }}</span>
           <ArrowDown class="chevron" />
         </button>
         <template #dropdown>
           <ElDropdownMenu>
             <ElDropdownItem command="password">修改密码</ElDropdownItem>
-            <ElDropdownItem command="logout" divided :disabled="loggingOut">退出登录</ElDropdownItem>
+            <ElDropdownItem command="logout" divided :disabled="loggingOut"
+              >退出登录</ElDropdownItem
+            >
           </ElDropdownMenu>
         </template>
       </ElDropdown>

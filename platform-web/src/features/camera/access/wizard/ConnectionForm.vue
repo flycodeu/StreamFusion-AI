@@ -132,7 +132,11 @@ async function searchSources(name = '') {
     )
     sourceTotal.value = result.total
   } catch (cause) {
-    if (active() && current === searchSequence) error.value = cause
+    if (active() && current === searchSequence) {
+      sources.value = mergeSelected([])
+      sourceTotal.value = 0
+      error.value = cause
+    }
   } finally {
     if (active() && current === searchSequence) searching.value = false
   }
@@ -167,12 +171,13 @@ async function sourceSaved() {
 onMounted(async () => {
   if (model.value.reuse) {
     await searchSources()
-    await selectSource()
+    if (model.value.sourceId) await selectSource()
   }
 })
 watch(
   () => model.value.reuse,
   (reuse) => {
+    error.value = null
     model.value.username = ''
     model.value.password = ''
     model.value.sourceId = null
@@ -214,7 +219,13 @@ watch(
         :disabled="disabled"
         @submit.prevent
       >
-        <RequestError :compact="addingDevice" :error="error" />
+        <ElFormItem v-if="platformMode && platform && !model.reuse" label="已有连接">
+          <ElButton link type="primary" :disabled="disabled || loading" @click="model.reuse = true"
+            >使用已保存连接</ElButton
+          >
+          <span class="connection-help">无需重新填写平台账号和密钥</span>
+        </ElFormItem>
+        <RequestError :compact="addingDevice" :error="error" action="读取已保存的连接" />
         <template v-if="model.reuse">
           <ElFormItem
             label="已保存连接"
@@ -229,6 +240,8 @@ watch(
                 filterable
                 :remote-method="searchSources"
                 :loading="loading"
+                :no-data-text="error ? '未能加载连接' : '暂无已保存的连接'"
+                no-match-text="没有匹配的连接"
                 placeholder="输入连接名称搜索"
                 @change="selectSource"
               >
@@ -294,11 +307,6 @@ watch(
           <template #brand><slot v-if="!model.reuse" name="brand" /></template>
           <template #group><slot name="group" /></template>
         </LoginConnectionFields>
-        <ElFormItem v-if="platformMode && platform && !model.reuse">
-          <ElButton link type="primary" :disabled="disabled || loading" @click="model.reuse = true"
-            >使用已保存连接</ElButton
-          >
-        </ElFormItem>
         <slot v-if="!model.reuse" />
       </ElForm>
     </div>
@@ -344,6 +352,11 @@ watch(
 .source-action-btn {
   flex-shrink: 0;
   margin-left: 0;
+}
+.connection-help {
+  margin-left: 8px;
+  color: var(--sf-text-secondary);
+  font-size: var(--sf-fs-sub);
 }
 .field-note {
   color: var(--sf-text-secondary);

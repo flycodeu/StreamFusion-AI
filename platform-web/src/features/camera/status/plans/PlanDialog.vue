@@ -348,7 +348,7 @@ async function close() {
   if (pending.value) {
     try {
       await ElMessageBox.confirm(
-        '任务响应未确认。关闭后请先查看已有任务，避免重复启动。',
+        '暂时无法确认巡检任务是否创建成功。关闭后请先查看“我的任务”，避免重复创建。',
         '关闭巡检任务',
       )
     } catch {
@@ -407,7 +407,13 @@ onDeactivated(() => {
     :before-close="close"
     :close-on-click-modal="!busy && !pending"
   >
-    <RequestError class="patrol-request-error" :error="error" :advice="planErrorAdvice" />
+    <RequestError
+      v-if="!pending || errorOperation !== 'create' || tab !== 'create'"
+      class="patrol-request-error"
+      :error="error"
+      action="处理巡检任务"
+      :advice="planErrorAdvice"
+    />
     <ElTabs v-model="tab" class="patrol-tabs">
       <ElTabPane label="新建巡检" name="create" />
       <ElTabPane :label="`我的任务（${plans.length}）`" name="tasks" />
@@ -515,7 +521,7 @@ onDeactivated(() => {
               :disabled="!canCreate"
               :loading="busy"
               @click="create"
-              >{{ pending ? '重试原计划' : '提交任务' }}</ElButton
+              >{{ pending ? '继续上次提交' : '提交任务' }}</ElButton
             >
           </template>
         </div>

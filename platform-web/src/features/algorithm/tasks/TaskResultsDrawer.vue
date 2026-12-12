@@ -55,18 +55,23 @@ watch(
   >
     <div class="results-toolbar">
       <ElButton v-if="taskId" link type="primary" @click="emit('showAll')">查看全部任务</ElButton>
-      <ElButton size="small" :icon="Refresh" :loading="loading" @click="load">刷新</ElButton>
+      <ElButton v-if="!error" size="small" :icon="Refresh" :loading="loading" @click="load"
+        >刷新</ElButton
+      >
     </div>
 
-    <RequestError v-if="error" :error="error" />
     <ResultTable
       :rows="rows"
       :loading="loading"
-      :empty-text="error ? '结果读取失败' : taskId ? '此任务暂未产生检测结果' : '暂无检测结果'"
+      :empty-text="taskId ? '此任务暂未产生检测结果' : '暂无检测结果'"
       @open-image="imageUrl = $event.annotatedImageUrl"
-    />
+    >
+      <template v-if="error" #empty>
+        <RequestError :error="error" action="加载检测结果" @retry="load" />
+      </template>
+    </ResultTable>
 
-    <div class="results-pagination">
+    <div v-if="!error && !loading" class="results-pagination">
       <StandardPagination v-model:page="page" v-model:size="size" :total="total" @change="load" />
     </div>
     <ElImageViewer

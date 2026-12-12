@@ -39,6 +39,10 @@ public class CameraStatusStreamResolver {
         return adapters.required(kind).acceptsEndpointScheme(kind, scheme);
     }
 
+    boolean hasIndependentAddress(String kind, JsonNode config) {
+        return adapters.required(kind).hasIndependentAddress(config);
+    }
+
     public String missingEndpointReason(String kind) {
         if (!adapters.supports(kind)) return "LOCATOR_NOT_CONFIGURED";
         String reason = adapters.required(kind).missingEndpointReason();

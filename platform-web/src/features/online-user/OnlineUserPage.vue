@@ -154,10 +154,10 @@ async function batchForceLogout(): Promise<void> {
       ElMessage.success(`已成功强制下线 ${okCount} 个账号`)
     } else if (okCount > 0) {
       ElMessage.warning(
-        `成功强退 ${okCount} 个，${failCount} 个失败（${result.failedItems[0].message}）`,
+        `已让 ${okCount} 个账号下线，另有 ${failCount} 个未成功。请核对当前在线账号。`,
       )
     } else {
-      ElMessage.error(result.failedItems[0]?.message || '批量强退失败，请刷新后重试')
+      ElMessage.error('未能让所选账号下线，请刷新列表并确认账号仍在线。')
     }
     await load()
   } catch (cause) {

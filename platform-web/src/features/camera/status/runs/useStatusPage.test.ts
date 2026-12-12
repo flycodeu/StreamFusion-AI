@@ -341,6 +341,19 @@ describe('aggregate camera status page read owner', () => {
     expect(controls.rows.value[0]?.channelId).toBe('2')
     expect(vi.getTimerCount()).toBe(1)
   })
+  it('drops previous results when changing layers fails and retains them on an unchanged refresh', async () => {
+    api.page.mockRejectedValueOnce(new Error('failed'))
+    await controls.refresh()
+    expect(controls.rows.value).toHaveLength(1)
+    api.page.mockRejectedValueOnce(new Error('failed'))
+    query.value = { page: 1, size: 20, layer: 'MEDIA' }
+    expect(controls.changingQuery.value).toBe(true)
+    await flush()
+    expect(controls.result.value).toBeNull()
+    expect(controls.rows.value).toEqual([])
+    expect(controls.summary.value).toBeNull()
+    expect(controls.total.value).toBe(0)
+  })
   it('keeps the last known pagination extent during an in-flight query change', async () => {
     const response = page()
     response.total = 21

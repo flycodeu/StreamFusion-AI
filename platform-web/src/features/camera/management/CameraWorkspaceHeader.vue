@@ -7,7 +7,7 @@ import type { AccessEntry } from '../access/wizard/useAccessWizard'
 defineProps<{
   focusGroups: boolean
   groupPath: string
-  total: number
+  total: number | null
   canManage: boolean
 }>()
 
@@ -24,7 +24,7 @@ const emit = defineEmits<{
     <div class="scope-indicator">
       <span class="scope-label">{{ focusGroups ? '分组视图' : '当前视图' }}</span>
       <span class="scope-name" :title="groupPath">{{ groupPath }}</span>
-      <span class="sf-count-pill">共 {{ total }} 台</span>
+      <span v-if="total !== null" class="sf-count-pill">共 {{ total }} 台</span>
     </div>
     <div class="workspace-primary-actions">
       <template v-if="canManage">
@@ -58,7 +58,7 @@ const emit = defineEmits<{
         </div>
         <ElButton @click="emit('openImportTasks')">导入任务</ElButton>
       </template>
-      <ElButton @click="emit('openPlans')">巡检计划</ElButton>
+      <ElButton @click="emit('openPlans')">巡检任务</ElButton>
     </div>
   </div>
 </template>

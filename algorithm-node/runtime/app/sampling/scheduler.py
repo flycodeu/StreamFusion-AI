@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
+from math import ceil
 
-from app.worker.protocol import ObservationWindow
+from app.sampling.frame_limit import FrameLimit, FramePlan, FrameProgress
 
 _EPSILON = 1e-6
 
@@ -19,8 +20,7 @@ class BindingSchedule:
 
     @property
     def step_seconds(self) -> float:
-        fps = max(1e-4, float(self.infer_fps))
-        return 1.0 / fps
+        return 1.0 / self.infer_fps
 
     @property
     def track_step_seconds(self) -> float | None:
@@ -49,27 +49,50 @@ class SampleDecision:
     captured_at_utc: datetime
     in_window: bool
     track_due_bindings: tuple[str, ...] = ()
+    reset_observation: bool = False
 
 
-def parse_windows(windows: Sequence[ObservationWindow]) -> list[tuple[datetime, datetime]]:
-    parsed: list[tuple[datetime, datetime]] = []
-    for window in windows:
-        start = datetime.fromisoformat(window.start.replace("Z", "+00:00"))
-        end = datetime.fromisoformat(window.end.replace("Z", "+00:00"))
-        parsed.append((start, end))
-    return parsed
+def window_at(
+    ts_utc: datetime, windows: Sequence[tuple[datetime, datetime]]
+) -> tuple[datetime, datetime] | None:
+    return next((pair for pair in windows if pair[0] <= ts_utc < pair[1]), None)
 
 
-def is_in_windows(ts_utc: datetime, parsed_windows: Sequence[tuple[datetime, datetime]]) -> bool:
-    if not parsed_windows:
-        return False
-    return any(start <= ts_utc < end for start, end in parsed_windows)
+def _missed_in_windows(
+    count: int,
+    offset: float,
+    step: float,
+    captured: datetime,
+    windows: Sequence[tuple[datetime, datetime]],
+) -> int:
+    """Count due points in a PTS gap without charging closed or overlapping windows twice."""
+    missed = cursor = 0
+    for start, end in sorted(windows):
+        first = max(cursor, ceil(((start - captured).total_seconds() + offset - _EPSILON) / step))
+        last = min(count, ceil(((end - captured).total_seconds() + offset - _EPSILON) / step))
+        if last > first:
+            missed += last - first
+            cursor = last
+    return missed
 
 
 class SamplingScheduler:
     """Selects due bindings purely by presentation media time (pts_sec)."""
 
-    def __init__(self, schedules: Sequence[BindingSchedule]) -> None:
+    def __init__(
+        self,
+        schedules: Sequence[BindingSchedule],
+        plan: FramePlan | None = None,
+        *,
+        resume: FrameProgress | None = None,
+        report: Callable[[FrameProgress], None] | None = None,
+    ) -> None:
+        self._plan = plan
+        self._resume = resume
+        self._report = report
+        self._window_end: datetime | None = None
+        self.grant: tuple[datetime, datetime] | None = None
+        self.limit: FrameLimit | None = None
         self._schedules: dict[str, BindingSchedule] = {s.binding_id: s for s in schedules}
         self._stats: dict[str, BindingSampleStats] = {
             s.binding_id: BindingSampleStats() for s in schedules
@@ -96,24 +119,68 @@ class SamplingScheduler:
         captured_at_utc: datetime,
         windows: Sequence[tuple[datetime, datetime]],
     ) -> SampleDecision:
+        window = window_at(captured_at_utc, windows)
+        allowed = window is not None
+        # A decoder can skip the entire shutdown. Do not carry a hold across it.
+        interrupted = (
+            window is not None and self._window_end is not None and window[0] > self._window_end
+        )
+        self._window_end = window[1] if window is not None else None
+        self.grant = window if self._plan is None else None
+        new_cycle = False
+        if self._plan is not None:
+            if window is None:
+                return SampleDecision((), pts_sec, captured_at_utc, False)
+            if self.limit is None or not self.limit.contains(captured_at_utc):
+                period = self._plan.cycle(captured_at_utc)
+                if period is None or (self.limit is not None and period[0] <= self.limit.start):
+                    return SampleDecision((), pts_sec, captured_at_utc, False)
+                if self._resume is not None and period[0] < self._resume.trigger:
+                    return SampleDecision((), pts_sec, captured_at_utc, False)
+                self.limit = FrameLimit(
+                    period,
+                    self._plan.schedule.observeFrames,
+                    self._schedules,
+                    resume=self._resume,
+                    report=self._report,
+                )
+                self._resume = None
+                new_cycle = True
+            # A completed quota ends inference but does not extend or shorten the original grant.
+            self.grant = max(window[0], self.limit.start), min(window[1], self.limit.end)
+            if self.limit.complete():
+                return SampleDecision((), pts_sec, captured_at_utc, False)
+        first = self._session_id != source_session_id
         self.reset_for_session(source_session_id)
-        allowed = is_in_windows(captured_at_utc, windows)
         due: list[str] = []
         track_due: list[str] = []
         for binding_id, sched in self._schedules.items():
             stats = self._stats[binding_id]
+            if self.limit is not None:
+                if first or new_cycle:
+                    stats.next_due_pts = stats.next_track_due_pts = pts_sec
+                if not self.limit.available(binding_id):
+                    continue
             step = sched.step_seconds
             if pts_sec + _EPSILON >= stats.next_due_pts:
                 # Count any skipped sample slots accurately if frames jumped past multiple steps.
                 slots_elapsed = int((pts_sec + _EPSILON - stats.next_due_pts) // step) + 1
-                stats.expected_samples += slots_elapsed
-                if slots_elapsed > 1 and allowed:
-                    stats.missed_samples += slots_elapsed - 1
+                missed = 0
+                if slots_elapsed > 1:
+                    missed = _missed_in_windows(
+                        slots_elapsed - 1,
+                        pts_sec - stats.next_due_pts,
+                        step,
+                        captured_at_utc,
+                        windows,
+                    )
+                expected = missed + int(allowed)
+                stats.expected_samples += expected
+                stats.missed_samples += missed
+                stats.outside_window_skips += slots_elapsed - expected
                 stats.next_due_pts += slots_elapsed * step
                 stats.sample_index += slots_elapsed
-                if not allowed:
-                    stats.outside_window_skips += slots_elapsed
-                else:
+                if allowed:
                     stats.actual_samples += 1
                     stats.last_observed_at = captured_at_utc
                     due.append(binding_id)
@@ -131,4 +198,5 @@ class SamplingScheduler:
             captured_at_utc=captured_at_utc,
             in_window=allowed,
             track_due_bindings=tuple(track_due),
+            reset_observation=new_cycle or interrupted,
         )

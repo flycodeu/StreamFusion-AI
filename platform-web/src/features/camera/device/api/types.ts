@@ -204,6 +204,7 @@ export interface CameraProfile {
   locatorSummary: LocatorSummary
 }
 export interface Camera {
+  recordingAllowed?: boolean
   cameraId: string
   name: string
   remark: string | null
@@ -250,6 +251,7 @@ export interface ManualCameraCreate {
   profiles?: []
 }
 export interface CameraUpdate {
+  recordingAllowed?: boolean
   version: string
   name?: string
   remark?: string | null
@@ -311,6 +313,7 @@ export function parseProfile(value: unknown): CameraProfile {
 export function parseCamera(value: unknown): Camera {
   const row = object(value)
   return {
+    recordingAllowed: row.recordingAllowed == null ? undefined : boolean(row.recordingAllowed),
     cameraId: id(row.cameraId),
     name: string(row.name),
     remark: optionalString(row.remark),

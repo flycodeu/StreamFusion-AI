@@ -71,7 +71,10 @@ public class HikPlatformCameraAccessAdapter implements CameraPlatformAccessAdapt
         }
         var result = api.regions(context, parentCode, page, size);
         var items = new ArrayList<Region>();
-        for (var value : result.path("list")) items.add(region(value));
+        var list = result.path("list");
+        if (list.isArray()) {
+            for (var value : list) items.add(region(value));
+        }
         return new Regions(items, result.path("total").asLong(), page, size);
     }
 
@@ -142,49 +145,54 @@ public class HikPlatformCameraAccessAdapter implements CameraPlatformAccessAdapt
             throw new CameraAdapterException("PLATFORM_API_REJECTED");
         var data = response.path("data");
         var entries = data.path("list");
-        if (!entries.isArray() || !data.path("total").canConvertToLong())
+        var totalNode = data.path("total");
+        if (!totalNode.isIntegralNumber() || !totalNode.canConvertToLong())
             throw new CameraAdapterException("INVALID_PROTOCOL_RESPONSE");
-        long total = data.path("total").asLong();
-        if (total < 0 || entries.size() > size)
+        long total = totalNode.asLong();
+        boolean emptyNullList = (entries.isMissingNode() || entries.isNull()) && total == 0;
+        if (total < 0 || (!emptyNullList && (!entries.isArray() || entries.size() > size)))
             throw new CameraAdapterException("INVALID_PROTOCOL_RESPONSE");
-        for (JsonNode entry : entries) {
-            String id = text(entry, "cameraIndexCode");
-            if (id == null) id = text(entry, "indexCode");
-            if (id == null || id.length() > 512 || !identities.add(id))
-                throw new CameraAdapterException("INVALID_CHANNEL_IDENTITY");
-            String name = text(entry, "cameraName");
-            if (name == null) name = text(entry, "name");
-            // Declare one preview target; no codec or availability is inferred from the directory.
-            String deviceKey = text(entry, "encodeDevIndexCode");
-            if (deviceKey == null) deviceKey = text(entry, "encodeDeviceIndexCode");
-            if (deviceKey != null && deviceKey.length() > 512)
-                throw new CameraAdapterException("INVALID_DEVICE_IDENTITY");
-            var device =
-                    deviceKey == null
-                            ? null
-                            : new CameraAccessCatalog.Device(
-                                    deviceKey,
-                                    text(entry, "encodeDevName"),
-                                    null,
-                                    null,
-                                    null,
-                                    null);
-            var profile =
-                    new CameraAccessCatalog.Profile(
-                            "platform-main",
-                            "平台主码流",
-                            "MAIN",
-                            null,
-                            null,
-                            null,
-                            null,
-                            null,
-                            new CameraAccessCatalog.Locator(type(), null, id, 0));
-            channels.add(
-                    new CameraAccessCatalog.Channel(id, name, List.of(profile), false, device));
+        if (entries.isArray()) {
+            for (JsonNode entry : entries) {
+                String id = text(entry, "cameraIndexCode");
+                if (id == null) id = text(entry, "indexCode");
+                if (id == null || id.length() > 512 || !identities.add(id))
+                    throw new CameraAdapterException("INVALID_CHANNEL_IDENTITY");
+                String name = text(entry, "cameraName");
+                if (name == null) name = text(entry, "name");
+                // Declare one preview target; no codec or availability is inferred from the
+                // directory.
+                String deviceKey = text(entry, "encodeDevIndexCode");
+                if (deviceKey == null) deviceKey = text(entry, "encodeDeviceIndexCode");
+                if (deviceKey != null && deviceKey.length() > 512)
+                    throw new CameraAdapterException("INVALID_DEVICE_IDENTITY");
+                var device =
+                        deviceKey == null
+                                ? null
+                                : new CameraAccessCatalog.Device(
+                                        deviceKey,
+                                        text(entry, "encodeDevName"),
+                                        null,
+                                        null,
+                                        null,
+                                        null);
+                var profile =
+                        new CameraAccessCatalog.Profile(
+                                "platform-main",
+                                "平台主码流",
+                                "MAIN",
+                                null,
+                                null,
+                                null,
+                                null,
+                                null,
+                                new CameraAccessCatalog.Locator(type(), null, id, 0));
+                channels.add(
+                        new CameraAccessCatalog.Channel(id, name, List.of(profile), false, device));
+            }
         }
         boolean hasMore = (long) page * size < total;
-        if (hasMore && entries.isEmpty()) warnings.add("DIRECTORY_INCOMPLETE");
+        if (hasMore && channels.isEmpty()) warnings.add("DIRECTORY_INCOMPLETE");
         return new CameraAccessCatalog(
                 type(),
                 null,

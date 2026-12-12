@@ -12,6 +12,7 @@ import com.streamfusion.platform.media.preview.PreviewFailure;
 import jakarta.annotation.PreDestroy;
 import java.net.InetAddress;
 import java.net.URI;
+import java.util.Locale;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
@@ -92,18 +93,15 @@ public class PreviewLocatorService {
                             uri.getHost().replace("[", "").replace("]", ""),
                             target.networkPolicyKey(),
                             deadline);
-            int port =
-                    uri.getPort() < 0
-                            ? ("https".equals(uri.getScheme())
-                                    ? 443
-                                    : "http".equals(uri.getScheme())
-                                            ? 80
-                                            : "rtmp".equals(uri.getScheme()) ? 1935 : 554)
-                            : uri.getPort();
+            var protocol =
+                    CameraStreamProtocol.supports(target.kind())
+                            ? CameraStreamProtocol.valueOf(target.kind())
+                            : CameraStreamProtocol.RTSP;
+            int port = protocol.port(uri);
             CameraNetworkPolicy.port(port);
             URI authenticated =
                     URI.create(
-                            uri.getScheme()
+                            uri.getScheme().toLowerCase(Locale.ROOT)
                                     + "://"
                                     + target.authorityAt(pinned, port)
                                     + uri.getRawPath()

@@ -24,6 +24,17 @@ export interface PreviewChildPage {
   total: number
   loading: boolean
   failed: boolean
+  error?: unknown
+}
+
+export function catalogAccessDenied(cause: unknown) {
+  return (
+    cause instanceof ApiRequestError &&
+    (cause.status === 401 ||
+      cause.status === 403 ||
+      cause.code === 'FORBIDDEN' ||
+      cause.code === 'UNAUTHORIZED')
+  )
 }
 
 export function usePreviewCatalog(
@@ -40,6 +51,7 @@ export function usePreviewCatalog(
   const directDevice = ref<string>()
   const loading = ref(false)
   const error = ref<unknown>(null)
+  const appendFailed = ref(false)
   const missingTrialChannel = ref(false)
   const search = ref('')
   const total = ref(0)
@@ -52,11 +64,12 @@ export function usePreviewCatalog(
   const loadedDeviceCount = computed(() => devices.value.length)
   const deviceTitle = computed(() => channels.value[0]?.deviceName || '相机预览')
   const searching = computed(() => Boolean(search.value.trim()))
+  const listReady = computed(() => loadedName.value === search.value.trim())
   const hasMore = computed(() =>
     query().deviceMode
       ? !!directDevice.value &&
         (childPages.value.get(directDevice.value)?.channels.length ?? total.value) < total.value
-      : loadedName.value === search.value.trim() && rootPage.value * 100 < total.value,
+      : listReady.value && rootPage.value * 100 < total.value,
   )
   let pending: AbortController | undefined
   const childRequests = new Map<string, AbortController>()
@@ -75,16 +88,21 @@ export function usePreviewCatalog(
     loading.value = false
   }
 
-  function reset() {
-    invalidate()
+  function clearList() {
     devices.value = []
     groups.value = []
-    extraChannels.value = []
     childPages.value.clear()
     rootPage.value = 0
     loadedName.value = undefined
-    directDevice.value = undefined
     total.value = 0
+    appendFailed.value = false
+  }
+
+  function reset() {
+    invalidate()
+    clearList()
+    extraChannels.value = []
+    directDevice.value = undefined
     missingTrialChannel.value = false
     error.value = null
   }
@@ -108,6 +126,7 @@ export function usePreviewCatalog(
     childRequests.set(deviceId, controller)
     state.loading = true
     state.failed = false
+    state.error = null
     try {
       const result = await getPreviewDeviceChannels(
         deviceId,
@@ -123,8 +142,16 @@ export function usePreviewCatalog(
       state.page = result.page
       state.total = result.total
       if (query().deviceMode && directDevice.value === deviceId) total.value = result.total
-    } catch {
-      if (current()) state.failed = true
+    } catch (cause) {
+      if (current()) {
+        state.failed = true
+        state.error = cause
+        if (catalogAccessDenied(cause)) {
+          state.channels = []
+          state.page = 0
+          state.total = 0
+        }
+      }
     } finally {
       if (current()) {
         state.loading = false
@@ -142,9 +169,9 @@ export function usePreviewCatalog(
     }
     if (!append) {
       invalidate()
-      childPages.value.clear()
+      // Keep the last successful list and its expanded channels while refreshing the same search.
+      if (deviceMode || !listReady.value) clearList()
       directDevice.value = undefined
-      rootPage.value = 0
     }
     const controller = new AbortController()
     const active = captureScope()
@@ -152,15 +179,17 @@ export function usePreviewCatalog(
     const isCurrent = () => active() && pending === controller && !controller.signal.aborted
     const name = search.value.trim()
     error.value = null
+    appendFailed.value = false
     missingTrialChannel.value = false
     loading.value = true
     try {
       if (!deviceMode) {
         const result = await getPreviewDevices(
-          { page: rootPage.value + 1, size: 100, name: name || undefined },
+          { page: append ? rootPage.value + 1 : 1, size: 100, name: name || undefined },
           controller.signal,
         )
         if (!isCurrent()) return
+        if (!append) childPages.value.clear()
         devices.value = [
           ...new Map(
             [...(append ? devices.value : []), ...result.items].map((item) => [
@@ -193,13 +222,17 @@ export function usePreviewCatalog(
       await loadDeviceChannels(owner)
       if (!isCurrent()) return
       const result = childPages.value.get(owner)
-      if (!result || result.failed) throw new Error('preview device channels')
+      if (!result || result.failed) throw result?.error ?? new Error('preview device channels')
       await openDevice({ channels: result.channels, total: result.total, isCurrent })
     } catch (cause) {
       if (isCurrent()) {
         if (trialChannelId && cause instanceof ApiRequestError && cause.status === 404)
           missingTrialChannel.value = true
-        else error.value = cause
+        else {
+          if (catalogAccessDenied(cause)) clearList()
+          appendFailed.value = append && listReady.value
+          error.value = cause
+        }
       }
     } finally {
       if (isCurrent()) {
@@ -217,10 +250,16 @@ export function usePreviewCatalog(
     ]
   }
 
-  watch(search, () => {
-    invalidate()
-    searchTimer = globalThis.setTimeout(() => void load(), 300)
-  })
+  watch(
+    () => search.value.trim(),
+    () => {
+      invalidate()
+      clearList()
+      error.value = null
+      loading.value = true
+      searchTimer = globalThis.setTimeout(() => void load(), 300)
+    },
+  )
   onBeforeUnmount(invalidate)
 
   return {
@@ -230,6 +269,8 @@ export function usePreviewCatalog(
     childPages,
     loading,
     error,
+    listReady,
+    appendFailed,
     missingTrialChannel,
     search,
     searching,

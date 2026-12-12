@@ -146,6 +146,8 @@ export function usePreviewSlots() {
     clearTimeout(frameTimers.get(index))
     frameTimers.delete(index)
     const player = slot.player
+    // A rejected request with no lease cannot free capacity on close.
+    const mayReleaseCapacity = slot.state !== 'ERROR' || !!slot.lease?.leaseId
     slot.stats = null
     streams.delete(index)
     const video = videoRefs.get(index)
@@ -157,7 +159,7 @@ export function usePreviewSlots() {
     slot.lease = null
     if (player) {
       const released = player.close().then(
-        () => true,
+        () => mayReleaseCapacity,
         () => false,
       )
       releases.set(index, released)

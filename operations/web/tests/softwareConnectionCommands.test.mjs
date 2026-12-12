@@ -11,8 +11,9 @@ async function load(name, dependencies = {}) {
   new Function("exports", "require", js)(exports, key => sourceStub(dependencies, key));
   return exports;
 }
-const { softwareConnectionCommands: commands, softwareDockerCommands: dockerCommands } = await load("features/software/actions/softwareConnectionCommands", {
+const { softwareConnectionCommands: commands, softwareDockerCommands: dockerCommands, mysqlShortCommand, mysqlSSHSettings } = await load("features/software/actions/softwareConnectionCommands", {
   "./officialInstallation": await load("features/service-installation/materials/officialInstallation"),
+  "./software": await load("features/software/software"),
   "./webAccess": await load("features/software/actions/webAccess"),
 });
 function database(type, runtime = "DOCKER") {
@@ -28,7 +29,7 @@ test("Docker uses the container and published host port separately; remote MySQL
   const item = database("MYSQL");
   item.observation = { portMappings: ["0.0.0.0:19306 → 3306/tcp", "127.0.0.1:33060 → 33060/tcp"] };
   const [inside, outside] = commands(item);
-  assert.match(inside.command, /docker exec -it production-db mysql --protocol=SOCKET --user=root --password$/);
+  assert.equal(inside.command, "sudo docker exec -it production-db mysql --protocol=SOCKET --user=root --password");
   assert.match(outside.command, /--host=127.0.0.1 --port=19306 --user="\$sf_user" --password$/);
   assert.doesNotMatch(outside.command, /--user=root/);
   Object.assign(item.installation.config, { username: "worker", database: "warehouse" });
@@ -38,11 +39,29 @@ test("Docker uses the container and published host port separately; remote MySQL
   }
 });
 
+test("Navicat uses the SSH public address and the database listener in separate tabs", () => {
+  const item = database("MYSQL");
+  const host = { kind: "SSH", address: "203.0.113.8", sshPort: 2222, sshUser: "ubuntu" };
+  item.observation = { portMappings: ["10.0.0.9:3306 → 3306/tcp", "0.0.0.0:33060 → 33060/tcp"] };
+  assert.deepEqual(mysqlSSHSettings(item, host), {
+    database: { host: "10.0.0.9", port: 3306 }, sshAddress: "203.0.113.8", sshPort: 2222, sshUser: "ubuntu",
+  });
+  assert.equal(mysqlSSHSettings(item, { ...host, kind: "LOCAL" }), undefined);
+  assert.equal(mysqlSSHSettings({ ...item, softwareType: "REDIS" }, host), undefined);
+});
+
+test("managed MySQL offers an instance alias based on the published port", () => {
+  const item = database("MYSQL");
+  item.observation = { portMappings: ["10.0.0.9:3306 → 3306/tcp"] };
+  assert.equal(mysqlShortCommand(item)?.command, "sudo sf-docker exec mysql-3306 mysql -uroot -p");
+  assert.equal(mysqlShortCommand({ ...item, managementMode: "OBSERVE" }), undefined);
+});
+
 test("Docker Redis prompts for the password; IPv6 wildcards connect through loopback", () => {
   const item = database("REDIS");
   item.installation.config.bindAddress = "::";
   const rows = commands(item);
-  assert.equal(rows[0].command, "docker exec -it production-db redis-cli --askpass");
+  assert.equal(rows[0].command, "sudo docker exec -it production-db redis-cli --askpass");
   assert.equal(rows[1].command, "redis-cli -h ::1 -p 16380 --askpass");
 });
 
@@ -85,7 +104,7 @@ test("registered older containers use recorded ports without fabricating a host 
 
 test("a legacy Docker id and mapped port are sufficient; old native installs can use the binary receipt", () => {
   const item = { softwareType: "REDIS", runtimeKind: "DOCKER", locator: "e".repeat(64), observation: { portMappings: ["10.1.2.3:16220 → 6379/tcp"] } };
-  assert.equal(commands(item)[0].command, "docker exec -it " + item.locator + " redis-cli");
+  assert.equal(commands(item)[0].command, "sudo docker exec -it " + item.locator.slice(0, 12) + " redis-cli");
   assert.equal(commands(item)[1].command, "redis-cli -h 10.1.2.3 -p 16220");
   const native = database("MYSQL", "SYSTEMD");
   native.installationEvidence = { binaryPath: "/srv/instance/runtime/mysql/bin/mysqld" };
@@ -107,7 +126,7 @@ test("legacy PostgreSQL container IDs use observed endpoints and ask for missing
   const item = { runtimeKind: "DOCKER", softwareType: "OTHER", locator: id, softwareVersion: "postgres:17",
     observation: { version: "registry:5000/library/postgres@sha256:" + "d".repeat(64), portMappings: ["[::1]:15432 → 5432/tcp"] } };
   const [inside, outside] = commands(item);
-  assert.ok(inside.command.includes(`docker exec -it ${id} psql -U "$sf_pg_user" -d "$sf_pg_db" -W`));
+  assert.ok(inside.command.includes(`sudo docker exec -it ${id.slice(0, 12)} psql -U "$sf_pg_user" -d "$sf_pg_db" -W`));
   assert.match(outside.command, /^read -r -p .*sf_pg_user && read -r -p .*sf_pg_db && psql -h ::1 -p 15432/);
   item.observation.version = "";
   assert.equal(commands(item)[1].command, outside.command);
@@ -136,12 +155,13 @@ test("tools, declared PostgreSQL accounts and other service runtimes get distinc
   const item = database("OTHER");
   Object.assign(item.installation.definition, { catalogKey: "postgresql" });
   item.installation.config.parameters = { DB_USER: "analyst", DB_NAME: "metrics", DB_PASSWORD: "private-value" };
-  assert.equal(commands(item)[0].command, "docker exec -it production-db psql -U analyst -d metrics -W");
+  assert.equal(commands(item)[0].command, "sudo docker exec -it production-db psql -U analyst -d metrics -W");
   assert.doesNotMatch(JSON.stringify(commands(item)), /private-value/);
   delete item.installation;
   assert.deepEqual(commands(item), []);
-  assert.equal(dockerCommands(item)[2].command, "docker container port production-db");
+  assert.equal(dockerCommands(item)[2].command, "sudo docker port production-db");
   assert.equal(commands({ runtimeKind: "SYSTEMD", locator: "worker.service" })[0].command, "systemctl is-active -- worker.service");
+  assert.equal(commands({ runtimeKind: "SYSTEMD", locator: "docker.service" })[0].command, "sudo docker ps -a");
 });
 
 function webInstance() {
@@ -193,22 +213,22 @@ test("Jenkins keeps the HTTP entry and offers Docker maintenance alongside it", 
   assert.match(rows[0].command, /http:\/\/127\.0\.0\.1:8080\/login$/);
   assert.equal(rows.length, 1);
   assert.deepEqual(dockerCommands(item).map(row => row.command), [
-    "docker container inspect --format '{{.State.Status}}' production-db",
-    "docker container logs --tail 100 production-db",
-    "docker container port production-db",
-    "docker container exec -it production-db /bin/sh",
+    "sudo docker container inspect --format '{{.State.Status}}' production-db",
+    "sudo docker logs --tail 100 production-db",
+    "sudo docker port production-db",
+    "sudo docker exec -it production-db /bin/sh",
   ]);
 });
 
-test("Docker commands use the resolved container ID instead of a name that can be reused", () => {
+test("Docker commands use a 12-character prefix of the resolved container ID", () => {
   const id = "a".repeat(64);
   const item = { ...database("REDIS"), managementMode: "OBSERVE", observation: { locator: id, containerName: "production-db" } };
-  assert.equal(dockerCommands(item)[3].command, `docker container exec -it ${id} /bin/sh`);
-  assert.match(commands(item)[0].command, new RegExp(`docker exec -it ${id} redis-cli`));
+  assert.equal(dockerCommands(item)[3].command, `sudo docker exec -it ${id.slice(0, 12)} /bin/sh`);
+  assert.equal(commands(item)[0].command, `sudo docker exec -it ${id.slice(0, 12)} redis-cli --askpass`);
   item.locator = "b".repeat(64);
-  assert.equal(dockerCommands(item)[2].command, `docker container port ${id}`);
+  assert.equal(dockerCommands(item)[2].command, `sudo docker port ${id.slice(0, 12)}`);
   item.managementMode = "MANAGED";
-  assert.equal(dockerCommands(item)[2].command, `docker container port ${item.locator}`);
+  assert.equal(dockerCommands(item)[2].command, `sudo docker port ${item.locator.slice(0, 12)}`);
 });
 
 test("Docker diagnostics stay available when stopped or paused; only running containers offer a shell", () => {

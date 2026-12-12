@@ -1,6 +1,6 @@
 # 算法节点 SQL
 
-节点 MySQL 有 **18 张表**，统一持久化保存管理账号、权限、会话、审计、迁移记录以及平台来源、活动任务收件箱、本地任务、本地运行态、长期任务历史记录与节点事件双图台账。
+节点 MySQL 有 **20 张表**，保存账号、权限、会话、审计、迁移记录、平台来源、任务与运行历史、节点事件双图及告警录像台账和推理配置。
 
 | 存储 | 表 | 用途 |
 |---|---|---|
@@ -20,8 +20,10 @@
 | MySQL | [task_history](mysql/任务运行/14-平台任务执行记录.sql) | 以来源、分配及版本联合唯一，长期留存原始快照、摘要、接收时间和撤销时间，便于故障排查与审计追踪。 |
 | MySQL | [node_event_record](mysql/任务运行/15-节点事件记录.sql) | 节点事件台账与平台幂等发件箱。`result_metadata` 保存 `resultKind` 和 `output`，`frozen_payload` 保存首次出站报文。 |
 | MySQL | [node_event_image](mysql/任务运行/16-节点事件图片.sql) | 节点触发帧原图/标注图逐图索引、SHA-256、SeaweedFS 上传核验与暂存回收时间戳。 |
+| MySQL | [node_event_video](mysql/任务运行/20-节点事件录像.sql) | 平台授权的告警录像摘要、实际覆盖时长、上传和补报状态。已有库执行 Django 迁移 `event_records.0003_nodeeventvideo`。 |
 | MySQL | [local_task](mysql/任务运行/17-本地任务.sql) | 节点本地独立创建的任务名称、加密视频源、配置快照与期望启停状态。 |
 | MySQL | [node_result_run_origin](mysql/任务运行/18-回传运行归属.sql) | 在启动平台 Worker 前冻结原平台来源、节点实例、配置版本、通道和协商的结果版本，持久记录 RUNNING 回执。 |
+| MySQL | [node_inference_policy](mysql/任务运行/19-推理配置.sql) | 单行保存已生效的默认限额、按模型覆盖、降限恢复名单和待确认版本。已有节点按下方升级步骤应用 `tasks.0003_inferencepolicy`，首次配置前按每模型 5 路处理。 |
 
 ## 结果回传升级
 
@@ -33,7 +35,7 @@
 
 日常安装和升级，从 `node-agent` 目录执行 `uv run --locked python manage.py migrate --env prod`。首次安装随后执行 `uv run --locked python manage.py createsuperuser --username admin --env prod`。
 
-需要通过 SQL 交付**全新空库**时，从 `algorithm-node` 目录打开 MySQL 客户端执行以下命令。汇总脚本包含 18 张表、外键、索引及 Django 初始元数据，完成后直接创建管理员。已有库继续用 Django 迁移。[完整 MySQL SQL](streamfusion-node-mysql.sql)
+需要通过 SQL 交付**全新空库**时，从 `algorithm-node` 目录打开 MySQL 客户端执行以下命令。汇总脚本包含 20 张表、外键、索引及 Django 初始元数据，完成后直接创建管理员。已有库继续用 Django 迁移。[完整 MySQL SQL](streamfusion-node-mysql.sql)
 
 ```sql
 SOURCE node-agent/sql/00-create-database.sql;

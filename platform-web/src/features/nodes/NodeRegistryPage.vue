@@ -42,6 +42,8 @@ import {
   connectionLabel,
   connectionTone,
   formatAddress,
+  lastProbeLabel,
+  probeFeedback,
   formatResourceSummary,
   resourceTooltipText,
   runtimeLabel,
@@ -58,6 +60,9 @@ const items = ref<NodeRow[]>([])
 const page = ref(1)
 const size = ref(20)
 const total = ref(0)
+const loadedAt = ref('')
+const filtered = ref(false)
+const attempted = ref({ page: 1, size: 20 })
 const keyword = ref('')
 const stateFilter = ref('')
 
@@ -86,6 +91,8 @@ function capabilitySummary(row: NodeRow): string {
 
 async function load(nextPage = page.value, nextSize = size.value): Promise<void> {
   actionError.value = null
+  attempted.value = { page: nextPage, size: nextSize }
+  const hasFilter = Boolean(keyword.value.trim() || stateFilter.value)
   await run(
     () =>
       loadNodes({
@@ -99,6 +106,8 @@ async function load(nextPage = page.value, nextSize = size.value): Promise<void>
       page.value = nextPage
       size.value = nextSize
       total.value = result.total
+      filtered.value = hasFilter
+      loadedAt.value = new Date().toLocaleTimeString('zh-CN', { hour12: false })
       if (detail.value) {
         detail.value = result.items.find((n) => n.nodeId === detail.value?.nodeId) ?? detail.value
       }
@@ -145,9 +154,9 @@ async function handleProbe(nodeId: string): Promise<void> {
     items.value = items.value.map((n) => (n.nodeId === nodeId ? res.node : n))
     if (detail.value?.nodeId === nodeId) detail.value = res.node
     if (res.probe.reachable) {
-      ElMessage.success(res.probe.message)
+      ElMessage.success(probeFeedback(res.probe))
     } else {
-      ElMessage.warning(res.probe.message)
+      ElMessage.warning(probeFeedback(res.probe))
     }
   } catch (e) {
     actionError.value = e
@@ -231,37 +240,49 @@ onMounted(() => void load(1, size.value))
       </ElFormItem>
     </FilterBar>
 
-    <RequestError v-if="error" :error="error" advice="检查平台服务状态后刷新重试。" />
-    <RequestError v-if="actionError" :error="actionError" advice="核对节点状态与版本后重试。" />
+    <RequestError
+      v-if="actionError"
+      :error="actionError"
+      advice="请刷新节点信息，确认当前状态后再操作。"
+    />
 
     <TablePanel>
       <template #actions>
         <ElButton type="primary" @click="open(null)">登记节点</ElButton>
-        <span class="sf-count-pill">共 {{ total }} 个节点</span>
+        <span v-if="loadedAt && total > 0" class="sf-count-pill">共 {{ total }} 个节点</span>
       </template>
       <template #tools>
-        <ElButton :loading="loading" @click="load()">刷新</ElButton>
+        <ElButton v-if="!error" :loading="loading" @click="load()">刷新</ElButton>
       </template>
 
-      <ElTable v-loading="loading" :data="items" row-key="nodeId" border style="width: 100%">
+      <RequestError
+        v-if="error"
+        :error="error"
+        action="读取算法节点"
+        :advice="
+          loadedAt ? '更新失败，当前显示 ' + loadedAt + ' 的查询结果。' : '暂时无法读取算法节点。'
+        "
+        @retry="load(attempted.page, attempted.size)"
+      />
+      <ElTable
+        v-if="!error || items.length"
+        v-loading="loading"
+        :data="items"
+        row-key="nodeId"
+        border
+        style="width: 100%"
+      >
         <template #empty>
           <ElEmpty
+            v-if="!loading"
             :image-size="64"
-            :description="
-              error
-                ? '节点列表读取失败'
-                : keyword || stateFilter
-                  ? '未找到符合条件的节点'
-                  : '尚无已登记的算法节点'
-            "
+            :description="filtered ? '未找到符合条件的节点' : '尚无已登记的算法节点'"
           >
-            <ElButton v-if="error" @click="load()">重新加载</ElButton>
-            <ElButton v-else-if="keyword || stateFilter" @click="resetSearch">重置筛选</ElButton>
-            <ElButton v-else type="primary" @click="open(null)">登记节点</ElButton>
+            <ElButton v-if="filtered" @click="resetSearch">清空筛选</ElButton>
           </ElEmpty>
         </template>
 
-        <ElTableColumn label="节点" min-width="190" show-overflow-tooltip>
+        <ElTableColumn label="节点" min-width="145" show-overflow-tooltip>
           <template #default="{ row }">
             <div class="node-cell">
               <div class="node-cell__head">
@@ -282,18 +303,14 @@ onMounted(() => void load(1, size.value))
                   {{ schedulableLabel(asNode(row).schedulable) }}
                 </ElTag>
               </div>
-              <span class="table-secondary sf-mono">{{ asNode(row).nodeId }}</span>
+              <span class="table-secondary sf-mono">{{
+                asNode(row).host ? formatAddress(asNode(row)) : asNode(row).nodeId
+              }}</span>
             </div>
           </template>
         </ElTableColumn>
 
-        <ElTableColumn label="管理地址" min-width="180" show-overflow-tooltip>
-          <template #default="{ row }">
-            <span class="sf-mono">{{ formatAddress(asNode(row)) }}</span>
-          </template>
-        </ElTableColumn>
-
-        <ElTableColumn label="状态" min-width="138">
+        <ElTableColumn label="状态" min-width="128">
           <template #default="{ row }">
             <div class="node-cell">
               <div class="status-row">
@@ -323,11 +340,11 @@ onMounted(() => void load(1, size.value))
           </template>
         </ElTableColumn>
 
-        <ElTableColumn label="连通检测" width="104" align="center">
+        <ElTableColumn label="连通检测 / 最近心跳" min-width="144">
           <template #default="{ row }">
             <ElTooltip
               v-if="asNode(row).lastProbeOk !== null"
-              :content="asNode(row).lastProbeMessage || ''"
+              :content="lastProbeLabel(asNode(row))"
               placement="top"
             >
               <ElTag
@@ -335,18 +352,15 @@ onMounted(() => void load(1, size.value))
                 effect="plain"
                 size="small"
               >
-                {{ asNode(row).lastProbeOk ? '可达' : '不可达' }}
+                {{ asNode(row).lastProbeOk ? '通过' : '未通过' }}
               </ElTag>
             </ElTooltip>
             <span v-else class="table-secondary">未检测</span>
+            <div class="table-secondary">{{ formatDateTime(asNode(row).lastHeartbeatAt) }}</div>
           </template>
         </ElTableColumn>
 
-        <ElTableColumn label="能力摘要" min-width="136" show-overflow-tooltip>
-          <template #default="{ row }">{{ capabilitySummary(asNode(row)) }}</template>
-        </ElTableColumn>
-
-        <ElTableColumn label="运行负载" min-width="210">
+        <ElTableColumn label="运行负载" min-width="148">
           <template #default="{ row }">
             <div class="node-cell">
               <div class="status-row">
@@ -364,6 +378,7 @@ onMounted(() => void load(1, size.value))
                   {{ admissionLabel(asNode(row).admissionStatus) }}
                 </ElTag>
               </div>
+              <span class="table-secondary">{{ capabilitySummary(asNode(row)) }}</span>
               <ElTooltip :content="resourceTooltipText(asNode(row).resources)" placement="top">
                 <span class="table-secondary sf-mono load-sub">
                   {{ formatResourceSummary(asNode(row).resources) }}
@@ -373,13 +388,9 @@ onMounted(() => void load(1, size.value))
           </template>
         </ElTableColumn>
 
-        <ElTableColumn label="最近心跳" width="160">
-          <template #default="{ row }">{{ formatDateTime(asNode(row).lastHeartbeatAt) }}</template>
-        </ElTableColumn>
-
         <ElTableColumn
           label="操作"
-          width="206"
+          width="156"
           fixed="right"
           class-name="table-actions-column"
           :resizable="false"
@@ -395,13 +406,13 @@ onMounted(() => void load(1, size.value))
                 @click="handleProbe(asNode(row).nodeId)"
                 >检测</ElButton
               >
-              <ElButton link type="primary" :disabled="rowActionBusy" @click="open(asNode(row))">{{
-                asNode(row).version ? '编辑' : '补录'
-              }}</ElButton>
               <ElDropdown trigger="click" class="table-action-end">
                 <ElButton link type="primary" :disabled="rowActionBusy">更多 ▾</ElButton>
                 <template #dropdown>
                   <ElDropdownMenu>
+                    <ElDropdownItem :disabled="rowActionBusy" @click="open(asNode(row))">{{
+                      asNode(row).version ? '编辑' : '补录'
+                    }}</ElDropdownItem>
                     <ElDropdownItem
                       :disabled="!asNode(row).version || rowActionBusy"
                       @click="handleRotateToken(asNode(row).nodeId)"
@@ -421,8 +432,8 @@ onMounted(() => void load(1, size.value))
         </ElTableColumn>
       </ElTable>
 
-      <template #footer>
-        <StandardPagination v-model:page="page" v-model:size="size" :total="total" @change="load" />
+      <template v-if="total > 0" #footer>
+        <StandardPagination :page="page" :size="size" :total="total" @change="load" />
       </template>
     </TablePanel>
 

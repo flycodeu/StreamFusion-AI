@@ -390,8 +390,10 @@ def retry_event_image_api(request: HttpRequest, image_id: UUID) -> HttpResponseB
             code=ErrorCode.STAGING_FILE_MISSING,
         )
 
-    NodeEventImage.objects.filter(image_id=img.image_id).exclude(
-        storage_state=ImageStorageState.VERIFIED
+    NodeEventImage.objects.filter(
+        image_id=img.image_id,
+        staging_path=img.staging_path,
+        storage_state__in=[ImageStorageState.STAGED, ImageStorageState.FAILED],
     ).update(
         storage_state=ImageStorageState.STAGED.value,
         retry_count=0,

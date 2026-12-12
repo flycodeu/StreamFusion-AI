@@ -5,9 +5,11 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.streamfusion.platform.algorithm.result.ResultObjectKeys;
 import com.streamfusion.platform.algorithm.result.ResultOutput;
+import com.streamfusion.platform.algorithm.result.VideoEvidence;
 import com.streamfusion.platform.algorithm.task.pojo.dto.ResultBatch;
 import com.streamfusion.platform.algorithm.task.pojo.dto.ResultBatch.*;
 import com.streamfusion.platform.algorithm.task.service.impl.NodeResultRevisions;
+import com.streamfusion.platform.algorithm.task.service.impl.NodeVideoReceipts;
 import com.streamfusion.platform.algorithm.task.service.impl.ResultImageAvailability;
 import com.streamfusion.platform.common.exception.BusinessException;
 import com.streamfusion.platform.common.exception.ErrorCode;
@@ -34,8 +36,53 @@ public class NodeResultController {
     private final ObjectMapper json;
     private final Validator validator;
     private final NodeResultRevisions revisions;
+    private final NodeVideoReceipts videos;
     private final ResultImageAvailability images;
     private final MeterRegistry metrics;
+
+    @PostMapping("/video/authorize")
+    public R<VideoEvidence.Ack> authorizeVideo(
+            Principal node,
+            @RequestHeader("X-Agent-Instance") UUID instance,
+            @RequestBody JsonNode raw) {
+        return R.success(videos.authorizeUpload(node.getName(), instance, parseVideo(raw)));
+    }
+
+    @PostMapping("/video")
+    public R<VideoEvidence.Ack> video(
+            Principal node,
+            @RequestHeader("X-Agent-Instance") UUID instance,
+            @RequestBody JsonNode raw) {
+        return R.success(videos.accept(node.getName(), instance, parseVideo(raw)));
+    }
+
+    private VideoEvidence.Report parseVideo(JsonNode raw) {
+        try {
+            if (!raw.isObject()
+                    || !raw.path("schemaVersion").isTextual()
+                    || !raw.path("bindingId").isTextual()
+                    || !raw.path("state").isTextual()
+                    || raw.hasNonNull("errorCode") && !raw.path("errorCode").isTextual()
+                    || raw.hasNonNull("sha256") && !raw.path("sha256").isTextual()
+                    || !raw.path("preMs").isIntegralNumber()
+                    || !raw.path("postMs").isIntegralNumber()
+                    || raw.hasNonNull("sizeBytes") && !raw.path("sizeBytes").isIntegralNumber())
+                throw invalid();
+            VideoEvidence.Report report =
+                    json.readerFor(VideoEvidence.Report.class)
+                            .with(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
+                            .readValue(raw);
+            if (!validator.validate(report).isEmpty()
+                    || !report.eventId().toString().equalsIgnoreCase(raw.path("eventId").asText())
+                    || !report.runId().toString().equalsIgnoreCase(raw.path("runId").asText())
+                    || !report.evidenceId()
+                            .toString()
+                            .equalsIgnoreCase(raw.path("evidenceId").asText())) throw invalid();
+            return report;
+        } catch (IOException | IllegalArgumentException ex) {
+            throw invalid();
+        }
+    }
 
     @PostMapping("/batch")
     public R<Replied> batch(

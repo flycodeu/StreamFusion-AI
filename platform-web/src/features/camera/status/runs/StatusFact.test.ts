@@ -45,8 +45,8 @@ describe('passive CONTROL fact component', () => {
       },
     }
     const html = await renderToString(createSSRApp(StatusFact, { profile: media }))
-    expect(html).toContain('视频收帧结果')
-    expect(html).toContain('采样收帧正常')
+    expect(html).toContain('视频检查结果')
+    expect(html).toContain('检查时收到视频数据')
     expect(html).toContain('5.0 秒')
     expect(html).toContain('100 帧')
     expect(html).toContain('3 次')
@@ -66,8 +66,8 @@ describe('passive CONTROL fact component', () => {
     expect(fetchMock).not.toHaveBeenCalled()
   })
   it.each([
-    [{ ...profile, freshness: 'STALE' as const }, '待刷新'],
-    [{ ...profile, configurationCurrent: false }, '待刷新'],
+    [{ ...profile, freshness: 'STALE' as const }, '请重新检查'],
+    [{ ...profile, configurationCurrent: false }, '设置已变更，请重新检查'],
   ])('visually demotes historic accessibility', async (fact, label) => {
     const html = await renderToString(createSSRApp(StatusFact, { profile: fact }))
     expect(html).toContain(label)

@@ -26,7 +26,6 @@ const props = defineProps<{
   defaults?: Parameters | null
   task?: boolean
   defaultLabel?: string
-  resetAllLabel?: string
 }>()
 
 const emit = defineEmits<{ change: [values: Partial<Parameters>] }>()
@@ -149,7 +148,7 @@ function resetAllOverrides() {
   <div class="parameter-section">
     <div v-if="hasAnyOverride" class="parameter-section__bar">
       <ElButton link type="primary" size="small" :icon="RefreshLeft" @click="resetAllOverrides">
-        {{ resetAllLabel || (task ? '全部恢复默认' : '恢复推荐默认') }}
+        全部恢复默认
       </ElButton>
     </div>
 
@@ -162,11 +161,9 @@ function resetAllOverrides() {
         <div class="parameter__head">
           <label :for="fieldId + confidenceField.key" class="parameter__label">
             <span>{{ confidenceField.label }}</span>
-            <span
-              v-if="isNumericOverridden(confidenceField.key)"
-              class="override-dot"
-              title="已自定义调整"
-            />
+            <span v-if="isNumericOverridden(confidenceField.key)" class="override-label"
+              >已调整</span
+            >
           </label>
           <ElTooltip
             v-if="isNumericOverridden(confidenceField.key)"
@@ -177,7 +174,7 @@ function resetAllOverrides() {
               恢复默认
             </button>
           </ElTooltip>
-          <span v-else class="default-hint">{{ defaultLabel || '默认' }}</span>
+          <span v-else-if="task" class="default-hint">{{ defaultLabel || '默认' }}</span>
         </div>
 
         <div class="slider-control">
@@ -221,7 +218,7 @@ function resetAllOverrides() {
         <div class="parameter__head">
           <label :for="fieldId + field.key" class="parameter__label">
             <span>{{ field.label }}</span>
-            <span v-if="isNumericOverridden(field.key)" class="override-dot" title="已自定义调整" />
+            <span v-if="isNumericOverridden(field.key)" class="override-label">已调整</span>
           </label>
           <ElTooltip
             v-if="isNumericOverridden(field.key)"
@@ -232,7 +229,7 @@ function resetAllOverrides() {
               恢复默认
             </button>
           </ElTooltip>
-          <span v-else class="default-hint">{{ defaultLabel || '默认' }}</span>
+          <span v-else-if="task" class="default-hint">{{ defaultLabel || '默认' }}</span>
         </div>
         <ElInputNumber
           :id="fieldId + field.key"
@@ -255,7 +252,7 @@ function resetAllOverrides() {
         <div class="parameter__head">
           <span :id="fieldId + 'hitRuleLabel'" class="parameter__label">
             <span>区域命中方式</span>
-            <span v-if="isHitRuleOverridden" class="override-dot" title="已自定义调整" />
+            <span v-if="isHitRuleOverridden" class="override-label">已调整</span>
           </span>
           <ElTooltip
             v-if="isHitRuleOverridden"
@@ -264,7 +261,7 @@ function resetAllOverrides() {
           >
             <button type="button" class="reset-inline" @click="changeRule(null)">恢复默认</button>
           </ElTooltip>
-          <span v-else class="default-hint">{{ defaultLabel || '默认' }}</span>
+          <span v-else-if="task" class="default-hint">{{ defaultLabel || '默认' }}</span>
         </div>
         <ElRadioGroup
           :aria-labelledby="fieldId + 'hitRuleLabel'"
@@ -288,9 +285,11 @@ function resetAllOverrides() {
         <div class="parameter__head">
           <label :for="fieldId + 'overlap'" class="parameter__label">
             <span>最小重合占比</span>
-            <span v-if="isHitRuleOverridden" class="override-dot" title="已自定义调整" />
+            <span v-if="isHitRuleOverridden" class="override-label">已调整</span>
           </label>
-          <span v-if="!isHitRuleOverridden" class="default-hint">{{ defaultLabel || '默认' }}</span>
+          <span v-if="task && !isHitRuleOverridden" class="default-hint">{{
+            defaultLabel || '默认'
+          }}</span>
         </div>
         <div class="slider-control">
           <ElSlider
@@ -369,6 +368,7 @@ function resetAllOverrides() {
 
 .parameter__head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
@@ -450,12 +450,10 @@ function resetAllOverrides() {
   justify-content: center;
 }
 
-.override-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 999px;
-  background: var(--sf-primary);
-  flex-shrink: 0;
+.override-label {
+  color: var(--sf-primary);
+  font-size: var(--sf-fs-caption);
+  white-space: nowrap;
 }
 
 .default-hint {

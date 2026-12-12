@@ -57,6 +57,7 @@ def create_scene_plugin(
     *,
     expected_model_code: str,
     runtime_defaults: Mapping[str, Any] | None = None,
+    params: Mapping[str, Any] | None = None,
 ) -> ScenarioPlugin:
     entry = _SCENARIO_REGISTRY.get(scenario_code)
     if entry is None:
@@ -65,5 +66,6 @@ def create_scene_plugin(
         scenario_code=scenario_code,
         expected_model_code=expected_model_code,
         runtime_defaults=runtime_defaults or {},
+        params=params or {},
     )
     return entry.factory(init_ctx)

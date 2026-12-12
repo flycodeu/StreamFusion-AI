@@ -31,6 +31,10 @@ public class CameraUpdateDto {
     @Schema(description = "通道启停预览返回的短期影响确认凭据")
     private String confirmation;
 
+    @Schema(description = "允许本通道采集算法告警录像，仅超级管理员可修改")
+    @JsonSetter(nulls = com.fasterxml.jackson.annotation.Nulls.FAIL)
+    private Boolean recordingAllowed;
+
     @JsonIgnore private boolean nameProvided;
     @JsonIgnore private boolean remarkProvided;
     @JsonIgnore private boolean defaultPreviewProfileIdProvided;

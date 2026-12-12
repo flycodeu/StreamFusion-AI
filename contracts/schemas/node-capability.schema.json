@@ -53,6 +53,14 @@
       "minimum": 1,
       "maximum": 10000
     },
+    "alarmVideo": { "type": ["boolean", "null"] },
+    "scenarioTracking": {
+      "description": "Per-scene subject tracking requirement. Missing keys are unknown.",
+      "type": ["object", "null"],
+      "maxProperties": 256,
+      "propertyNames": { "pattern": "^[a-z][a-z0-9_]{0,63}$" },
+      "additionalProperties": { "type": "boolean" }
+    },
     "models": {
       "type": [
         "array",
@@ -199,6 +207,7 @@
   },
   "else": {
     "properties": {
+      "scenarioTracking": { "type": "null" },
       "models": {
         "type": "null"
       },

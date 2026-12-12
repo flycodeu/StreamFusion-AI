@@ -6,6 +6,7 @@ import asyncio
 import json
 import logging
 from collections.abc import Callable, Iterable
+from datetime import UTC, datetime
 from time import monotonic
 from typing import Any
 
@@ -17,8 +18,9 @@ from app.core.enums import (
     RunState,
     SpecFailureCode,
 )
-from app.core.time_utils import utc_now_iso
+from app.core.time_utils import parse_iso_utc, utc_now_iso
 from app.diagnostics.logging import redact
+from app.sampling.frame_limit import FramePlan, FrameProgress
 from app.worker.process_io import (
     MAX_STDERR_LINE_BYTES,
     MAX_STDERR_LINE_CHARS,
@@ -26,8 +28,81 @@ from app.worker.process_io import (
     ManagedRun,
     iter_bounded_lines,
 )
+from app.worker.protocol import SourceHealth
+from app.worker.spec_models import parse_task_spec
 
 LOG = logging.getLogger("streamfusion.worker.supervisor")
+
+
+def _apply_source_event(entry: ManagedRun, msg: dict[str, Any]) -> None:
+    """Only source transitions and decoded frames can change video health."""
+    phase = msg.get("phase")
+    current = entry.source_health
+    if phase == RunPhase.RECONNECTING_SOURCE:
+        at = utc_now_iso(parse_iso_utc(msg.get("at", "")))
+        retry = current is not None and current.sourceState == "RECONNECTING"
+        failed = msg.get("sourceExhausted") is True
+        entry.source_health = SourceHealth(
+            sourceState="FAILED" if failed else "RECONNECTING",
+            reasonCode=current.reasonCode if current and retry else msg.get("sourceReasonCode"),
+            changedAt=current.changedAt if current and retry and not failed else at,
+            interruptedAt=current.interruptedAt if current and retry else at,
+            lastFrameAt=msg.get("lastFrameAt") or (current.lastFrameAt if current else None),
+            lastObservedAt=msg.get("lastResultAt") or (current.lastObservedAt if current else None),
+        )
+        return
+    frame = parse_iso_utc(msg.get("lastFrameAt", ""))
+    if frame is None:
+        if phase == RunPhase.CONNECTING_SOURCE and msg.get("type") == "status":
+            entry.source_health = SourceHealth(sourceState="CONNECTING", changedAt=entry.updated_at)
+        return
+    at = utc_now_iso(frame)
+    if current is None or current.sourceState != "HEALTHY":
+        interrupted = current.interruptedAt if current else None
+        current = SourceHealth(
+            sourceState="HEALTHY",
+            changedAt=at,
+            interruptedAt=interrupted,
+            recoveredAt=at if interrupted else None,
+            lastObservedAt=current.lastObservedAt if current else None,
+        )
+        entry.source_health = current
+        if interrupted:
+            entry.message = None
+    previous_frame = parse_iso_utc(current.lastFrameAt or "")
+    if previous_frame is None or frame >= previous_frame:
+        current.lastFrameAt = at
+    observed = parse_iso_utc(msg.get("lastResultAt", ""))
+    previous = parse_iso_utc(current.lastObservedAt or "")
+    if observed and observed <= frame and (previous is None or observed >= previous):
+        current.lastObservedAt = utc_now_iso(observed)
+
+
+def _apply_frame_progress(entry: ManagedRun, raw: object) -> None:
+    """Only store a checkpoint the next worker can apply to this run."""
+    try:
+        progress = FrameProgress.model_validate(raw)
+        previous = entry.frame_progress
+        if not progress.advances(previous):
+            return
+        plan = FramePlan.from_spec(entry.request.spec)
+        if plan is None or max(progress.counts.values()) > plan.schedule.observeFrames:
+            return
+        if previous is None or progress.trigger != previous.trigger:
+            if progress.trigger > datetime.now(UTC):
+                return
+            cycle = plan.cycle(progress.trigger)
+            if cycle is None or cycle[0] != progress.trigger:
+                return
+        # Later checkpoints must have the exact same keys as the first valid one.
+        if previous is None:
+            scenes = parse_task_spec(entry.request.spec).scenarios
+            if progress.counts.keys() != {scene.binding_id(i) for i, scene in enumerate(scenes, 1)}:
+                return
+    except (ValueError, TypeError, OverflowError):
+        LOG.warning("Invalid frame progress runId=%s", entry.run_id)
+        return
+    entry.frame_progress = progress
 
 
 def apply_worker_event(
@@ -40,6 +115,9 @@ def apply_worker_event(
     """Apply a structured worker stdout event or heartbeat message to ManagedRun."""
     if entry.stop_requested or closing or entry.stalled:
         return
+    if msg.get("type") == "frame_progress":
+        _apply_frame_progress(entry, msg.get("progress"))
+        return
     if msg.get("type") == "event" and isinstance(msg.get("delivery"), dict):
         on_event_delivery(msg["delivery"])
         entry.last_healthy_mono = monotonic()
@@ -50,6 +128,13 @@ def apply_worker_event(
         entry.updated_at = utc_now_iso()
         return
 
+    if entry.phase == RunPhase.RECONNECTING_SOURCE and msg.get("phase") in (
+        RunPhase.OBSERVING,
+        RunPhase.INFERENCE_ERROR,
+    ):
+        # A late result from the cancelled session cannot restore the source. Only
+        # CONNECTING_SOURCE with a decoded frame starts the next session.
+        return
     state_raw = msg.get("state")
     if isinstance(state_raw, str) and state_raw in VALID_WORKER_STATES:
         entry.actual_state = RunState(state_raw)
@@ -65,6 +150,7 @@ def apply_worker_event(
 
     now_str = utc_now_iso()
     entry.updated_at = now_str
+    _apply_source_event(entry, msg)
     entry.last_healthy_mono = monotonic()
     if isinstance(msg.get("lastHealthyAt"), str):
         entry.last_healthy_at = str(msg["lastHealthyAt"])[:64]
@@ -119,6 +205,7 @@ def collect_stalled_runs(
     for entry in entries:
         if (
             entry.stop_requested
+            or entry.stalled
             or entry.process is None
             or entry.process.returncode is not None
             or entry.actual_state not in ACTIVE_RUN_STATES
@@ -149,6 +236,7 @@ def classify_worker_exit(
     max_restarts: int,
     backoff_base: float,
     now_mono: float,
+    process_attempt: int | None = None,
 ) -> float | None:
     """Classify worker exit into terminal transition or return restart backoff seconds."""
     if entry.stop_requested or closing:
@@ -194,7 +282,7 @@ def classify_worker_exit(
         )
         return None
 
-    if returncode == 2:
+    if returncode == 2 and process_attempt is None:
         valid_spec_codes = {item.value for item in SpecFailureCode}
         next_phase = (
             entry.phase if entry.phase in valid_spec_codes else SpecFailureCode.INVALID_SPEC.value
@@ -217,7 +305,8 @@ def classify_worker_exit(
     ):
         entry.restart_timestamps.popleft()
 
-    if len(entry.restart_timestamps) >= max_restarts:
+    attempt = process_attempt if process_attempt is not None else len(entry.restart_timestamps) + 1
+    if attempt > max_restarts:
         circuit_reason = (
             ReasonCode.INFERENCE_ERROR
             if entry.reason_code == ReasonCode.INFERENCE_ERROR
@@ -240,8 +329,9 @@ def classify_worker_exit(
         )
         return None
 
-    entry.restart_timestamps.append(now_mono)
+    if process_attempt is None:
+        entry.restart_timestamps.append(now_mono)
     entry.restart_count += 1
     entry.transition(RunState.RECONNECTING, RunPhase.BACKOFF)
-    delay = float(backoff_base) * float(2 ** (len(entry.restart_timestamps) - 1))
+    delay = float(backoff_base) * float(2 ** (attempt - 1))
     return min(10.0, delay)

@@ -12,7 +12,7 @@ from app.event_records import views as event_views
 from app.logs import views as log_views
 from app.nodes import views as node_views
 from app.resources import views as resource_views
-from app.tasks import preview_views
+from app.tasks import inference_views, preview_views
 from app.tasks import views as task_views
 from app.tasks.local import views as local_task_views
 from app.tasks.platform_preview import platform_preview_api, platform_preview_whep_api
@@ -52,6 +52,7 @@ urlpatterns = [
         resource_views.snapshot_api,
         name="api_resources_snapshot",
     ),
+    path("node/api/inference/", inference_views.inference_api, name="api_inference"),
     path("node/api/tasks/", task_views.tasks_api, name="api_tasks"),
     path("node/api/local-tasks/", local_task_views.local_tasks_api, name="api_local_tasks"),
     path(

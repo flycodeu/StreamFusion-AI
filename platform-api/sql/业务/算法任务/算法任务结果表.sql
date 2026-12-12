@@ -36,6 +36,7 @@ CREATE TABLE algo_task_result (
     image_error_code VARCHAR(64) NULL,
     result_kind VARCHAR(16) NOT NULL DEFAULT 'ALARM',
     output_json TEXT NULL,
+    video_json TEXT NULL COMMENT '告警录像回执与已核验的存储定位',
     storage_instance_id BIGINT NULL,
     bucket VARCHAR(63) NULL,
     object_key VARCHAR(1024) NULL,

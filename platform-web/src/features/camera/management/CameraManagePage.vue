@@ -1,6 +1,7 @@
 <script setup lang="ts">
 /** 相机管理工作台主页面：协调左侧分组树、设备分页表格、批量删除、详单抽屉及接入向导。 */
 import { computed, defineAsyncComponent, onMounted, ref, watch } from 'vue'
+import type { AsyncComponentLoader, Component } from 'vue'
 import { useRouter } from 'vue-router'
 import { sessionState } from '../../../session/state'
 import { findPreviewPath } from '../../../router/menuPath'
@@ -8,6 +9,7 @@ import { useDeviceRefresh } from '../status/runs/useDeviceRefresh'
 import {
   ElButton,
   ElCheckbox,
+  ElEmpty,
   ElFormItem,
   ElInput,
   ElMessage,
@@ -32,21 +34,66 @@ import CameraDeviceTable from '../device/components/CameraDeviceTable.vue'
 import MobileDeviceList from '../device/components/MobileDeviceList.vue'
 import CameraGroupSidebar from '../groups/CameraGroupSidebar.vue'
 import CameraWorkspaceHeader from './CameraWorkspaceHeader.vue'
+import CameraAddDialog from '../access/wizard/CameraAddDialog.vue'
 import { getGroupTree, deleteGroup } from '../groups/api/api'
 import type { CameraGroup } from '../groups/api/types'
 import './camera-manage.css'
 
-const PlanDialog = defineAsyncComponent(() => import('../status/plans/PlanDialog.vue'))
-const CameraAddDialog = defineAsyncComponent(() => import('../access/wizard/CameraAddDialog.vue'))
-const ImportTasksDialog = defineAsyncComponent(() => import('../access/jobs/ImportTasksDialog.vue'))
-const DeviceDetailPanel = defineAsyncComponent(() => import('../device/DeviceDetailPanel.vue'))
-const GroupEditor = defineAsyncComponent(() => import('../groups/GroupEditor.vue'))
-const DeviceMoveDialog = defineAsyncComponent(
-  () => import('../device/components/DeviceMoveDialog.vue'),
+function asyncDialog<T extends Component>(
+  loader: AsyncComponentLoader<T>,
+  onFailure: () => void,
+): T {
+  return defineAsyncComponent({
+    loader,
+    onError(_error, _retry, fail) {
+      onFailure()
+      ElMessage.error?.('弹窗加载失败，请刷新页面后重试')
+      fail()
+    },
+  })
+}
+
+const PlanDialog = asyncDialog(
+  () => import('../status/plans/PlanDialog.vue'),
+  () => {
+    plansOpen.value = false
+  },
 )
-const DeviceEditor = defineAsyncComponent(() => import('../device/components/DeviceEditor.vue'))
-const DeviceDeleteDialog = defineAsyncComponent(
+const ImportTasksDialog = asyncDialog(
+  () => import('../access/jobs/ImportTasksDialog.vue'),
+  () => {
+    importTasksOpen.value = false
+  },
+)
+const DeviceDetailPanel = asyncDialog(
+  () => import('../device/DeviceDetailPanel.vue'),
+  () => {
+    selectedDevice.value = null
+  },
+)
+const GroupEditor = asyncDialog(
+  () => import('../groups/GroupEditor.vue'),
+  () => {
+    groupEditor.value = null
+  },
+)
+const DeviceMoveDialog = asyncDialog(
+  () => import('../device/components/DeviceMoveDialog.vue'),
+  () => {
+    movingDevice.value = null
+  },
+)
+const DeviceEditor = asyncDialog(
+  () => import('../device/components/DeviceEditor.vue'),
+  () => {
+    editingDevice.value = null
+  },
+)
+const DeviceDeleteDialog = asyncDialog(
   () => import('../device/components/DeviceDeleteDialog.vue'),
+  () => {
+    deleteTargets.value = []
+  },
 )
 
 defineOptions({ name: 'CameraManage' })
@@ -69,9 +116,8 @@ const groupEditor = ref<{ group: CameraGroup | null; parentId: string | null } |
   groupDeleting = ref(false)
 const deleteTargets = ref<CameraDeviceGroup[]>([])
 const deviceDeleting = computed(() => deleteTargets.value.length > 0)
-const hasFilters = computed(() =>
-  Boolean(name.value || lifecycle.value || groupId.value || pendingOnly.value),
-)
+const listReady = ref(false)
+const hasFilters = ref(false)
 const { selectedRows, setSelection, clearSelection } = useTableSelection<CameraDeviceGroup>()
 const selectedGroup = computed(() => groups.value.find((g) => g.groupId === groupId.value))
 const groupPath = computed(() => {
@@ -117,7 +163,9 @@ const { rows, total, canManage, storageReady, loading, error, loadDevices } = us
   (value) => {
     page.value = value
   },
-  (items) => {
+  (items, requested) => {
+    listReady.value = true
+    hasFilters.value = Boolean(requested.name || requested.lifecycle || requested.groupId)
     clearSelection()
     const current = selectedDevice.value
     if (current)
@@ -354,15 +402,23 @@ onMounted(() => {
       <CameraWorkspaceHeader
         :focus-groups="focusGroups"
         :group-path="groupPath"
-        :total="total"
+        :total="listReady ? total : null"
         :can-manage="canManage"
         @create-group="groupEditor = { group: null, parentId: groupId }"
         @open-entry="openEntry"
         @open-import-tasks="importTasksOpen = true"
         @open-plans="plansOpen = true"
       />
-      <RequestError :error="error" />
-      <TablePanel class="camera-table-panel" :initial-loading="loading && !rows.length">
+      <RequestError
+        :error="error"
+        action="加载相机列表"
+        :advice="rows.length ? '未能更新，以下是上次加载的相机。' : undefined"
+        @retry="load"
+      />
+      <TablePanel
+        class="camera-table-panel"
+        :initial-loading="!rows.length && (loading || (!listReady && !error))"
+      >
         <template #actions>
           <FilterBar
             embedded
@@ -422,19 +478,22 @@ onMounted(() => {
                 { key: 'lifecycle', label: '配置状态' },
               ]" /></span
         ></template>
+        <ElEmpty
+          v-if="!rows.length && !error"
+          :image-size="64"
+          :description="hasFilters ? '未找到符合条件的相机' : '暂无可访问相机'"
+        >
+          <ElButton v-if="hasFilters" @click="resetSearch">清空筛选</ElButton>
+        </ElEmpty>
         <CameraDeviceTable
+          v-if="rows.length"
           :rows="rows"
           :loading="loading"
-          :error="error"
-          :has-filters="hasFilters"
           :can-manage="canManage"
           :deleting="deviceDeleting"
           :columns="columns"
           :can-preview="Boolean(previewPath)"
           @selection-change="setSelection"
-          @reload="load"
-          @reset="resetSearch"
-          @create="openEntry('device')"
           @preview="openPreview"
           @detail="selectedDevice = $event"
           @move="movingDevice = $event"
@@ -442,6 +501,7 @@ onMounted(() => {
           @remove="removeDevices([$event])"
         />
         <MobileDeviceList
+          v-if="rows.length"
           :rows="rows"
           :loading="loading"
           :can-manage="canManage"
@@ -452,7 +512,7 @@ onMounted(() => {
           @edit="editingDevice = $event"
           @remove="removeDevices([$event])"
         />
-        <template #footer>
+        <template v-if="total > 0" #footer>
           <StandardPagination
             v-model:page="page"
             v-model:size="size"

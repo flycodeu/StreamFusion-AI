@@ -13,6 +13,11 @@ from django.db.models import Q
 
 from app.config.settings import Settings
 from app.core.enums import ImageStorageState
+from app.event_records.handover_images import (
+    EventHandoverError,
+    read_staged_image,
+    reserve_for_eviction,
+)
 from app.event_records.models import NodeEventImage
 from app.storage.seaweedfs import SeaweedFsClient, StorageError
 from app.tasks.db import db_session
@@ -89,18 +94,20 @@ def process_pending_images(
         except DatabaseError:
             return 0
 
-        staging_root = (settings.work_dir / "agent-evidence-staging").resolve()
+        staging_root = settings.work_dir.resolve() / "agent-evidence-staging"
         verified_count = 0
         for image in pending:
             try:
                 staging_file = Path(image.staging_path)
-                if not staging_file.is_file():
-                    raise StorageError("staged file missing from disk")
-                data = staging_file.read_bytes()
-                if len(data) != int(image.size_bytes):
-                    raise StorageError("local staged file size mismatch")
-                if hashlib.sha256(data).hexdigest() != image.sha256:
-                    raise StorageError("local staged file sha256 mismatch")
+                if (
+                    staging_file.parent.parent != staging_root
+                    or staging_file.resolve() != staging_file
+                    or not image.object_key.endswith(".jpg")
+                ):
+                    raise StorageError("unexpected staged image location")
+                data = read_staged_image(
+                    image.staging_path, image.size_bytes, image.sha256, [staging_root]
+                )
 
                 s3.put_object(image.object_key, data, content_type="image/jpeg")
                 fetched = s3.get_object(image.object_key)
@@ -127,7 +134,7 @@ def process_pending_images(
                             storage_state=ImageStorageState.VERIFIED.value,
                         ).update(reclaimed_at=datetime.now(UTC))
                     verified_count += 1
-            except (StorageError, OSError) as exc:
+            except (StorageError, EventHandoverError, OSError) as exc:
                 attempts = int(image.retry_count) + 1
                 terminal = attempts >= MAX_IMAGE_RETRIES
                 backoff_sec = min(120, 5 * (2 ** max(0, attempts - 1)))
@@ -161,20 +168,26 @@ def process_pending_images(
 
 def enforce_staging_quota(settings: Settings) -> int:
     """Enforce agent-evidence-staging disk cap by evicting oldest files safely."""
-    root = (settings.work_dir / "agent-evidence-staging").resolve()
-    if not root.is_dir():
+    root = settings.work_dir.resolve() / "agent-evidence-staging"
+    if root.resolve() != root or not root.is_dir():
         return 0
     max_bytes = max(1024 * 1024, int(settings.evidence_staging_max_bytes))
 
     with _UPLOAD_LOCK:
         files: list[tuple[int, int, Path]] = []
         total_bytes = 0
-        for candidate in root.rglob("*"):
+        for candidate in root.glob("*/*"):
+            if candidate.suffix != ".jpg" and not (
+                candidate.name.startswith(".")
+                and ".jpg." in candidate.name
+                and candidate.suffix == ".tmp"
+            ):
+                continue
             if candidate.is_symlink() or not candidate.is_file():
                 continue
             try:
                 resolved = candidate.resolve()
-                if resolved.is_symlink() or not resolved.is_relative_to(root):
+                if resolved != candidate:
                     continue
                 stat = resolved.stat()
             except OSError:
@@ -186,68 +199,65 @@ def enforce_staging_quota(settings: Settings) -> int:
         if total_bytes <= max_bytes or not files:
             return 0
 
-        db_map: dict[str, tuple[str, str]] = {}
-        try:
-            with db_session():
-                rows = list(
-                    NodeEventImage.objects.filter(staging_path__gt="").values_list(
-                        "image_id", "staging_path", "storage_state"
-                    )
-                )
-        except DatabaseError:
-            return 0
+        with reserve_for_eviction({path.parent for _, _, path in files}) as available:
+            candidates = [entry for entry in files if entry[2].parent in available]
+            return _evict_files(root, candidates, total_bytes - max_bytes)
 
-        for img_id, raw_path, state in rows:
-            try:
-                resolved_sp = str(Path(raw_path).resolve())
-            except OSError:
-                continue
-            db_map[resolved_sp] = (str(img_id), str(state))
 
-        prioritized: list[tuple[int, int, int, Path]] = []
-        for mtime_ns, size, resolved in files:
-            info = db_map.get(str(resolved))
-            # Tier 0: unreferenced files, VERIFIED leftovers, or terminal FAILED files.
-            # Tier 1: STAGED files (evicted oldest-first only if Tier 0 is insufficient).
-            tier = 1 if (info is not None and info[1] == ImageStorageState.STAGED.value) else 0
-            prioritized.append((tier, mtime_ns, size, resolved))
-        prioritized.sort()
+def _evict_files(root: Path, files: list[tuple[int, int, Path]], excess: int) -> int:
+    evicted_count = 0
+    try:
+        with db_session():
+            rows = NodeEventImage.objects.filter(
+                storage_state__in=[ImageStorageState.STAGED, ImageStorageState.FAILED],
+                staging_path__gt="",
+            ).only("image_id", "staging_path", "storage_state", "last_error")
+            owners = {Path(image.staging_path): image for image in rows}
 
-        evicted_count = 0
-        evicted_ids: list[str] = []
-        for _tier, _mtime, size, resolved in prioritized:
-            if total_bytes <= max_bytes:
-                break
-            try:
-                resolved.unlink(missing_ok=True)
-                parent = resolved.parent
-                if parent.is_dir() and parent.resolve() != root and not any(parent.iterdir()):
-                    parent.rmdir()
-            except OSError:
-                continue
-            total_bytes -= size
-            evicted_count += 1
-            info = db_map.get(str(resolved))
-            if info is not None and info[1] in {
-                ImageStorageState.STAGED.value,
-                ImageStorageState.FAILED.value,
-            }:
-                evicted_ids.append(info[0])
+            # Orphans, VERIFIED leftovers and FAILED files precede the oldest STAGED images.
+            def priority(item: tuple[int, int, Path]) -> tuple[bool, int]:
+                mtime, _, path = item
+                owner = owners.get(path)
+                return owner is not None and owner.storage_state == ImageStorageState.STAGED, mtime
 
-        if evicted_ids:
-            try:
-                with db_session():
-                    NodeEventImage.objects.filter(
-                        image_id__in=evicted_ids,
-                        storage_state__in=[
-                            ImageStorageState.STAGED.value,
-                            ImageStorageState.FAILED.value,
-                        ],
-                    ).update(
-                        storage_state=ImageStorageState.MISSING.value,
-                        staging_path="",
-                        last_error="AGENT_STAGING_QUOTA_EVICTED",
-                    )
-            except DatabaseError:
-                pass
-        return evicted_count
+            files.sort(key=priority)
+            for _, size, path in files:
+                if excess <= 0:
+                    break
+                owner = owners.get(path)
+                if not _evict_file(path, owner):
+                    continue
+                excess -= size
+                evicted_count += 1
+                if path.parent != root:
+                    try:
+                        path.parent.rmdir()
+                    except OSError:
+                        pass
+    except DatabaseError:
+        LOG.warning("Evidence quota cleanup deferred after database error")
+    return evicted_count
+
+
+def _evict_file(path: Path, owner: NodeEventImage | None) -> bool:
+    # Commit first so a DB failure cannot leave a retryable record without a file.
+    error = "AGENT_STAGING_QUOTA_EVICTED"
+    if owner is not None:
+        changed = NodeEventImage.objects.filter(
+            pk=owner.pk, staging_path=owner.staging_path, storage_state=owner.storage_state
+        ).update(storage_state=ImageStorageState.MISSING, staging_path="", last_error=error)
+        if not changed:
+            return False
+    try:
+        path.unlink(missing_ok=True)
+    except OSError:
+        if owner is not None:
+            NodeEventImage.objects.filter(
+                pk=owner.pk, storage_state=ImageStorageState.MISSING, last_error=error
+            ).update(
+                storage_state=owner.storage_state,
+                staging_path=owner.staging_path,
+                last_error=owner.last_error,
+            )
+        return False
+    return True

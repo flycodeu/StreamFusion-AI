@@ -1,0 +1,18 @@
+{
+  "items": [
+    {
+      "assignmentId": "9001",
+      "taskVersion": 2,
+      "assignmentEpoch": 1,
+      "runId": "8c375142-aa7e-446c-9f42-a302e481ca69",
+      "sequence": 9,
+      "sourceState": "RECONNECTING",
+      "reasonCode": "STREAM_INTERRUPTED",
+      "changedAt": "2026-12-12T03:29:26.860Z",
+      "lastFrameAt": "2026-12-12T03:29:26.830Z",
+      "lastObservedAt": "2026-12-12T03:29:26.310Z",
+      "interruptedAt": "2026-12-12T03:29:26.860Z",
+      "recoveredAt": null
+    }
+  ]
+}

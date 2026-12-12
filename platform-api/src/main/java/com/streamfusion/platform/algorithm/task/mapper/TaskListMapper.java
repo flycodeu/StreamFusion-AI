@@ -23,7 +23,8 @@ public interface TaskListMapper {
             String actualState,
             String reason,
             LocalDateTime observedAt,
-            String displayJson) {}
+            String displayJson,
+            String sourceHealthJson) {}
 
     record ScenarioBindingRow(String taskId, String bindingId, String scenarioName) {}
 

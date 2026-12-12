@@ -19,6 +19,7 @@ from app.event_records.handover_images import (
     stage_images,
 )
 from app.event_records.models import NodeEventImage, NodeEventRecord, ResultRunOrigin
+from app.event_records.result_output import validate_output
 from app.tasks.db import db_session
 from app.tasks.models import LocalTask, TaskConfig, TaskHistoryRecord
 
@@ -163,21 +164,7 @@ def ingest_runtime_delivery(
     ):
         raise EventHandoverError("invalid result kind")
     if output is not None:
-        if (
-            not isinstance(output, dict)
-            or set(output) != {"schemaVersion", "data"}
-            or type(output["schemaVersion"]) is not int
-            or not (1 <= output["schemaVersion"] <= 65535)
-            or not isinstance(output["data"], dict)
-            or not output["data"]
-        ):
-            raise EventHandoverError("invalid structured output")
-        try:
-            encoded = json.dumps(output, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
-        except (TypeError, ValueError, RecursionError) as exc:
-            raise EventHandoverError("invalid structured output") from exc
-        if len(encoded.encode("utf-8")) > 8192:
-            raise EventHandoverError("structured output exceeds 8192 bytes")
+        validate_output(output)
 
     capture_pending = delivery.get("capturePending") is True
     with db_session():

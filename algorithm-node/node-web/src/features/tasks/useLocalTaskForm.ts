@@ -1,5 +1,6 @@
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { errorText, requestJson, uploadFormFile } from '../../api/client'
+import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
+import { ApiError, errorText, requestJson, requestJsonWithTrace, uploadFormFile } from '../../api/client'
+import { failureAdvice } from './taskStates'
 import {
   defaultBinding,
   defaultLocalConfig,
@@ -32,9 +33,20 @@ interface FocusableInput {
   focus?: () => void
 }
 
+interface SaveResponse {
+  item: LocalTaskItem
+  startError?: { code: string }
+}
+
+export interface TaskNotice {
+  error: unknown
+  subject: string
+  text: string
+}
+
 export function useLocalTaskForm(
   props: { editingTask: LocalTaskItem | null; catalog: CatalogResponse },
-  emit: { (e: 'close'): void; (e: 'saved'): void },
+  emit: { (e: 'close'): void; (e: 'saved', notice?: TaskNotice): void },
 ) {
   const name = ref('')
   const autoName = ref(true)
@@ -46,9 +58,11 @@ export function useLocalTaskForm(
   const probeResult = ref<ProbeResult | null>(null)
   const probing = ref(false)
   const probeError = ref('')
+  const probeFailure = shallowRef<unknown>(null)
   const uploading = ref(false)
   const saving = ref(false)
   const formError = ref('')
+  const formFailure = shallowRef<unknown>(null)
   const formNotice = ref('')
   const activeTab = ref<'scenarios' | 'schedule' | 'more'>('scenarios')
   const expandedId = ref<string | null>(null)
@@ -212,6 +226,7 @@ export function useLocalTaskForm(
 
   async function runProbe(options?: { silentMissing?: boolean }): Promise<void> {
     const url = sourceUrl.value.trim()
+    formFailure.value = null
     if (!url && !props.editingTask) {
       if (!options?.silentMissing) {
         formError.value =
@@ -224,6 +239,7 @@ export function useLocalTaskForm(
     const seq = ++probeSeq
     probing.value = true
     probeError.value = ''
+    probeFailure.value = null
     formError.value = ''
     formNotice.value = ''
     try {
@@ -241,7 +257,8 @@ export function useLocalTaskForm(
       config.value.sourceResolution = { width: res.width, height: res.height }
     } catch (err) {
       if (seq !== probeSeq) return
-      probeError.value = errorText(err, '视频源探测失败，请检查地址、网络或编码格式')
+      probeFailure.value = err
+      probeError.value = errorText(err, '无法获取画面，请检查视频源后重试。')
     } finally {
       if (seq === probeSeq) {
         probing.value = false
@@ -255,7 +272,9 @@ export function useLocalTaskForm(
       probeSeq += 1
       probing.value = false
       probeError.value = ''
+      probeFailure.value = null
       formError.value = ''
+      formFailure.value = null
       formNotice.value = ''
       probeResult.value = null
       uploadedInfo.value = null
@@ -296,6 +315,7 @@ export function useLocalTaskForm(
 
   watch(sourceMode, (next, prev) => {
     probeError.value = ''
+    probeFailure.value = null
     if (prev && next !== prev && next === 'RTSP') {
       activeVideoUrl.value = null
       uploadedInfo.value = null
@@ -385,8 +405,10 @@ export function useLocalTaskForm(
     if (!file) return
     uploading.value = true
     formError.value = ''
+    formFailure.value = null
     formNotice.value = ''
     probeError.value = ''
+    probeFailure.value = null
     try {
       const res = await uploadFormFile<UploadResponse>('/node/api/local-tasks/upload/', file)
       sourceUrl.value = res.filePath
@@ -400,10 +422,11 @@ export function useLocalTaskForm(
         config.value.referenceFrame = { width: res.probe.width, height: res.probe.height }
         config.value.sourceResolution = { width: res.probe.width, height: res.probe.height }
       } else if (res.probeWarning) {
-        formNotice.value = res.probeWarning
+        formNotice.value = '视频已上传，但暂时无法获取参考画面。请重新获取画面或更换视频。'
       }
     } catch (err) {
-      formError.value = errorText(err, '视频上传失败')
+      formFailure.value = err
+      formError.value = errorText(err, '视频上传失败，请检查文件后重试。', 'write')
     } finally {
       uploading.value = false
       if (input) input.value = ''
@@ -412,6 +435,8 @@ export function useLocalTaskForm(
 
   async function submit(startImmediately: boolean): Promise<void> {
     formError.value = ''
+    formFailure.value = null
+    formNotice.value = ''
     if (!name.value.trim()) {
       formError.value = '请填写任务名称。'
       return
@@ -440,48 +465,41 @@ export function useLocalTaskForm(
     }
     saving.value = true
     try {
-      if (props.editingTask) {
-        const res = await requestJson<{ startError?: { message: string } }>(
-          `/node/api/local-tasks/${props.editingTask.id}/`,
-          {
-            method: 'PUT',
-            body: {
-              version: props.editingTask.version,
-              name: name.value.trim(),
-              sourceUrl: sourceUrl.value.trim(),
-              config: config.value,
-            },
-          },
-        )
-        if (startImmediately && props.editingTask.desiredState !== 'RUNNING') {
-          await requestJson(`/node/api/local-tasks/${props.editingTask.id}/start/`, {
-            method: 'POST',
-          })
-        } else if (res.startError) {
-          formNotice.value = `配置已保存，但未能重新启动：${res.startError.message}`
-          emit('saved')
-          return
-        }
-      } else {
-        const res = await requestJson<{ startError?: { message: string } }>('/node/api/local-tasks/', {
-          method: 'POST',
+      const task = props.editingTask
+      const { data: res, traceId, status } = await requestJsonWithTrace<SaveResponse>(
+        task ? `/node/api/local-tasks/${task.id}/` : '/node/api/local-tasks/',
+        {
+          method: task ? 'PUT' : 'POST',
           body: {
+            ...(task ? { version: task.version } : { startImmediately }),
             name: name.value.trim(),
             sourceUrl: sourceUrl.value.trim(),
             config: config.value,
-            startImmediately,
           },
-        })
-        if (res.startError) {
-          formNotice.value = `任务已保存，但未能立即启动：${res.startError.message}`
-          emit('saved')
-          return
+        },
+      )
+      if (!res?.item) throw new ApiError(status, 'INVALID_RESPONSE', '', traceId)
+      // Saving has succeeded. Report any separate start failure on the list to avoid creating a duplicate.
+      const subject = `启动任务 ${res.item.taskId}`
+      let notice: TaskNotice | undefined
+      if (res.startError) {
+        const code = res.startError.code
+        const advice = task && code === 'RUNTIME_UNAVAILABLE'
+          ? '检测服务暂时无法连接，恢复后会自动应用新设置。'
+          : `未能立即启动。${failureAdvice(code)}`
+        notice = { error: new ApiError(status, code, '', traceId), subject, text: `任务已保存。${advice}` }
+      } else if (task && startImmediately && task.desiredState !== 'RUNNING') {
+        try {
+          await requestJson(`/node/api/local-tasks/${task.id}/start/`, { method: 'POST' })
+        } catch (err) {
+          notice = { error: err, subject, text: `任务已保存。${errorText(err, '未能启动，请刷新查看状态。', 'write')}` }
         }
       }
-      emit('saved')
+      emit('saved', notice)
       emit('close')
     } catch (err) {
-      formError.value = errorText(err, '保存本地任务失败')
+      formFailure.value = err
+      formError.value = errorText(err, '任务未能保存，请检查填写的内容。', 'write')
     } finally {
       saving.value = false
     }
@@ -498,9 +516,11 @@ export function useLocalTaskForm(
     probeResult,
     probing,
     probeError,
+    probeFailure,
     uploading,
     saving,
     formError,
+    formFailure,
     formNotice,
     activeTab,
     expandedId,

@@ -198,7 +198,7 @@ def test_dual_image_seaweedfs_verify_and_annotated_only_platform_reporting(
     tmp_path: Path, legacy_history
 ) -> None:
     rt_staging = tmp_path / "rt-staging"
-    agent_staging = tmp_path / "agent-staging"
+    agent_staging = tmp_path / "agent-evidence-staging"
 
     with _InMemoryS3Server() as s3:
         settings = _make_settings(tmp_path, s3_port=s3.port)
@@ -256,7 +256,7 @@ def test_failed_annotated_never_uses_raw_uuid_and_local_tasks_never_send_to_plat
     legacy_history,
 ) -> None:
     rt_staging = tmp_path / "rt-staging"
-    agent_staging = tmp_path / "agent-staging"
+    agent_staging = tmp_path / "agent-evidence-staging"
 
     with _InMemoryS3Server() as s3:
         s3.fail_gets = True

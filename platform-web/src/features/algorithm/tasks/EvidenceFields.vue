@@ -1,8 +1,12 @@
 <script setup lang="ts">
 import { ElInputNumber, ElSwitch } from 'element-plus'
-import type { Evidence } from './model'
+import { recordingHint, type Evidence } from './model'
 
 const value = defineModel<Evidence>({ required: true })
+const durations = [
+  { key: 'preRecordSeconds', label: '告警前录像（秒）' },
+  { key: 'postRecordSeconds', label: '告警后录像（秒）' },
+] as const
 </script>
 
 <template>
@@ -19,28 +23,25 @@ const value = defineModel<Evidence>({ required: true })
       </div>
     </div>
 
-    <div class="evidence-recordings">
-      <div class="field-item">
-        <label class="field-item__label">告警前录像（秒）</label>
+    <div class="durations">
+      <label v-for="field in durations" :key="field.key">
+        {{ field.label }}
         <ElInputNumber
-          v-model="value.preRecordSeconds"
+          v-model="value[field.key]"
+          :aria-label="field.label"
           :min="0"
           :max="300"
-          :step="5"
+          :precision="0"
+          :value-on-clear="0"
           controls-position="right"
         />
-      </div>
-
-      <div class="field-item">
-        <label class="field-item__label">告警后录像（秒）</label>
-        <ElInputNumber
-          v-model="value.postRecordSeconds"
-          :min="0"
-          :max="300"
-          :step="5"
-          controls-position="right"
-        />
-      </div>
+      </label>
+    </div>
+    <div class="recording-hint">
+      {{ recordingHint(value) }}仅告警触发录像，前后各可设 0～300 秒，设为 0 则不录该段。
+      <template v-if="value.preRecordSeconds || value.postRecordSeconds">
+        点位须单独授权录像才能启动。按帧采样达标后停止推理，已触发的后录可继续，最晚在本轮观察窗或授权结束时停止。
+      </template>
     </div>
   </div>
 </template>
@@ -52,10 +53,22 @@ const value = defineModel<Evidence>({ required: true })
   gap: 12px;
 }
 
-.evidence-toggles {
+.evidence-toggles,
+.durations {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(146px, 100%), 1fr));
   gap: 10px;
+}
+
+.durations label {
+  display: grid;
+  gap: 6px;
+  font-size: var(--sf-fs-sub);
+  color: var(--sf-text-regular);
+}
+
+.durations :deep(.el-input-number) {
+  width: 100%;
 }
 
 .toggle-item {
@@ -75,32 +88,9 @@ const value = defineModel<Evidence>({ required: true })
   color: var(--sf-text-regular);
 }
 
-.evidence-recordings {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
-}
-
-.field-item {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.field-item__label {
+.recording-hint {
   font-size: var(--sf-fs-sub);
-  font-weight: 500;
-  color: var(--sf-text-regular);
-}
-
-.field-item :deep(.el-input-number) {
-  width: 100%;
-}
-
-@media (max-width: 560px) {
-  .evidence-toggles,
-  .evidence-recordings {
-    grid-template-columns: minmax(0, 1fr);
-  }
+  color: var(--sf-text-secondary);
+  line-height: 1.6;
 }
 </style>

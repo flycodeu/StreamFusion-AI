@@ -41,6 +41,14 @@ public interface CameraScopeMapper extends BaseMapper<CameraUserScopeEntity> {
 
     long enabledOwner(@Param("id") long channelId);
 
+    @Select(
+            "SELECT COUNT(*) FROM camera_channel WHERE id=#{id} AND recording_allowed=1 AND lifecycle='ENABLED'")
+    int recordingAllowed(@Param("id") long channelId);
+
+    @Select(
+            "SELECT id FROM camera_channel WHERE id=#{id} AND recording_allowed=1 AND lifecycle='ENABLED' FOR UPDATE")
+    Long lockRecordingGrant(@Param("id") long channelId);
+
     long visibleCount(
             @Param("groupIds") List<Long> groups, @Param("visibility") Visibility visibility);
 

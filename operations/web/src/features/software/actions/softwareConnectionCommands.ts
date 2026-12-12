@@ -1,5 +1,6 @@
 import { shellArgument } from "../../service-installation/materials/officialInstallation";
-import type { SoftwareInstance } from "../software";
+import type { Host } from "../../hosts/hosts";
+import { softwareIsDockerEngine, type SoftwareInstance } from "../software";
 import { softwareWebAccess } from "./webAccess";
 
 interface ConnectionCommand {
@@ -24,7 +25,7 @@ function dockerContainerRef(detail: SoftwareInstance) {
   const locators = detail.managementMode === "OBSERVE" ? [observedLocator, detail.locator] : [detail.locator, observedLocator];
   const id = [...locators, detail.installationEvidence?.containerId]
     .find(value => value && /^[a-f0-9]{64}$/.test(value));
-  if (id) return id;
+  if (id) return id.slice(0, 12);
   return [detail.locator, detail.observation?.containerName]
     .find(value => value && /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(value)) || "";
 }
@@ -34,12 +35,12 @@ export function softwareDockerCommands(detail: SoftwareInstance): ConnectionComm
   const container = dockerContainerRef(detail);
   if (!container) return [];
   const rows: ConnectionCommand[] = [
-    { label: "查看容器状态", command: cmd("docker", "container", "inspect", "--format", "{{.State.Status}}", container) },
-    { label: "查看容器日志", command: cmd("docker", "container", "logs", "--tail", "100", container) },
-    { label: "查看容器发布端口", command: cmd("docker", "container", "port", container) },
+    { label: "查看容器状态", command: cmd("sudo", "docker", "container", "inspect", "--format", "{{.State.Status}}", container) },
+    { label: "查看容器日志", command: cmd("sudo", "docker", "logs", "--tail", "100", container) },
+    { label: "查看容器发布端口", command: cmd("sudo", "docker", "port", container) },
   ];
   if (detail.actualState === "RUNNING")
-    rows.push({ label: "进入容器", command: cmd("docker", "container", "exec", "-it", container, "/bin/sh"), note: "镜像需包含 /bin/sh。" });
+    rows.push({ label: "进入容器", command: cmd("sudo", "docker", "exec", "-it", container, "/bin/sh"), note: "镜像需包含 /bin/sh。" });
   return rows;
 }
 
@@ -77,6 +78,23 @@ function databaseEndpoint(detail: SoftwareInstance, standardPort: number) {
   return candidates.find(item => item.port === standardPort) || (docker || standardPort === 6379 ? candidates[0] : undefined);
 }
 
+export function mysqlSSHSettings(detail: SoftwareInstance, host?: Host) {
+  if (detail.softwareType !== "MYSQL" || !terminalCommandsAvailable(detail) || host?.kind !== "SSH" || !host.address || !host.sshUser || !host.sshPort) return;
+  const database = databaseEndpoint(detail, 3306);
+  if (!database) return;
+  return { database, sshAddress: host.address, sshPort: host.sshPort, sshUser: host.sshUser };
+}
+
+export function mysqlShortCommand(detail: SoftwareInstance): ConnectionCommand | undefined {
+  const definition = detail.installation?.definition;
+  if (!terminalCommandsAvailable(detail) || detail.runtimeKind !== "DOCKER" || detail.managementMode !== "MANAGED" ||
+    detail.softwareType !== "MYSQL" || definition?.key !== "mysql" || (definition.commands && !definition.commands.builtin)) return;
+  const target = databaseEndpoint(detail, 3306);
+  if (!target) return;
+  return { label: "MySQL 容器短命令", command: cmd("sudo", "sf-docker", "exec", `mysql-${target.port}`, "mysql", "-uroot", "-p"),
+    note: "使用已更新的主机终端工具。密码为 MySQL 容器内的 root 密码。" };
+}
+
 function mysqlCommand(prefix: string[], transport: string[], username?: string, database?: string) {
   const base = cmd(...prefix, ...transport);
   const suffix = cmd("--password", ...(text(database) ? ["--database=" + database] : []));
@@ -112,12 +130,12 @@ function databaseCommands(detail: SoftwareInstance, container: string): Connecti
   const password = !official && builtin ? ["--askpass"] : [];
   const redisNote = password.length ? "按提示输入 Redis 密码。" : "如服务启用了密码，可在命令末尾加 --askpass。";
   if (docker && container) {
-    const prefix = ["docker", "exec", "-it", container, client];
+    const prefix = ["sudo", "docker", "exec", "-it", container, client];
     result.push({
       label: "容器内连接",
       command: mysql ? mysqlCommand(prefix, ["--protocol=SOCKET"], config?.username || (builtin ? "root" : ""), config?.database)
         : cmd(...prefix, ...password),
-      note: mysql ? "使用有 Docker 执行权限的主机账号，按提示输入数据库密码。" : redisNote,
+      note: mysql ? "按提示输入数据库密码。默认 root 账号用于容器内连接。" : redisNote,
     });
   }
   if (!docker && mysql && official)
@@ -155,7 +173,7 @@ function postgresCommands(detail: SoftwareInstance, container: string): Connecti
   const target = databaseEndpoint(detail, 5432);
   const rows: ConnectionCommand[] = [];
   if (detail.runtimeKind === "DOCKER" && container)
-    rows.push({ label: "容器内连接", command: connect("docker", "exec", "-it", container, "psql") });
+    rows.push({ label: "容器内连接", command: connect("sudo", "docker", "exec", "-it", container, "psql") });
   if (target) rows.push({ label: "宿主机 TCP 连接", command: connect("psql", "-h", target.host, "-p", String(target.port)) });
   return rows;
 }
@@ -188,10 +206,12 @@ export function softwareConnectionCommands(detail: SoftwareInstance): Connection
       return [{ label: "查看镜像内程序版本", command: cmd("sf-docker", "run", detail.locator.slice(6), name, flag),
         note: "在项目目录中执行。镜像使用当前登录账号和工作目录。" }];
   }
-  if (detail.runtimeKind === "SYSTEMD" && /^[a-zA-Z0-9][a-zA-Z0-9@_.:-]*\.service$/.test(detail.locator))
-    return [{ label: "查看服务状态", command: cmd("systemctl", "is-active", "--", detail.locator) }];
+  if (detail.runtimeKind === "SYSTEMD" && /^[a-zA-Z0-9][a-zA-Z0-9@_.:-]*\.service$/.test(detail.locator)) {
+    const service = { label: "查看服务状态", command: cmd("systemctl", "is-active", "--", detail.locator) };
+    return softwareIsDockerEngine(detail) ? [{ label: "查看本机容器", command: "sudo docker ps -a" }, service] : [service];
+  }
   if (detail.runtimeKind === "TOOL" && /^image:sha256:[a-f0-9]{64}$/.test(detail.locator))
-    return [{ label: "查看工具镜像", command: cmd("docker", "image", "inspect", "--format", "{{.Id}}", detail.locator.slice(6)),
+    return [{ label: "查看工具镜像", command: cmd("sudo", "docker", "image", "inspect", "--format", "{{.Id}}", detail.locator.slice(6)),
       note: "使用 sf-docker run 镜像 程序 参数 可在此镜像中执行命令。" }];
   return [];
 }

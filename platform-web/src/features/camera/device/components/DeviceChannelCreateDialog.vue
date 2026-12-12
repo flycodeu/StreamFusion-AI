@@ -30,7 +30,10 @@ async function load() {
   const active = captureScope()
   try {
     const current = await getCameraDevice(props.deviceId)
-    if (active()) device.value = current
+    if (active()) {
+      if (!device.value) error.value = null
+      device.value = current
+    }
   } catch (cause) {
     if (active()) error.value = cause
   }
@@ -97,7 +100,11 @@ onBeforeUnmount(() => {
     :show-close="!saving"
     @close="emit('close')"
   >
-    <RequestError :error="error" />
+    <RequestError
+      :error="error"
+      :action="device ? '添加通道' : '读取设备'"
+      :advice="frozen ? '暂时无法确认通道是否添加成功，请继续上次保存。' : undefined"
+    />
     <ElButton v-if="!device && error" link @click="load">重新读取设备</ElButton>
     <ElForm label-position="top" :disabled="saving || frozen || !device" @submit.prevent="save">
       <ElFormItem label="通道名称" required>
@@ -114,7 +121,7 @@ onBeforeUnmount(() => {
     <template #footer>
       <ElButton :disabled="saving" @click="emit('close')">取消</ElButton>
       <ElButton type="primary" :loading="saving" :disabled="!device" @click="save">
-        {{ frozen ? '重试原保存' : '添加通道' }}
+        {{ frozen ? '继续上次保存' : '添加通道' }}
       </ElButton>
     </template>
   </ElDialog>

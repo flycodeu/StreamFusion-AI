@@ -12,7 +12,8 @@ public final class PinnedMediaUri {
 
     public static String fragment(URI source) {
         String host = source.getHost().replace("[", "").replace("]", "");
-        return ("http".equals(source.getScheme()) || "https".equals(source.getScheme()))
+        return ("http".equalsIgnoreCase(source.getScheme())
+                                || "https".equalsIgnoreCase(source.getScheme()))
                         && !host.contains(":")
                 ? "#sf-origin=" + host
                 : "";

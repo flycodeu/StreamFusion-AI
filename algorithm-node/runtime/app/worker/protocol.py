@@ -20,6 +20,7 @@ from pydantic import (
 from app.core.enums import RunState
 
 MAX_SPEC_JSON_BYTES = 256 * 1024
+MAX_STREAM_URL_CHARS = 8192
 
 
 class ObservationWindow(BaseModel):
@@ -72,8 +73,8 @@ class StartRunRequest(BaseModel):
     @field_validator("streamUrl")
     @classmethod
     def bounded_stream_url(cls, value: SecretStr | None) -> SecretStr | None:
-        if value is not None and len(value.get_secret_value()) > 2048:
-            raise ValueError("streamUrl exceeds 2048 characters")
+        if value is not None and len(value.get_secret_value()) > MAX_STREAM_URL_CHARS:
+            raise ValueError(f"streamUrl exceeds {MAX_STREAM_URL_CHARS} characters")
         return value
 
     @field_validator("spec")
@@ -116,8 +117,8 @@ class ProbeSourceRequest(BaseModel):
         raw = value.get_secret_value().strip()
         if not raw:
             raise ValueError("sourceUrl must not be blank")
-        if len(raw) > 2048:
-            raise ValueError("sourceUrl exceeds 2048 characters")
+        if len(raw) > MAX_STREAM_URL_CHARS:
+            raise ValueError(f"sourceUrl exceeds {MAX_STREAM_URL_CHARS} characters")
         return value
 
 
@@ -128,6 +129,16 @@ class ProbeSourceResponse(BaseModel):
     fps: float | None = None
     isFile: bool
     imageDataUrl: str
+
+
+class SourceHealth(BaseModel):
+    sourceState: Literal["CONNECTING", "HEALTHY", "RECONNECTING", "FAILED", "UNKNOWN"]
+    reasonCode: str | None = Field(default=None, pattern=r"^SOURCE_[A-Z_]{1,48}$")
+    changedAt: str
+    lastFrameAt: str | None = None
+    lastObservedAt: str | None = None
+    interruptedAt: str | None = None
+    recoveredAt: str | None = None
 
 
 class RunStatus(BaseModel):
@@ -148,6 +159,7 @@ class RunStatus(BaseModel):
     lastInferenceAt: str | None = None
     firstObservedAt: str | None = None
     lastResultAt: str | None = None
+    sourceHealth: SourceHealth | None = None
     restartCount: int = 0
     exitCode: int | None = None
     signal: str | None = None

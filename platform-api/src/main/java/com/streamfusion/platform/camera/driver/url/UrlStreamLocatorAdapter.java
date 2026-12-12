@@ -47,6 +47,11 @@ public final class UrlStreamLocatorAdapter implements StreamLocatorAdapter {
         return true;
     }
 
+    @Override
+    public boolean hasIndependentAddress(JsonNode config) {
+        return true;
+    }
+
     public URI resolve(String locatorKind, JsonNode config, CameraAccessContext context) {
         return CameraStreamProtocol.valueOf(locatorKind).parse(config.path("uri").asText());
     }

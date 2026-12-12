@@ -226,6 +226,11 @@ class CameraAssetIntegrationTest extends CameraTestSupport {
                 .andExpect(status().isNotFound());
         mvc.perform(get("/cameras/" + hiddenId + "/profiles").session(worker.session()))
                 .andExpect(status().isNotFound());
+        write(
+                put("/cameras/" + visibleId),
+                worker,
+                Map.of("version", "1", "recordingAllowed", true),
+                403);
         write(put("/cameras/" + visibleId), worker, Map.of("version", "1", "name", "许可的新名称"), 200);
         var forbidden = new LinkedHashMap<String, Object>();
         forbidden.put("version", "2");

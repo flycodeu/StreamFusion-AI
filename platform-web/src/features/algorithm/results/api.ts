@@ -1,6 +1,8 @@
+import { parseResultOutput } from './output'
 import { request } from '../../../api/client'
 import { id, integer, list, object, optionalString, page, string } from '../../../api/parse'
 import type {
+  AlarmVideo,
   Option,
   OptionKind,
   ResultDetail,
@@ -36,6 +38,9 @@ export function resultTableRow(value: unknown, imageBase: string): ResultTableRo
     throw new Error('annotatedImageUrl')
   return {
     eventId,
+    resultKind:
+      r.resultKind === 'RECOGNITION' || r.resultKind === 'ALARM' ? r.resultKind : undefined,
+    runMode: optionalString(r.runMode) ?? undefined,
     taskName: string(r.taskName),
     cameraName: string(r.cameraName),
     scenarioName: string(r.scenarioName),
@@ -61,10 +66,37 @@ function row(value: unknown): ResultRow {
   }
 }
 
-function detail(value: unknown): ResultDetail {
-  const r = object(value)
+function alarmVideo(value: unknown, eventId: string): AlarmVideo | null {
+  if (value == null) return null
+  const video = object(value)
+  const state = string(video.state)
+  if (state !== 'READY' && state !== 'PARTIAL' && state !== 'MISSING')
+    throw new Error('video.state')
+  const url = optionalString(video.url)
+  const expected = state === 'MISSING' ? null : `/api${base}/${eventId}/video`
+  if (url !== expected) throw new Error('video.url')
+  const preMs = integer(video.preMs)
+  const postMs = integer(video.postMs)
+  if (preMs < 0 || postMs < 0) throw new Error('video.duration')
   return {
-    ...row(r),
+    evidenceId: string(video.evidenceId),
+    state,
+    preMs,
+    postMs,
+    url,
+    sizeBytes: nullableInt(video.sizeBytes),
+    errorCode: optionalString(video.errorCode),
+  }
+}
+
+function detail(value: unknown, eventId: string): ResultDetail {
+  const r = object(value)
+  const item = row(r)
+  if (item.eventId !== eventId) throw new Error('eventId')
+  return {
+    ...item,
+    video: item.resultKind === 'ALARM' ? alarmVideo(r.video, item.eventId) : null,
+    output: parseResultOutput(r.output),
     taskVersion: optionalString(r.taskVersion),
     assignmentId: optionalString(r.assignmentId),
     assignmentEpoch: optionalString(r.assignmentEpoch),
@@ -115,7 +147,7 @@ export const getResult = async (eventId: string) =>
       path: base + '/' + eventKey(eventId),
       method: 'GET',
       successStatus: 200,
-      decode: detail,
+      decode: (v) => detail(v, eventId),
     })
   ).data
 

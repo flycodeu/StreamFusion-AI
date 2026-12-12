@@ -1,0 +1,73 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "POST /internal/algo/v2/events/video",
+  "description": "One final clip per authorized ALARM after the OPEN receipt. Send the same READY or PARTIAL report to /authorize before each upload, then submit here after verification. MISSING skips authorization. The platform checks actual coverage against the original TaskSpec, lease and observation window. The success envelope carries $defs/ack in data.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "eventId", "runId", "bindingId", "evidenceId", "state", "preMs", "postMs"],
+  "properties": {
+    "schemaVersion": { "const": "1.0" },
+    "eventId": { "$ref": "#/$defs/id" },
+    "runId": { "$ref": "#/$defs/id" },
+    "bindingId": { "type": "string", "maxLength": 64, "pattern": "\\S" },
+    "evidenceId": { "$ref": "#/$defs/id" },
+    "state": { "enum": ["READY", "PARTIAL", "MISSING"] },
+    "preMs": { "$ref": "#/$defs/duration" },
+    "postMs": { "$ref": "#/$defs/duration" },
+    "sizeBytes": { "type": "integer", "minimum": 1, "maximum": 33554432 },
+    "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+    "errorCode": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]{0,63}$" }
+  },
+  "if": { "properties": { "state": { "const": "MISSING" } } },
+  "then": {
+    "required": ["errorCode"],
+    "properties": {
+      "preMs": { "const": 0 },
+      "postMs": { "const": 0 },
+      "sizeBytes": false,
+      "sha256": false
+    }
+  },
+  "else": {
+    "description": "Store the verified video/mp4 at videos/{eventId}/{evidenceId}.mp4. READY covers the full interval. PARTIAL is shorter on at least one side.",
+    "required": ["sizeBytes", "sha256"],
+    "anyOf": [
+      { "properties": { "preMs": { "minimum": 1 } } },
+      { "properties": { "postMs": { "minimum": 1 } } }
+    ],
+    "if": { "properties": { "state": { "const": "READY" } } },
+    "then": { "properties": { "errorCode": false } },
+    "else": {
+      "not": { "properties": { "preMs": { "const": 300000 }, "postMs": { "const": 300000 } } }
+    }
+  },
+  "$defs": {
+    "id": { "type": "string", "format": "uuid", "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$" },
+    "duration": { "type": "integer", "minimum": 0, "maximum": 300000 },
+    "authorize": {
+      "title": "POST /internal/algo/v2/events/video/authorize",
+      "description": "The success envelope carries $defs/authorizeAck in data. Only AUTHORIZED allows this upload attempt. DUPLICATE means the platform has already accepted the final report.",
+      "$ref": "#",
+      "properties": { "state": { "enum": ["READY", "PARTIAL"] } }
+    },
+    "ack": {
+      "$ref": "#/$defs/receipt",
+      "properties": { "status": { "enum": ["ACCEPTED", "DUPLICATE", "RETRY", "REJECTED"] } }
+    },
+    "authorizeAck": {
+      "$ref": "#/$defs/receipt",
+      "properties": { "status": { "enum": ["AUTHORIZED", "DUPLICATE", "RETRY", "REJECTED"] } }
+    },
+    "receipt": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["eventId", "evidenceId", "status"],
+      "properties": {
+        "eventId": { "$ref": "#/$defs/id" },
+        "evidenceId": { "$ref": "#/$defs/id" },
+        "status": { "type": "string" },
+        "code": { "type": ["string", "null"], "pattern": "^[A-Za-z0-9_.-]{1,64}$" }
+      }
+    }
+  }
+}

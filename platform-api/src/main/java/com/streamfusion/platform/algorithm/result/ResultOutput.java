@@ -29,7 +29,8 @@ public final class ResultOutput {
     private static boolean bounded(JsonNode value, int depth) {
         if (depth > MAX_DEPTH || value.size() > MAX_ITEMS) return false;
         for (var field : value.properties()) {
-            if (field.getKey().isEmpty() || field.getKey().length() > 64) return false;
+            String key = field.getKey();
+            if (key.isEmpty() || key.codePointCount(0, key.length()) > 64) return false;
         }
         for (var child : value) {
             if (!bounded(child, depth + 1)) return false;

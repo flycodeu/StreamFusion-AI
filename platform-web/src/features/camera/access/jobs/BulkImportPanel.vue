@@ -1,7 +1,12 @@
 <script setup lang="ts">
 import { useCameraDialogDismiss } from '../../components/useCameraDialogDismiss'
 import { useAccessAdapters } from '../../model/useDeviceAdapters'
-import { accessJobLabel, accessMethodLabel } from '../model/presentation'
+import {
+  accessJobLabel,
+  accessJobMessage,
+  accessMethodLabel,
+  importItemMessage,
+} from '../model/presentation'
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
 import {
   ElAlert,
@@ -44,6 +49,7 @@ const busy = ref(false),
   failurePage = ref(1),
   failureTotal = ref(0),
   failures = ref<ImportItem[]>([]),
+  failuresError = ref<unknown>(null),
   failuresLoading = ref(false)
 const confirmed = shallowRef<BulkImportInput | null>(null)
 const creation = useCreateRequest<BulkImportInput & { confirmation: string }>()
@@ -130,6 +136,7 @@ async function refresh() {
   const active = captureScope(),
     current = ++sequence
   refreshing.value = true
+  error.value = null
   stopPolling()
   try {
     const value = await api.getAccessJob(job.value.jobId)
@@ -174,6 +181,7 @@ async function loadFailures() {
     current = ++failureSequence
   failuresLoading.value = true
   failuresOpen.value = true
+  failuresError.value = null
   try {
     const value = await api.getImportItems(job.value.jobId, {
       page: failurePage.value,
@@ -185,7 +193,7 @@ async function loadFailures() {
       failureTotal.value = value.total
     }
   } catch (cause) {
-    if (active() && current === failureSequence) error.value = cause
+    if (active() && current === failureSequence) failuresError.value = cause
   } finally {
     if (active() && current === failureSequence) failuresLoading.value = false
   }
@@ -203,7 +211,11 @@ onBeforeUnmount(() => {
 </script>
 <template>
   <section class="bulk-import-panel">
-    <RequestError :error="error" />
+    <RequestError
+      v-if="!creation.pending.value"
+      :error="error"
+      :action="started ? '更新导入进度' : '确认导入范围'"
+    />
     <template v-if="!started">
       <div class="bulk-heading">
         <h3>整批导入平台目录</h3>
@@ -220,10 +232,10 @@ onBeforeUnmount(() => {
         <ElDescriptionsItem label="本次上限">{{ impact.maxItems }} 个资源</ElDescriptionsItem>
       </ElDescriptions>
       <ElAlert
-        v-if="creation.pending.value"
+        v-if="creation.pending.value && !busy"
         type="warning"
         :closable="false"
-        title="启动结果未确认，请重试。"
+        title="暂时无法确认导入是否开始，请继续上次导入。"
       />
       <div class="panel-actions">
         <ElButton :disabled="busy || !!creation.pending.value" @click="emit('back')"
@@ -231,7 +243,7 @@ onBeforeUnmount(() => {
         >
         <ElButton v-if="!impact" :loading="busy" @click="preview">重新检查</ElButton>
         <ElButton v-else type="primary" :loading="busy" @click="start">{{
-          creation.pending.value ? '重试原启动请求' : '确认整批导入'
+          creation.pending.value ? '继续上次导入' : '确认整批导入'
         }}</ElButton>
       </div>
     </template>
@@ -272,10 +284,10 @@ onBeforeUnmount(() => {
         </dl>
       </template>
       <ElAlert
-        v-if="job.diagnostic && job.diagnostic.reasonCode !== 'CANCELLED_BY_USER'"
+        v-if="job.diagnostic && !limitReached && job.diagnostic.reasonCode !== 'CANCELLED_BY_USER'"
         type="warning"
         :closable="false"
-        :title="job.diagnostic.actionHint"
+        :title="accessJobMessage(job)"
       />
       <p v-if="running" class="panel-note">关闭窗口后继续导入，可从“导入任务”查看。</p>
       <p v-else-if="limitReached" class="panel-note">
@@ -302,17 +314,30 @@ onBeforeUnmount(() => {
         >失败明细（{{ job.bulk.failedCount }}）</ElButton
       >
       <template v-if="failuresOpen">
-        <ElTable :data="failures" row-key="id" border
+        <RequestError
+          v-if="failuresError"
+          :error="failuresError"
+          action="加载失败明细"
+          @retry="loadFailures"
+        />
+        <ElTable v-else-if="!failuresLoading" :data="failures" row-key="id" border
           ><ElTableColumn label="相机" min-width="170"
-            ><template #default="{ row }">{{
-              row.name || row.externalKey
-            }}</template></ElTableColumn
+            ><template #default="{ row }">{{ row.name || '未命名相机' }}</template></ElTableColumn
           ><ElTableColumn prop="pageNumber" label="目录页" width="90" /><ElTableColumn
-            prop="reasonCode"
             label="原因"
             min-width="160"
-        /></ElTable>
+          >
+            <template #default="{ row }">
+              {{ importItemMessage(row.reasonCode) }}
+              <details v-if="row.reasonCode || !row.name" class="panel-note">
+                <summary>排查信息</summary>
+                <span v-if="!row.name">相机编号 {{ row.externalKey }} · </span>{{ row.reasonCode }}
+              </details>
+            </template>
+          </ElTableColumn>
+        </ElTable>
         <StandardPagination
+          v-if="!failuresError && failureTotal > 0"
           v-model:page="failurePage"
           :size="20"
           :total="failureTotal"

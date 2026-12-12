@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import {
+  ElAlert,
   ElButton,
   ElCheckboxButton,
   ElCheckboxGroup,
@@ -16,7 +17,16 @@ import {
 import { Delete, Plus } from '@element-plus/icons-vue'
 import HelpTip from '../../../components/ui/HelpTip.vue'
 import { formatDurationHint } from '../parameters'
-import { schedule, type Draft, type Schedule } from './model'
+import {
+  nextTimePoint,
+  observationConflict,
+  observationSummary,
+  samplingBounds,
+  schedule,
+  setObservationMode,
+  type Draft,
+  type Schedule,
+} from './model'
 
 const draft = defineModel<Draft>({ required: true })
 
@@ -52,20 +62,16 @@ const triggerMode = computed<'cycle' | 'times'>({
   },
 })
 
-const cutoffMode = computed<'time' | 'frames'>({
-  get: () => (draft.value.schedule.observeFrames === null ? 'time' : 'frames'),
-  set: (v) => {
-    const isFrames = v === 'frames'
-    draft.value.schedule.observeFrames = isFrames ? 3 : null
-    draft.value.schedule.observeSeconds = isFrames ? null : 30
-  },
+const cutoffMode = computed<'seconds' | 'frames'>({
+  get: () => (draft.value.schedule.observeFrames == null ? 'seconds' : 'frames'),
+  set: (mode) => setObservationMode(draft.value.schedule, mode),
 })
+const conflict = computed(() => observationConflict(draft.value.schedule))
 
 function addTimePoint() {
-  if (draft.value.schedule.times.length >= 48) return
-  const candidates = ['09:00', '12:00', '15:00', '18:00', '21:00']
-  const next = candidates.find((t) => !draft.value.schedule.times.includes(t)) ?? '15:00'
-  draft.value.schedule.times.push(next)
+  const times = draft.value.schedule.times
+  const next = nextTimePoint(times)
+  if (next) times.push(next)
 }
 
 function addShift() {
@@ -122,6 +128,8 @@ function addShutdown() {
             v-model="draft.schedule.intervalSeconds"
             :min="1"
             :max="604800"
+            :precision="0"
+            value-on-clear="min"
             controls-position="right"
           />
           <span v-if="formatDurationHint(draft.schedule.intervalSeconds)" class="duration-hint">
@@ -157,61 +165,71 @@ function addShutdown() {
                 size="small"
                 :icon="Delete"
                 aria-label="删除时刻"
+                :disabled="draft.schedule.times.length === 1"
                 @click="draft.schedule.times.splice(i, 1)"
               />
             </div>
           </div>
         </div>
 
-        <div v-if="draft.schedule.mode === 'INTERVAL'" class="param-row param-row--full">
-          <span class="param-label">单次截止</span>
+        <div v-if="draft.schedule.mode === 'INTERVAL'" class="param-row">
+          <span class="param-label">单次截止方式</span>
           <ElRadioGroup v-model="cutoffMode" size="small">
-            <ElRadioButton value="time">按时长</ElRadioButton>
+            <ElRadioButton value="seconds" :disabled="cutoffMode === 'frames' && !!conflict"
+              >按时长</ElRadioButton
+            >
             <ElRadioButton value="frames">按帧数</ElRadioButton>
           </ElRadioGroup>
         </div>
-
-        <div v-if="draft.schedule.observeSeconds !== null" class="param-row">
+        <template v-if="cutoffMode === 'frames'">
+          <div class="param-row">
+            <label class="param-label">每个场景的有效帧数</label>
+            <ElInputNumber
+              v-model="draft.schedule.observeFrames"
+              :min="1"
+              :max="10000"
+              :precision="0"
+              value-on-clear="min"
+              controls-position="right"
+            />
+          </div>
+          <div class="param-row">
+            <label class="param-label">取帧超时（秒）</label>
+            <ElInputNumber
+              v-model="draft.schedule.timeoutSeconds"
+              :min="1"
+              :max="86400"
+              :precision="0"
+              value-on-clear="min"
+              controls-position="right"
+            />
+          </div>
+          <ElAlert
+            class="param-row--full"
+            type="info"
+            :closable="false"
+            :title="observationSummary(draft.schedule)"
+            description="仅跟踪、分析失败和过期的帧不计入。所有场景达标或观察窗口结束后，本次巡检停止。"
+          />
+        </template>
+        <div v-else class="param-row">
           <label class="param-label">
             <span>单次时长（秒）</span>
-            <HelpTip content="轮巡模式下须小于检查间隔" />
+            <HelpTip content="轮巡时须小于检查间隔，固定周期巡检时不能超过检查间隔" />
           </label>
           <ElInputNumber
             v-model="draft.schedule.observeSeconds"
             :min="1"
             :max="86400"
+            :precision="0"
+            value-on-clear="min"
             controls-position="right"
           />
           <span v-if="formatDurationHint(draft.schedule.observeSeconds)" class="duration-hint">
             ≈ {{ formatDurationHint(draft.schedule.observeSeconds) }}
           </span>
         </div>
-
-        <div v-if="draft.schedule.observeFrames !== null" class="param-row">
-          <label class="param-label">
-            <span>单次帧数</span>
-          </label>
-          <ElInputNumber
-            v-model="draft.schedule.observeFrames"
-            :min="1"
-            :max="10000"
-            controls-position="right"
-          />
-        </div>
-
-        <div class="param-row">
-          <label class="param-label">
-            <span>{{
-              draft.schedule.observeFrames === null ? '首帧超时（秒）' : '取帧超时（秒）'
-            }}</span>
-          </label>
-          <ElInputNumber
-            v-model="draft.schedule.timeoutSeconds"
-            :min="1"
-            :max="86400"
-            controls-position="right"
-          />
-        </div>
+        <p v-if="conflict" class="param-row--full inline-warn-hint">{{ conflict }}</p>
       </div>
     </section>
 
@@ -227,9 +245,7 @@ function addShutdown() {
         </ElSelect>
         <ElInputNumber
           v-model="draft.sampling.value"
-          :min="0.01"
-          :max="60"
-          :step="draft.sampling.mode === 'FPS' ? 0.5 : 1"
+          v-bind="samplingBounds[draft.sampling.mode]"
           controls-position="right"
           class="sampling-value"
         />

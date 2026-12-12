@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import {
-  ElAlert,
   ElButton,
   ElIcon,
   ElInputNumber,
@@ -45,12 +44,9 @@ const compatibleModels = computed(() =>
   props.models.filter((m) => m.scenarios.includes(item.value.scenarioCode)),
 )
 
-const activeModelMeta = computed(() => {
-  if (item.value.modelCode) {
-    return compatibleModels.value.find((m) => m.code === item.value.modelCode) ?? null
-  }
-  return compatibleModels.value[0] ?? null
-})
+const catalogModel = computed(() =>
+  compatibleModels.value.find((model) => model.code === item.value.modelCode),
+)
 
 function updateModelCode(val: string | undefined): void {
   item.value.modelCode = val ? String(val) : null
@@ -61,13 +57,6 @@ function hitLabel(rule: LocalScenarioBinding['hitRule']): string {
   if (rule === 'OVERLAP') return '面积重合占比'
   return '脚底中心'
 }
-
-const showUntrackedHoldWarning = computed(
-  () =>
-    item.value.scenarioCode === 'helmet_missing' &&
-    item.value.trackFps <= 0 &&
-    item.value.holdSeconds > 0,
-)
 </script>
 
 <template>
@@ -180,14 +169,6 @@ const showUntrackedHoldWarning = computed(
         </div>
       </div>
 
-      <ElAlert
-        v-if="showUntrackedHoldWarning"
-        type="warning"
-        show-icon
-        :closable="false"
-        title="当前已关闭跟踪（trackFps=0）且持续时长 > 0 秒：为防止不同人员串计时，系统仅画框不跨帧累计告警；如需按持续时长报警，请在高级选项中设置跟踪帧率 > 0，或将持续时长改为 0 秒单帧触发。"
-      />
-
       <div class="form-cell">
         <label class="form-cell__label">区域命中方式</label>
         <ElRadioGroup v-model="item.hitRule" size="small" class="segmented-group">
@@ -229,20 +210,25 @@ const showUntrackedHoldWarning = computed(
         <ElSelect
           :model-value="item.modelCode ?? undefined"
           clearable
-          placeholder="自动匹配已部署最新模型"
+          placeholder="自动选择兼容模型"
           @update:model-value="updateModelCode"
         >
           <ElOption
             v-for="m in compatibleModels"
             :key="m.code"
-            :label="`${m.name} (${m.code}${m.version ? ` v${m.version}` : ''})`"
+            :label="`${m.name} (${m.code})`"
             :value="m.code"
           />
         </ElSelect>
-        <div v-if="activeModelMeta?.labels?.length" class="labels-row">
-          <span class="labels-row__label">支持标签：</span>
+        <span v-if="!item.modelCode" class="duration-hint">
+          启动时按场景和参数版本自动选择兼容模型。
+        </span>
+        <div v-else-if="catalogModel?.labels?.length" class="labels-row">
+          <span class="labels-row__label">
+            目录默认版本{{ catalogModel.version ? ` v${catalogModel.version}` : '' }}的标签
+          </span>
           <ElTag
-            v-for="lbl in activeModelMeta.labels"
+            v-for="lbl in catalogModel.labels"
             :key="lbl"
             size="small"
             type="info"

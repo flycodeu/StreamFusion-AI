@@ -66,11 +66,16 @@ class CameraAssetAudit {
             String name,
             String lifecycle,
             Long defaultId,
+            boolean recording,
             long nextVersion,
             AuditContextDto context) {
         Map<String, Object> summary = new LinkedHashMap<>();
         summary.put("name", name);
         summary.put("beforeLifecycle", before.getLifecycle());
+        summary.put(
+                "beforeRecordingAllowed",
+                Boolean.toString(Boolean.TRUE.equals(before.getRecordingAllowed())));
+        summary.put("afterRecordingAllowed", Boolean.toString(recording));
         summary.put("afterLifecycle", lifecycle);
         summary.put(
                 "beforeDefaultProfileId",

@@ -265,7 +265,7 @@ export function useServiceInstallation(
         traceId: error instanceof ApiError ? error.traceId : "",
         at: error instanceof ApiError ? error.timestamp : new Date().toISOString(),
       };
-      if (++logFailures >= 3) logsPaused.value = true;
+      if (++logFailures >= 3 && props.includeLogs !== false) logsPaused.value = true;
     } finally {
       if (executionAbort === abort) executionAbort = undefined;
       if (current(revision)) logsLoading.value = false;
@@ -1122,6 +1122,7 @@ export function useServiceInstallation(
     receipt,
     submissionAttempted,
     job,
+    now,
     logs,
     logsLimited, logsAt, logsLoading, logsPaused, logError,
     fieldError,

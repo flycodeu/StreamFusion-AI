@@ -1,5 +1,6 @@
 package com.streamfusion.platform.nodes;
 
+import com.streamfusion.platform.algorithm.task.mapper.TaskAssignmentMapper;
 import com.streamfusion.platform.audit.pojo.dto.AuditContextDto;
 import com.streamfusion.platform.audit.service.AuditService;
 import com.streamfusion.platform.common.exception.BusinessException;
@@ -17,6 +18,7 @@ import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -25,6 +27,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 public class NodeProfileService {
     private final JdbcTemplate db;
     private final NodeRegistry registry;
+    private final TaskAssignmentMapper assignments;
     private final AlgorithmNodeTokenStore tokenStore;
     private final NodeHealthProbe healthProbe;
     private final AccessWriteLock writeLock;
@@ -264,18 +267,13 @@ public class NodeProfileService {
         return healthProbe.probe(input.protocol(), input.host(), input.port());
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public void delete(String id, AuditContextDto context) {
         long actor = actor();
-        Integer activeCount =
-                db.queryForObject(
-                        """
-                        SELECT COUNT(*) FROM algo_task_assignment
-                        WHERE node_id=? AND state IN ('PENDING_SYNC','ACCEPTED','RUNNING','REVOKING')
-                        """,
-                        Integer.class,
-                        id);
-        if (activeCount != null && activeCount > 0) {
+        // Serialize the last eligibility check with dispatch and instance replacement.
+        db.queryForList(
+                "SELECT node_id FROM algo_node WHERE node_id=? FOR UPDATE", String.class, id);
+        if (assignments.blockingAssignments(id, PlatformTime.nowMicros(clock)) > 0) {
             throw BusinessException.error(ErrorCode.CONFLICT);
         }
         int capabilities = db.update("DELETE FROM algo_node_capability WHERE node_id=?", id);

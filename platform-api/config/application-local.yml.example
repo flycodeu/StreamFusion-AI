@@ -9,6 +9,9 @@ platform:
     active-key-id: ""
     keys: {}
     network-policies: {}
+    # Optional PEM/DER private CA files (for on-prem HTTPS camera platforms such as Hikvision ISC).
+    tls:
+      ca-cert-files: []
 spring:
   datasource:
     # Example for a local server only; production must configure verified TLS.

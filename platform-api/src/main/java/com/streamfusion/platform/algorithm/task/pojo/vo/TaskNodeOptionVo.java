@@ -1,6 +1,7 @@
 package com.streamfusion.platform.algorithm.task.pojo.vo;
 
 import io.swagger.v3.oas.annotations.media.Schema;
+import java.util.Map;
 
 public record TaskNodeOptionVo(
         @Schema(description = "节点 ID") String id,
@@ -15,4 +16,5 @@ public record TaskNodeOptionVo(
         @Schema(description = "节点内存使用率（%）") Double memoryPercent,
         @Schema(description = "节点 GPU 使用率（%）") Double gpuPercent,
         @Schema(description = "节点显存使用率（%）") Double vramPercent,
-        @Schema(description = "节点准入负荷状态") String admissionStatus) {}
+        @Schema(description = "节点准入负荷状态") String admissionStatus,
+        @Schema(description = "可用场景是否依赖目标跟踪，缺失表示未知") Map<String, Boolean> scenarioTracking) {}

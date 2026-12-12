@@ -36,6 +36,13 @@ class ModelManifest(BaseModel):
         default_factory=dict
     )
 
+    @field_validator("name")
+    @classmethod
+    def nonblank_name(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("model name must not be blank")
+        return value.strip()
+
     @field_validator("labels")
     @classmethod
     def valid_labels(cls, value: dict[int, str]) -> dict[int, str]:

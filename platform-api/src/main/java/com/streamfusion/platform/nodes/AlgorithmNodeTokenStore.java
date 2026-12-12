@@ -93,10 +93,10 @@ public class AlgorithmNodeTokenStore {
                         nodeId);
         for (var row : rows) {
             if (nodeId.equals(row[0])) {
-                return Boolean.TRUE.equals(row[1]);
+                return properties.allowsCredentialedStream(nodeId, (Boolean) row[1]);
             }
         }
-        return properties.getCredentialedStreamNodes().contains(nodeId);
+        return properties.allowsCredentialedStream(nodeId, null);
     }
 
     public boolean isAuthorizedNode(String nodeId) {

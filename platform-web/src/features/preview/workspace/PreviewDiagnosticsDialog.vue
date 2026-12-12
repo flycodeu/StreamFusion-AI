@@ -1,14 +1,24 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { ElButton, ElDialog } from 'element-plus'
 import DiagnosticLink from '../../diagnostics/DiagnosticLink.vue'
 import { formatDateTime } from '../../../utils/dateTime'
-import type { PreviewFailure } from '../player/failure'
+import { previewDiagnosticText, type PreviewFailure } from '../player/failure'
 import { streamLabel } from '../../camera/model/streamLabels'
 
-defineProps<{ failure: PreviewFailure }>()
+const props = defineProps<{ failure: PreviewFailure }>()
 const emit = defineEmits<{ close: [] }>()
 const open = ref(true)
+const summary = computed(() => previewDiagnosticText(props.failure))
+const copyState = ref<'done' | 'manual' | null>(null)
+async function copy() {
+  try {
+    await globalThis.navigator.clipboard.writeText(summary.value)
+    copyState.value = 'done'
+  } catch {
+    copyState.value = 'manual'
+  }
+}
 </script>
 
 <template>
@@ -60,14 +70,22 @@ const open = ref(true)
       </div>
     </dl>
     <DiagnosticLink :trace-id="failure.traceId" :time="failure.timestamp" />
-    <p v-if="!failure.traceId" class="failure-note">
-      本次未取得请求标识，可按发生时间、通道和租约定位；返回画面后可重连或切换码流。
-    </p>
+    <p v-if="!failure.traceId" class="failure-note">可将发生时间和通道编号提供给管理员。</p>
     <details class="failure-json">
       <summary>查看 JSON</summary>
       <pre>{{ JSON.stringify(failure, null, 2) }}</pre>
     </details>
-    <template #footer><ElButton @click="open = false">关闭</ElButton></template>
+    <div role="status" class="failure-note">
+      <template v-if="copyState === 'manual'"
+        >请选中下方内容手动复制。
+        <p>{{ summary }}</p></template
+      >
+      <template v-else-if="copyState === 'done'">已复制排查信息，可以发给管理员。</template>
+    </div>
+    <template #footer>
+      <ElButton @click="open = false">关闭</ElButton>
+      <ElButton type="primary" @click="copy">复制排查信息</ElButton>
+    </template>
   </ElDialog>
 </template>
 
@@ -116,6 +134,7 @@ const open = ref(true)
 }
 .failure-note {
   margin: 10px 0 0;
+  overflow-wrap: anywhere;
   color: var(--sf-text-secondary);
   font-size: var(--sf-fs-caption);
   line-height: 1.5;

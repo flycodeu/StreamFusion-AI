@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import os
 import re
+import threading
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta, timezone
@@ -13,6 +14,7 @@ from typing import Any
 from uuid import uuid4
 
 from app.core.enums import ImageKind, ImageStorageState
+from app.storage.seaweedfs import MAX_READ_BYTES
 
 _UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
@@ -24,6 +26,24 @@ _SCENARIO_LABELS: dict[str, str] = {
     "fire_smoke": "烟火检测",
     "helmet_missing": "未戴安全帽",
 }
+
+# A single Agent owns the work directory. Hold the lock only to claim and release
+# event directories, never across disk, database or object storage I/O.
+_STAGING_LOCK = threading.Lock()
+_BUSY_DIRS: set[Path] = set()
+
+
+@contextmanager
+def reserve_for_eviction(directories: set[Path]) -> Iterator[set[Path]]:
+    """Skip in-flight handovers and keep their paths out of the eviction snapshot."""
+    with _STAGING_LOCK:
+        available = directories - _BUSY_DIRS
+        _BUSY_DIRS.update(available)
+    try:
+        yield available
+    finally:
+        with _STAGING_LOCK:
+            _BUSY_DIRS.difference_update(available)
 
 
 def sanitize_key_segment(raw: str | None, *, max_len: int) -> str:
@@ -81,14 +101,17 @@ class EventHandoverConflict(EventHandoverError):
 def atomic_copy_bytes(target: Path, data: bytes) -> None:
     target.parent.mkdir(parents=True, exist_ok=True)
     tmp = target.with_name(f".{target.name}.{uuid4().hex[:8]}.tmp")
-    with tmp.open("wb") as handle:
-        handle.write(data)
-        handle.flush()
-        os.fsync(handle.fileno())
-    os.replace(tmp, target)
+    try:
+        with tmp.open("xb") as handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp, target)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
-def _verify_source_file(
+def read_staged_image(
     raw_path: object,
     expected_size: object,
     expected_sha: object,
@@ -98,7 +121,7 @@ def _verify_source_file(
         raise EventHandoverError("missing staged image path")
     if not isinstance(expected_sha, str) or not _SHA256_RE.fullmatch(expected_sha.lower()):
         raise EventHandoverError("invalid staged image sha256")
-    if not isinstance(expected_size, int) or isinstance(expected_size, bool) or expected_size <= 0:
+    if type(expected_size) is not int or not 0 < expected_size <= MAX_READ_BYTES:
         raise EventHandoverError("invalid staged image size")
 
     candidate = Path(raw_path)
@@ -109,14 +132,19 @@ def _verify_source_file(
         raise UnsafeEvidencePath("resolved symlink forbidden in evidence handover")
     if not any(resolved.is_relative_to(root.resolve()) for root in allowed_roots):
         raise UnsafeEvidencePath("staged image path escapes allowed staging directory")
+    if resolved.suffix.lower() != ".jpg":
+        raise EventHandoverError("expected a staged JPEG")
     if not resolved.is_file():
         raise EventHandoverError("staged image file does not exist")
 
     if resolved.stat().st_size != expected_size:
         raise EventHandoverError("invalid staged image size")
-    data = resolved.read_bytes()
+    with resolved.open("rb") as handle:
+        data = handle.read(expected_size + 1)
     if len(data) != expected_size:
         raise EventHandoverError("staged image byte size mismatch")
+    if data[4:8] == b"ftyp":
+        raise EventHandoverError("MP4 cannot be accepted as an event image")
     if hashlib.sha256(data).hexdigest() != expected_sha.lower():
         raise EventHandoverError("staged image sha256 mismatch")
     return data
@@ -150,6 +178,11 @@ def stage_images(
     source_paths_to_cleanup: list[Path] = []
     agent_dir = agent_staging_dir.resolve() / event_id
 
+    with _STAGING_LOCK:
+        if agent_dir in _BUSY_DIRS:
+            # Transport-level retry. A busy file is not an invalid delivery.
+            raise BlockingIOError("event image directory in use")
+        _BUSY_DIRS.add(agent_dir)
     try:
         for entry in image_list:
             if not isinstance(entry, dict):
@@ -180,12 +213,14 @@ def stage_images(
                 image_errors[kind] = "IMAGE_TOO_LARGE"
                 continue
             try:
-                data = _verify_source_file(
+                data = read_staged_image(
                     entry.get("path"),
                     entry.get("sizeBytes"),
                     entry.get("sha256"),
                     allowed_runtime_staging_dirs,
                 )
+                if dest_path.resolve() != dest_path:
+                    raise UnsafeEvidencePath("image staging path redirected")
                 atomic_copy_bytes(dest_path, data)
             except UnsafeEvidencePath:
                 raise
@@ -255,7 +290,10 @@ def stage_images(
         for copied in copied_paths:
             copied.unlink(missing_ok=True)
         raise
-
-    # Only delete runtime staged copies after MySQL transaction commits cleanly.
-    for src in source_paths_to_cleanup:
-        src.unlink(missing_ok=True)
+    else:
+        # Only delete runtime staged copies after MySQL transaction commits cleanly.
+        for src in source_paths_to_cleanup:
+            src.unlink(missing_ok=True)
+    finally:
+        with _STAGING_LOCK:
+            _BUSY_DIRS.remove(agent_dir)

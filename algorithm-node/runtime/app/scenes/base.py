@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Any, Literal, Protocol
+from typing import Any, Literal, Protocol, Self
 
-from pydantic import BaseModel, ConfigDict, Field, JsonValue
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, model_validator
 
 from app.inference.types import BoundingBox, Detection, DrawPrimitive, InferenceResult
 
@@ -46,13 +47,46 @@ class PluginInitContext:
     scenario_code: str
     expected_model_code: str
     runtime_defaults: Mapping[str, Any] = field(default_factory=dict)
+    params: Mapping[str, Any] = field(default_factory=dict)
 
 
 class SceneOutput(BaseModel):
-    model_config = ConfigDict(strict=True, extra="forbid")
+    model_config = ConfigDict(strict=True, extra="forbid", allow_inf_nan=False, frozen=True)
 
     data: dict[str, JsonValue] = Field(min_length=1)
     schemaVersion: int = Field(default=1, ge=1, le=65535)
+
+    @model_validator(mode="after")
+    def check_contract(self) -> Self:
+        self.to_wire()
+        return self
+
+    def to_wire(self) -> dict[str, Any]:
+        # Check again at handover because a plugin can still mutate a nested list or object.
+        if not self.data:
+            raise ValueError("output.data cannot be empty")
+        _check_data(self.data, 1)
+        output = {"schemaVersion": self.schemaVersion, "data": self.data}
+        encoded = json.dumps(output, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+        if len(encoded.encode("utf-8")) > 8192:
+            raise ValueError("structured output exceeds 8192 bytes")
+        return output
+
+
+def _check_data(value: JsonValue, depth: int) -> None:
+    if depth > 8:
+        raise ValueError("output.data exceeds 8 levels")
+    if isinstance(value, (list, dict)):
+        if len(value) > 64:
+            raise ValueError("output.data collection exceeds 64 items")
+        if isinstance(value, dict) and any(
+            not isinstance(k, str) or not 1 <= len(k) <= 64 for k in value
+        ):
+            raise ValueError("output.data field names must contain 1 to 64 characters")
+        for child in value.values() if isinstance(value, dict) else value:
+            _check_data(child, depth + 1)
+    elif value is not None and not isinstance(value, (str, int, float, bool)):
+        raise ValueError("output.data must be JSON")
 
 
 @dataclass(frozen=True)

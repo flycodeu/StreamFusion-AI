@@ -26,9 +26,10 @@ describe('CONTROL fact presentation', () => {
     expect(reasonLabel('WORKER_BUSY')).toBe('检查容量已满')
   })
   it('explains backend eligibility and interruption reasons without claiming device failure', () => {
-    expect(reasonLabel('ONVIF_MEDIA_NOT_CONFIGURED')).toBe('缺少 ONVIF 媒体信息，请重新发现设备')
-    expect(reasonLabel('STREAM_URI_AUTH_REJECTED')).toBe('获取 RTSP 地址时认证未通过')
-    expect(reasonLabel('STREAM_URI_TIMEOUT')).toBe('获取 RTSP 地址超时')
+    expect(reasonLabel('ONVIF_MEDIA_NOT_CONFIGURED')).toBe('缺少视频信息，请重新读取设备信息')
+    expect(reasonLabel('STREAM_URI_AUTH_REJECTED')).toBe('无法获取视频地址，请核对设备账号和密码')
+    expect(reasonLabel('STREAM_URI_TIMEOUT')).toBe('获取视频地址超时，请稍后重新检查')
+    expect(reasonLabel('NEW_DRIVER_FAILURE')).toBe('原因暂不明确，请联系管理员核对')
     expect(reasonLabel('SOURCE_PROTOCOL_NOT_SUPPORTED')).toBe('此接入方式的连接检测尚未适配')
     expect(reasonLabel('STATUS_LAYER_NOT_APPLICABLE')).toBe('此来源不支持当前检测方式')
     expect(reasonLabel('ACTOR_REVOKED')).toBe('检查资格已失效')

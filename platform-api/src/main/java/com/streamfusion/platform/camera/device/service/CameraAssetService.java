@@ -50,6 +50,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
@@ -73,6 +74,7 @@ public class CameraAssetService {
     private final CameraAssetRemovalService removal;
     private final CameraProfileWriteService profileWrites;
     private final CameraAssetAudit assetAudit;
+    private final ApplicationEventPublisher events;
 
     public Map<String, Boolean> options() {
         boolean admin = access.readActor().superAdmin();
@@ -358,7 +360,9 @@ public class CameraAssetService {
         long version = DecimalInput.version(input.getVersion(), "version");
         requireVersion(camera.getVersion(), version, false);
         if (!actor.superAdmin()
-                && (input.isLifecycleProvided() || input.isConfirmationProvided())) {
+                && (input.isLifecycleProvided()
+                        || input.isConfirmationProvided()
+                        || input.getRecordingAllowed() != null)) {
             throw BusinessException.error(ErrorCode.FORBIDDEN);
         }
         String name =
@@ -383,12 +387,18 @@ public class CameraAssetService {
         if (!Objects.equals(lifecycle, camera.getLifecycle())) {
             groups.verifyChannelLifecycle(actor, id, version, lifecycle, input.getConfirmation());
         }
-        if (Objects.equals(name, camera.getName())
+        boolean recording =
+                input.getRecordingAllowed() == null
+                        ? Boolean.TRUE.equals(camera.getRecordingAllowed())
+                        : input.getRecordingAllowed();
+        if (recording == Boolean.TRUE.equals(camera.getRecordingAllowed())
+                && Objects.equals(name, camera.getName())
                 && Objects.equals(remark, camera.getRemark())
                 && Objects.equals(defaultId, camera.getDefaultPreviewProfileId())
                 && Objects.equals(lifecycle, camera.getLifecycle()))
             return queries.detail(id, actor);
         VersionCounter.requireIncrementable(version);
+        var changedAt = PlatformTime.nowMicros(clock);
         requireVersionWrite(
                 channels.update(
                         null,
@@ -397,12 +407,16 @@ public class CameraAssetService {
                                 .eq(CameraChannelEntity::getVersion, version)
                                 .set(CameraChannelEntity::getName, name)
                                 .set(CameraChannelEntity::getRemark, remark)
+                                .set(CameraChannelEntity::getRecordingAllowed, recording)
                                 .set(CameraChannelEntity::getDefaultPreviewProfileId, defaultId)
                                 .set(CameraChannelEntity::getLifecycle, lifecycle)
                                 .setIncrBy(CameraChannelEntity::getVersion, 1)
-                                .set(CameraChannelEntity::getUpdatedAt, now())
+                                .set(CameraChannelEntity::getUpdatedAt, changedAt)
                                 .set(CameraChannelEntity::getUpdatedBy, actor.userId())));
-        assetAudit.channelUpdated(actor, camera, name, lifecycle, defaultId, version + 1, context);
+        if (!recording && Boolean.TRUE.equals(camera.getRecordingAllowed()))
+            events.publishEvent(new CameraRecordingRevoked(id, changedAt));
+        assetAudit.channelUpdated(
+                actor, camera, name, lifecycle, defaultId, recording, version + 1, context);
         return queries.detail(id, actor);
     }
 

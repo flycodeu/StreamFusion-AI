@@ -14,13 +14,14 @@ import {
   ElTag,
   vLoading,
 } from 'element-plus'
+import { taskStatus } from '../algorithm/tasks/taskFeedback'
 import RequestError from '../../components/feedback/RequestError.vue'
 import StandardPagination from '../../components/table/StandardPagination.vue'
 import { useAsyncLoader } from '../../composables/useAsyncLoader'
 import { sessionState } from '../../session/state'
 import { formatDateTime } from '../../utils/dateTime'
 import { tasks } from '../algorithm/tasks/api/api'
-import { actualStatusTag, desiredStatusTag, statusLabel, type Task } from '../algorithm/tasks/model'
+import { actualStatusTag, desiredStatusTag, type Task } from '../algorithm/tasks/model'
 import type { NodeRow } from './api'
 import {
   admissionLabel,
@@ -30,6 +31,7 @@ import {
   connectionTone,
   effectiveMaxTasks,
   formatAddress,
+  lastProbeLabel,
   formatGiBFromMiB,
   meterColor,
   runtimeLabel,
@@ -55,6 +57,7 @@ const emit = defineEmits<{
 const activeTab = ref('overview')
 const page = ref(1)
 const size = ref(10)
+const loadedAt = ref('')
 const total = ref(0)
 const items = ref<Task[]>([])
 const { run, error, loading } = useAsyncLoader()
@@ -77,6 +80,7 @@ function load(nextPage = page.value, nextSize = size.value) {
   return run(
     () => tasks({ nodeId: props.node.nodeId, desired: 'RUNNING', page: nextPage, size: nextSize }),
     (result) => {
+      loadedAt.value = new Date().toLocaleTimeString('zh-CN', { hour12: false })
       items.value = result.items
       total.value = result.total
       page.value = nextPage
@@ -90,6 +94,7 @@ watch(
   () => {
     items.value = []
     total.value = 0
+    loadedAt.value = ''
     page.value = 1
     if (canSeeTasks.value) void load(1, size.value)
   },
@@ -315,7 +320,7 @@ onMounted(() => {
               effect="plain"
               size="small"
             >
-              {{ node.lastProbeOk ? '可达' : '不可达' }}
+              {{ node.lastProbeOk ? '通过' : '未通过' }}
             </ElTag>
             <span v-else class="table-secondary">未检测</span>
           </ElDescriptionsItem>
@@ -323,7 +328,11 @@ onMounted(() => {
             {{ formatDateTime(node.lastProbeAt) }}
           </ElDescriptionsItem>
           <ElDescriptionsItem label="检测摘要" :span="2">
-            {{ node.lastProbeMessage || '—' }}
+            {{ lastProbeLabel(node) }}
+            <details v-if="node.lastProbeMessage">
+              <summary>排查信息</summary>
+              {{ node.lastProbeMessage }}
+            </details>
           </ElDescriptionsItem>
           <ElDescriptionsItem v-if="res?.diskTotalMiB" label="工作目录磁盘" :span="2">
             <span class="sf-mono">
@@ -396,19 +405,34 @@ onMounted(() => {
         </section>
       </ElTabPane>
 
-      <ElTabPane v-if="canSeeTasks" :label="`当前分配任务 (${total})`" name="tasks">
+      <ElTabPane
+        v-if="canSeeTasks"
+        :label="loadedAt ? '当前分配任务 (' + total + ')' : '当前分配任务'"
+        name="tasks"
+      >
         <section class="node-detail-section">
-          <div class="node-detail-section__head">
-            <h4 class="node-detail-section__title">当前分配任务</h4>
-            <ElButton size="small" :loading="loading" @click="load(page, size)">刷新</ElButton>
-          </div>
-          <RequestError v-if="error" :error="error" />
-          <ElTable v-loading="loading" :data="items" border size="small" style="width: 100%">
+          <ElButton v-if="!error" size="small" :loading="loading" @click="load()">刷新</ElButton>
+          <RequestError
+            v-else
+            :error="error"
+            action="读取分配任务"
+            :advice="
+              loadedAt
+                ? '更新失败，当前显示 ' + loadedAt + ' 的查询结果。'
+                : '暂时无法读取分配任务。'
+            "
+            @retry="load()"
+          />
+          <ElTable
+            v-if="!error || items.length"
+            v-loading="loading"
+            :data="items"
+            border
+            size="small"
+            style="width: 100%"
+          >
             <template #empty>
-              <ElEmpty v-if="error" :image-size="48" description="加载分配任务失败，请重试">
-                <ElButton size="small" @click="load(page, size)">重试</ElButton>
-              </ElEmpty>
-              <ElEmpty v-else :image-size="48" description="当前节点暂无分配任务" />
+              <ElEmpty v-if="!loading" :image-size="48" description="当前节点暂无分配任务" />
             </template>
             <ElTableColumn prop="name" label="任务名称" min-width="150" show-overflow-tooltip />
             <ElTableColumn label="发布版本" width="88" align="center">
@@ -416,25 +440,31 @@ onMounted(() => {
                 <span class="sf-mono">v{{ row.publishedVersion }}</span>
               </template>
             </ElTableColumn>
-            <ElTableColumn label="期望状态" width="96">
+            <ElTableColumn label="操作要求" width="96">
               <template #default="{ row }">
                 <ElTag :type="desiredStatusTag(row.desiredState)" size="small" effect="plain">
-                  {{ statusLabel(row.desiredState) }}
+                  {{
+                    row.desiredState === 'RUNNING'
+                      ? '启动'
+                      : row.desiredState === 'STOPPED'
+                        ? '停止'
+                        : '待确认'
+                  }}
                 </ElTag>
               </template>
             </ElTableColumn>
-            <ElTableColumn label="实际状态" width="110">
+            <ElTableColumn label="实际状态" min-width="146">
               <template #default="{ row }">
                 <ElTag :type="actualStatusTag(row.actualState)" size="small" effect="plain">
-                  {{ statusLabel(row.actualState) }}
+                  {{ taskStatus(row.actualState, row.publishedVersion) }}
                 </ElTag>
               </template>
             </ElTableColumn>
           </ElTable>
           <div v-if="total > 0" class="node-detail-pagination">
             <StandardPagination
-              v-model:page="page"
-              v-model:size="size"
+              :page="page"
+              :size="size"
               :total="total"
               :page-sizes="[10, 20]"
               small

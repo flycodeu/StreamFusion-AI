@@ -22,6 +22,7 @@ import {
   VideoCamera,
   VideoPlay,
 } from '@element-plus/icons-vue'
+import RequestError from '../../../components/feedback/RequestError.vue'
 import type { CameraGroup } from '../../camera/groups/api/types'
 import {
   getPreviewChannel,
@@ -59,7 +60,16 @@ const loadedQuery = ref('')
 const devicePage = ref(0)
 const deviceTotal = ref(0)
 const loadingDevices = ref(false)
-const error = ref('')
+const directoryError = ref<unknown>()
+const channelError = ref<unknown>()
+const profileSelect = ref<InstanceType<typeof ElSelect>>()
+const matchesQuery = computed(
+  () => devicePage.value > 0 && loadedQuery.value === query.value.trim(),
+)
+const stale = computed(
+  () => matchesQuery.value && devices.value.length > 0 && !!directoryError.value,
+)
+const failedAppend = ref(false)
 
 const expandedKeys = new Set<string>()
 let synchronizingTree = false
@@ -71,7 +81,9 @@ const searching = computed(() => Boolean(query.value.trim()))
 const hasMoreDevices = computed(
   () => loadedQuery.value === query.value.trim() && devices.value.length < deviceTotal.value,
 )
-const treeNodes = computed(() => buildPreviewTree(devices.value, groups.value, childPages.value))
+const treeNodes = computed(() =>
+  matchesQuery.value ? buildPreviewTree(devices.value, groups.value, childPages.value) : [],
+)
 
 const displayBreadcrumb = computed(() => {
   if (!channel.value) return ''
@@ -83,25 +95,32 @@ const displayBreadcrumb = computed(() => {
 const selectedProfileOptions = computed(() => channel.value?.profiles ?? [])
 
 async function loadDevices(append = false) {
+  globalThis.clearTimeout(searchTimer)
   const seq = ++deviceSeq
   const name = query.value.trim()
   const nextPage = append ? devicePage.value + 1 : 1
-  if (!append) {
-    childPages.value = new Map()
-  }
+  if (!append && !matchesQuery.value) childPages.value = new Map()
   loadingDevices.value = true
-  error.value = ''
+  directoryError.value = undefined
+  failedAppend.value = false
   try {
     const r = await getPreviewDevices({ page: nextPage, size: 50, name: name || undefined })
     if (seq !== deviceSeq) return
+    if (!append) childPages.value = new Map()
     const merged = append ? [...devices.value, ...r.items] : r.items
     devices.value = [...new Map(merged.map((d) => [d.deviceId, d])).values()]
     groups.value = r.groups
     devicePage.value = r.page
     deviceTotal.value = r.total
     loadedQuery.value = name
+    const first = treeNodes.value[0]
+    if (!name && !append && !expandedKeys.size && first?.kind === 'group')
+      expandedKeys.add(first.key)
   } catch (e) {
-    if (seq === deviceSeq) error.value = e instanceof Error ? e.message : '加载相机目录失败'
+    if (seq === deviceSeq) {
+      directoryError.value = e
+      failedAppend.value = append
+    }
   } finally {
     if (seq === deviceSeq) loadingDevices.value = false
   }
@@ -123,12 +142,14 @@ async function loadDeviceChannels(deviceId: string, append = false) {
   const nextState: PreviewChildPage = { ...existing, loading: true, failed: false }
   map.set(deviceId, nextState)
   childPages.value = map
+  const requested = childPages.value.get(deviceId)
 
   try {
     const r = await getPreviewDeviceChannels(deviceId, {
       page: existing.page + 1,
       size: 50,
     })
+    if (childPages.value.get(deviceId) !== requested) return
     const latest = new Map(childPages.value)
     const cur = latest.get(deviceId)
     if (!cur) return
@@ -142,6 +163,7 @@ async function loadDeviceChannels(deviceId: string, append = false) {
     })
     childPages.value = latest
   } catch {
+    if (childPages.value.get(deviceId) !== requested) return
     const latest = new Map(childPages.value)
     const cur = latest.get(deviceId)
     if (cur) {
@@ -153,6 +175,8 @@ async function loadDeviceChannels(deviceId: string, append = false) {
 
 async function loadCurrentChannel() {
   const seq = ++sourceSeq
+  channelError.value = undefined
+  if (channel.value?.channelId !== props.cameraId) channel.value = null
   if (!props.cameraId) {
     channel.value = null
     return
@@ -163,7 +187,7 @@ async function loadCurrentChannel() {
     channel.value = c
     emit('loaded', c)
   } catch (e) {
-    if (seq === sourceSeq) error.value = e instanceof Error ? e.message : '读取已选通道失败'
+    if (seq === sourceSeq) channelError.value = e
   }
 }
 
@@ -197,7 +221,8 @@ async function onNodeClick(data: PreviewCatalogNode, node: ExpandableNode) {
     if (data.device.channelCount === 1) {
       await loadDeviceChannels(data.device.deviceId)
       const entry = childPages.value.get(data.device.deviceId)
-      if (entry && !entry.failed && entry.channels.length === 1) {
+      if (!popoverVisible.value || !matchesQuery.value || !entry) return
+      if (!entry.failed && entry.channels.length === 1) {
         pickChannel(entry.channels[0])
         return
       }
@@ -205,7 +230,8 @@ async function onNodeClick(data: PreviewCatalogNode, node: ExpandableNode) {
     const open = !node.expanded
     if (open) {
       node.expand()
-      void loadDeviceChannels(data.device.deviceId)
+      if (!childPages.value.get(data.device.deviceId)?.failed)
+        void loadDeviceChannels(data.device.deviceId)
     } else {
       node.collapse()
     }
@@ -281,18 +307,18 @@ function handleEscapeKey(e: KeyboardEvent) {
 watch([treeNodes, searching], syncTreeExpansion, { immediate: true })
 
 watch(query, () => {
+  ++deviceSeq
+  loadingDevices.value = true
+  directoryError.value = undefined
   globalThis.clearTimeout(searchTimer)
   searchTimer = globalThis.setTimeout(() => void loadDevices(false), 250)
 })
 
 watch(popoverVisible, (open) => {
-  if (open && !devices.value.length && !loadingDevices.value) {
+  if (open && !matchesQuery.value && !directoryError.value && !loadingDevices.value) {
     void loadDevices(false)
   }
   if (open) {
-    if (!expandedKeys.size && treeNodes.value.length && treeNodes.value[0].kind === 'group') {
-      expandedKeys.add(treeNodes.value[0].key)
-    }
     syncTreeExpansion()
     void nextTick(() => {
       const popper = (
@@ -309,23 +335,28 @@ watch(() => props.cameraId, loadCurrentChannel)
 onMounted(() => {
   document.addEventListener('mousedown', handleOutsideMouseDown)
   document.addEventListener('keydown', handleEscapeKey)
-  void loadDevices(false)
   void loadCurrentChannel()
 })
 
 onBeforeUnmount(() => {
+  ++deviceSeq
+  ++sourceSeq
+  childPages.value.clear()
   globalThis.clearTimeout(searchTimer)
   document.removeEventListener('mousedown', handleOutsideMouseDown)
   document.removeEventListener('keydown', handleEscapeKey)
 })
 
-defineExpose({ openPicker })
+function focusProfile() {
+  profileSelect.value?.focus()
+}
+defineExpose({ openPicker, focusProfile })
 </script>
 
 <template>
-  <div class="source-picker">
+  <div class="source-picker" :class="{ 'source-picker--empty': !cameraId }">
     <div class="source-field source-field--channel">
-      <span class="source-field__label">监控通道</span>
+      <span v-if="cameraId" class="source-field__label">相机画面</span>
       <button
         ref="triggerRef"
         type="button"
@@ -333,23 +364,31 @@ defineExpose({ openPicker })
         :class="{
           'is-open': popoverVisible,
           'is-disabled': fixed,
-          'is-placeholder': !displayBreadcrumb,
+          'is-placeholder': cameraId && !displayBreadcrumb,
         }"
         :disabled="fixed"
         :title="
-          fixed ? '发布后不可换通道，其他通道可新增任务' : displayBreadcrumb || '选择监控通道'
+          fixed
+            ? '任务发布后不能更换相机。如需更换，请新增任务。'
+            : cameraId
+              ? '切换相机'
+              : '选择相机'
         "
-        aria-label="选择监控通道"
+        :aria-label="fixed ? displayBreadcrumb || '相机画面' : cameraId ? '切换相机' : '选择相机'"
         @mousedown.stop
         @click="togglePicker"
       >
         <ElIcon class="channel-trigger__icon"><VideoCamera /></ElIcon>
         <span class="channel-trigger__text">
-          {{ displayBreadcrumb || '选择监控通道' }}
+          {{
+            cameraId
+              ? displayBreadcrumb || (channelError ? '暂时无法读取相机' : '正在读取相机…')
+              : '选择相机'
+          }}
         </span>
         <ElIcon v-if="fixed" class="channel-trigger__suffix"><Lock /></ElIcon>
         <ElIcon
-          v-else
+          v-else-if="cameraId"
           class="channel-trigger__suffix channel-trigger__arrow"
           :class="{ 'is-rotated': popoverVisible }"
         >
@@ -362,16 +401,22 @@ defineExpose({ openPicker })
         :visible="popoverVisible"
         :virtual-ref="triggerRef"
         virtual-triggering
-        placement="bottom-start"
-        :width="440"
+        :placement="cameraId ? 'bottom-start' : 'bottom'"
+        width="min(440px, calc(100vw - 48px))"
         :offset="6"
         :teleported="true"
         popper-class="task-channel-tree-popover"
       >
-        <div ref="popoverBodyRef" class="tree-popover" @mousedown.stop>
+        <div
+          ref="popoverBodyRef"
+          class="tree-popover"
+          :class="{ 'tree-popover--initial': !cameraId }"
+          @mousedown.stop
+        >
           <div class="tree-popover__search">
-            <ElInput v-model="query" :prefix-icon="Search" clearable placeholder="搜索设备名称" />
+            <ElInput v-model="query" :prefix-icon="Search" clearable placeholder="搜索相机名称" />
             <ElButton
+              v-if="!directoryError"
               :icon="Refresh"
               :loading="loadingDevices"
               circle
@@ -381,7 +426,21 @@ defineExpose({ openPicker })
             />
           </div>
 
-          <div v-loading="loadingDevices && !devices.length" class="tree-popover__body">
+          <div v-loading="loadingDevices && !treeNodes.length" class="tree-popover__body">
+            <RequestError
+              v-if="directoryError"
+              :error="directoryError"
+              action="加载相机列表"
+              :advice="
+                stale
+                  ? failedAppend
+                    ? '未能加载更多相机。'
+                    : '未能更新，以下是上次加载的相机。'
+                  : undefined
+              "
+              retry-label="重新加载"
+              @retry="loadDevices(failedAppend)"
+            />
             <ElTree
               v-if="treeNodes.length"
               ref="treeRef"
@@ -435,7 +494,7 @@ defineExpose({ openPicker })
                       childPages.get(data.device.deviceId)?.loading
                         ? '加载中…'
                         : data.device.channelCount === 1
-                          ? '1 路 · 直选'
+                          ? '1 路 · 点击选择'
                           : `${data.device.channelCount} 路`
                     }}
                   </span>
@@ -450,15 +509,23 @@ defineExpose({ openPicker })
             </ElTree>
 
             <ElEmpty
-              v-else-if="!loadingDevices"
+              v-else-if="!directoryError && !loadingDevices && matchesQuery"
               :image-size="52"
-              :description="searching ? '未找到匹配设备' : '暂无可用通道'"
-            />
+              :description="searching ? '没找到“' + loadedQuery + '”' : '当前账号暂无可查看的相机'"
+            >
+              <ElButton v-if="searching" @click="query = ''">清空搜索</ElButton>
+              <span v-else>请联系管理员确认相机授权。</span>
+            </ElEmpty>
           </div>
 
-          <div class="tree-popover__footer">
+          <div
+            v-if="matchesQuery && !directoryError && !loadingDevices"
+            class="tree-popover__footer"
+          >
             <div class="tree-popover__counts">
-              <span class="sf-count-pill">已加载 {{ devices.length }} 台</span>
+              <span v-if="hasMoreDevices" class="sf-count-pill"
+                >已加载 {{ devices.length }} 台</span
+              >
               <span class="sf-count-pill">共 {{ deviceTotal }} 台</span>
             </div>
             <ElButton
@@ -476,12 +543,19 @@ defineExpose({ openPicker })
       </ElPopover>
     </div>
 
-    <div class="source-field source-field--profile">
-      <span class="source-field__label">视频码流</span>
+    <div v-if="cameraId" class="source-field source-field--profile">
+      <span class="source-field__label">视频画质</span>
       <ElSelect
-        :model-value="profileId ?? undefined"
+        ref="profileSelect"
+        :model-value="
+          selectedProfileOptions.some((p) => p.streamProfileId === profileId)
+            ? profileId
+            : undefined
+        "
         :disabled="!channel"
-        placeholder="请先选择通道"
+        :placeholder="
+          !channel ? '等待读取相机' : !defaultProfileId(channel) ? '暂无可用画质' : '请选择画质'
+        "
         class="profile-select"
         @change="(p: string) => channel && emit('source', channel, p)"
       >
@@ -495,7 +569,13 @@ defineExpose({ openPicker })
       </ElSelect>
     </div>
 
-    <p v-if="error" class="source-error" role="alert">{{ error }}</p>
+    <RequestError
+      v-if="channelError"
+      class="source-error"
+      :error="channelError"
+      action="读取已选相机"
+      @retry="loadCurrentChannel"
+    />
   </div>
 </template>
 
@@ -507,6 +587,23 @@ defineExpose({ openPicker })
   align-items: center;
 }
 
+.source-picker.source-picker--empty {
+  display: flex;
+}
+.source-picker--empty .channel-trigger {
+  background: var(--sf-primary);
+  color: white;
+  border-color: var(--sf-primary);
+  font-size: var(--sf-fs-body);
+  height: 40px;
+  padding: 0 18px;
+}
+.source-picker--empty .channel-trigger__icon {
+  color: inherit;
+}
+.source-picker--empty .channel-trigger:hover:not(:disabled) {
+  background: var(--sf-primary-hover);
+}
 .source-field {
   display: flex;
   align-items: center;
@@ -606,6 +703,13 @@ defineExpose({ openPicker })
   gap: 10px;
 }
 
+.tree-popover--initial {
+  max-height: clamp(168px, calc(50dvh - 72px), 430px);
+  overflow: auto;
+}
+.tree-popover--initial .tree-popover__body {
+  min-height: 72px;
+}
 .tree-popover__search {
   display: flex;
   align-items: center;
@@ -613,7 +717,7 @@ defineExpose({ openPicker })
 }
 
 .tree-popover__body {
-  max-height: 340px;
+  max-height: min(340px, 45dvh);
   min-height: 150px;
   overflow: auto;
   padding-right: 4px;
@@ -679,7 +783,7 @@ defineExpose({ openPicker })
   border-radius: var(--sf-radius-pill);
   background: var(--sf-surface-muted);
   color: var(--sf-text-secondary);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
   font-variant-numeric: tabular-nums;
 }

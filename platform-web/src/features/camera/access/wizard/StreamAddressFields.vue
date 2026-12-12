@@ -55,7 +55,7 @@ watch(
 )
 </script>
 <template>
-  <RequestError :error="error" />
+  <RequestError :error="error" action="读取主动接入配置" />
 
   <ElFormItem label="相机名称" required
     ><ElInput v-model="model.name" maxlength="100" placeholder="例如：高炉东侧"

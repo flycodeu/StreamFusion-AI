@@ -14,7 +14,10 @@ from app.event_records.polling import poll_events
 from app.nodes import sources
 from app.nodes.runtime import collect
 from app.platform.reporting.sender import process_pending_reports
+from app.platform.reporting.video import process_pending_videos
 from app.platform.task_sync.exchange import sync_assignments
+from app.platform.task_sync.reconciler import StartCursor
+from app.platform.task_sync.source_health import monitor_sources
 from app.platform.task_sync.status import update_sync_status
 from app.platform.transport.client import PlatformClient, RejectedRequest
 from app.supervision.runtime_client import RuntimeClient, RuntimeUnavailable
@@ -34,6 +37,9 @@ async def synchronize(settings: Settings, open_ready: asyncio.Event | None = Non
     evidence_ready = asyncio.Event()
     delivery_tasks = [
         asyncio.create_task(
+            monitor_sources(client, runtime, registered), name="platform-source-health"
+        ),
+        asyncio.create_task(
             poll_events(
                 settings.node_id,
                 partial(process_pending_reports, client, revision=1),
@@ -52,6 +58,12 @@ async def synchronize(settings: Settings, open_ready: asyncio.Event | None = Non
             ),
             name="platform-evidence-delivery",
         ),
+        asyncio.create_task(
+            poll_events(
+                settings.node_id, partial(process_pending_videos, client), registered=registered
+            ),
+            name="platform-video-delivery",
+        ),
     ]
     try:
         await _sync_loop(client, inbox, runs, runtime, registration=registered)
@@ -61,7 +73,7 @@ async def synchronize(settings: Settings, open_ready: asyncio.Event | None = Non
         await asyncio.gather(*delivery_tasks, return_exceptions=True)
         # Best-effort stop of workers owned by this agent instance on clean shutdown.
         if registered.is_set():
-            await asyncio.to_thread(_stop_owned_runs, runtime, client.instance)
+            await asyncio.to_thread(_stop_owned_runs, runtime, client.instance, handover=True)
             await asyncio.to_thread(_notify_offline, client)
         # An in-flight to_thread request can outlive cancellation of its awaiter.
         await asyncio.to_thread(client.close)
@@ -71,7 +83,7 @@ def _fence_runtime(runtime: RuntimeClient, instance: str) -> None:
     runtime.fence(instance, scope="PLATFORM")
 
 
-def _stop_owned_runs(runtime: RuntimeClient, instance: str) -> None:
+def _stop_owned_runs(runtime: RuntimeClient, instance: str, *, handover: bool = False) -> None:
     try:
         for run in runtime.list_runs():
             if (
@@ -79,7 +91,11 @@ def _stop_owned_runs(runtime: RuntimeClient, instance: str) -> None:
                 and not str(run.get("assignmentId") or "").startswith("local-")
                 and run.get("actualState") not in TERMINAL_RUNTIME_STATES
             ):
-                runtime.stop_run(str(run["runId"]))
+                run_id = str(run["runId"])
+                if handover:
+                    runtime.stop_run(run_id, handover=True)
+                else:
+                    runtime.stop_run(run_id)
     except RuntimeUnavailable:
         pass
 
@@ -121,6 +137,7 @@ async def _sync_loop(
         reportError=None,
     )
     windows_expiry: dict[str, str | None] = {}
+    start_cursor = StartCursor()
     delay = 1
     while True:
         trace_token = trace_id.set(uuid4().hex)
@@ -147,6 +164,7 @@ async def _sync_loop(
                 runtime_client,
                 discovered,
                 windows_expiry,
+                start_cursor,
             )
             await asyncio.to_thread(sources.synced, client.settings)
             update_sync_status(
@@ -173,7 +191,7 @@ async def _sync_loop(
             if isinstance(exc, DatabaseError) and not registered:
                 # Ownership can change while local initialization waits for MySQL.
                 effective_scenarios = None
-            if isinstance(exc, RejectedRequest) and exc.status in (401, 404, 409):
+            if isinstance(exc, RejectedRequest) and exc.status in (401, 403, 404, 409):
                 if effective_scenarios is not None:
                     await asyncio.to_thread(_stop_owned_runs, runtime_client, client.instance)
                 effective_scenarios = None
@@ -181,6 +199,7 @@ async def _sync_loop(
                 if registration is not None:
                     registration.clear()
                 windows_expiry.clear()
+                start_cursor = StartCursor()
             status = getattr(exc, "status", "-")
             path = getattr(exc, "path", "-") or "-"
             code = getattr(exc, "code", "-") or "-"

@@ -39,6 +39,12 @@ const loading = ref(false),
 const dialog = ref(false),
   target = ref<ScopeUser | null>(null),
   scope = ref<CameraScope | null>(null)
+const dialogTitle = computed(() => {
+  if (!target.value) return '相机范围'
+  const { username, nickname } = target.value
+  const name = nickname?.trim()
+  return '相机范围 · ' + (name && name !== username ? `${name}（${username}）` : username)
+})
 const groupIds = ref<string[]>([]),
   deviceIds = ref<string[]>([])
 const dirty = computed(
@@ -70,7 +76,11 @@ async function load() {
       total.value = result.total
     }
   } catch (cause) {
-    if (active() && current === sequence) error.value = cause
+    if (active() && current === sequence) {
+      rows.value = []
+      total.value = 0
+      error.value = cause
+    }
   } finally {
     if (active() && current === sequence) loading.value = false
   }
@@ -90,6 +100,7 @@ function apply(result: CameraScope) {
 }
 function resetDraft() {
   if (!scope.value || saving.value) return
+  formError.value = null
   groupIds.value = [...scope.value.groupIds]
   deviceIds.value = [...scope.value.deviceIds]
 }
@@ -141,13 +152,31 @@ function clearDialog() {
   }
 }
 async function save() {
-  if (saving.value || !scope.value || !dirty.value) return
+  if (saving.value || !scope.value || !dirty.value || !target.value) return
   const active = captureScope(),
     current = detailSequence,
     userId = scope.value.userId
   saving.value = true
-  formError.value = null
   try {
+    if (!groupIds.value.length && !deviceIds.value.length) {
+      try {
+        await ElMessageBox.confirm(
+          `保存后，账号「${target.value.username}」将无法查看任何相机。确定清空相机授权吗？`,
+          '清空相机授权',
+          { type: 'warning', confirmButtonText: '确认清空并保存', cancelButtonText: '返回修改' },
+        )
+      } catch {
+        return
+      }
+      if (
+        !active() ||
+        current !== detailSequence ||
+        !dialog.value ||
+        scope.value?.userId !== userId
+      )
+        return
+    }
+    formError.value = null
     const result = await api.updateCameraScope(userId, {
       version: scope.value.version,
       groupIds: [...groupIds.value],
@@ -173,7 +202,6 @@ onMounted(load)
         <ElInput v-model="name" class="search-field" clearable placeholder="账号、昵称或部门" />
       </ElFormItem>
     </FilterBar>
-    <RequestError :error="error" />
     <TablePanel :initial-loading="loading && !rows.length">
       <template #tools>
         <ElButton :loading="loading" @click="load">刷新</ElButton>
@@ -187,12 +215,9 @@ onMounted(load)
         empty-text="暂无账户"
       >
         <template #empty>
-          <ElEmpty
-            :image-size="60"
-            :description="error ? '账户列表读取失败' : name ? '未找到匹配的账户' : '暂无账户'"
-          >
-            <ElButton v-if="error" @click="load">重新加载</ElButton>
-            <ElButton v-else-if="name" @click="resetSearch">重置筛选</ElButton>
+          <RequestError v-if="error" :error="error" action="加载账号列表" @retry="load" />
+          <ElEmpty v-else :image-size="60" :description="name ? '未找到匹配的账户' : '暂无账户'">
+            <ElButton v-if="name" @click="resetSearch">清空筛选</ElButton>
           </ElEmpty>
         </template>
         <ElTableColumn prop="username" label="账号" min-width="160">
@@ -251,6 +276,7 @@ onMounted(load)
         </ElTableColumn>
       </ElTable>
       <div class="scope-user-cards" v-loading="loading">
+        <RequestError :error="error" action="加载账号列表" @retry="load" />
         <article v-for="user in rows" :key="user.userId" class="scope-user-card">
           <header>
             <strong>{{ user.nickname || user.username }}</strong>
@@ -279,9 +305,12 @@ onMounted(load)
             </ElButton>
           </footer>
         </article>
-        <p v-if="!loading && !rows.length">暂无账户</p>
+        <p v-if="!loading && !rows.length && !error">
+          {{ name ? '未找到匹配的账户' : '暂无账户' }}
+          <ElButton v-if="name" link type="primary" @click="resetSearch">清空筛选</ElButton>
+        </p>
       </div>
-      <template #footer>
+      <template v-if="!error && total > 0" #footer>
         <StandardPagination v-model:page="page" v-model:size="size" :total="total" @change="load" />
       </template>
     </TablePanel>
@@ -289,7 +318,7 @@ onMounted(load)
       class="management-dialog camera-scope-dialog"
       align-center
       v-model="dialog"
-      :title="`相机范围 · ${target?.nickname || target?.username || ''}`"
+      :title="dialogTitle"
       width="900px"
       destroy-on-close
       :close-on-click-modal="!saving"
@@ -298,24 +327,18 @@ onMounted(load)
       :before-close="close"
       @closed="clearDialog"
     >
-      <RequestError :error="formError" />
+      <RequestError :error="formError" :action="scope ? '保存相机授权' : '读取相机授权'" />
       <div v-if="target" class="scope-header-card">
-        <div class="scope-account">
-          <div class="scope-account__identity">
-            <strong class="scope-account__name">{{ target.nickname || target.username }}</strong>
-            <span class="scope-account__username">{{ target.username }}</span>
-            <ElTag v-if="!target.enabled" type="info" effect="plain">账号已停用</ElTag>
-          </div>
-          <div class="scope-departments">
-            <ElTag
-              v-for="department in target.departments"
-              :key="department.id"
-              type="info"
-              effect="plain"
-              >{{ department.name }}</ElTag
-            >
-            <span v-if="!target.departments.length" class="table-secondary">未关联部门</span>
-          </div>
+        <div class="scope-departments">
+          <ElTag v-if="!target.enabled" type="info" effect="plain">账号已停用</ElTag>
+          <ElTag
+            v-for="department in target.departments"
+            :key="department.id"
+            type="info"
+            effect="plain"
+            >{{ department.name }}</ElTag
+          >
+          <span v-if="!target.departments.length" class="table-secondary">未关联部门</span>
         </div>
         <div
           v-if="scope"
@@ -324,12 +347,18 @@ onMounted(load)
         >
           <ElTag v-if="scope.mode === 'ALL'" type="warning" effect="plain">全部相机</ElTag>
           <span class="scope-summary__metric">
-            已授权 <strong>{{ scope.effectiveSummary.effectiveDeviceCount ?? '—' }}</strong> 台相机
+            当前已授权
+            <strong>{{ scope.effectiveSummary.effectiveDeviceCount ?? '—' }}</strong> 台相机
           </span>
           <span class="scope-summary__metric">
-            已启用 <strong>{{ scope.effectiveSummary.enabledDeviceCount ?? '—' }}</strong> 台相机
+            其中已启用
+            <strong>{{ scope.effectiveSummary.enabledDeviceCount ?? '—' }}</strong> 台相机
           </span>
           <template v-if="scope.mode === 'CUSTOM'">
+            <span v-if="dirty" class="scope-draft" role="status">
+              待保存的选择 · {{ groupIds.length }} 个分组，单独选择 {{ deviceIds.length }} 台相机
+              <strong v-if="!groupIds.length && !deviceIds.length">保存后将清空授权</strong>
+            </span>
             <ElButton
               v-if="groupIds.length || deviceIds.length"
               link
@@ -402,31 +431,6 @@ onMounted(load)
   border-radius: var(--sf-radius-md);
   background: var(--sf-surface-subtle);
 }
-.scope-account {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px 14px;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-.scope-account__identity {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.scope-account__name {
-  font-size: var(--sf-fs-section);
-  color: var(--sf-text-primary);
-}
-.scope-account__username {
-  padding: 1px 8px;
-  border-radius: var(--sf-radius-sm);
-  background: var(--sf-surface);
-  border: 1px solid var(--sf-border);
-  color: var(--sf-text-secondary);
-  font-size: var(--sf-fs-caption);
-}
 .scope-detail {
   min-height: 180px;
   margin-top: 14px;
@@ -449,12 +453,20 @@ onMounted(load)
   color: var(--text-primary);
   font-weight: 600;
 }
+.scope-draft {
+  flex-basis: 100%;
+  color: var(--sf-text-primary);
+}
+.scope-draft strong {
+  margin-left: 6px;
+  color: var(--sf-danger);
+}
 .scope-tree-panel {
   min-width: 0;
 }
 :global(.el-dialog.camera-scope-dialog > .el-dialog__body) {
   max-height: min(68dvh, 680px);
-  overflow: hidden;
+  overflow: auto;
 }
 .scope-user-cards {
   display: none;

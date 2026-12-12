@@ -45,6 +45,51 @@ export interface EventsPayload {
   scenarios: string[]
 }
 
+export function recordKind(kind: unknown): string {
+  return kind === 'ALARM' ? '告警' : kind === 'RECOGNITION' ? '识别' : '检测'
+}
+
+const fieldNames = new Map(
+  Object.entries({
+    vehicleType: '车辆类型',
+    plateText: '车牌号码',
+    plateNumber: '车牌号码',
+    licensePlate: '车牌号码',
+    plateColor: '车牌颜色',
+    color: '颜色',
+    mark: '标识',
+    segments: '分段内容',
+    values: '数值',
+    text: '文字',
+    number: '号码',
+    count: '数量',
+    name: '名称',
+    type: '类型',
+    value: '内容',
+  }),
+)
+const vehicles = new Map(
+  Object.entries({
+    car: '小汽车',
+    truck: '货车',
+    bus: '客车',
+    motorcycle: '摩托车',
+    vehicle: '车辆',
+  }),
+)
+
+// 只把能解释的字段放到摘要，完整场景输出可在排查信息中查看。
+export function resultSummary(output: EventRecordItem['output']) {
+  const fields: { label: string; value: string }[] = []
+  for (const [key, value] of Object.entries(output?.data ?? {})) {
+    const label = fieldNames.get(key) ?? (/[\u3400-\u9fff]/u.test(key) ? key : '')
+    if (!label || value == null || value === '' || typeof value === 'object') continue
+    const text = typeof value === 'boolean' ? (value ? '是' : '否') : String(value)
+    fields.push({ label, value: key === 'vehicleType' ? (vehicles.get(text) ?? text) : text })
+  }
+  return fields
+}
+
 export const IMAGE_STORAGE_STATE = {
   STAGED: 'STAGED',
   VERIFIED: 'VERIFIED',
@@ -75,7 +120,7 @@ export function platformStateLabel(state: string): string {
     case EVENT_PLATFORM_STATE.FAILED:
       return '上报异常'
     default:
-      return state || '—'
+      return '状态待确认'
   }
 }
 
@@ -88,8 +133,11 @@ export function platformStateTone(state: string): 'success' | 'warning' | 'dange
     case EVENT_PLATFORM_STATE.PENDING_EVIDENCE:
     case EVENT_PLATFORM_STATE.PENDING_SEND:
       return 'warning'
-    default:
+    case EVENT_PLATFORM_STATE.CONFLICT:
+    case EVENT_PLATFORM_STATE.FAILED:
       return 'danger'
+    default:
+      return 'info'
   }
 }
 
@@ -106,6 +154,6 @@ export function imageStateText(img: EventImageMeta | null, enabled: boolean): st
     case IMAGE_STORAGE_STATE.FAILED:
       return '上传失败'
     default:
-      return img.storageState
+      return '状态待确认'
   }
 }

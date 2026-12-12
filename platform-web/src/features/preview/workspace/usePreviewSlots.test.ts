@@ -527,6 +527,23 @@ describe('preview slot lifetime and first frame', () => {
         })
     },
   )
+  it('sends one request per manual reconnect after a capacity denial without a lease', async () => {
+    const preview = usePreviewSlots()
+    const create = vi.mocked(createPreviewPlayer).getMockImplementation()!
+    vi.mocked(createPreviewPlayer).mockImplementation((events) => {
+      const player = create(events)
+      vi.mocked(player.connect).mockRejectedValue(
+        new ApiRequestError('PREVIEW_CAPACITY', '容量已满'),
+      )
+      return player
+    })
+    await preview.assign(0, channel('1'), 'MAIN')
+    expect(preview.slots[0]).toMatchObject({ state: 'ERROR', lease: null })
+    expect(players).toHaveLength(1)
+    await preview.play(0)
+    expect(players).toHaveLength(2)
+    expect(preview.slots[0]!.state).toBe('ERROR')
+  })
   it('clears a hidden tile while its viewer awaits backend cleanup', async () => {
     const preview = usePreviewSlots()
     await preview.assign(63, channel('64'), 'MAIN')

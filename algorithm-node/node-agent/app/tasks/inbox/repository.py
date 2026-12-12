@@ -24,6 +24,10 @@ def _redact_obj(value: Any) -> Any:
     return value
 
 
+def _label(*values: object) -> str:
+    return next((v.strip() for v in values if isinstance(v, str) and v.strip()), "")
+
+
 def _format_iso_tz(value: str | None, log_timezone: str) -> str | None:
     if not value:
         return None
@@ -107,24 +111,21 @@ class TaskInbox:
         except DatabaseError:
             return []
 
+    def reserved_assignments(self) -> set[str]:
+        with db_session():
+            configs = list(TaskConfig.objects.values_list("assignment_id", "version"))
+            if not configs:
+                return set()
+            failed_keys = set(
+                TaskRun.objects.filter(actual_state=RunState.FAILED).values_list(
+                    "assignment_id", "version"
+                )
+            )
+            return {aid for aid, ver in configs if (aid, ver) not in failed_keys}
+
     def count_configs(self) -> int:
         try:
-            with db_session():
-                configs = list(TaskConfig.objects.values_list("assignment_id", "version"))
-                if not configs:
-                    return 0
-                failed_keys = set(
-                    TaskRun.objects.filter(actual_state="FAILED").values_list(
-                        "assignment_id", "version"
-                    )
-                )
-                return len(
-                    {
-                        str(assignment_id)
-                        for assignment_id, version in configs
-                        if (assignment_id, version) not in failed_keys
-                    }
-                )
+            return len(self.reserved_assignments())
         except DatabaseError:
             return 0
 
@@ -153,10 +154,12 @@ class TaskInbox:
             except ValueError:
                 parsed = {"raw": raw_text}
             safe_spec = _redact_obj(parsed)
+            task_name = task_id
             scenario = "—"
             preview_mode = "OFF"
             preview_raw_enabled = False
             if isinstance(safe_spec, dict):
+                task_name = _label(safe_spec.get("taskName"), task_id)
                 raw_runtime = safe_spec.get("runtime")
                 raw_preview = raw_runtime.get("preview") if isinstance(raw_runtime, dict) else None
                 if isinstance(raw_preview, dict):
@@ -166,12 +169,12 @@ class TaskInbox:
                     preview_raw_enabled = bool(raw_preview.get("rawEnabled", False))
                 scenarios = safe_spec.get("scenarios")
                 if isinstance(scenarios, list) and scenarios:
-                    codes = [
-                        str(s.get("scenarioCode") or s.get("scenario") or "")
+                    labels = [
+                        _label(s.get("scenarioName"), s.get("scenarioCode"), s.get("scenario"))
                         for s in scenarios
                         if isinstance(s, dict)
                     ]
-                    joined = ", ".join(c for c in codes if c)
+                    joined = "、".join(label for label in labels if label)
                     if joined:
                         scenario = joined
                 if scenario == "—":
@@ -184,6 +187,7 @@ class TaskInbox:
                     "assignmentId": assignment_id,
                     "version": version,
                     "taskId": task_id,
+                    "taskName": task_name,
                     "instance": instance,
                     "digest": digest_str,
                     "digestShort": digest_str[:12],

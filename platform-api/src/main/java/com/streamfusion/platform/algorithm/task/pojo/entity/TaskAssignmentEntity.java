@@ -14,4 +14,5 @@ public record TaskAssignmentEntity(
         String reason,
         LocalDateTime accepted,
         LocalDateTime started,
-        LocalDateTime lease) {}
+        LocalDateTime lease,
+        LocalDateTime videoRevokedAt) {}

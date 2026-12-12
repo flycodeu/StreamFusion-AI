@@ -6,6 +6,7 @@ import BlockingJobAction from "../../jobs/BlockingJobAction.vue";
 import ErrorHelpLink from "../../diagnostics/ErrorHelpLink.vue";
 import OfficialInstallationDetails from "../../service-installation/materials/OfficialInstallationDetails.vue";
 import { hostTime, type Host } from "../../hosts/hosts";
+import { metricBytes } from "../../hosts/hostMetrics";
 import { request } from "../../../lib/http/api";
 import SoftwareIcon from "../catalog/SoftwareIcon.vue";
 import ServiceNetworkFields from "../../service-installation/ServiceNetworkFields.vue";
@@ -16,7 +17,7 @@ import RuntimePolicyFields from "../runtime/RuntimePolicyFields.vue";
 import JenkinsUnlockPassword from "../jenkins/JenkinsUnlockPassword.vue";
 import SoftwareLogViewer from "../logs/SoftwareLogViewer.vue";
 import { canCopyJenkinsUnlockPassword } from "../jenkins/jenkinsUnlock";
-import { softwareJobPhaseLabel } from "../../jobs/jobPresentation";
+import { installTransferPresentation, softwareJobPhaseLabel } from "../../jobs/jobPresentation";
 import { softwareJobErrorMessages } from "../software";
 import { installationWebAccess, isPresetJenkins, softwareWebAccess } from "../actions/webAccess";
 import {
@@ -258,6 +259,7 @@ const {
   preflight,
   submit,
   jobAction,
+  now,
   canRetryInstallation,
   retryInstallation,
   clearError,
@@ -267,6 +269,11 @@ const {
   () => emit("close"),
   (receipt) => emit("submitted", receipt),
 );
+const installTransfer = computed(() => {
+  const sample = job.value?.installTransfer;
+  if (job.value?.status !== "RUNNING" || !sample || sample.totalBytes <= 0) return undefined;
+  return { ...sample, ...installTransferPresentation(sample, now.value) };
+});
 const retryRecipe = computed(() => [...variants.value, ...nativeOfficial.value].find(item => item.key === recipe.value?.key && item.version === recipe.value?.version));
 async function retryFailedInstallation() {
   if (!retryRecipe.value || !configuration.value || !canRetryInstallation.value) return;
@@ -872,8 +879,16 @@ async function uploadInstallationPackage() {
                   : "安装正在执行"
           }}</strong
           ><span>{{
-            softwareJobPhaseLabel(job?.phase)
+            job?.phaseName || softwareJobPhaseLabel(job?.phase)
           }}</span>
+        </div>
+        <div v-if="installTransfer" class="install-transfer">
+          <div class="install-transfer-summary">
+            <span>已接收 {{ metricBytes(installTransfer.receivedBytes) }} / {{ metricBytes(installTransfer.totalBytes) }}</span>
+            <strong>{{ installTransfer.percentage.toFixed(1) }}%</strong>
+          </div>
+          <progress :value="installTransfer.receivedBytes" :max="installTransfer.totalBytes" aria-label="安装材料传输进度" />
+          <p v-if="installTransfer.message" class="install-note" role="status">{{ installTransfer.message }}</p>
         </div>
         <p v-if="job?.status === 'FAILED' && softwareJobErrorMessages[job.errorCode]" class="install-note">
           {{ softwareJobErrorMessages[job.errorCode] }}
@@ -1072,6 +1087,10 @@ async function uploadInstallationPackage() {
 }
 .job-result { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; padding: 16px 18px; border-radius: 6px; }
 .job-result strong { font-size: 15px; }
+.install-transfer { display: grid; gap: 8px; min-width: 0; }
+.install-transfer-summary { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; font-variant-numeric: tabular-nums; }
+.install-transfer progress { width: 100%; height: 10px; accent-color: var(--primary, #2563eb); }
+.install-transfer .install-note { margin: 0; }
 
 .inline-preparation { display: grid; gap: 16px; min-width: 0; }
 @media (max-width: 850px) {

@@ -490,6 +490,35 @@ class CameraAccessAdapterTest {
     }
 
     @Test
+    void platformTreatsNullListAsEmptyOnlyWhenTotalIsZero() {
+        var regionReply =
+                new AtomicReference<>("{\"code\":\"0\",\"data\":{\"total\":0,\"list\":null}}");
+        var cameraReply =
+                new AtomicReference<>("{\"code\":\"0\",\"data\":{\"total\":0,\"list\":null}}");
+        server.createContext(
+                "/artemis/api/irds/v2/region/nodesByParams",
+                exchange -> reply(exchange, 200, regionReply.get()));
+        server.createContext(
+                "/artemis/api/resource/v2/camera/search",
+                exchange -> reply(exchange, 200, cameraReply.get()));
+        var api = new HikPlatformApi(transport, json);
+        var adapter = new HikPlatformCameraAccessAdapter(transport, json, api);
+        var regions = adapter.regions(context, "leaf-A", 1, 100);
+        assertThat(regions.items()).isEmpty();
+        assertThat(regions.total()).isZero();
+        var catalog = adapter.discover(context);
+        assertThat(catalog.channels()).isEmpty();
+        assertThat(catalog.page().total()).isZero();
+        assertThat(catalog.page().hasMore()).isFalse();
+
+        regionReply.set("{\"code\":\"0\",\"data\":{\"total\":1,\"list\":null}}");
+        cameraReply.set("{\"code\":\"0\",\"data\":{\"total\":1,\"list\":null}}");
+        assertThatThrownBy(() -> adapter.regions(context, "leaf-A", 1, 100))
+                .hasMessage("INVALID_PROTOCOL_RESPONSE");
+        assertThatThrownBy(() -> adapter.discover(context)).hasMessage("INVALID_PROTOCOL_RESPONSE");
+    }
+
+    @Test
     void platformOnlineBatchIsOneRequestAndSeparatesMissingUnknownAndDuplicateFacts() {
         var bodies = new ArrayList<com.fasterxml.jackson.databind.JsonNode>();
         server.createContext(

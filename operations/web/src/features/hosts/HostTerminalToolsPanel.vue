@@ -172,7 +172,7 @@ onUnmounted(() => { closed = true; readSignal.abort(); clearTimeout(timer); pass
         </div>
       </div>
       <TerminalCommandEntry label="在主机手动修复" command="sudo bash ./install-sf-docker.sh" note="将下载的脚本放到目标服务器，在所在目录执行。" />
-      <TerminalCommandEntry label="查看本机容器" command="sf-docker list" note="用有本机 Docker 访问权限的账号列出容器和镜像。用 sf-docker ports 容器名 查看发布端口。" />
+      <TerminalCommandEntry label="查看本机容器" command="sudo docker ps -a" note="使用允许执行 sudo 的主机账号。可以用 sudo docker port 容器短 ID 查看发布端口。" />
       <TerminalCommandEntry label="查看终端命令用法" command="sf-docker --help" note="列出数据库连接、日志、容器内执行命令，以及使用 Java、Maven、Python 和自定义镜像的示例。" />
     </template>
     <div v-if="error" class="terminal-error">

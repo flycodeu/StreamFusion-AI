@@ -23,18 +23,14 @@ const route = useRoute()
 const activePath = computed(() => route.path)
 const runtimeHealthy = computed(() => sessionState.node.runtimeHealthy)
 const runtimeStatusText = computed(() => {
-  if (runtimeHealthy.value === true) return 'Runtime 在线'
-  if (runtimeHealthy.value === false) return 'Runtime 未连接'
-  return 'Runtime 待检'
+  if (runtimeHealthy.value === true) return '检测服务在线'
+  if (runtimeHealthy.value === false) return '检测服务未连接'
+  return '检测服务待检'
 })
 </script>
 
 <template>
-  <aside
-    class="node-sidebar"
-    :class="{ 'is-collapsed': collapsed }"
-    aria-label="节点主导航"
-  >
+  <aside class="node-sidebar" :class="{ 'is-collapsed': collapsed }" aria-label="节点主导航">
     <RouterLink class="sidebar-brand" to="/" aria-label="StreamFusion 节点控制台首页">
       <img :src="brandLogo" alt="" width="30" height="30" />
       <div class="brand-text">
@@ -67,7 +63,7 @@ const runtimeStatusText = computed(() => {
           </ElMenuItem>
           <ElMenuItem index="/events">
             <ElIcon><Bell /></ElIcon>
-            <span>告警记录</span>
+            <span>检测记录</span>
           </ElMenuItem>
           <ElMenuItem index="/registry">
             <ElIcon><Link /></ElIcon>
@@ -104,20 +100,9 @@ const runtimeStatusText = computed(() => {
       <div class="runtime-pill">
         <span
           class="sf-dot"
-          :class="
-            runtimeHealthy === true
-              ? 'is-ok'
-              : runtimeHealthy === false
-                ? 'is-warn'
-                : ''
-          "
+          :class="runtimeHealthy === true ? 'is-ok' : runtimeHealthy === false ? 'is-warn' : ''"
         />
         <span class="runtime-pill__text">{{ runtimeStatusText }}</span>
-      </div>
-      <div class="port-hint sf-mono">
-        Agent :{{ sessionState.node.agentPort ?? 8100 }} · Runtime :{{
-          sessionState.node.runtimePort ?? 8101
-        }}
       </div>
     </div>
   </aside>
@@ -234,11 +219,6 @@ const runtimeStatusText = computed(() => {
   font-size: 12px;
   font-weight: 600;
   color: var(--sf-text-primary);
-}
-
-.port-hint {
-  font-size: 11px;
-  color: var(--sf-text-secondary);
 }
 
 @media (max-width: 768px) {

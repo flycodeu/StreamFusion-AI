@@ -8,6 +8,7 @@ from app.platform.task_sync.models import Assignment, TaskSettings
 from app.platform.transport.client import PlatformClient, ResponseTooLarge
 from app.resources.admission import extract_resources, max_single_gpu_free_vram_mib
 from app.resources.instance import sampler
+from app.tasks.capacity import admission_lock, node_limit, occupied_assignments
 from app.tasks.history import HistoryConflict
 from app.tasks.inbox.repository import TaskInbox
 from app.tasks.runs.repository import RunRepository
@@ -52,10 +53,17 @@ def _check_capacity(
     # In-place version updates of an already-admitted assignment must not self-reject on capacity.
     if assignment_id is not None and inbox.has_assignment(assignment_id):
         return None
-    max_tasks = getattr(settings, "max_tasks", None)
-    if _is_int(max_tasks) and inbox.count_configs() >= max_tasks:
-        return "CAPACITY_EXCEEDED"
     sample = sampler.latest_snapshot()
+    # Use the latest static Runtime ceiling only. Reserved seats are more recent than the
+    # snapshot, particularly while a local task is waiting for its start response.
+    inference = sample.get("inference")
+    runtime_max = inference.get("maxTasks") if isinstance(inference, dict) else None
+    agent_max = getattr(settings, "max_tasks", None)
+    max_tasks = node_limit(
+        agent_max if _is_int(agent_max) else None, runtime_max if _is_int(runtime_max) else None
+    )
+    if max_tasks is not None and len(occupied_assignments()) >= max_tasks:
+        return "CAPACITY_EXCEEDED"
     resources = extract_resources(sample)
     if not resources:
         return None
@@ -122,19 +130,20 @@ def receive_assignment(
             effective_scenarios = client.settings.scenarios if scenarios is None else scenarios
             reason = _check_spec(raw, item, effective_scenarios)
             if reason is None:
-                reason = _check_capacity(client.settings, inbox, item.assignmentId)
-            if reason is None:
-                try:
-                    inbox.store(
-                        item.assignmentId,
-                        item.taskVersion,
-                        item.taskId,
-                        client.instance,
-                        item.sha256,
-                        raw,
-                    )
-                except HistoryConflict:
-                    reason = "INVALID_SPEC"
+                with admission_lock:
+                    reason = _check_capacity(client.settings, inbox, item.assignmentId)
+                    if reason is None:
+                        try:
+                            inbox.store(
+                                item.assignmentId,
+                                item.taskVersion,
+                                item.taskId,
+                                client.instance,
+                                item.sha256,
+                                raw,
+                            )
+                        except HistoryConflict:
+                            reason = "INVALID_SPEC"
     elif stored != item.sha256:
         reason = "INVALID_SPEC"
 

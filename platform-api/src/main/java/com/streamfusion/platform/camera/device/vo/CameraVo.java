@@ -20,6 +20,7 @@ public record CameraVo(
         @Schema(description = "该通道关联设备的最小观测摘要", nullable = true) DeviceSummary deviceSummary,
         @Schema(description = "生命周期：PENDING_ASSIGNMENT/ENABLED/DISABLED") String lifecycle,
         @Schema(description = "明确选定的默认码流ID，无默认时省略", nullable = true) String defaultPreviewProfileId,
+        @Schema(description = "允许采集告警录像") boolean recordingAllowed,
         @Schema(description = "相机资料编辑版本") String version,
         @Schema(description = "创建时间，UTC") Instant createdAt,
         @Schema(description = "本地编辑更新时间，UTC") Instant updatedAt,

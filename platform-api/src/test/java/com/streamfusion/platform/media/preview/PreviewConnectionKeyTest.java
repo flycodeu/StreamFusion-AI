@@ -42,12 +42,14 @@ class PreviewConnectionKeyTest {
     private final CameraEndpointEntity endpoint = new CameraEndpointEntity();
     private final CameraLocatorEntity locator = new CameraLocatorEntity();
     private final CameraCredentialEntity credential = new CameraCredentialEntity();
+    private final CameraProperties properties = new CameraProperties();
     private CameraCryptoService crypto;
+    private CameraStreamLocator streams;
     private PreviewLocatorService service;
 
     @BeforeEach
     void setup() {
-        var properties = new CameraProperties();
+        properties.setNetworkPolicies(Map.of("LAN", new CameraProperties.NetworkPolicy()));
         properties.setActiveKeyId("testkey");
         properties.setKeys(Map.of("testkey", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="));
         crypto = new CameraCryptoService(properties, new ObjectMapper().findAndRegisterModules());
@@ -55,6 +57,7 @@ class PreviewConnectionKeyTest {
         profile.setSourceId(30L);
         profile.setChannelId(10L);
         profile.setVersion(0L);
+        profile.setEnabled(true);
         source.setId(30L);
         source.setEnabled(true);
         source.setVersion(0L);
@@ -90,17 +93,16 @@ class PreviewConnectionKeyTest {
         when(adapter.type()).thenReturn("RTSP");
         when(adapter.acceptsEndpoint("RTSP")).thenReturn(true);
         when(adapter.forwardSourceCredentials()).thenReturn(true);
-        service =
-                new PreviewLocatorService(
-                        new CameraStreamLocator(
-                                locators,
-                                sources,
-                                endpoints,
-                                credentials,
-                                crypto,
-                                new StreamLocatorAdapterRegistry(List.of(adapter))),
-                        rules,
-                        null);
+        streams =
+                new CameraStreamLocator(
+                        locators,
+                        sources,
+                        endpoints,
+                        credentials,
+                        crypto,
+                        properties,
+                        new StreamLocatorAdapterRegistry(List.of(adapter)));
+        service = new PreviewLocatorService(streams, rules, null);
         // Adapter type registration is construction only, not connection-key work.
         clearInvocations(adapter);
     }
@@ -127,6 +129,19 @@ class PreviewConnectionKeyTest {
         verify(sources, times(2)).selectById(30L);
         verify(endpoints, times(2)).selectOne(any());
         verify(credentials, times(2)).selectById(40L);
+    }
+
+    @Test
+    void dispatchChecksMediaCredentialForwardingWithoutOpeningTheStream() {
+        var stream = profile.streamProfile();
+        var info = streams.connectionInfo(stream);
+        assertThat(info.fingerprint()).isEqualTo(service.connectionKey(stream));
+        assertThat(info.forwardsCredentials()).isTrue();
+        when(adapter.forwardSourceCredentials()).thenReturn(false);
+        assertThat(streams.connectionInfo(stream).forwardsCredentials()).isFalse();
+        when(adapter.forwardSourceCredentials()).thenReturn(true);
+        endpoint.setCredentialId(null);
+        assertThat(streams.connectionInfo(stream).forwardsCredentials()).isFalse();
     }
 
     @Test
@@ -186,19 +201,88 @@ class PreviewConnectionKeyTest {
                                         "/replacement-path",
                                         "rawQuery",
                                         "")));
-        assertChanges(() -> locator.setConfigCiphertext(new byte[] {4, 5, 6}));
+        locator.setConfigCiphertext(new byte[] {4, 5, 6});
+        assertThatThrownBy(() -> service.connectionKey(profile.streamProfile()))
+                .hasMessage("LOCATOR_DECRYPT_FAILED");
     }
 
     @Test
-    void sourceAndProfileRevisionsAndNetworkConfigurationInvalidateTheKey() {
-        assertChanges(() -> source.setVersion(1L));
-        assertChanges(() -> profile.setVersion(1L));
+    void editingMetadataDoesNotChangeHowTheStreamIsOpened() {
+        var before = service.connectionKey(profile.streamProfile());
+        source.setVersion(1L);
+        source.setRemark("changed");
+        source.setName("changed");
+        profile.setVersion(1L);
+        profile.setLabel("changed");
+        var updated = LocalDateTime.now();
+        endpoint.setUpdatedAt(updated);
+        locator.setUpdatedAt(updated);
+        credential.setUpdatedAt(updated);
+        setLocatorSecret("/private-camera-path");
+        assertThat(service.connectionKey(profile.streamProfile())).isEqualTo(before);
+    }
+
+    @Test
+    void sourceAddressDoesNotOverrideAFixedRtspDestination() {
+        var rtsp = new com.streamfusion.platform.camera.driver.rtsp.RtspStreamLocatorAdapter();
+        var direct =
+                new CameraStreamLocator(
+                        locators,
+                        sources,
+                        endpoints,
+                        credentials,
+                        crypto,
+                        properties,
+                        new StreamLocatorAdapterRegistry(List.of(rtsp)));
+        com.streamfusion.platform.camera.locator.CameraLocatorConfiguration.write(
+                crypto,
+                locator,
+                Map.of(
+                        "hostMode",
+                        "EXPLICIT",
+                        "host",
+                        "fixed.invalid",
+                        "port",
+                        8554,
+                        "fixedEndpoint",
+                        true,
+                        "transport",
+                        "TCP",
+                        "encodedPath",
+                        "/path",
+                        "rawQuery",
+                        ""));
+        var before = direct.connectionKey(profile.streamProfile());
+        endpoint.setHost("new.invalid");
+        endpoint.setPort(9000);
+        assertThat(direct.connectionKey(profile.streamProfile())).isEqualTo(before);
+        setCredentialSecret("rotated");
+        assertThat(direct.connectionKey(profile.streamProfile())).isNotEqualTo(before);
+    }
+
+    @Test
+    void destinationRulesMatterEvenIfThePolicyKeyStaysTheSame() {
+        var policy = properties.getNetworkPolicies().get("LAN");
+        assertChanges(() -> policy.setCidrs(List.of("10.0.0.0/8")));
+        assertChanges(() -> policy.setHosts(List.of("camera.invalid", "second.invalid")));
+        var before = service.connectionKey(profile.streamProfile());
+        policy.setName("renamed");
+        policy.setHosts(List.of("second.invalid", "camera.invalid"));
+        assertThat(service.connectionKey(profile.streamProfile())).isEqualTo(before);
+    }
+
+    @Test
+    void networkConfigurationChangesInvalidateTheKey() {
         assertChanges(() -> source.setNetworkPolicyKey("OTHER_LAN"));
         assertChanges(() -> source.setRtspPort(8554));
     }
 
     @Test
     void disabledOrMissingSourceNeverGetsAReusableKey() {
+        profile.setEnabled(false);
+        assertThatThrownBy(() -> service.connectionKey(profile.streamProfile()))
+                .hasMessage("PROFILE_DISABLED");
+        profile.setEnabled(true);
         source.setEnabled(false);
         assertThatThrownBy(() -> service.connectionKey(profile.streamProfile()))
                 .isInstanceOf(PreviewFailure.class)

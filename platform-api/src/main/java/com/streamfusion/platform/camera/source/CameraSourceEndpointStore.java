@@ -101,6 +101,9 @@ class CameraSourceEndpointStore {
         String username = CameraSourceRules.secret(command.username(), oldUsername, 128, false);
         String password = CameraSourceRules.secret(command.password(), oldPassword, 512, false);
         boolean fresh = current == null;
+        if (!fresh
+                && "KEEP".equals(command.username().action())
+                && "KEEP".equals(command.password().action())) return current;
         if (fresh) {
             current = new CameraCredentialEntity();
             current.setId(ids.nextId(current).longValue());

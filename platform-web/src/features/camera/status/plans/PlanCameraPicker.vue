@@ -369,7 +369,7 @@ onScopeDispose(() => {
           <span class="tree-heading">分组 / 相机名称</span>
           <div class="tree-meta">
             <span class="address-heading">IP / 主机地址</span>
-            <span class="status-heading">当前状态</span>
+            <span class="status-heading">最近检查</span>
           </div>
         </div>
         <div
@@ -381,7 +381,10 @@ onScopeDispose(() => {
             v-if="groupError || searchPage.error || loadError || selectionNotice"
             class="tree-feedback"
           >
-            <RequestError :error="groupError || searchPage.error || loadError" />
+            <RequestError
+              :error="groupError || searchPage.error || loadError"
+              action="加载巡检相机"
+            />
             <ElButton v-if="groupError" link :disabled="locked" @click="emit('reloadGroups')"
               >重新加载分组</ElButton
             >
@@ -390,6 +393,7 @@ onScopeDispose(() => {
             </p>
           </div>
           <ElTree
+            v-if="nodes.length || !(groupError || searchPage.error || loadError)"
             ref="tree"
             class="picker-tree"
             :data="nodes"

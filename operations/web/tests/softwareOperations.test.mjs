@@ -35,6 +35,18 @@ test("operator labels hide protocol codes without claiming unknown work succeede
   assert.equal(software.softwareObservationMessage("SERVICE_INSTALLED", "SSH_TIMEOUT"), "检查未完成，请查看诊断信息");
   assert.equal(software.softwareVersionLabel({ versionSource: "TEMPLATE", versionStatus: "DECLARED" }, "DOCKER"), "配置版本");
 });
+test("installation progress distinguishes bytes received from stale and idle observations", () => {
+  const now = Date.parse("2026-12-11T04:00:00Z");
+  const sample = { receivedBytes: 82575360, totalBytes: 238305280,
+    observedAt: "2026-12-11T04:00:00Z", lastChangeAt: "2026-12-11T03:59:58Z" };
+  assert.deepEqual(jobPresentation.installTransferPresentation(sample, now), { percentage: 34.6, message: "" });
+  assert.match(jobPresentation.installTransferPresentation(sample, now + 16000).message, /最后一次观测/);
+  assert.match(jobPresentation.installTransferPresentation({ ...sample, lastChangeAt: "2026-12-11T03:59:29Z" }, now).message, /30 秒未变化/);
+  assert.equal(jobPresentation.installTransferPresentation({ ...sample, receivedBytes: sample.totalBytes - 1 }, now).percentage, 99.9);
+  const complete = jobPresentation.installTransferPresentation({ ...sample, receivedBytes: sample.totalBytes }, now);
+  assert.equal(complete.percentage, 100);
+  assert.match(complete.message, /校验材料/);
+});
 test("registered software summaries distinguish image evidence from program versions", () => {
   const digest = "sha256:" + "a".repeat(64);
   for (const observation of [
@@ -60,6 +72,7 @@ const uninstallScript = uninstallComponent.split('<script setup lang="ts">')[1].
 const catalogComponent = await readFile(new URL("../src/features/software/catalog/SoftwareRecipes.vue", import.meta.url), "utf8");
 const catalogScript = catalogComponent.split('<script setup lang="ts">')[1].split("</script>")[0];
 const managementScript = (await readFile(new URL("../src/features/workspace/SoftwareManagement.vue", import.meta.url), "utf8")).split('<script setup lang="ts">')[1].split("</script>")[0];
+const detailScript = (await readFile(new URL("../src/features/software/instances/SoftwareDetailsDialog.vue", import.meta.url), "utf8")).split('<script setup lang="ts">')[1].split("</script>")[0];
 const installComponent = await readFile(new URL("../src/features/software/install/ServiceInstallDialog.vue", import.meta.url), "utf8");
 const installScript = installComponent.split('<script setup lang="ts">')[1].split("</script>")[0];
 const recipe = {
@@ -84,6 +97,29 @@ test("installation defaults distinguish a missing engine from unavailable or sta
   assert.equal(installation.defaultInstallationRuntime([{ ...service, runtimeModes: ["DOCKER"] }], host("UNAVAILABLE", "DOCKER_NOT_INSTALLED")), "DOCKER");
 });
 async function flush() { for (let i = 0; i < 10; i++) { await Promise.resolve(); await vue.nextTick(); } }
+test("software drawer retains the selected tab on snapshot refresh and resets on a different instance", async (t) => {
+  const props = vue.reactive({ detail: { id: "mysql", actualState: "RUNNING" }, initialTab: "overview" });
+  const tabSetup = detailScript.slice(detailScript.indexOf("const detailTab ="), detailScript.indexOf("const configurationBlocked ="));
+  const setup = new Function("props", "ref", "computed", "watch", compile(tabSetup + "\nreturn detailTab;"));
+  const scope = vue.effectScope();
+  t.after(() => scope.stop());
+  const tab = scope.run(() => setup(props, vue.ref, vue.computed, vue.watch));
+
+  tab.value = "login-account";
+  props.detail = { id: "mysql", actualState: "STOPPED" };
+  await vue.nextTick();
+  assert.equal(tab.value, "login-account");
+
+  props.detail = { id: "maven", actualState: "RUNNING" };
+  props.initialTab = "maven-config";
+  await vue.nextTick();
+  assert.equal(tab.value, "maven-config");
+
+  props.detail = { id: "redis", actualState: "RUNNING" };
+  props.initialTab = "overview";
+  await vue.nextTick();
+  assert.equal(tab.value, "overview");
+});
 function executionTimer() {
   let callback;
   const document = { hidden: false };

@@ -25,13 +25,14 @@ describe('diagnostic and audit labels', () => {
       reasonCode: 'RTSP_TIMEOUT',
     })
     expect(eventResult(check)).toBe('检查异常')
-    expect(eventReason(check)).toBe('RTSP 检查超时')
+    expect(eventReason(check)).toBe('连接相机超时，请稍后重新检查')
+    expect(check.reasonCode).toBe('RTSP_TIMEOUT')
     expect(check.planId).toBe('9223372036854775806')
     expect(eventResult({ ...check, state: 'QUEUED', result: null })).toBe('等待执行')
   })
   it('explains plan conflicts and keeps technical codes outside ordinary labels', () => {
     expect(eventReason(parseEvent({ ...base, reasonCode: 'PLAN_PROFILE_MISSING' }))).toBe(
-      '部分设备缺少代表码流',
+      '部分设备没有可检查的视频',
     )
     expect(eventReason(parseEvent({ ...base, errorCode: 'CONFLICT' }))).toBe('操作与当前状态冲突')
     expect(eventReason(parseEvent({ ...base, reasonCode: 'PLAN_TARGET_NOT_CHECKABLE' }))).toBe(

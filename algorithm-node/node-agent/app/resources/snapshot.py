@@ -10,6 +10,7 @@ from app.resources import collector, gpu
 from app.resources.metrics import now
 from app.supervision.health import read_runtime_health
 from app.supervision.runtime_client import RuntimeClient, RuntimeUnavailable
+from app.tasks.capacity import node_capacity
 
 
 class SnapshotCollector:
@@ -61,6 +62,7 @@ class SnapshotCollector:
             "onnxruntimeVersion": None,
             "runningTasks": None,
             "maxTasks": None,
+            "availableSlots": None,
         }
         if runtime_ok:
             try:
@@ -79,8 +81,7 @@ class SnapshotCollector:
                     )
                 if isinstance(caps.get("runningTasks"), int):
                     inference_info["runningTasks"] = caps["runningTasks"]
-                if isinstance(caps.get("maxTasks"), int):
-                    inference_info["maxTasks"] = caps["maxTasks"]
+                inference_info.update(node_capacity(caps, self.config.max_tasks))
             except RuntimeUnavailable:
                 pass
 

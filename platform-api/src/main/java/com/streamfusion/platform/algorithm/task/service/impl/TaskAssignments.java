@@ -1,19 +1,21 @@
 package com.streamfusion.platform.algorithm.task.service.impl;
 
 import com.baomidou.mybatisplus.core.toolkit.IdWorker;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.streamfusion.platform.algorithm.task.mapper.AlgorithmTaskMapper;
 import com.streamfusion.platform.algorithm.task.mapper.TaskAssignmentMapper;
 import com.streamfusion.platform.algorithm.task.mapper.TaskVersionMapper;
 import com.streamfusion.platform.algorithm.task.pojo.entity.AlgorithmTaskEntity;
 import com.streamfusion.platform.algorithm.task.pojo.vo.TaskNodeOptionVo;
+import com.streamfusion.platform.camera.device.service.CameraRecordingRevoked;
 import com.streamfusion.platform.common.util.PlatformTime;
 import java.time.Clock;
 import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
 import lombok.RequiredArgsConstructor;
+import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
@@ -51,7 +53,13 @@ public class TaskAssignments {
             taskMapper.waitForNode(task.getId(), "SCENARIO_DISABLED");
             return;
         }
-        if (sources.current(config.path("camera")) == null) {
+        if (!sources.lockRecordingIfNeeded(config)) {
+            revoke(task.getId());
+            taskMapper.waitForNode(task.getId(), "RECORDING_NOT_AUTHORIZED");
+            return;
+        }
+        var source = sources.current(config.path("camera"));
+        if (source == null) {
             revoke(task.getId());
             taskMapper.waitForNode(task.getId(), "SOURCE_UNAVAILABLE");
             return;
@@ -74,7 +82,7 @@ public class TaskAssignments {
         var selected =
                 selectLockedCandidate(
                         target,
-                        requirements(expanded),
+                        requirements(expanded, source),
                         task.getId(),
                         reuseNodeId,
                         previous,
@@ -84,7 +92,7 @@ public class TaskAssignments {
             selected =
                     selectLockedCandidate(
                             target,
-                            requirements(config),
+                            requirements(config, source),
                             task.getId(),
                             reuseNodeId,
                             previous,
@@ -121,7 +129,7 @@ public class TaskAssignments {
 
     private Optional<NodeDirectory.Member> selectLockedCandidate(
             String target,
-            Map<String, String> needed,
+            NodeDirectory.Requirements needed,
             long taskId,
             String reuseNodeId,
             TaskAssignmentMapper.LatestAssignment previous,
@@ -143,12 +151,33 @@ public class TaskAssignments {
         return Optional.empty();
     }
 
-    private static Map<String, String> requirements(ObjectNode config) {
+    private static NodeDirectory.Requirements requirements(
+            ObjectNode config, TaskSourceConnection.Source source) {
         var required = new HashMap<String, String>();
         for (var scene : config.withArray("scenarios"))
             required.put(
                     scene.path("scenarioCode").asText(), scene.path("parameterRevision").asText());
-        return required;
+        return new NodeDirectory.Requirements(
+                required,
+                source.forwardsCredentials(),
+                TaskSourceConnection.requestsRecording(config));
+    }
+
+    // Called in the channel write transaction. Do not take task or node locks here.
+    @EventListener
+    public void revokeRecording(CameraRecordingRevoked event) {
+        long id = 0, version = 0;
+        while (true) {
+            var rows =
+                    assignmentMapper.recordingCandidates(event.cameraId(), event.at(), id, version);
+            if (rows.isEmpty()) return;
+            for (var row : rows) {
+                if (TaskSourceConnection.requestsRecording(docs.read(row.spec(), JsonNode.class)))
+                    assignmentMapper.revokeRecording(row.id(), row.version(), event.at());
+            }
+            id = rows.getLast().id();
+            version = rows.getLast().version();
+        }
     }
 
     void revoke(long task) {

@@ -13,6 +13,7 @@ import {
   ElMessageBox,
   ElOption,
   ElSelect,
+  ElSwitch,
   ElTable,
   ElTableColumn,
   ElTabs,
@@ -48,13 +49,28 @@ const connectionEditor = ref(false),
 const childOpen = computed(
   () => !!profileEditor.value || connectionEditor.value || !!identifying.value,
 )
-const form = reactive({ name: '', remark: '', defaultPreviewProfileId: null as string | null })
+const form = reactive({
+  name: '',
+  remark: '',
+  recordingAllowed: false,
+  defaultPreviewProfileId: null as string | null,
+})
 const tab = ref('basic')
+const canSetRecording = computed(
+  () =>
+    props.canManage &&
+    !!camera.value?.sourceId &&
+    typeof camera.value.recordingAllowed === 'boolean',
+)
+const recordingChanged = computed(
+  () => canSetRecording.value && form.recordingAllowed !== camera.value?.recordingAllowed,
+)
 const dirty = computed(
   () =>
     !!camera.value &&
     (form.name !== camera.value.name ||
       form.remark !== (camera.value.remark ?? '') ||
+      recordingChanged.value ||
       form.defaultPreviewProfileId !== camera.value.defaultPreviewProfileId),
 )
 let sequence = 0
@@ -64,6 +80,7 @@ function resetDraft() {
   Object.assign(form, {
     name: camera.value.name,
     remark: camera.value.remark ?? '',
+    recordingAllowed: camera.value.recordingAllowed ?? false,
     defaultPreviewProfileId: camera.value.defaultPreviewProfileId,
   })
 }
@@ -94,11 +111,7 @@ async function load() {
     const result = await api.getCamera(props.cameraId)
     if (!active() || current !== sequence) return
     camera.value = result
-    Object.assign(form, {
-      name: result.name,
-      remark: result.remark ?? '',
-      defaultPreviewProfileId: result.defaultPreviewProfileId,
-    })
+    resetDraft()
   } catch (cause) {
     if (active() && current === sequence) error.value = cause
   } finally {
@@ -139,6 +152,7 @@ async function save() {
       version: camera.value.version,
       name: form.name.trim(),
       remark: form.remark.trim() || null,
+      ...(recordingChanged.value ? { recordingAllowed: form.recordingAllowed } : {}),
       ...((form.defaultPreviewProfileId || null) !== camera.value.defaultPreviewProfileId
         ? { defaultPreviewProfileId: form.defaultPreviewProfileId || null }
         : {}),
@@ -245,6 +259,14 @@ onMounted(load)
             <ElFormItem label="备注"
               ><ElInput v-model="form.remark" type="textarea" :rows="2" maxlength="500"
             /></ElFormItem>
+            <ElFormItem v-if="canSetRecording" label="允许告警录像">
+              <div class="recording-setting">
+                <ElSwitch v-model="form.recordingAllowed" aria-label="允许告警录像" />
+                <span
+                  >仅对已配置录像的告警任务生效。关闭后，相关任务在授权更新或租约到期时停止。</span
+                >
+              </div>
+            </ElFormItem>
           </ElForm>
           <dl class="detail-facts">
             <div>
@@ -526,6 +548,15 @@ onMounted(load)
   min-height: 0;
   padding-top: 16px;
 }
+.recording-setting {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--el-text-color-regular);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
 .camera-details-form {
   max-width: none;
 }

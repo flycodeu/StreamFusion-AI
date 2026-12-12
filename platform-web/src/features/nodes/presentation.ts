@@ -1,6 +1,22 @@
-import type { NodeResources, NodeRow } from './api'
+import type { NodeProbeResult, NodeResources, NodeRow } from './api'
 
 export type TagTone = 'success' | 'warning' | 'danger' | 'info' | 'primary'
+
+export function probeFeedback(probe: NodeProbeResult): string {
+  if (probe.reachable) {
+    const latency = probe.latencyMs == null ? '' : `，用时 ${probe.latencyMs} 毫秒`
+    return `连接正常${latency}。`
+  }
+  if (probe.httpStatus === 401 || probe.httpStatus === 403)
+    return '连接被拒绝，请联系管理员核对访问权限。'
+  if (probe.httpStatus != null) return '未能确认节点可用，请核对服务地址或联系管理员。'
+  return '暂时无法连接，请核对地址和端口，或联系管理员检查网络。'
+}
+
+export function lastProbeLabel(node: Pick<NodeRow, 'lastProbeOk'>): string {
+  if (node.lastProbeOk == null) return '尚未检查'
+  return node.lastProbeOk ? '上次连接正常' : '上次检查未通过，请重新测试连接。'
+}
 
 export function formatAddress(node: Pick<NodeRow, 'protocol' | 'host' | 'port'>): string {
   if (!node.host || !node.port) return '待补录'
@@ -21,9 +37,9 @@ export function connectionTone(state: string): 'success' | 'danger' | 'info' {
 }
 
 export function runtimeLabel(state: string | null): string {
-  if (state === 'ONLINE') return 'Runtime 在线'
-  if (state === 'UNAVAILABLE') return 'Runtime 不可达'
-  return 'Runtime 待检'
+  if (state === 'ONLINE') return '检测服务在线'
+  if (state === 'UNAVAILABLE') return '检测服务未连接'
+  return '检测服务待检查'
 }
 
 export function runtimeTone(state: string | null): TagTone {
@@ -129,7 +145,7 @@ export function formatResourceSummary(res: NodeResources | null | undefined): st
 }
 
 export function resourceTooltipText(res: NodeResources | null | undefined): string {
-  if (!res) return '节点尚未上报硬件资源水位'
+  if (!res) return '尚未收到设备资源信息'
   const parts: string[] = []
   if (res.cpuPercent != null) {
     parts.push(`CPU ${res.cpuPercent.toFixed(1)}%${res.cpuCores ? `（${res.cpuCores} 核）` : ''}`)

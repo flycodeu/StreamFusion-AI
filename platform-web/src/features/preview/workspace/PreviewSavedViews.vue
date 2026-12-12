@@ -5,6 +5,7 @@ import { Star } from '@element-plus/icons-vue'
 import { sessionState } from '../../../session/state'
 import {
   MAX_SAVED_VIEWS,
+  SavedViewError,
   readSavedViews,
   savedViewsKey,
   viewName,
@@ -25,7 +26,8 @@ const visible = ref(false),
   renamed = ref<Record<string, string>>({})
 const userId = computed(() => sessionState.me?.user.id)
 function report(cause: unknown) {
-  failure.value = cause instanceof Error ? cause.message : '本地存储不可用，未保存'
+  failure.value =
+    cause instanceof SavedViewError ? cause.message : '无法读写本机收藏，请检查浏览器存储设置'
   note.value = ''
 }
 function reload() {
@@ -54,7 +56,7 @@ function save(change: (existing: SavedView[]) => SavedView[], message: string) {
 function create() {
   save((existing) => {
     if (existing.length >= MAX_SAVED_VIEWS)
-      throw new Error(`最多保存 ${MAX_SAVED_VIEWS} 个收藏视图`)
+      throw new SavedViewError(`最多保存 ${MAX_SAVED_VIEWS} 个收藏视图`)
     return [
       ...existing,
       {
@@ -69,7 +71,8 @@ function create() {
 function update(id: string, rename: boolean) {
   save(
     (existing) => {
-      if (!existing.some((view) => view.id === id)) throw new Error('该收藏已删除，请刷新列表')
+      if (!existing.some((view) => view.id === id))
+        throw new SavedViewError('该收藏已删除，请刷新列表')
       return existing.map((view) =>
         view.id === id
           ? {
@@ -80,7 +83,7 @@ function update(id: string, rename: boolean) {
           : view,
       )
     },
-    rename ? '已重命名' : '已用当前画面明确更新收藏',
+    rename ? '已重命名' : '已用当前画面更新收藏',
   )
 }
 function remove(id: string) {
@@ -136,7 +139,7 @@ onBeforeUnmount(() => globalThis.removeEventListener?.('storage', stored))
           >保存当前</ElButton
         >
       </form>
-      <p v-if="failure" class="saved-error" role="alert">{{ failure }}；现有预览不受影响。</p>
+      <p v-if="failure" class="saved-error" role="alert">{{ failure }}。现有预览不受影响。</p>
       <p v-else-if="note" class="saved-note" role="status">{{ note }}</p>
       <div class="saved-list">
         <article v-for="view in views" :key="view.id">

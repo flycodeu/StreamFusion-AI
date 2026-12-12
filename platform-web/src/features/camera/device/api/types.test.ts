@@ -67,6 +67,12 @@ describe('camera API response boundaries', () => {
     expect(result.deviceSummary).toBeNull()
     expect(result.defaultPreviewProfileId).toBeNull()
   })
+  it('distinguishes recording permission from a missing or malformed flag', () => {
+    expect(parseCamera(camera).recordingAllowed).toBeUndefined()
+    expect(parseCamera({ ...camera, recordingAllowed: false }).recordingAllowed).toBe(false)
+    expect(parseCamera({ ...camera, recordingAllowed: true }).recordingAllowed).toBe(true)
+    expect(() => parseCamera({ ...camera, recordingAllowed: 'true' })).toThrow()
+  })
   it('accepts omitted private fields and unknown observations without fabricating values', () => {
     const result = parseCamera(camera)
     expect(result.cameraId).toBe('9007199254740993')

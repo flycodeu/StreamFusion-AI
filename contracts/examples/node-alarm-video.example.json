@@ -1,0 +1,12 @@
+{
+  "schemaVersion": "1.0",
+  "eventId": "36d44c90-108c-4780-ac91-636a28379ff3",
+  "runId": "8c375142-aa7e-446c-9f42-a302e481ca69",
+  "bindingId": "bind-fire",
+  "evidenceId": "db37c45a-ae41-494a-8a21-0972dbef4d34",
+  "state": "READY",
+  "preMs": 1000,
+  "postMs": 4000,
+  "sizeBytes": 256000,
+  "sha256": "51e894b1c3d9f1266ab39192f14e3681c89df3ba0f869033a0cadf3ba47360d9"
+}

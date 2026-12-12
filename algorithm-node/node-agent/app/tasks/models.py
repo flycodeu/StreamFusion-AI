@@ -7,12 +7,30 @@ from django.db import models
 from app.tasks.local.models import LocalTask
 
 __all__ = [
+    "InferencePolicy",
     "LocalTask",
     "PlatformSource",
     "TaskConfig",
     "TaskHistoryRecord",
     "TaskRun",
 ]
+
+
+class InferencePolicy(models.Model):
+    """One confirmed node policy, plus a durable intent while a reply is outstanding."""
+
+    id = models.PositiveSmallIntegerField(primary_key=True, default=1)
+    version = models.PositiveBigIntegerField(default=0)
+    default_limit = models.PositiveSmallIntegerField(default=5)
+    overrides = models.JSONField(default=dict)
+    protected = models.JSONField(default=dict)
+    pending = models.JSONField(default=dict)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "node_inference_policy"
+        verbose_name = "推理配置"
+        verbose_name_plural = "推理配置"
 
 
 class PlatformSource(models.Model):

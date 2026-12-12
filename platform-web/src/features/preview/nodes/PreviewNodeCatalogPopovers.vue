@@ -72,7 +72,7 @@ function opsZlmStatus(item: OpsZlmInstances['items'][number]): 'linked' | 'occup
     </div>
     <RequestError
       :error="opsError"
-      advice="检查 Platform 与 Ops 的连接及 Ops 中预览实例的部署状态。"
+      advice="暂时无法读取预览实例目录，请检查 Platform 与 Ops 的连接及 Ops 中预览实例的部署状态。"
     />
     <p v-if="opsBusy && !opsInstances" class="connection-empty">正在读取 Ops 实例…</p>
     <p v-else-if="opsInstances?.reasonCode" class="connection-empty">
@@ -180,7 +180,7 @@ function opsZlmStatus(item: OpsZlmInstances['items'][number]): 'linked' | 'occup
     </div>
     <RequestError
       :error="opsZlmError"
-      advice="检查 Platform 与 Ops 的连接，以及 Ops 中 ZLM 实例的发布状态。"
+      advice="暂时无法读取 ZLM 实例目录，请检查 Platform 与 Ops 的连接，以及 Ops 中 ZLM 实例的发布状态。"
     />
     <p v-if="opsZlmBusy && !opsZlmInstances" class="connection-empty">正在读取 Ops 的 ZLM 实例…</p>
     <p v-else-if="opsZlmInstances?.reasonCode" class="connection-empty">

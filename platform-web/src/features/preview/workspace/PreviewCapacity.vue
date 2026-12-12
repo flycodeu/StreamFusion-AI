@@ -6,6 +6,7 @@ import { sessionState } from '../../../session/state'
 import RequestError from '../../../components/feedback/RequestError.vue'
 import { usePreviewCapacity } from './usePreviewCapacity'
 
+defineProps<{ showStats: boolean }>()
 const { capacity, error, loading, paused, refresh } = usePreviewCapacity(
   computed(() => !!sessionState.me),
 )
@@ -13,25 +14,33 @@ const { capacity, error, loading, paused, refresh } = usePreviewCapacity(
 
 <template>
   <div class="preview-capacity" aria-label="全站预览容量">
-    <div class="capacity-line">
+    <RequestError
+      v-if="error"
+      :error="error"
+      action="读取全站观看数量"
+      :advice="paused ? '全站观看数量已暂停更新。' : '暂时无法读取全站观看数量。'"
+      retry-label="刷新"
+      @retry="refresh()"
+    />
+    <div v-else class="capacity-line">
       <template v-if="capacity">
-        <span :title="`本实例容量快照：${capacity.observedAt}；最终以服务端准入为准`"
-          >全站预览 {{ capacity.occupiedSessions }}/{{ capacity.maxSessions }}</span
+        <span title="全站正在使用的观看名额。单路画面另有观看上限。"
+          >全站已用 {{ capacity.occupiedSessions }}/{{ capacity.maxSessions }} 路</span
         >
-        <span v-if="!capacity.transcodesAvailable"
-          >转码待核对<span v-if="capacity.maxTranscodes === 0">（已关闭）</span></span
-        >
-        <span v-else-if="capacity.maxTranscodes === 0"
-          >转码已关闭<span v-if="capacity.occupiedTranscodes"
-            >（登记占用 {{ capacity.occupiedTranscodes }}）</span
-          ></span
-        >
-        <span v-else>转码 {{ capacity.occupiedTranscodes }}/{{ capacity.maxTranscodes }}</span>
-        <span v-if="capacity.closingSessions">待释放 {{ capacity.closingSessions }}</span>
+        <template v-if="showStats">
+          <span v-if="!capacity.transcodesAvailable"
+            >转码待核对<span v-if="capacity.maxTranscodes === 0">（已关闭）</span></span
+          >
+          <span v-else-if="capacity.maxTranscodes === 0"
+            >转码已关闭<span v-if="capacity.occupiedTranscodes"
+              >（登记占用 {{ capacity.occupiedTranscodes }}）</span
+            ></span
+          >
+          <span v-else>转码 {{ capacity.occupiedTranscodes }}/{{ capacity.maxTranscodes }}</span>
+          <span v-if="capacity.closingSessions">待释放 {{ capacity.closingSessions }}</span>
+        </template>
       </template>
-      <span v-else>{{
-        paused ? '容量读取已暂停' : loading ? '正在读取容量…' : '容量暂不可用'
-      }}</span>
+      <span v-else>{{ loading ? '正在读取观看数量…' : '观看数量暂不可用' }}</span>
       <ElButton
         :icon="Refresh"
         text
@@ -42,7 +51,6 @@ const { capacity, error, loading, paused, refresh } = usePreviewCapacity(
         @click="refresh()"
       />
     </div>
-    <RequestError :error="error" advice="容量读取失败，请刷新重试；新开画面仍由服务端校验配额。" />
   </div>
 </template>
 
@@ -50,7 +58,7 @@ const { capacity, error, loading, paused, refresh } = usePreviewCapacity(
 .preview-capacity {
   margin-right: auto;
   min-width: 0;
-  font-size: 12px;
+  font-size: 13px;
   color: #475569;
 }
 .capacity-line {

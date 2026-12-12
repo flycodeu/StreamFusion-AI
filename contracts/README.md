@@ -35,6 +35,16 @@ $env:SF_RESULT_AGENT_PYTHON = (Resolve-Path '../algorithm-node/node-agent/.venv/
 .\mvnw.cmd '-Dtest=NodeResultPipelineTest,RecognitionResultsIntegrationTest' test
 ```
 
+### 告警录像
+
+平台只对已获点位授权、配置了前录或后录的 TaskSpec 2.2 平台任务签发 `scenarios[].evidence.recordingAuthorized=true`。缺省关闭。节点须通过 `alarmVideo=true` 声明具备编码与上传能力。普通识别、本地任务及历史未授权快照不生成录像。每次按帧达标后停止推理，已触发的后录最迟在原观察窗、授权或后录时长任一截止时结束。
+
+告警和图片先按原协议回传。Agent 在主告警确认后，以录像补报正文请求 `POST /internal/algo/v2/events/video/authorize`。仅收到 `AUTHORIZED` 才可将静音 H.264 MP4 上传至 `videos/{eventId}/{evidenceId}.mp4`，单段上限 32 MiB。无可用片段时直接报 `MISSING`，跳过预检和上传。
+
+Agent 向 `POST /internal/algo/v2/events/video` 补报。完整片段为 `READY`，不完整片段为 `PARTIAL`，实际时长使用 `preMs`、`postMs`。平台复核原分配、告警、时段与对象摘要，重复内容幂等，冲突拒收。撤权时冻结原分配的录像截止时间，重新授权后新分配才能采集。授权用户通过 `GET /algorithm/events/{eventId}/video` 回放，支持单段 Range。
+
+[录像回执与响应](schemas/node-alarm-video.schema.json) · [补报示例](examples/node-alarm-video.example.json)
+
 ## 任务与节点协议
 
 | 消息 | 使用方式 |

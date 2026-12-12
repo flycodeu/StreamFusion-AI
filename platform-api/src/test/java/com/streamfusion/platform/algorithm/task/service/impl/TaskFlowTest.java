@@ -16,6 +16,92 @@ import org.junit.jupiter.api.Test;
                 "platform.algorithm.node-tokens.edge=test-credential-for-integration-only-0001")
 class TaskFlowTest extends CameraTestSupport {
     @Test
+    void modelCapacityFailureKeepsOtherScenariosEligibleUntilNodeCapacityFails() throws Exception {
+        var auth = admin();
+        var cameraId =
+                camera(auth, source(auth).path("sourceId").asText(), "模型容量")
+                        .path("cameraId")
+                        .asText();
+        var group = write(post("/camera-groups"), auth, Map.of("name", "园区"), 201);
+        placeChannelDevice(auth, cameraId, group.path("groupId").asText());
+        var profile =
+                read("/preview/channels/" + cameraId, auth)
+                        .at("/profiles/0/streamProfileId")
+                        .asText();
+        var instance = UUID.randomUUID();
+        node(
+                post("/nodes/register"),
+                instance,
+                Map.of(
+                        "name",
+                        "Edge",
+                        "instanceId",
+                        instance,
+                        "scenarios",
+                        Map.of("helmet", "standard-1", "fire", "standard-1", "water", "standard-1"),
+                        "taskSpecVersions",
+                        List.of("2.2")));
+        for (String code : List.of("helmet", "fire", "water")) {
+            var scene =
+                    write(
+                            post("/algorithm/scenarios"),
+                            auth,
+                            Map.of("name", code, "scenarioCode", code, "category", "PPE"),
+                            201);
+            var draft =
+                    (ObjectNode)
+                            json.readTree(
+                                    """
+                    {"runMode":"SHADOW","schedule":{"mode":"CONTINUOUS","times":[],"shifts":[],"shutdowns":[]},
+                     "sampling":{"mode":"FPS","value":1},"previewPolicy":"ON_DEMAND",
+                     "evidence":{"saveAnnotatedImage":false,"saveRawImage":false,"preRecordSeconds":0,"postRecordSeconds":0},
+                     "defaultRegions":[],"scenarios":[{"taskScenarioId":"b1","trackFps":1,"regionMode":"INHERIT","regions":[]}]}
+                    """);
+            draft.put("cameraId", cameraId).put("streamProfileId", profile).put("name", code);
+            ((ObjectNode) draft.at("/scenarios/0")).put("scenarioId", scene.path("id").asText());
+            var created =
+                    write(
+                            post("/algorithm/tasks").header("Idempotency-Key", UUID.randomUUID()),
+                            auth,
+                            draft,
+                            201);
+            var taskId = created.get("taskId").asText();
+            var published =
+                    action(
+                            "/algorithm/tasks/" + taskId + "/publish",
+                            auth,
+                            Map.of("version", created.get("version")));
+            if (code.equals("water")) {
+                assertThat(published.path("actualState").asText()).isEqualTo("WAITING_NODE");
+                continue;
+            }
+            var assignments =
+                    node(post("/nodes/sync"), instance, Map.of("instanceId", instance))
+                            .path("assignments");
+            var assignment =
+                    assignments
+                            .valueStream()
+                            .filter(item -> item.path("taskId").asText().equals(taskId))
+                            .findFirst()
+                            .orElseThrow();
+            var path =
+                    "/assignments/"
+                            + assignment.get("assignmentId").asText()
+                            + "/versions/1/receipts";
+            var report = new HashMap<String, Object>();
+            report.put("assignmentEpoch", assignment.get("assignmentEpoch"));
+            report.put("sha256", assignment.get("sha256"));
+            report.put("state", "ACCEPTED");
+            node(post(path), instance, report);
+            report.put("state", "FAILED");
+            report.put(
+                    "reasonCode",
+                    code.equals("helmet") ? "MODEL_CAPACITY_EXCEEDED" : "CAPACITY_EXCEEDED");
+            node(post(path), instance, report);
+        }
+    }
+
+    @Test
     void publishReconcileReplaceDeleteAndReadHistoricalResult() throws Exception {
         var auth = admin();
         String sourceId = source(auth).path("sourceId").asText();
@@ -456,6 +542,27 @@ class TaskFlowTest extends CameraTestSupport {
         node(post(runningAddress + "/receipts"), instance, renewal);
         renewal.remove("observedAt");
         String sourcePath = "/camera-sources/" + sourceId;
+        write(
+                put(sourcePath),
+                auth,
+                Map.of(
+                        "version",
+                        read(sourcePath, auth).get("version"),
+                        "name",
+                        "更新来源名称",
+                        "remark",
+                        "仅修改展示信息"),
+                200);
+        assertThat(
+                        node(post(runningAddress + "/receipts"), instance, renewal)
+                                .at("/data/state")
+                                .asText())
+                .isEqualTo("RUNNING");
+        assertThat(
+                        node(post(runningAddress + "/stream"), instance, Map.of())
+                                .at("/data/url")
+                                .asText())
+                .startsWith("rtsp://10.0.1.5:554/");
         write(
                 put(sourcePath),
                 auth,

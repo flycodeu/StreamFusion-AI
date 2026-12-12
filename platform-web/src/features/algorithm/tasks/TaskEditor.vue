@@ -1,10 +1,9 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+/* global HTMLElement */
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
   ElAlert,
   ElButton,
-  ElEmpty,
-  ElIcon,
   ElInput,
   ElInputNumber,
   ElOption,
@@ -16,9 +15,10 @@ import {
   ElTabs,
   ElTag,
 } from 'element-plus'
-import { Check, Close } from '@element-plus/icons-vue'
+import { Close } from '@element-plus/icons-vue'
 import RequestError from '../../../components/feedback/RequestError.vue'
 import HelpTip from '../../../components/ui/HelpTip.vue'
+import { outcomeUnknown } from './taskFeedback'
 import { confirmDanger } from '../../../utils/confirm'
 import type { PreviewChannel } from '../../preview/api/types'
 import * as api from './api/api'
@@ -40,12 +40,15 @@ import {
 } from './model'
 import RegionEditor, { type ScopeOption } from './RegionEditor.vue'
 import ScheduleFields from './ScheduleFields.vue'
+import { trackingLookup } from './scenarioTracking'
 import SourcePicker from './SourcePicker.vue'
 import TaskPublishNoticeDialog from './TaskPublishNoticeDialog.vue'
 import TaskScenarioCard from './TaskScenarioCard.vue'
 import {
-  buildPublishChangeNotices,
-  type DefaultChangeNotice,
+  startupIssue,
+  buildPublishReview,
+  type PublishReview,
+  type StartupTarget,
   type ValidationIssueItem,
 } from './taskEditorHelpers'
 
@@ -53,7 +56,7 @@ const props = defineProps<{
   initial?: { task: Task; draft: Draft; scenes: Scene[] }
 }>()
 
-const emit = defineEmits<{ done: []; cancel: [] }>()
+const emit = defineEmits<{ done: [message: string]; cancel: []; viewStatus: [id: string] }>()
 
 const draft = ref<Draft>(props.initial ? JSON.parse(JSON.stringify(props.initial.draft)) : fresh())
 const key = ref(props.initial?.task.id)
@@ -79,6 +82,10 @@ let highlightTimer: ReturnType<typeof globalThis.setTimeout> | undefined
 
 const options = ref<Scene[]>([])
 const choices = ref<NodeOption[]>([])
+const nodesReady = ref(false)
+const tracking = computed(() =>
+  trackingLookup(nodesReady.value ? choices.value : [], draft.value.targetNodeId),
+)
 const known = ref<Record<string, Scene>>({})
 const word = ref('')
 const page = ref(1)
@@ -88,15 +95,23 @@ const searchingScenes = ref(false)
 const busy = ref(false)
 const validationIssues = ref<ValidationIssueItem[]>([])
 const requestError = ref<unknown>()
-const pendingPublish = ref<{
-  configurationDigest: string
-  notices: DefaultChangeNotice[]
-} | null>(null)
+const writeStage = ref<'draft' | 'validate' | 'publish'>('draft')
+const requestAction = computed(
+  () => ({ draft: '保存草稿', validate: '检查启动条件', publish: '启动任务' })[writeStage.value],
+)
+const requestAdvice = ref('')
+const showStatus = ref(false)
+const editor = ref<HTMLElement>()
+const validationTitle = ref('')
+const sceneError = ref<unknown>()
+const deviceError = ref<unknown>()
+const pendingPublish = ref<(PublishReview & { configurationDigest: string }) | null>(null)
 
 const write = api.writer()
 const publish = api.writer()
 let savedBody = ''
 let querySerial = 0
+let nodeSerial = 0
 
 const headerTitle = computed(() => (props.initial ? '编辑任务' : '新增任务'))
 
@@ -144,7 +159,7 @@ const emptyRegionHint = computed(() => {
       ? `「${sceneName(targetScenario.value)}」未画区，请在画面中框选`
       : `「${sceneName(targetScenario.value)}」当前未单独画区`
   }
-  return '未画区时默认检测全画面'
+  return '检测范围为全画面'
 })
 
 const defaultName = computed(() =>
@@ -223,7 +238,7 @@ watch(autoName, (enabled) => {
 })
 
 function sceneName(b: Binding): string {
-  return known.value[b.scenarioId]?.name || b.scenarioId
+  return known.value[b.scenarioId]?.name || '未命名场景'
 }
 
 function triggerCanvasHighlight() {
@@ -238,6 +253,7 @@ async function searchScenes(q: string, append = false) {
   const seq = ++querySerial
   word.value = q
   if (!append) page.value = 1
+  sceneError.value = undefined
   searchingScenes.value = true
   try {
     const s = await api.scenes(q, page.value)
@@ -257,7 +273,12 @@ async function searchScenes(q: string, append = false) {
       }
     }
   } catch (e) {
-    if (seq === querySerial) requestError.value = e
+    if (seq === querySerial) {
+      more.value = false
+      sceneError.value = e
+      if (!append) options.value = []
+      else page.value--
+    }
   } finally {
     if (seq === querySerial) searchingScenes.value = false
   }
@@ -267,7 +288,7 @@ async function handleSourceChange(c: PreviewChannel, profile: string | null) {
   if (c.channelId === draft.value.cameraId && profile === draft.value.streamProfileId) return
   if (draft.value.defaultRegions.length || draft.value.scenarios.some((b) => b.regions.length)) {
     const ok = await confirmDanger(
-      '更换通道或码流将清空已画区域，是否继续？',
+      '更换相机或画质将清空已画区域，是否继续？',
       '切换画面',
       '继续切换',
     )
@@ -374,7 +395,7 @@ function clientValidate(): ValidationIssueItem[] {
   const issues: ValidationIssueItem[] = []
   if (!draft.value.cameraId) {
     issues.push({
-      message: '请选择监控通道',
+      message: '请选择相机画面',
       actionLabel: '去选择',
       action: () => sourcePickerRef.value?.openPicker(),
     })
@@ -421,21 +442,71 @@ function clientValidate(): ValidationIssueItem[] {
   return issues
 }
 
+function locateIssue(target: StartupTarget, index?: number) {
+  if (target === 'profile') return sourcePickerRef.value?.focusProfile()
+  if (target === 'canvas') return triggerCanvasHighlight()
+  const binding = index == null ? null : draft.value.scenarios[index]
+  const scenarioSelector = '[data-binding-index="' + index + '"]'
+  activeTab.value = target === 'evidence' ? (binding ? 'scenarios' : 'more') : target
+  if (binding) {
+    expandedScenarioId.value = binding.taskScenarioId
+    if (target === 'evidence') advancedOpenIds.value[binding.taskScenarioId] = true
+  }
+  void nextTick(() => {
+    const selectors = {
+      schedule: '.mode-params',
+      more: '.device-setting',
+      scenarios: binding ? scenarioSelector : '.add-scene-row',
+      evidence: (binding ? scenarioSelector : '.more-card') + ' .durations',
+    }
+    const el = editor.value?.querySelector<HTMLElement>(selectors[target])
+    el?.scrollIntoView?.({ block: 'center' })
+    el?.querySelector<HTMLElement>('input:not([disabled]),button')?.focus()
+  })
+}
+
+async function checkStatus() {
+  if (!key.value || busy.value) return
+  if (
+    isDirty.value &&
+    !(await confirmDanger(
+      '查看任务状态将关闭编辑页，未保存的修改会丢失。',
+      '查看任务状态',
+      '放弃修改并查看',
+    ))
+  )
+    return
+  emit('viewStatus', key.value)
+}
+
+function handleWriteError(e: unknown) {
+  requestError.value = e
+  if (writeStage.value === 'publish' && outcomeUnknown(e)) {
+    requestAdvice.value = (savedBody ? '草稿已保存。' : '') + '暂时无法确认这次启动结果。'
+    showStatus.value = true
+  } else if (writeStage.value === 'draft' && outcomeUnknown(e)) {
+    requestAdvice.value = '暂时无法确认草稿是否保存成功，请先核对任务列表。'
+  } else if (writeStage.value === 'validate' && savedBody) {
+    requestAdvice.value = '草稿已保存，暂时无法检查启动条件，新设置还没启用。'
+  }
+}
+
 async function confirmPendingPublish() {
   if (!pendingPublish.value || !key.value || busy.value) return
   const digest = pendingPublish.value.configurationDigest
   pendingPublish.value = null
   busy.value = true
   requestError.value = null
+  writeStage.value = 'publish'
   try {
     await publish('/' + key.value + '/publish', 'POST', {
       version: version.value,
       configurationDigest: digest,
     })
     baselineSnapshot.value = JSON.stringify({ draft: draft.value, autoName: autoName.value })
-    emit('done')
+    emit('done', '草稿已保存，已请求启动。请查看任务状态。')
   } catch (e) {
-    requestError.value = e
+    handleWriteError(e)
   } finally {
     busy.value = false
   }
@@ -446,6 +517,10 @@ async function save(start: boolean) {
   validationIssues.value = []
   requestError.value = null
 
+  writeStage.value = 'draft'
+  requestAdvice.value = ''
+  showStatus.value = false
+  validationTitle.value = '请先完善任务设置'
   const localIssues = clientValidate()
   if (localIssues.length) {
     validationIssues.value = localIssues
@@ -461,6 +536,8 @@ async function save(start: boolean) {
   busy.value = true
   try {
     draft.value.automaticName = autoName.value
+    // Refresh in parallel. A slow or unavailable node list must never delay a draft write.
+    if (start && draft.value.scenarios.some((b) => b.trackFps === 0)) void loadNodes()
     const body = JSON.stringify(draft.value)
     if (!key.value || savedBody !== body) {
       const res = key.value
@@ -475,37 +552,41 @@ async function save(start: boolean) {
       baselineSnapshot.value = JSON.stringify({ draft: draft.value, autoName: autoName.value })
     }
     if (start) {
+      writeStage.value = 'validate'
       const { issues, inheritedChanges, configurationDigest, scenarios } = await api.validate(
         key.value,
       )
       if (issues.length) {
-        validationIssues.value = [
-          { message: '草稿已保存，以下项未通过启动校验：' },
-          ...issues.map((i) => ({
-            message: i.path ? `${i.path}：${i.message}` : i.message,
-          })),
-        ]
+        validationTitle.value = '草稿已保存，新设置还没启用'
+        validationIssues.value = issues.map((i) =>
+          startupIssue(i.path, draft.value, known.value, scenarios, locateIssue),
+        )
         return
       }
-      const notices = buildPublishChangeNotices(
+      const review = buildPublishReview(
         draft.value.scenarios,
         known.value,
         inheritedChanges,
         scenarios,
+        tracking.value,
       )
-      if (notices.length) {
-        pendingPublish.value = { configurationDigest, notices }
+      if (review.notices.length || review.trackingWarning) {
+        pendingPublish.value = { configurationDigest, ...review }
         return
       }
+      writeStage.value = 'publish'
       await publish('/' + key.value + '/publish', 'POST', {
         version: version.value,
         configurationDigest,
       })
       baselineSnapshot.value = JSON.stringify({ draft: draft.value, autoName: autoName.value })
     }
-    emit('done')
+    emit(
+      'done',
+      start ? '草稿已保存，已请求启动。请查看任务状态。' : '草稿已保存，运行设置未改变。',
+    )
   } catch (e) {
-    requestError.value = e
+    handleWriteError(e)
   } finally {
     busy.value = false
   }
@@ -513,12 +594,21 @@ async function save(start: boolean) {
 
 onMounted(async () => {
   for (const row of props.initial?.scenes ?? []) known.value[row.id] = row
-  try {
-    await Promise.all([searchScenes(''), api.nodes().then((v) => (choices.value = v))])
-  } catch (e) {
-    requestError.value = e
-  }
+  await Promise.all([searchScenes(''), loadNodes()])
 })
+async function loadNodes() {
+  const serial = ++nodeSerial
+  nodesReady.value = false
+  deviceError.value = undefined
+  try {
+    const nodes = await api.nodes()
+    if (serial !== nodeSerial) return
+    choices.value = nodes
+    nodesReady.value = true
+  } catch (e) {
+    if (serial === nodeSerial) deviceError.value = e
+  }
+}
 
 onBeforeUnmount(() => {
   globalThis.clearTimeout(highlightTimer)
@@ -526,14 +616,14 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="workbench">
+  <div ref="editor" class="workbench">
     <header class="workbench__header">
       <div class="workbench__title-group">
         <ElButton :disabled="busy" :icon="Close" text @click="handleClose">关闭</ElButton>
         <span class="header-sep" aria-hidden="true" />
         <h2 class="workbench__title">{{ headerTitle }}</h2>
         <ElTag :type="fixed ? 'success' : 'warning'" effect="plain" size="small">
-          {{ fixed ? '已发布' : '草稿' }}
+          {{ fixed ? '编辑草稿' : '草稿' }}
         </ElTag>
         <ElTag v-if="isDirty" type="info" effect="plain" size="small">未保存</ElTag>
       </div>
@@ -542,35 +632,35 @@ onBeforeUnmount(() => {
         <span class="workbench__name-label">任务名称</span>
         <ElInput
           v-model="draft.name"
+          :disabled="busy"
           maxlength="160"
           placeholder="输入任务名称"
           class="workbench__name-input"
           @input="autoName = false"
         />
         <label class="auto-name-switch">
-          <ElSwitch v-model="autoName" size="small" />
+          <ElSwitch v-model="autoName" size="small" :disabled="busy" />
           <span>自动命名</span>
         </label>
       </div>
 
       <div class="workbench__actions">
-        <div class="readiness-pills">
-          <span class="readiness-pill" :class="{ 'is-ready': Boolean(draft.cameraId) }">
-            <ElIcon v-if="draft.cameraId"><Check /></ElIcon>
-            <span>{{ draft.cameraId ? '通道已选' : '未选通道' }}</span>
-          </span>
-          <span class="readiness-pill" :class="{ 'is-ready': draft.scenarios.length > 0 }">
-            <span>场景 {{ draft.scenarios.length }}</span>
-          </span>
-        </div>
-        <ElButton :loading="busy" @click="save(false)">保存草稿</ElButton>
+        <ElButton
+          :loading="busy"
+          :title="fixed ? '仅保存草稿，已发布的设置保持不变' : undefined"
+          @click="save(false)"
+          >保存草稿</ElButton
+        >
+        <ElTag :type="draft.runMode === 'SHADOW' ? 'warning' : 'info'" effect="plain">{{
+          draft.runMode === 'SHADOW' ? '试运行' : '正式运行'
+        }}</ElTag>
         <ElButton type="primary" :loading="busy" @click="save(true)">保存并启动</ElButton>
       </div>
     </header>
 
-    <div class="workbench__body">
+    <div class="workbench__body" :inert="busy">
       <section class="workbench__canvas-pane">
-        <div class="source-card">
+        <div class="source-card" :class="{ 'source-card--empty': !draft.cameraId }">
           <SourcePicker
             ref="sourcePickerRef"
             :camera-id="draft.cameraId"
@@ -587,6 +677,7 @@ onBeforeUnmount(() => {
         </div>
 
         <RegionEditor
+          v-if="draft.cameraId"
           :scope="scope"
           :scope-options="scopeOptions"
           :camera-id="draft.cameraId"
@@ -594,12 +685,10 @@ onBeforeUnmount(() => {
           :regions="activeRegions"
           :reference-regions="draft.defaultRegions"
           :empty-hint="emptyRegionHint"
-          :can-pick-source="!fixed"
           :highlight="canvasHighlight"
           @update="handleRegionsUpdate"
           @update:scope="handleScopeChange"
           @clear="handleRegionsClear"
-          @pick-source="sourcePickerRef?.openPicker()"
         />
       </section>
 
@@ -619,6 +708,12 @@ onBeforeUnmount(() => {
               </template>
 
               <div class="tab-content">
+                <RequestError
+                  v-if="sceneError"
+                  :error="sceneError"
+                  action="加载检测场景"
+                  @retry="searchScenes(word)"
+                />
                 <div class="add-scene-row">
                   <ElSelect
                     :model-value="undefined"
@@ -630,10 +725,17 @@ onBeforeUnmount(() => {
                     class="scene-picker-select"
                     @change="addScenario"
                   >
-                    <ElOption v-for="s in options" :key="s.id" :value="s.id" :label="s.name">
+                    <ElOption
+                      v-for="s in options"
+                      :disabled="!s.enabled"
+                      :key="s.id"
+                      :value="s.id"
+                      :label="s.name"
+                    >
                       <div class="scene-option">
                         <span class="scene-option__name">{{ s.name }}</span>
                         <div class="scene-option__right">
+                          <ElTag v-if="!s.enabled" type="info" size="small">已停用</ElTag>
                           <ElTag
                             v-if="scenarioBindingCounts[s.id]"
                             size="small"
@@ -646,7 +748,6 @@ onBeforeUnmount(() => {
                                 : ''
                             }}
                           </ElTag>
-                          <span class="scene-option__code sf-mono">{{ s.scenarioCode }}</span>
                         </div>
                       </div>
                     </ElOption>
@@ -667,17 +768,15 @@ onBeforeUnmount(() => {
                   </ElButton>
                 </div>
 
-                <div v-if="!draft.scenarios.length" class="empty-scenes-guide">
-                  <ElEmpty :image-size="48" description="暂未添加检测场景" />
-                </div>
-
-                <div v-else class="scenario-list">
+                <div v-if="draft.scenarios.length" class="scenario-list">
                   <TaskScenarioCard
                     v-for="(b, i) in draft.scenarios"
                     :key="b.taskScenarioId"
+                    :data-binding-index="i"
                     v-model:binding="draft.scenarios[i]"
                     :index="i"
                     :scene="known[b.scenarioId]"
+                    :tracking="tracking(known[b.scenarioId]?.scenarioCode)"
                     :expanded="expandedScenarioId === b.taskScenarioId"
                     :canvas-active="scope === b.taskScenarioId"
                     :advanced-open="Boolean(advancedOpenIds[b.taskScenarioId])"
@@ -696,11 +795,11 @@ onBeforeUnmount(() => {
               </div>
             </ElTabPane>
 
-            <!-- TAB 2: 巡检与抽帧 -->
+            <!-- TAB 2: 检测时间与频率 -->
             <ElTabPane name="schedule">
               <template #label>
                 <span class="tab-label">
-                  <span>巡检与抽帧</span>
+                  <span>检测时间与频率</span>
                   <ElTag
                     v-if="draft.schedule.mode !== 'CONTINUOUS'"
                     size="small"
@@ -716,11 +815,11 @@ onBeforeUnmount(() => {
               </div>
             </ElTabPane>
 
-            <!-- TAB 3: 取证与运行 -->
+            <!-- TAB 3: 取证与运行设置 -->
             <ElTabPane name="more">
               <template #label>
                 <span class="tab-label">
-                  <span>取证与运行</span>
+                  <span>取证与运行设置</span>
                   <ElTag v-if="draft.runMode === 'SHADOW'" size="small" effect="plain" type="info">
                     试运行
                   </ElTag>
@@ -728,12 +827,12 @@ onBeforeUnmount(() => {
               </template>
               <div class="tab-content more-stack">
                 <section class="more-card">
-                  <h4 class="more-card__title">证据留存</h4>
+                  <h4 class="more-card__title">默认图片与告警录像</h4>
                   <EvidenceFields v-model="draft.evidence" />
                 </section>
 
                 <section class="more-card">
-                  <h4 class="more-card__title">运行参数</h4>
+                  <h4 class="more-card__title">运行设置</h4>
 
                   <div class="runtime-pair">
                     <div class="form-cell">
@@ -750,7 +849,7 @@ onBeforeUnmount(() => {
                     <div class="form-cell">
                       <label class="form-cell__label">
                         <span>实时预览</span>
-                        <HelpTip content="控制节点是否输出带检测框的实时画面" />
+                        <HelpTip content="选择何时提供带检测框的画面。" />
                       </label>
                       <ElSelect v-model="draft.previewPolicy">
                         <ElOption value="ON_DEMAND" label="按需开启" />
@@ -763,9 +862,7 @@ onBeforeUnmount(() => {
                   <div class="form-cell">
                     <label class="form-cell__label">
                       <span>分析分辨率</span>
-                      <HelpTip
-                        content="算法推理前将输入画面缩放至指定分辨率；选择原画质则保持所选码流原始尺寸"
-                      />
+                      <HelpTip content="选择检测时使用的画面大小。选择原画质时不缩放。" />
                     </label>
                     <ElSelect v-model="resolutionSelectValue">
                       <ElOption
@@ -839,10 +936,17 @@ onBeforeUnmount(() => {
                     </div>
                   </div>
 
-                  <div class="form-cell">
+                  <div class="form-cell device-setting">
                     <label class="form-cell__label">
-                      <span>算力节点</span>
+                      <span>处理设备</span>
+                      <HelpTip content="建议选择自动分配，系统会寻找可用设备。" />
                     </label>
+                    <RequestError
+                      v-if="deviceError"
+                      :error="deviceError"
+                      action="加载处理设备"
+                      @retry="loadNodes"
+                    />
                     <ElSelect v-model="targetNodeValue">
                       <ElOption value="" label="自动分配" />
                       <ElOption
@@ -854,8 +958,8 @@ onBeforeUnmount(() => {
                             ? '（离线）'
                             : n.schedulable && n.schedulable !== 'ACTIVE'
                               ? n.schedulable === 'DRAINING'
-                                ? '（排空）'
-                                : '（禁调）'
+                                ? '（正在退出）'
+                                : '（不接收任务）'
                               : n.runtimeState === 'UNAVAILABLE' ||
                                   n.admissionStatus === 'UNAVAILABLE'
                                 ? '（不可用）'
@@ -863,7 +967,7 @@ onBeforeUnmount(() => {
                                     (n.maxTasks != null &&
                                       n.assignedTasks != null &&
                                       n.assignedTasks >= n.maxTasks)
-                                  ? '（已饱和）'
+                                  ? '（任务已满）'
                                   : ''
                         }`"
                       >
@@ -910,7 +1014,7 @@ onBeforeUnmount(() => {
                                 · CPU {{ Math.round(n.cpuPercent) }}%
                               </template>
                               <template v-if="n.schedulable && n.schedulable !== 'ACTIVE'">
-                                · {{ n.schedulable === 'DRAINING' ? '排空' : '禁调' }}
+                                · {{ n.schedulable === 'DRAINING' ? '正在退出' : '不接收任务' }}
                               </template>
                               <template
                                 v-else-if="
@@ -928,7 +1032,7 @@ onBeforeUnmount(() => {
                                     n.assignedTasks >= n.maxTasks)
                                 "
                               >
-                                · 已饱和
+                                · 任务已满
                               </template>
                               <template v-else-if="n.admissionStatus === 'DEGRADED'">
                                 · 高负载
@@ -948,7 +1052,13 @@ onBeforeUnmount(() => {
         </div>
 
         <div v-if="requestError || validationIssues.length" class="config-alerts">
-          <RequestError v-if="requestError" :error="requestError" />
+          <RequestError
+            v-if="requestError"
+            :error="requestError"
+            :action="requestAction"
+            :advice="requestAdvice"
+          />
+          <ElButton v-if="showStatus" type="primary" @click="checkStatus">查看任务状态</ElButton>
           <ElAlert
             v-if="validationIssues.length"
             type="warning"
@@ -956,7 +1066,7 @@ onBeforeUnmount(() => {
             :closable="true"
             @close="validationIssues = []"
           >
-            <template #title>配置校验未通过</template>
+            <template #title>{{ validationTitle }}</template>
             <ul class="issue-list">
               <li v-for="(item, idx) in validationIssues" :key="idx" class="issue-list__item">
                 <span>{{ item.message }}</span>
@@ -977,7 +1087,7 @@ onBeforeUnmount(() => {
     </div>
 
     <TaskPublishNoticeDialog
-      :notices="pendingPublish?.notices ?? null"
+      :review="pendingPublish"
       :busy="busy"
       @close="pendingPublish = null"
       @confirm="confirmPendingPublish"
@@ -1070,34 +1180,6 @@ onBeforeUnmount(() => {
   margin-left: 0;
 }
 
-.readiness-pills {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  margin-right: 4px;
-}
-
-.readiness-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 24px;
-  padding: 0 8px;
-  border-radius: var(--sf-radius-pill);
-  background: var(--sf-surface-subtle);
-  border: 1px solid var(--sf-border);
-  color: var(--sf-text-secondary);
-  font-size: 11px;
-  font-weight: 500;
-  white-space: nowrap;
-}
-
-.readiness-pill.is-ready {
-  background: var(--sf-success-soft);
-  border-color: var(--sf-success-border);
-  color: var(--sf-success);
-}
-
 .workbench__body {
   flex: 1 1 0;
   min-height: 0;
@@ -1122,6 +1204,15 @@ onBeforeUnmount(() => {
   background: var(--sf-surface);
   border: 1px solid var(--sf-border);
   border-radius: var(--sf-radius-md);
+}
+
+.source-card--empty {
+  min-height: 240px;
+  flex: 1;
+  display: grid;
+  place-items: center;
+  border-radius: var(--sf-radius-lg);
+  background: #0f172a;
 }
 
 .workbench__config-pane {
@@ -1151,7 +1242,7 @@ onBeforeUnmount(() => {
 .workbench-tabs :deep(.el-tabs__header) {
   flex-shrink: 0;
   margin: 0;
-  padding: 4px 20px 0;
+  padding: 4px 12px 0;
   background: var(--sf-surface);
 }
 
@@ -1161,6 +1252,10 @@ onBeforeUnmount(() => {
   overflow-y: auto;
 }
 
+.workbench-tabs :deep(.el-tabs__item) {
+  padding-inline: 8px;
+  font-size: 13px;
+}
 .tab-label {
   display: inline-flex;
   align-items: center;
@@ -1219,21 +1314,6 @@ onBeforeUnmount(() => {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-}
-
-.scene-option__code {
-  color: var(--sf-text-muted);
-}
-
-.empty-scenes-guide {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 8px;
-  padding: 20px 12px;
-  border-radius: var(--sf-radius-md);
-  background: var(--sf-surface-subtle);
-  border: 1px dashed var(--sf-border);
 }
 
 .scenario-list {
@@ -1403,6 +1483,8 @@ onBeforeUnmount(() => {
 
 .config-alerts {
   flex-shrink: 0;
+  max-height: 38dvh;
+  overflow: auto;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -1435,12 +1517,6 @@ onBeforeUnmount(() => {
   }
 }
 
-@media (max-width: 1240px) {
-  .readiness-pills {
-    display: none;
-  }
-}
-
 @media (max-width: 1120px) {
   .workbench__header {
     height: auto;
@@ -1456,6 +1532,7 @@ onBeforeUnmount(() => {
 
   .workbench__body {
     grid-template-columns: minmax(0, 1fr);
+    grid-auto-rows: max-content;
     overflow-y: auto;
   }
 
@@ -1470,8 +1547,34 @@ onBeforeUnmount(() => {
     border-top: 1px solid var(--sf-border);
   }
 
+  .config-tabs-wrap,
+  .workbench-tabs,
   .workbench-tabs :deep(.el-tabs__content) {
+    height: auto;
+    flex: none;
     overflow: visible;
+  }
+}
+@media (max-width: 600px) {
+  .workbench__header {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+    padding: 8px 14px;
+  }
+  .workbench__title-group {
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .workbench__name-bar {
+    order: 0;
+    max-width: none;
+  }
+  .workbench__name-input {
+    min-width: 0;
+  }
+  .workbench__actions :deep(.el-button) {
+    flex: 1;
   }
 }
 </style>

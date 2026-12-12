@@ -17,7 +17,8 @@ from app.config.profile import PROJECT_DIR
 from app.config.settings import Settings
 from app.core.enums import TERMINAL_RUN_STATES, RunPhase, RunState
 from app.core.time_utils import utc_now_iso
-from app.worker.protocol import ObservationWindow, RunStatus, StartRunRequest
+from app.sampling.frame_limit import FrameProgress
+from app.worker.protocol import ObservationWindow, RunStatus, SourceHealth, StartRunRequest
 
 _UNSET: Any = object()
 
@@ -26,6 +27,8 @@ MAX_STDERR_LINE_CHARS = 256
 MAX_STDERR_TAIL_CHARS = 1024
 MAX_STDOUT_LINE_BYTES = 65536
 MAX_STDERR_LINE_BYTES = 65536
+MAX_CONTROL_LINE_BYTES = 512 * 1024
+INFERENCE_STALLED_EXIT = 70
 
 WORKER_ENV_ALLOWLIST: frozenset[str] = frozenset(
     {
@@ -96,8 +99,10 @@ class ManagedRun:
     last_inference_at: str | None = None
     first_observed_at: str | None = None
     last_result_at: str | None = None
+    source_health: SourceHealth | None = None
     pid: int | None = None
     restart_count: int = 0
+    frame_progress: FrameProgress | None = None
     restart_timestamps: deque[float] = field(default_factory=deque)
     exit_code: int | None = None
     signal_name: str | None = None
@@ -105,6 +110,7 @@ class ManagedRun:
     reason_code: str | None = None
     message: str | None = None
     stop_requested: bool = False
+    handover: bool = False
     stalled: bool = False
     process: asyncio.subprocess.Process | None = None
     runner_task: asyncio.Task[None] | None = None
@@ -112,7 +118,11 @@ class ManagedRun:
     stderr_task: asyncio.Task[None] | None = None
     stop_event: asyncio.Event = field(default_factory=asyncio.Event)
     lease_timer: asyncio.TimerHandle | None = None
-    pending_windows: tuple[str, asyncio.Future[None]] | None = None
+    generation: str | None = None
+    session_id: str | None = None
+    pinned_models: dict[str, str] = field(default_factory=dict)
+    pinned_model_signatures: dict[str, str] = field(default_factory=dict)
+    pending_controls: dict[str, tuple[str, asyncio.Future[bool]]] = field(default_factory=dict)
     preview_viewers: dict[str, asyncio.TimerHandle] = field(default_factory=dict)
     preview_push_base_url: str | None = None
     preview_ffmpeg_bin: str | None = None
@@ -132,6 +142,10 @@ class ManagedRun:
         if message is not _UNSET:
             self.message = message[:256] if isinstance(message, str) else message
         self.updated_at = utc_now_iso()
+        if phase == RunPhase.BACKOFF and self.source_health is not None:
+            # A process restart alone provides no indication that the camera disconnected.
+            if self.source_health.sourceState != "FAILED":
+                self.source_health = SourceHealth(sourceState="UNKNOWN", changedAt=self.updated_at)
 
     def stderr_tail(self) -> str:
         joined = "\n".join(self.stderr_lines)
@@ -158,6 +172,7 @@ class ManagedRun:
             lastInferenceAt=self.last_inference_at,
             firstObservedAt=self.first_observed_at,
             lastResultAt=self.last_result_at,
+            sourceHealth=self.source_health,
             restartCount=self.restart_count,
             exitCode=self.exit_code,
             signal=self.signal_name,
@@ -213,6 +228,8 @@ async def send_stdin_command(
     if proc is None or proc.returncode is not None or proc.stdin is None:
         return False
     line = (json.dumps(payload, ensure_ascii=False) + "\n").encode("utf-8")
+    if len(line) > MAX_CONTROL_LINE_BYTES:
+        return False
     try:
         proc.stdin.write(line)
         await asyncio.wait_for(proc.stdin.drain(), timeout=2.0)
@@ -254,14 +271,8 @@ async def terminate_process(
                 pass
 
 
-async def send_bootstrap_payload(
-    entry: ManagedRun,
-    proc: asyncio.subprocess.Process,
-    settings: Settings,
-) -> bool:
-    if proc.stdin is None:
-        return True
-    payload = {
+def bootstrap_payload(entry: ManagedRun, settings: Settings) -> dict[str, Any]:
+    return {
         "runId": entry.run_id,
         "taskId": entry.request.taskId,
         "assignmentId": entry.request.assignmentId,
@@ -271,7 +282,13 @@ async def send_bootstrap_payload(
         "streamUrl": entry.stream_url,
         "windows": [w.model_dump() for w in entry.windows],
         "heartbeatSeconds": settings.worker_heartbeat_seconds,
+        "frameProgress": entry.frame_progress.model_dump(mode="json")
+        if entry.frame_progress
+        else None,
         "runtimeConfig": {
+            "pinnedModels": entry.pinned_models,
+            "pinnedModelSignatures": entry.pinned_model_signatures,
+            "stallTimeoutSeconds": settings.stall_timeout_seconds,
             "modelsDir": str(settings.effective_models_dir()),
             "stagingDir": str(settings.effective_staging_dir()),
             "previewPushBaseUrl": entry.preview_push_base_url,
@@ -288,6 +305,16 @@ async def send_bootstrap_payload(
             },
         },
     }
+
+
+async def send_bootstrap_payload(
+    entry: ManagedRun,
+    proc: asyncio.subprocess.Process,
+    settings: Settings,
+) -> bool:
+    if proc.stdin is None:
+        return True
+    payload = bootstrap_payload(entry, settings)
     raw = (json.dumps(payload, ensure_ascii=False) + "\n").encode("utf-8")
     try:
         proc.stdin.write(raw)

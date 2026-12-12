@@ -9,7 +9,7 @@ export function representativeProfile(channel: StatusChannel) {
   return channel.profiles.find((profile) => profile.enabled) ?? null
 }
 
-function representativeLayer(channel: StatusChannel, layer: StatusLayer) {
+export function representativeLayer(channel: StatusChannel, layer: StatusLayer) {
   const profile = representativeProfile(channel)
   return profile?.upstream && profile.upstream.blockingReasonCode !== 'STATUS_LAYER_NOT_APPLICABLE'
     ? profile.upstream

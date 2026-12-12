@@ -24,6 +24,7 @@ from app.event_records.repository import (
     EventHandoverError,
     ingest_runtime_delivery,
 )
+from app.event_records.video import stage_video
 from app.supervision.runtime_client import RuntimeClient, RuntimeUnavailable
 from app.tasks.db import db_session
 
@@ -125,6 +126,7 @@ def harvest_runtime_events(
             if not isinstance(event_id, str) or not event_id:
                 continue
             provisional = delivery.get("capturePending") is True
+            pending = provisional or delivery.get("videoPending") is True
             # JSON distinguishes a numeric taskVersion from a boolean with the same Python value.
             snapshot = (
                 json.dumps(delivery, sort_keys=True, separators=(",", ":"))
@@ -132,7 +134,7 @@ def harvest_runtime_events(
                 else ""
             )
             if waiting is not None and previous.get(event_id) == snapshot:
-                if provisional or not _acknowledge(runtime_client, event_id):
+                if pending or not _acknowledge(runtime_client, event_id):
                     waiting[event_id] = snapshot
                 else:
                     ingested += 1
@@ -154,27 +156,32 @@ def harvest_runtime_events(
                 if not eligible:
                     continue
             try:
-                ingest_runtime_delivery(
+                event = ingest_runtime_delivery(
                     delivery,
                     agent_staging_dir=agent_staging,
                     allowed_runtime_staging_dirs=allowed_roots,
                     bucket=bucket,
                     source_type=source_type,
                 )
+                if not pending and "video" in delivery:
+                    stage_video(settings, event, delivery["video"], allowed_roots)
                 ingested += 1
                 _POISON_COUNTS.pop(event_id, None)
-                if (
-                    provisional or not _acknowledge(runtime_client, event_id)
-                ) and waiting is not None:
+                if (pending or not _acknowledge(runtime_client, event_id)) and waiting is not None:
                     waiting[event_id] = snapshot
+            except BlockingIOError:
+                # Quota cleanup owns this directory. Retry without ACK or poison accounting.
+                continue
             except EventHandoverConflict as exc:
                 LOG.warning("Conflicting runtime event handover eventId=%s error=%s", event_id, exc)
                 _POISON_COUNTS.pop(event_id, None)
-                if _quarantine(settings, event_id, str(exc)):
+                if not pending and _quarantine(settings, event_id, str(exc)):
                     _acknowledge(runtime_client, event_id)
             except EventHandoverError as exc:
                 attempts = _record_poison_attempt(event_id)
                 if attempts >= _MAX_HANDOVER_RETRIES:
+                    if pending:
+                        continue
                     LOG.error(
                         "Quarantining invalid runtime event eventId=%s after %d failures: %s",
                         event_id,

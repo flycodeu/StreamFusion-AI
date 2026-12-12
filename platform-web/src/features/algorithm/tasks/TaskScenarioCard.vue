@@ -1,5 +1,7 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import {
+  ElAlert,
   ElButton,
   ElIcon,
   ElInputNumber,
@@ -14,7 +16,15 @@ import { ArrowDown, ArrowRight, Delete, WarningFilled } from '@element-plus/icon
 import ExtraParameterEditor from '../ExtraParameterEditor.vue'
 import ParameterFields from '../ParameterFields.vue'
 import EvidenceFields from './EvidenceFields.vue'
-import type { Binding, Evidence, Sampling, Scene } from './model'
+import {
+  recordingHint,
+  samplingBounds,
+  type Binding,
+  type Evidence,
+  type Sampling,
+  type Scene,
+} from './model'
+import { trackingWarning, type TrackingRequirement } from './scenarioTracking'
 import { advancedOverrideCount, hasScenarioOverrides, scenarioSummary } from './taskEditorHelpers'
 
 const item = defineModel<Binding>('binding', { required: true })
@@ -22,6 +32,7 @@ const item = defineModel<Binding>('binding', { required: true })
 const props = defineProps<{
   index: number
   scene?: Scene
+  tracking?: TrackingRequirement
   expanded: boolean
   canvasActive: boolean
   advancedOpen: boolean
@@ -38,8 +49,10 @@ const emit = defineEmits<{
 }>()
 
 function sceneTitle(): string {
-  return props.scene?.name || item.value.scenarioId
+  return props.scene?.name || '检测场景 ' + (props.index + 1)
 }
+
+const warning = computed(() => trackingWarning(item.value, props.scene, props.tracking))
 </script>
 
 <template>
@@ -52,7 +65,7 @@ function sceneTitle(): string {
             <span class="scenario-card__name">{{ sceneTitle() }}</span>
             <ElTag v-if="scene?.enabled === false" type="info" size="small">已停用</ElTag>
             <ElTag v-if="hasScenarioOverrides(item)" size="small" type="primary" effect="plain">
-              已调参
+              已修改设置
             </ElTag>
             <ElTag v-if="canvasActive" size="small" type="primary" effect="light">画区中</ElTag>
             <ElTag
@@ -66,9 +79,6 @@ function sceneTitle(): string {
           </div>
           <span v-if="!expanded" class="scenario-card__summary">
             {{ scenarioSummary(item, scene) }}
-          </span>
-          <span v-else-if="scene?.scenarioCode" class="scenario-card__code sf-mono">
-            {{ scene.scenarioCode }}
           </span>
         </div>
       </div>
@@ -88,6 +98,8 @@ function sceneTitle(): string {
         </ElIcon>
       </div>
     </header>
+
+    <ElAlert v-if="warning" type="warning" :title="warning" show-icon :closable="false" />
 
     <div v-if="expanded" class="scenario-card__body">
       <div class="scenario-block">
@@ -162,7 +174,7 @@ function sceneTitle(): string {
               type="primary"
               effect="plain"
             >
-              已覆盖 {{ advancedOverrideCount(item) }} 项
+              已单独设置 {{ advancedOverrideCount(item) }} 项
             </ElTag>
           </span>
           <ElIcon class="advanced-fold__arrow">
@@ -173,7 +185,7 @@ function sceneTitle(): string {
 
         <div v-if="advancedOpen" class="advanced-fold__body">
           <div class="inline-setting-row">
-            <label class="inline-setting-row__label">跟踪帧率（FPS）</label>
+            <label class="inline-setting-row__label">每秒跟踪帧数</label>
             <ElInputNumber
               v-model="item.trackFps"
               :min="0"
@@ -199,9 +211,7 @@ function sceneTitle(): string {
               </ElSelect>
               <ElInputNumber
                 v-model="item.sampling.value"
-                :min="0.01"
-                :max="60"
-                :step="0.5"
+                v-bind="samplingBounds[item.sampling.mode]"
                 controls-position="right"
               />
             </div>
@@ -209,7 +219,7 @@ function sceneTitle(): string {
 
           <div class="override-block">
             <div class="override-block__head">
-              <span>单独取证设置</span>
+              <span>单独设置图片与录像</span>
               <ElSwitch
                 :model-value="!!item.evidence"
                 size="small"
@@ -217,6 +227,9 @@ function sceneTitle(): string {
               />
             </div>
             <EvidenceFields v-if="item.evidence" v-model="item.evidence" />
+            <span v-else class="sf-section-sub"
+              >沿用任务设置。{{ recordingHint(draftEvidence) }}</span
+            >
           </div>
         </div>
       </div>
@@ -295,8 +308,7 @@ function sceneTitle(): string {
   color: var(--sf-text-primary);
 }
 
-.scenario-card__summary,
-.scenario-card__code {
+.scenario-card__summary {
   font-size: var(--sf-fs-caption);
   color: var(--sf-text-secondary);
 }

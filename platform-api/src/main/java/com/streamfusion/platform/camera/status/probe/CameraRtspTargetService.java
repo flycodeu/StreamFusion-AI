@@ -494,20 +494,20 @@ public class CameraRtspTargetService {
         semantic.put("cameraLifecycle", m.camera().getLifecycle());
         semantic.put("profileEnabled", m.profile().getEnabled());
         semantic.put("sourceAdapter", m.source().getAdapterType());
-        semantic.put("host", host);
-        semantic.put("port", port);
+        if (!streams.hasIndependentAddress(m.locator().getLocatorKind(), config)) {
+            semantic.put("host", host);
+            semantic.put("port", port);
+            semantic.put("controlEndpoint", context.endpoint().toASCIIString());
+        }
         semantic.put("endpointPurpose", m.endpoint().getPurpose());
         semantic.put("authMode", m.endpoint().getAuthMode());
         semantic.put("credentialPurpose", auth.purpose());
         semantic.put("username", auth.username());
         semantic.put("password", auth.password());
         semantic.put("networkPolicyKey", m.source().getNetworkPolicyKey());
-        semantic.put(
-                "networkPolicy",
-                properties.getNetworkPolicies().get(m.source().getNetworkPolicyKey()));
+        semantic.put("networkPolicy", properties.networkRules(m.source().getNetworkPolicyKey()));
         semantic.put("locatorKind", m.locator().getLocatorKind());
         semantic.put("protocolConfig", config);
-        semantic.put("controlEndpoint", context.endpoint().toASCIIString());
         return crypto.digest(keyId, "camera-status-connection", semantic);
     }
 

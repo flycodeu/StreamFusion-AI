@@ -99,6 +99,12 @@ class RuntimeClient:
     def capabilities(self) -> dict[str, Any]:
         return self._request("GET", "/capabilities", expected=(200,))
 
+    def inference_snapshot(self) -> dict[str, Any]:
+        return self._request("GET", "/internal/runtime/v1/inference", timeout=2.0)
+
+    def apply_inference_policy(self, policy: dict[str, Any]) -> dict[str, Any]:
+        return self._request("POST", "/internal/runtime/v1/inference/policy", policy, timeout=2.0)
+
     def list_runs(self) -> list[dict[str, Any]]:
         data = self._request("GET", "/internal/runtime/v1/runs", expected=(200,))
         items = data.get("items")
@@ -127,11 +133,12 @@ class RuntimeClient:
                 return None
             raise
 
-    def stop_run(self, run_id: str) -> dict[str, Any] | None:
+    def stop_run(self, run_id: str, *, handover: bool = False) -> dict[str, Any] | None:
+        suffix = "?handover=true" if handover else ""
         try:
             return self._request(
                 "DELETE",
-                f"/internal/runtime/v1/runs/{run_id}",
+                f"/internal/runtime/v1/runs/{run_id}{suffix}",
                 expected=(200,),
                 timeout=CONTROL_STOP_TIMEOUT_SECONDS,
             )

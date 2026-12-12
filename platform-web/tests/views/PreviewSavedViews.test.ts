@@ -114,12 +114,13 @@ it('saves only on explicit submit and reports storage failure without emitting o
   expect(readSavedViews('1')).toHaveLength(1)
   vi.stubGlobal('localStorage', {
     getItem: () => {
-      throw new Error('存储被禁用')
+      throw new Error('DOMException: access denied')
     },
   })
   await (submit.props.onSubmit as (event: unknown) => void)({ preventDefault: vi.fn() })
   await nextTick()
-  expect(text(root)).toContain('存储被禁用')
+  expect(text(root)).toContain('无法读写本机收藏')
+  expect(text(root)).not.toContain('DOMException')
   expect(text(root)).toContain('现有预览不受影响')
   expect(events.open).not.toHaveBeenCalled()
 })

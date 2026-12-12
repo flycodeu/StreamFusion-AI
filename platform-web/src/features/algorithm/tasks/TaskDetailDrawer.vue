@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, shallowRef, watch } from 'vue'
 import {
-  ElAlert,
   ElButton,
   ElDescriptions,
   ElDescriptionsItem,
@@ -14,6 +13,7 @@ import {
   ElTableColumn,
   ElTabs,
   ElTag,
+  ElTooltip,
 } from 'element-plus'
 import {
   Document,
@@ -28,11 +28,20 @@ import JsonInspector from '../../../components/feedback/JsonInspector.vue'
 import RequestError from '../../../components/feedback/RequestError.vue'
 import { useAsyncLoader } from '../../../composables/useAsyncLoader'
 import { formatDateTime } from '../../../utils/dateTime'
+import { sourceDisplay, sourceTime } from './sourceHealth'
 import * as api from './api/api'
 import {
+  applicationLabel,
+  pendingSettings,
+  publishedSettings,
+  requestedAction,
+  taskHint,
+  taskStatus,
+} from './taskFeedback'
+import {
   actualStatusTag,
-  desiredStatusTag,
   formatResolution,
+  recordingHint,
   samplingSummary,
   scheduleSummary,
   statusLabel,
@@ -56,6 +65,7 @@ const props = defineProps<{
   loading?: boolean
   previewLabel?: string
   error?: unknown
+  uncertainAdvice?: string
 }>()
 
 const emit = defineEmits<{
@@ -79,6 +89,8 @@ const { run: load, loading: advancedLoading, error: advancedError } = useAsyncLo
 let requestedFor: TaskDetailPayload | undefined
 
 const nodeMap = computed(() => Object.fromEntries(nodes.value.map((n) => [n.id, n.name])))
+const source = computed(() => props.info && sourceDisplay(props.info.task))
+const health = computed(() => props.info?.task.sourceHealth)
 const versions = computed(() => diagnostics.value?.versions ?? [])
 
 const sceneMap = computed(() =>
@@ -92,10 +104,22 @@ const activeVersionObj = computed(
     null,
 )
 
+const showAllSettings = ref(false)
+const settings = computed(() => {
+  const info = props.info
+  return info && info.task.publishedVersion !== '0'
+    ? publishedSettings(info.task, info.draft, info.scenes)
+    : []
+})
+const visibleSettings = computed(() =>
+  showAllSettings.value
+    ? settings.value
+    : settings.value.filter((setting) => setting.changed || !setting.comparable),
+)
+
 const hasPendingSync = computed(() => {
   const t = props.info?.task
-  if (!t || t.publishedVersion === '0') return false
-  return t.appliedVersion !== t.publishedVersion
+  return t && pendingSettings(t)
 })
 
 watch(
@@ -108,6 +132,7 @@ watch(
 
 watch([() => props.modelValue, () => props.info?.task.id], () => {
   activeTab.value = 'config'
+  showAllSettings.value = false
   requestedFor = undefined
   diagnostics.value = undefined
 })
@@ -193,20 +218,34 @@ async function copyText(text: string) {
     size="min(880px, 96vw)"
     @update:model-value="emit('update:modelValue', $event)"
   >
-    <div v-if="info" class="detail-body">
+    <div v-if="info" :key="info.task.id" class="detail-body">
       <!-- Top Summary Card -->
       <section class="summary-card">
         <div class="summary-card__top">
           <div class="summary-card__identity">
-            <h3>{{ info.task.name }}</h3>
-            <div class="summary-card__meta">
-              <span>{{ info.task.cameraName }}</span>
+            <h3>
+              {{ info.task.cameraName }}
+              <ElTag
+                :type="
+                  source && source.tone !== 'success'
+                    ? 'info'
+                    : actualStatusTag(info.task.actualState)
+                "
+                >{{ taskStatus(info.task.actualState, info.task.publishedVersion) }}</ElTag
+              >
+            </h3>
+            <div
+              class="summary-card__meta"
+              v-if="requestedAction(info.task) || applicationLabel(info.task)"
+            >
+              <span v-if="requestedAction(info.task)">{{ requestedAction(info.task) }}</span>
+              <span v-if="applicationLabel(info.task)">{{ applicationLabel(info.task) }}</span>
             </div>
           </div>
 
           <div class="summary-card__actions">
             <ElButton size="small" :icon="Refresh" :loading="loading" @click="emit('refresh')">
-              刷新状态
+              {{ uncertainAdvice ? '查看任务状态' : '刷新状态' }}
             </ElButton>
             <ElButton
               v-if="info.task.desiredState === 'RUNNING'"
@@ -215,29 +254,38 @@ async function copyText(text: string) {
               :disabled="loading"
               @click="emit('toggleRun', info.task, 'stop')"
             >
-              停止
+              {{ info.task.actualState === 'WAITING_NODE' ? '取消启动' : '停止' }}
             </ElButton>
-            <ElButton
+            <ElTooltip
               v-else-if="info.task.publishedVersion !== '0'"
-              size="small"
-              type="primary"
-              plain
-              :icon="VideoPlay"
-              :disabled="loading"
-              @click="emit('toggleRun', info.task, 'start')"
+              content="使用上次发布的设置启动。要启用草稿，请先编辑并选择“保存并启动”。"
             >
-              启动
-            </ElButton>
-            <ElButton size="small" :icon="Edit" @click="emit('edit', info.task)">编辑</ElButton>
+              <ElButton
+                size="small"
+                type="primary"
+                plain
+                :icon="VideoPlay"
+                :disabled="loading"
+                @click="emit('toggleRun', info.task, 'start')"
+              >
+                启动已发布设置
+              </ElButton></ElTooltip
+            >
+            <ElTooltip
+              v-if="info.task.reason !== 'SCENARIO_DISABLED'"
+              content="保存草稿后，选择“保存并启动”才会启用新设置。"
+            >
+              <ElButton size="small" :icon="Edit" @click="emit('edit', info.task)">编辑</ElButton>
+            </ElTooltip>
             <ElButton
               v-if="previewLabel"
               size="small"
-              :type="previewLabel === '检测预览' ? 'danger' : 'primary'"
+              type="primary"
               plain
               :icon="VideoCamera"
               @click="emit('preview', info.task)"
             >
-              {{ previewLabel }}
+              {{ previewLabel === '原始预览' ? '查看相机画面' : previewLabel }}
             </ElButton>
             <ElButton size="small" :icon="Document" @click="emit('openResults', info.task)">
               结果
@@ -248,162 +296,222 @@ async function copyText(text: string) {
           </div>
         </div>
 
-        <div class="summary-metrics">
-          <div class="metric-item">
-            <span class="metric-item__label">期望状态</span>
-            <ElTag :type="desiredStatusTag(info.task.desiredState)" effect="plain">
-              {{ statusLabel(info.task.desiredState) }}
-            </ElTag>
+        <section v-if="source" class="source-health" aria-label="视频源健康">
+          <div class="source-health__status" role="status">
+            <strong>视频源健康</strong>
+            <ElTag :type="source.tone" size="small">{{ source.label }}</ElTag>
+            <span v-if="source.fault">检测中断 {{ source.duration }}</span>
+            <span v-else-if="source.duration">上次中断 {{ source.duration }}</span>
           </div>
-
-          <div class="metric-item">
-            <span class="metric-item__label">实际状态</span>
-            <ElTag :type="actualStatusTag(info.task.actualState)" effect="light">
-              {{ statusLabel(info.task.actualState) }}
-            </ElTag>
+          <div v-if="source.fault" class="source-health__reason">
+            {{ source.reason || '视频源不可用'
+            }}<span v-if="health?.reasonCode">（{{ health.reasonCode }}）</span>。
+            {{
+              health?.sourceState === 'RECONNECTING'
+                ? '正在自动重连，请检查相机和网络。'
+                : '请检查相机连接和码流设置。'
+            }}
           </div>
+          <div
+            v-else-if="health?.reasonCode === 'SOURCE_HEALTH_STALE'"
+            class="source-health__reason"
+          >
+            30 秒未收到视频源状态，请检查节点连接（SOURCE_HEALTH_STALE）。
+          </div>
+          <div v-if="health" class="source-health__times">
+            <span
+              >最近画面 <b>{{ formatDateTime(sourceTime(health.lastFrameAt)) }}</b></span
+            >
+            <span
+              >最近有效检测 <b>{{ formatDateTime(sourceTime(health.lastObservedAt)) }}</b></span
+            >
+            <span v-if="health.interruptedAt"
+              >最近中断 <b>{{ formatDateTime(sourceTime(health.interruptedAt)) }}</b></span
+            >
+            <span v-if="health.recoveredAt"
+              >画面恢复 <b>{{ formatDateTime(sourceTime(health.recoveredAt)) }}</b></span
+            >
+            <span
+              >最近上报 <b>{{ formatDateTime(sourceTime(health.reportedAt)) }}</b></span
+            >
+          </div>
+        </section>
+        <div v-if="taskHint(info.task)" role="status" class="reason-alert">
+          <span>{{ taskHint(info.task) }}</span>
+          <ElButton
+            v-if="info.task.reason === 'SCENARIO_DISABLED'"
+            size="small"
+            type="primary"
+            :disabled="loading"
+            @click="emit('edit', info.task)"
+            >查看场景</ElButton
+          >
         </div>
-
-        <ElAlert
-          v-if="info.task.reason"
-          type="warning"
-          show-icon
-          :closable="false"
-          :title="`状态说明：${info.task.reason}`"
-          class="reason-alert"
-        />
       </section>
 
-      <RequestError v-if="error" :error="error" />
+      <RequestError v-if="error" :error="error" :advice="uncertainAdvice" action="处理任务" />
 
       <!-- Detail Tabs -->
       <ElTabs v-model="activeTab" class="detail-tabs">
-        <ElTabPane label="任务配置" name="config">
-          <ElDescriptions :column="2" border class="overview-desc">
-            <ElDescriptionsItem label="运行方式">
-              {{ info.draft.runMode === 'SHADOW' ? '试运行' : '正式运行' }}
-            </ElDescriptionsItem>
-            <ElDescriptionsItem label="算力节点">
-              {{
-                info.draft.targetNodeId ? nodeMap[info.draft.targetNodeId] || '已指定' : '自动分配'
-              }}
-            </ElDescriptionsItem>
-            <ElDescriptionsItem label="监控计划">
-              {{ scheduleSummary(info.draft.schedule) }}
-            </ElDescriptionsItem>
-            <ElDescriptionsItem label="分析频率">
-              {{ samplingSummary(info.draft.sampling) }}
-            </ElDescriptionsItem>
-            <ElDescriptionsItem label="分析分辨率">
-              <span class="sf-mono">{{ formatResolution(info.draft.inferenceResolution) }}</span>
-            </ElDescriptionsItem>
-            <ElDescriptionsItem label="实时预览">
-              {{
-                info.draft.previewPolicy === 'ALWAYS'
-                  ? '始终开启'
-                  : info.draft.previewPolicy === 'OFF'
-                    ? '关闭'
-                    : '按需开启'
-              }}
-            </ElDescriptionsItem>
-            <ElDescriptionsItem label="共用区域">
-              {{
-                info.draft.defaultRegions.length
-                  ? `${info.draft.defaultRegions.length} 个区域`
-                  : '全画面'
-              }}
-            </ElDescriptionsItem>
-            <ElDescriptionsItem label="证据留存">
-              {{
-                [
-                  info.draft.evidence.saveRawImage ? '原图' : null,
-                  '标注图',
-                  info.draft.evidence.preRecordSeconds
-                    ? `前录 ${info.draft.evidence.preRecordSeconds}s`
-                    : null,
-                  info.draft.evidence.postRecordSeconds
-                    ? `后录 ${info.draft.evidence.postRecordSeconds}s`
-                    : null,
-                ]
-                  .filter(Boolean)
-                  .join('、') || '未开启'
-              }}
-            </ElDescriptionsItem>
-          </ElDescriptions>
+        <ElTabPane label="任务设置" name="config">
+          <template v-if="info.task.publishedVersion !== '0'">
+            <div class="compare-heading">
+              <span v-if="!visibleSettings.length">这 5 项设置没有差异</span>
+              <span v-else>{{ showAllSettings ? '设置对比' : '需核对的设置' }}</span>
+              <ElButton
+                v-if="showAllSettings || visibleSettings.length < settings.length"
+                link
+                type="primary"
+                :aria-expanded="showAllSettings"
+                @click="showAllSettings = !showAllSettings"
+                >{{ showAllSettings ? '收起对比' : '查看全部 5 项' }}</ElButton
+              >
+            </div>
+            <table v-if="visibleSettings.length" class="settings-compare">
+              <thead>
+                <tr>
+                  <th scope="col">设置项</th>
+                  <th scope="col">已发布设置</th>
+                  <th scope="col">草稿设置</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr
+                  v-for="setting in visibleSettings"
+                  :key="setting.label"
+                  :class="{ changed: setting.changed }"
+                >
+                  <th scope="row">{{ setting.label }}</th>
+                  <td>{{ setting.published === '—' ? '无法比较' : setting.published }}</td>
+                  <td>
+                    {{ setting.saved === '—' ? '无法比较' : setting.saved }}
+                    <ElTag size="small" type="warning" v-if="setting.changed">有差异</ElTag>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </template>
+          <details class="draft-details" :open="info.task.publishedVersion === '0'">
+            <summary>草稿设置明细</summary>
+            <ElDescriptions :column="2" border class="overview-desc">
+              <ElDescriptionsItem label="运行方式">
+                {{ info.draft.runMode === 'SHADOW' ? '试运行' : '正式运行' }}
+              </ElDescriptionsItem>
+              <ElDescriptionsItem label="处理设备">
+                {{
+                  info.draft.targetNodeId
+                    ? nodeMap[info.draft.targetNodeId] || '已指定'
+                    : '自动分配'
+                }}
+              </ElDescriptionsItem>
+              <ElDescriptionsItem label="监控计划">
+                {{ scheduleSummary(info.draft.schedule) }}
+              </ElDescriptionsItem>
+              <ElDescriptionsItem label="分析频率">
+                {{ samplingSummary(info.draft.sampling) }}
+              </ElDescriptionsItem>
+              <ElDescriptionsItem label="分析分辨率">
+                <span class="sf-mono">{{ formatResolution(info.draft.inferenceResolution) }}</span>
+              </ElDescriptionsItem>
+              <ElDescriptionsItem label="实时预览">
+                {{
+                  info.draft.previewPolicy === 'ALWAYS'
+                    ? '始终开启'
+                    : info.draft.previewPolicy === 'OFF'
+                      ? '关闭'
+                      : '按需开启'
+                }}
+              </ElDescriptionsItem>
+              <ElDescriptionsItem label="共用区域">
+                {{
+                  info.draft.defaultRegions.length
+                    ? `${info.draft.defaultRegions.length} 个区域`
+                    : '全画面'
+                }}
+              </ElDescriptionsItem>
+              <ElDescriptionsItem label="默认图片与录像">
+                {{ info.draft.evidence.saveRawImage ? '标注图、原图' : '标注图' }}。
+                {{ recordingHint(info.draft.evidence) }}
+              </ElDescriptionsItem>
+            </ElDescriptions>
 
-          <h4 class="sub-heading">已绑定检测场景（{{ info.draft.scenarios.length }}）</h4>
-          <ElTable :data="info.draft.scenarios" border empty-text="暂未绑定检测场景">
-            <ElTableColumn label="场景名称" min-width="160">
-              <template #default="{ row }">
-                <div class="cell-primary">
-                  {{ sceneMap[row.scenarioId]?.name || row.scenarioId }}
-                </div>
-                <div v-if="sceneMap[row.scenarioId]?.scenarioCode" class="table-secondary sf-mono">
-                  {{ sceneMap[row.scenarioId].scenarioCode }}
-                </div>
-              </template>
-            </ElTableColumn>
-            <ElTableColumn
-              v-for="field in numericParameters"
-              :key="field.key"
-              :label="field.label"
-              min-width="115"
-            >
-              <template #default="{ row }">
-                <div class="param-detail-cell">
-                  <span class="sf-mono">{{ numericDetail(row as Binding, field.key).text }}</span>
-                  <ElTag
-                    v-if="numericDetail(row as Binding, field.key).overridden"
-                    size="small"
-                    type="primary"
-                    effect="plain"
-                  >
-                    自定义
-                  </ElTag>
-                </div>
-              </template>
-            </ElTableColumn>
-            <ElTableColumn label="区域命中" min-width="150">
-              <template #default="{ row }">
-                <div class="param-detail-cell">
-                  <span>{{ regionHit(row as Binding).text }}</span>
-                  <ElTag
-                    v-if="regionHit(row as Binding).overridden"
-                    size="small"
-                    type="primary"
-                    effect="plain"
-                  >
-                    自定义
-                  </ElTag>
-                </div>
-              </template>
-            </ElTableColumn>
-            <ElTableColumn label="检测范围" min-width="130">
-              <template #default="{ row }">
-                {{ regionSummary(row.regionMode, row.regions.length) }}
-              </template>
-            </ElTableColumn>
-            <ElTableColumn label="扩展与高级" min-width="180">
-              <template #default="{ row }">
-                <div v-if="extraAndAdvancedSummary(row as Binding).length" class="extra-adv-tags">
-                  <ElTag
-                    v-for="item in extraAndAdvancedSummary(row as Binding)"
-                    :key="item"
-                    size="small"
-                    type="primary"
-                    effect="plain"
-                  >
-                    {{ item }}
-                  </ElTag>
-                </div>
-                <span v-else class="meta-muted">—</span>
-              </template>
-            </ElTableColumn>
-          </ElTable>
+            <h4 class="sub-heading">已绑定检测场景（{{ info.draft.scenarios.length }}）</h4>
+            <ElTable :data="info.draft.scenarios" border empty-text="暂未绑定检测场景">
+              <ElTableColumn label="场景名称" min-width="122">
+                <template #default="{ row }">
+                  <div class="cell-primary">
+                    {{ sceneMap[row.scenarioId]?.name || '场景名称暂不可用' }}
+                  </div>
+                </template>
+              </ElTableColumn>
+              <ElTableColumn
+                v-for="field in numericParameters"
+                :key="field.key"
+                :label="field.label"
+                min-width="100"
+              >
+                <template #default="{ row }">
+                  <div class="param-detail-cell">
+                    <span class="sf-mono">{{ numericDetail(row as Binding, field.key).text }}</span>
+                    <ElTag
+                      v-if="numericDetail(row as Binding, field.key).overridden"
+                      size="small"
+                      type="primary"
+                      effect="plain"
+                    >
+                      自定义
+                    </ElTag>
+                  </div>
+                </template>
+              </ElTableColumn>
+              <ElTableColumn label="区域命中" min-width="126">
+                <template #default="{ row }">
+                  <div class="param-detail-cell">
+                    <span>{{ regionHit(row as Binding).text }}</span>
+                    <ElTag
+                      v-if="regionHit(row as Binding).overridden"
+                      size="small"
+                      type="primary"
+                      effect="plain"
+                    >
+                      自定义
+                    </ElTag>
+                  </div>
+                </template>
+              </ElTableColumn>
+              <ElTableColumn label="检测范围" min-width="102">
+                <template #default="{ row }">
+                  {{ regionSummary(row.regionMode, row.regions.length) }}
+                </template>
+              </ElTableColumn>
+              <ElTableColumn label="扩展与高级" min-width="158">
+                <template #default="{ row }">
+                  <div v-if="extraAndAdvancedSummary(row as Binding).length" class="extra-adv-tags">
+                    <ElTag
+                      v-for="item in extraAndAdvancedSummary(row as Binding)"
+                      :key="item"
+                      size="small"
+                      type="primary"
+                      effect="plain"
+                    >
+                      {{ item }}
+                    </ElTag>
+                    <span v-if="row.evidence">
+                      {{ recordingHint(row.evidence) }}
+                    </span>
+                  </div>
+                  <span v-else class="meta-muted">—</span>
+                </template>
+              </ElTableColumn>
+            </ElTable>
+          </details>
         </ElTabPane>
 
         <ElTabPane label="高级信息" name="advanced" lazy>
           <ElDescriptions border :column="2">
+            <ElDescriptionsItem v-if="info.task.reason" label="状态原因代码">{{
+              info.task.reason
+            }}</ElDescriptionsItem>
             <ElDescriptionsItem label="任务 ID">
               {{ info.task.id }}
               <ElButton link type="primary" @click="copyText(info.task.id)">复制</ElButton>
@@ -449,7 +557,7 @@ async function copyText(text: string) {
             border
             empty-text="暂无节点分配与运行记录"
           >
-            <ElTableColumn label="算力节点" min-width="150">
+            <ElTableColumn label="算力节点" min-width="136">
               <template #default="{ row }">
                 <div class="cell-primary">{{ nodeMap[row.nodeId] || row.nodeId }}</div>
                 <div v-if="nodeMap[row.nodeId]" class="table-secondary sf-mono">
@@ -462,7 +570,7 @@ async function copyText(text: string) {
                 <span class="sf-mono">v{{ row.taskVersion }} · #{{ row.epoch }}</span>
               </template>
             </ElTableColumn>
-            <ElTableColumn label="节点回执" width="130">
+            <ElTableColumn label="节点回执" width="116">
               <template #default="{ row }">
                 <ElTag :type="actualStatusTag(row.state)" effect="plain" size="small">
                   {{ statusLabel(row.state) }}
@@ -544,8 +652,84 @@ async function copyText(text: string) {
   gap: 6px;
   min-width: 0;
 }
+.source-health {
+  display: grid;
+  gap: 8px;
+  border-top: 1px solid var(--sf-border);
+  padding-top: 12px;
+  font-size: var(--sf-fs-sub);
+  color: var(--sf-text-secondary);
+}
+.source-health__status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  color: var(--sf-text-primary);
+}
+.source-health__reason {
+  color: var(--sf-text-regular);
+  overflow-wrap: anywhere;
+}
+.source-health__times {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr));
+  gap: 6px 12px;
+  font-variant-numeric: tabular-nums;
+}
+.source-health__times b {
+  font-weight: 500;
+  color: var(--sf-text-regular);
+}
 
+.settings-compare {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  color: var(--sf-text-primary);
+  font-size: var(--sf-fs-body);
+}
+.settings-compare :is(th, td) {
+  padding: 8px;
+  border: 1px solid var(--sf-border);
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.settings-compare th {
+  font-weight: 500;
+  background: var(--sf-surface-subtle);
+}
+.settings-compare th:first-child {
+  width: 23%;
+}
+.settings-compare .changed td:last-child {
+  background: var(--sf-warning-soft);
+  font-weight: 600;
+}
+.compare-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+  color: var(--sf-text-regular);
+}
+.draft-details {
+  margin-top: 14px;
+}
+.draft-details summary {
+  cursor: pointer;
+  font-weight: 500;
+  padding: 10px 0;
+  color: var(--sf-text-primary);
+}
 .summary-card__identity h3 {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  align-items: center;
+  overflow-wrap: anywhere;
   margin: 0;
   font-size: var(--sf-fs-section);
   font-weight: 600;
@@ -606,7 +790,14 @@ async function copyText(text: string) {
 }
 
 .reason-alert {
-  margin-top: 2px;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  border-radius: var(--sf-radius-sm);
+  padding: 8px 12px;
+  background: var(--sf-warning-soft);
+  color: var(--sf-text-primary);
 }
 
 .cell-primary {

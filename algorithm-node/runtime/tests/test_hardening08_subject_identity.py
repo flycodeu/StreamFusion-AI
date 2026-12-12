@@ -15,11 +15,11 @@ import pytest
 from numpy.typing import NDArray
 
 from app.decoding.decoder import DecodedFrame
-from app.events.engine import EventEngine, EvidencePolicy
+from app.events.engine import EventEngine, EvidencePolicy, TriggeredEvent
 from app.inference.types import BoundingBox, Detection, InferenceResult
-from app.scenes.base import EvaluationContext
+from app.scenes.base import EvaluationContext, ScenarioPlugin, SubjectJudgment
 from app.scenes.plugins.helmet_missing.plugin import HelmetMissingPlugin
-from app.scenes.registry import requires_subject_tracking
+from app.scenes.registry import create_scene_plugin, requires_subject_tracking
 from app.worker import pipeline as pipeline_mod
 
 _MODEL = "human_safety_multitask_v4"
@@ -30,7 +30,7 @@ _BOX_B = BoundingBox(680.0, 110.0, 800.0, 430.0)
 
 def _eval_and_process(
     *,
-    plugin: HelmetMissingPlugin,
+    plugin: ScenarioPlugin,
     engine: EventEngine,
     frame_index: int,
     pts_sec: float,
@@ -39,7 +39,7 @@ def _eval_and_process(
     track_ids: dict[int, int],
     hold_seconds: float = 2.0,
     cooldown_seconds: float = 60.0,
-) -> tuple[list[object], list[object]]:
+) -> tuple[list[SubjectJudgment], list[TriggeredEvent]]:
     res = InferenceResult(
         status="OK",
         model_code=_MODEL,
@@ -52,7 +52,7 @@ def _eval_and_process(
     )
     ctx = EvaluationContext(
         binding_id="b1",
-        scenario_code="helmet_missing",
+        scenario_code=plugin.scenario_code,
         source_session_id="sess-accept",
         frame_index=frame_index,
         pts_sec=pts_sec,
@@ -72,7 +72,7 @@ def _eval_and_process(
     judgments = plugin.evaluate(ctx)
     events = engine.process(
         binding_id="b1",
-        scenario_code="helmet_missing",
+        scenario_code=plugin.scenario_code,
         source_session_id="sess-accept",
         frame_index=frame_index,
         pts_sec=pts_sec,
@@ -86,7 +86,34 @@ def _eval_and_process(
         max_gap_seconds=3.0,
         clear_seconds=3.0,
     )
-    return judgments, list(events)
+    return judgments, events
+
+
+@pytest.mark.parametrize(
+    ("tracks", "hold", "expected_frames"),
+    [({}, 2, []), ({}, 0, [0]), ({0: 7}, 2, [2])],
+)
+def test_vehicle_hold_requires_tracking_but_keeps_single_frame_events(
+    tracks: dict[int, int], hold: int, expected_frames: list[int]
+) -> None:
+    plugin = create_scene_plugin("vehicle_recognition", expected_model_code=_MODEL)
+    assert requires_subject_tracking(plugin.scenario_code)
+    engine = EventEngine(assignment_id="local-1", task_version=1, run_id="run-vehicle")
+    fired: list[int] = []
+    for idx in range(10):
+        judgments, events = _eval_and_process(
+            plugin=plugin,
+            engine=engine,
+            frame_index=idx + 1,
+            pts_sec=float(idx),
+            t0=datetime(2026, 12, 12, tzinfo=UTC),
+            det=Detection(2, "car", 0.9, _BOX_A, _MODEL, _SHA),
+            track_ids=tracks,
+            hold_seconds=hold,
+        )
+        assert len(judgments) == 1 and len(judgments[0].overlays) == 1
+        fired.extend(idx for _ in events)
+    assert fired == expected_frames
 
 
 def test_untracked_abb_never_transfers_hold_timer_between_persons() -> None:
@@ -121,8 +148,8 @@ def test_untracked_abb_never_transfers_hold_timer_between_persons() -> None:
                 hold_seconds=2.0,
             )
             assert len(judgments) == 1
-            assert judgments[0].identity_stable is False  # type: ignore[attr-defined]
-            assert len(judgments[0].overlays) == 1  # type: ignore[attr-defined]
+            assert judgments[0].identity_stable is False
+            assert len(judgments[0].overlays) == 1
             fired_total.extend(events)
         assert fired_total == []
         assert engine.active_timer_count() == 0
@@ -166,7 +193,7 @@ def test_split_tracks_vs_same_track_and_drop_transition() -> None:
         hold_seconds=2.0,
     )
     assert len(evs_b_2s) == 1
-    assert evs_b_2s[0].subject_key == "track:2"  # type: ignore[attr-defined]
+    assert evs_b_2s[0].subject_key == "track:2"
 
     # 2. A(track:1) -> A(track:1) -> A(track:1): alarms at t=2s with track:1.
     engine_same = EventEngine(assignment_id="local-3", task_version=1, run_id="run-aaa")
@@ -184,7 +211,7 @@ def test_split_tracks_vs_same_track_and_drop_transition() -> None:
         )
         if evs:
             fired_pts.append(float(idx))
-            assert evs[0].subject_key == "track:1"  # type: ignore[attr-defined]
+            assert evs[0].subject_key == "track:1"
     assert fired_pts == [2.0]
 
     # 3. Tracked A(track:1, t=0) -> dropped({}, t=1) -> dropped B({}, t=2): NO alarm.
@@ -293,7 +320,9 @@ def test_pipeline_track_fps_zero_abb_logs_warning_and_emits_no_event(
         def warmup(self) -> None:
             pass
 
-        def detect(self, _rgb: NDArray[np.uint8], **kwargs: object) -> InferenceResult:
+        def detect(
+            self, _rgb: NDArray[np.uint8], *, frame_index: int = 0, **kwargs: object
+        ) -> InferenceResult:
             box = boxes[min(self.idx, len(boxes) - 1)]
             self.idx += 1
             return InferenceResult(
@@ -302,7 +331,7 @@ def test_pipeline_track_fps_zero_abb_logs_warning_and_emits_no_event(
                 model_sha256=_SHA,
                 backend="onnx",
                 provider="CPUExecutionProvider",
-                frame_index=int(kwargs.get("frame_index", 0) or 0),
+                frame_index=frame_index,
                 latency_ms=1.0,
                 detections=(Detection(5, "person", 0.93, box, _MODEL, _SHA),),
             )

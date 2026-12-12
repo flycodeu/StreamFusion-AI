@@ -11,11 +11,12 @@ import {
   ElTag,
 } from 'element-plus'
 import { ArrowDown, ArrowRight, Delete, Plus } from '@element-plus/icons-vue'
-import type {
-  EvidenceConfig,
-  ExtraParamValue,
-  LocalScenarioBinding,
-  SamplingConfig,
+import {
+  recordingHint,
+  type EvidenceConfig,
+  type ExtraParamValue,
+  type LocalScenarioBinding,
+  type SamplingConfig,
 } from './localTypes'
 
 const item = defineModel<LocalScenarioBinding>('binding', { required: true })
@@ -42,18 +43,23 @@ const RESERVED_EXTRA = new Set([
 const extraParamSpec = computed<{
   key: 'minBoxPx' | 'minHeight'
   label: string
-  defaultVal: number
+  placeholder: string
   min: number
-  max: number
 } | null>(() => {
   const code = item.value.scenarioCode
   if (code === 'helmet_missing') {
-    return { key: 'minHeight', label: '最小人体高度 (px)', defaultVal: 60, min: 16, max: 1080 }
+    return { key: 'minHeight', label: '最小人体高度 (px)', placeholder: '节点默认', min: 16 }
   }
   if (code === 'fire_detect' || code === 'smoke_detect' || code === 'fire_smoke') {
-    return { key: 'minBoxPx', label: '最小目标边长 (px)', defaultVal: 16, min: 8, max: 1080 }
+    return { key: 'minBoxPx', label: '最小目标边长 (px)', placeholder: '插件默认 16', min: 8 }
   }
   return null
+})
+
+const extraNumber = computed(() => {
+  const key = extraParamSpec.value?.key
+  const value = key && item.value.extraParams?.[key]
+  return value == null ? undefined : Number(value)
 })
 
 const overrideCount = computed(() => {
@@ -70,9 +76,9 @@ const customExtraEntries = computed<[string, ExtraParamValue][]>(() => {
   return Object.entries(item.value.extraParams ?? {}).filter(([k]) => k !== presetKey)
 })
 
-function updateExtraNum(key: string, val: number | null | undefined, fallback: number): void {
-  const num = val == null ? fallback : Math.round(val)
-  item.value.extraParams = { ...item.value.extraParams, [key]: num }
+function updateExtraNum(key: string, val: number | null | undefined): void {
+  if (val == null) return removeCustomExtra(key)
+  item.value.extraParams = { ...item.value.extraParams, [key]: Math.round(val) }
 }
 
 function parseScalarValue(raw: string): ExtraParamValue {
@@ -134,17 +140,14 @@ function removeCustomExtra(key: string): void {
         <div v-if="extraParamSpec" class="adv-cell">
           <label class="adv-cell__label">{{ extraParamSpec.label }}</label>
           <ElInputNumber
-            :model-value="
-              Number(item.extraParams?.[extraParamSpec.key] ?? extraParamSpec.defaultVal)
-            "
+            :model-value="extraNumber"
+            :placeholder="extraParamSpec.placeholder"
             :min="extraParamSpec.min"
-            :max="extraParamSpec.max"
+            :max="4096"
             :step="4"
             :precision="0"
             controls-position="right"
-            @update:model-value="
-              (v) => updateExtraNum(extraParamSpec!.key, v, extraParamSpec!.defaultVal)
-            "
+            @update:model-value="(v) => updateExtraNum(extraParamSpec!.key, v)"
           />
         </div>
       </div>
@@ -191,31 +194,8 @@ function removeCustomExtra(key: string): void {
             <span>保存原图</span>
             <ElSwitch v-model="item.evidence.saveRawImage" size="small" />
           </div>
-          <div class="adv-cell">
-            <label class="adv-cell__label">前录像秒 (占位)</label>
-            <ElInputNumber
-              v-model="item.evidence.preRecordSeconds"
-              :min="0"
-              :max="300"
-              :step="5"
-              :precision="0"
-              controls-position="right"
-              size="small"
-            />
-          </div>
-          <div class="adv-cell">
-            <label class="adv-cell__label">后录像秒 (占位)</label>
-            <ElInputNumber
-              v-model="item.evidence.postRecordSeconds"
-              :min="0"
-              :max="300"
-              :step="5"
-              :precision="0"
-              controls-position="right"
-              size="small"
-            />
-          </div>
         </div>
+        <small v-if="item.evidence">{{ recordingHint(item.evidence) }}</small>
       </div>
 
       <div class="override-block">

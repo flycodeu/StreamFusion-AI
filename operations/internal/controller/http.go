@@ -52,6 +52,7 @@ type HTTP struct {
 	systemCachedAt   time.Time
 	systemCache      systemMetrics
 	systemCPU        cpuCounter
+	installProgress  sync.Map // job ID to softwareInstallProgress
 }
 type Envelope struct {
 	Code      string `json:"code"`

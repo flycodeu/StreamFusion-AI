@@ -16,10 +16,19 @@
     WHERE task_id = #{taskId} AND id = #{id} AND task_version = #{version} AND run_id = #{run}
   </select>
 
+  <!-- Only the original instance can acknowledge a revocation. Never infer a STOPPED receipt. -->
+  <sql id="retiredRevocation">
+    a.state = 'REVOKING' AND (a.lease_until IS NULL OR a.lease_until &lt;= #{now})
+      AND NOT EXISTS (SELECT 1 FROM algo_node n
+                      WHERE n.node_id = a.node_id AND n.instance_id = a.instance_id)
+  </sql>
+
   <select id="history" resultType="com.streamfusion.platform.algorithm.task.pojo.vo.TaskRunVo">
-    SELECT id AS assignment_id, epoch, task_version, node_id, state, run_id, spec_sha256 AS sha256,
+    SELECT id AS assignment_id, epoch, task_version, node_id,
+        CASE WHEN <include refid="retiredRevocation"/> THEN 'LEASE_EXPIRED' ELSE a.state END AS state,
+        run_id, spec_sha256 AS sha256,
         started_at, stopped_at, lease_until, reason_code
-    FROM algo_task_assignment
+    FROM algo_task_assignment a
     WHERE task_id = #{taskId}
     ORDER BY epoch DESC, task_version DESC
     LIMIT 100
@@ -58,7 +67,7 @@
   <select id="owned" resultType="com.streamfusion.platform.algorithm.task.pojo.entity.TaskAssignmentEntity">
     SELECT a.id, a.task_version AS version, a.epoch, a.task_id AS task, a.state, a.spec_sha256 AS sha,
         a.source_fingerprint, a.run_id AS run, a.reason_code AS reason, a.accepted_at AS accepted,
-        a.started_at AS started, a.lease_until AS lease
+        a.started_at AS started, a.lease_until AS lease, a.video_revoked_at
     FROM algo_task_assignment a
     JOIN algo_node n ON n.node_id = a.node_id AND n.instance_id = a.instance_id
     WHERE a.node_id = #{node}
@@ -73,6 +82,42 @@
     WHERE id = #{id} AND task_version = #{version}
   </select>
 
+  <select id="recordingCandidates" resultType="com.streamfusion.platform.algorithm.task.mapper.TaskAssignmentMapper$RecordingCandidate">
+    SELECT a.id, a.task_version AS version, a.spec_text AS spec
+    FROM algo_task t JOIN algo_task_assignment a ON a.task_id=t.id
+    WHERE t.camera_id=#{cameraId} AND a.video_revoked_at IS NULL
+      AND (a.stopped_at>#{at} OR (a.stopped_at IS NULL AND a.state IN ('PENDING_SYNC','ACCEPTED','RUNNING','REVOKING')))
+      AND (a.id>#{afterId} OR (a.id=#{afterId} AND a.task_version>#{afterVersion}))
+    ORDER BY a.id,a.task_version LIMIT 32
+  </select>
+
+  <update id="revokeRecording">
+    UPDATE algo_task_assignment SET video_revoked_at=#{at}
+    WHERE id=#{id} AND task_version=#{version} AND video_revoked_at IS NULL
+  </update>
+
+  <sql id="currentHealthOwner">
+    <bind name="healthRun" value="sample.runId.toString()"/>
+    a.id=#{id} AND a.task_version=#{sample.taskVersion} AND a.epoch=#{sample.assignmentEpoch}
+      AND a.node_id=#{node} AND a.instance_id=#{instance} AND a.run_id=#{healthRun}
+      AND a.state='RUNNING' AND a.lease_until&gt;#{now}
+      AND EXISTS (SELECT 1 FROM algo_node n WHERE n.node_id=a.node_id AND n.instance_id=a.instance_id)
+      AND EXISTS (SELECT 1 FROM algo_task t WHERE t.id=a.task_id AND t.desired_state='RUNNING'
+                  AND t.active_assignment_id=a.id AND t.applied_version=a.task_version)
+  </sql>
+
+  <update id="recordSourceHealth">
+    UPDATE algo_task_assignment a
+    SET source_health_json=#{healthJson}, source_health_sequence=#{sample.sequence}
+    WHERE <include refid="currentHealthOwner"/> AND a.source_health_sequence&lt;#{sample.sequence}
+  </update>
+
+  <!-- A retried report must not refresh the age of an already stored sample. -->
+  <select id="hasSourceHealth" resultType="boolean">
+    SELECT COUNT(*) FROM algo_task_assignment a
+    WHERE <include refid="currentHealthOwner"/> AND a.source_health_sequence=#{sample.sequence}
+  </select>
+
   <update id="bindSource">
     UPDATE algo_task_assignment SET source_fingerprint=#{fingerprint}
     WHERE id=#{id} AND task_version=#{version} AND state IN ('ACCEPTED','RUNNING')
@@ -81,7 +126,7 @@
 
   <update id="revokeSource">
     UPDATE algo_task_assignment SET state='REVOKING', stopped_at=#{now},
-        reason_code='SOURCE_CONFIGURATION_CHANGED'
+        reason_code=#{reason}
     WHERE id=#{id} AND task_version=#{version}
   </update>
 
@@ -91,10 +136,21 @@
     WHERE id = #{id} AND task_version = #{version}
   </update>
 
+  <sql id="pendingRevocation">
+    a.state = 'REVOKING'
+      AND NOT (<include refid="com.streamfusion.platform.algorithm.task.mapper.TaskAssignmentMapper.retiredRevocation"/>)
+  </sql>
+
   <select id="pendingRevocations" resultType="long">
     SELECT COUNT(*)
-    FROM algo_task_assignment
-    WHERE task_id = #{taskId} AND state = 'REVOKING'
+    FROM algo_task_assignment a
+    WHERE a.task_id = #{taskId} AND <include refid="pendingRevocation"/>
+  </select>
+
+  <select id="blockingAssignments" resultType="long">
+    SELECT COUNT(*) FROM algo_task_assignment a
+    WHERE a.node_id = #{node} AND a.state IN ('PENDING_SYNC','ACCEPTED','RUNNING','REVOKING')
+      AND NOT (<include refid="retiredRevocation"/>)
   </select>
 
   <update id="retireOlderVersions">
@@ -107,7 +163,7 @@
     UPDATE algo_task_assignment
     SET state = 'RUNNING', run_id = #{run}, started_at = COALESCE(started_at, #{now}),
         lease_until = #{until}
-    WHERE id = #{id} AND task_version = #{version}
+    WHERE id = #{id} AND task_version = #{version} AND video_revoked_at IS NULL
   </update>
 
   <select id="otherLiveGrants" resultType="long">
@@ -120,7 +176,7 @@
     UPDATE algo_task_assignment
     SET accepted_at = CASE WHEN lease_until IS NULL OR lease_until &lt;= #{now} THEN #{now}
       ELSE COALESCE(accepted_at, #{now}) END, state = 'ACCEPTED', lease_until = #{until}
-    WHERE id = #{id} AND task_version = #{version}
+    WHERE id = #{id} AND task_version = #{version} AND video_revoked_at IS NULL
   </update>
 
   <update id="recordDecision">
@@ -178,12 +234,14 @@
       AND (
         t.active_assignment_id IS NULL
         OR a.id IS NULL
+        OR a.video_revoked_at IS NOT NULL
         OR n.node_id IS NULL
         OR n.instance_id&lt;>a.instance_id
         OR n.last_heartbeat_at&lt;#{stale}
         OR (a.state IN ('ACCEPTED', 'RUNNING') AND a.lease_until&lt;=#{now})
         OR (a.state IN ('REJECTED', 'FAILED')
             AND a.reason_code IN ('CAPACITY_EXCEEDED', 'INSUFFICIENT_VRAM', 'DECODER_EXHAUSTED'))
+        OR (a.state='FAILED' AND a.reason_code='STREAM_FORBIDDEN')
       )
     ORDER BY t.id
     LIMIT 32
@@ -197,6 +255,7 @@
       AND a.task_version = #{version}
       AND a.instance_id = n.instance_id
       AND n.last_heartbeat_at>=#{stale}
+      AND a.video_revoked_at IS NULL
       AND a.state IN ('PENDING_SYNC', 'ACCEPTED', 'RUNNING')
       AND (a.state='PENDING_SYNC' OR a.lease_until>#{now})
   </select>

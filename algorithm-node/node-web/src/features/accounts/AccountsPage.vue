@@ -23,6 +23,7 @@ const total = ref(0)
 const loading = ref(false)
 const actionBusy = ref(false)
 const error = ref('')
+const lastSuccess = ref('')
 
 const keyword = ref('')
 const roleFilter = ref('')
@@ -69,11 +70,12 @@ async function load(): Promise<void> {
         },
       },
     )
+    lastSuccess.value = new Date().toLocaleTimeString("zh-CN", {hour12:false})
     items.value = res.items
     total.value = res.total
     selectedRows.value = []
   } catch (err) {
-    error.value = errorText(err, '读取账号列表失败')
+    error.value = lastSuccess.value ? '更新失败，当前显示 ' + lastSuccess.value + ' 的查询结果。' : errorText(err, '暂时无法读取账号，请刷新重试。')
   } finally {
     loading.value = false
   }
@@ -117,7 +119,7 @@ async function revokeSessions(ids: number[]): Promise<void> {
     ElMessage.success(`已撤销 ${res.count} 个账号的会话`)
     await load()
   } catch (err) {
-    error.value = errorText(err, '撤销会话失败')
+    error.value = errorText(err, '撤销会话失败', 'write')
   } finally {
     actionBusy.value = false
   }
@@ -134,7 +136,7 @@ async function unlockAccounts(ids: number[]): Promise<void> {
     ElMessage.success(`已解除 ${res.count} 个账号的登录锁定`)
     await load()
   } catch (err) {
-    error.value = errorText(err, '解除锁定失败')
+    error.value = errorText(err, '解除锁定失败', 'write')
   } finally {
     actionBusy.value = false
   }
@@ -189,7 +191,7 @@ onMounted(() => void load())
       </div>
 
       <div class="sf-toolbar-group">
-        <span class="sf-count-pill">共 {{ total }} 个账号</span>
+        <span v-if="lastSuccess" class="sf-count-pill">共 {{ total }} 个账号</span>
         <ElButton size="small" type="primary" :icon="Plus" @click="openCreate">新增账号</ElButton>
         <ElButton
           size="small"
@@ -211,7 +213,7 @@ onMounted(() => void load())
 
     <ElAlert v-if="error" :title="error" type="error" show-icon :closable="false" />
 
-    <section class="sf-card">
+    <section v-if="lastSuccess || !error" class="sf-card">
       <ElTable
         v-loading="loading"
         :data="items"
@@ -221,7 +223,7 @@ onMounted(() => void load())
         @selection-change="(rows: NodeAccountItem[]) => (selectedRows = rows)"
       >
         <template #empty>
-          <ElEmpty :image-size="56" description="暂无符合条件的节点账号" />
+          <ElEmpty v-if="!loading" :image-size="56" description="暂无符合条件的节点账号" />
         </template>
         <ElTableColumn
           type="selection"

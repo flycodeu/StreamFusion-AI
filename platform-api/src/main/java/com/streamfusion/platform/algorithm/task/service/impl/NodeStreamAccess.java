@@ -31,12 +31,14 @@ public class NodeStreamAccess {
 
     public NodeStreamVo resolve(String node, UUID instance, long id, long version) {
         var a = tasks.owned(node, instance, id, version);
-        var camera = docs.read(tasks.content(id, version), JsonNode.class).path("camera");
+        var spec = docs.read(tasks.content(id, version), JsonNode.class);
+        var camera = spec.path("camera");
         Runnable check =
                 () -> {
                     var grant = tasks.owned(node, instance, id, version);
                     var t = lookup.task(a.task(), false);
-                    if (!"RUNNING".equals(t.getDesiredState())
+                    if (!sources.permitsRecording(spec, grant)
+                            || !"RUNNING".equals(t.getDesiredState())
                             || t.getPublishedVersion() != version
                             || !Objects.equals(t.getActiveAssignmentId(), id)
                             || !Set.of("ACCEPTED", "RUNNING").contains(grant.state())

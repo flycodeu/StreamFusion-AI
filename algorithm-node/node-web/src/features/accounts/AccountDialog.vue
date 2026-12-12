@@ -118,7 +118,7 @@ async function submit(): Promise<void> {
     }
     emit('saved')
   } catch (err) {
-    error.value = errorText(err, '保存失败')
+    error.value = errorText(err, '保存失败', 'write')
   } finally {
     busy.value = false
   }

@@ -8,6 +8,7 @@ import com.streamfusion.platform.algorithm.task.mapper.TaskListMapper.TaskSummar
 import com.streamfusion.platform.algorithm.task.mapper.TaskOperationMapper;
 import com.streamfusion.platform.algorithm.task.pojo.dto.TaskConfigDto;
 import com.streamfusion.platform.algorithm.task.pojo.entity.AlgorithmTaskEntity;
+import com.streamfusion.platform.algorithm.task.pojo.vo.SourceHealthVo;
 import com.streamfusion.platform.algorithm.task.pojo.vo.TaskDetailVo;
 import com.streamfusion.platform.algorithm.task.pojo.vo.TaskOperationReceiptVo;
 import com.streamfusion.platform.algorithm.task.pojo.vo.TaskRunVo;
@@ -133,7 +134,11 @@ class TaskLookupService {
                 config.at("/schedule/mode").asText(null),
                 docs.json()
                         .convertValue(
-                                config.get("inferenceResolution"), TaskConfigDto.Resolution.class));
+                                config.get("inferenceResolution"), TaskConfigDto.Resolution.class),
+                row.sourceHealthJson() == null
+                        ? null
+                        : docs.read(row.sourceHealthJson(), SourceHealthVo.class)
+                                .at(PlatformTime.nowMicros(clock)));
     }
 
     TaskDetailVo detail(long id, Actor actor) {
@@ -144,7 +149,7 @@ class TaskLookupService {
     }
 
     List<TaskRunVo> runs(long id) {
-        return assignmentMapper.history(id);
+        return assignmentMapper.history(id, PlatformTime.nowMicros(clock));
     }
 
     TaskOperationReceiptVo replay(Actor user, String op, String digest) {

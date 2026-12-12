@@ -15,6 +15,7 @@ import com.streamfusion.platform.camera.device.service.CameraPreviewCatalog;
 import com.streamfusion.platform.camera.scope.mapper.CameraScopeMapper;
 import com.streamfusion.platform.common.validation.DecimalInput;
 import com.streamfusion.platform.nodes.AlgorithmNodeTokenStore;
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -31,6 +32,18 @@ class TaskPublication {
     private final TaskDocuments docs;
     private final ScenarioParameterService parameters;
     private final AlgorithmNodeTokenStore tokenStore;
+    private final TaskSourceConnection sources;
+
+    // Compare in the configured unit. Taking the reciprocal twice shifts exact boundaries.
+    private static int compareFrameSpan(
+            TaskConfigDto.Sampling sampling, int frames, double seconds) {
+        var steps = BigDecimal.valueOf(frames - 1L);
+        var value = BigDecimal.valueOf(sampling.value());
+        var time = BigDecimal.valueOf(seconds);
+        return sampling.mode() == TaskConfigDto.SampleMode.FPS
+                ? steps.compareTo(time.multiply(value))
+                : steps.multiply(value).compareTo(time);
+    }
 
     private TaskScenarioOptionVo scene(ScenarioEntity row) {
         var contract = parameters.resolve(row.getScenarioCode(), row.getDefaultsJson());
@@ -87,8 +100,6 @@ class TaskPublication {
         TaskRules.validate(c);
         var channel = source(c);
         var issues = new ArrayList<TaskValidationIssueVo>();
-        if (c.targetNodeId() != null && !tokenStore.isAuthorizedNode(c.targetNodeId()))
-            issues.add(new TaskValidationIssueVo("targetNodeId", "指定节点未获接入授权，请选择其他节点或自动分配"));
         var effective = docs.json().createObjectNode();
         effective.put("taskName", c.name());
         effective.put("runMode", c.runMode().name());
@@ -99,6 +110,18 @@ class TaskPublication {
         camera.put("cameraId", channel.channelId());
         camera.put("cameraName", channel.name());
         camera.put("streamProfileId", c.streamProfileId());
+        if (c.targetNodeId() != null) {
+            if (!tokenStore.isAuthorizedNode(c.targetNodeId())) {
+                issues.add(new TaskValidationIssueVo("targetNodeId", "指定节点未获接入授权，请选择其他节点或自动分配"));
+            } else if (c.streamProfileId() != null
+                    && !tokenStore.isCredentialedStreamAllowed(c.targetNodeId())) {
+                var source = sources.current(camera);
+                if (source != null && source.forwardsCredentials())
+                    issues.add(
+                            new TaskValidationIssueVo(
+                                    "targetNodeId", "该码流需要转发相机凭据，请选择允许接收凭据的节点或自动分配"));
+            }
+        }
         if (c.streamProfileId() == null)
             issues.add(new TaskValidationIssueVo("streamProfileId", "请选择用于分析的码流"));
         else {
@@ -142,6 +165,7 @@ class TaskPublication {
         var catalogRows = bindings(c);
         if (c.scenarios().isEmpty())
             issues.add(new TaskValidationIssueVo("scenarios", "至少选择一个已启用场景"));
+        Boolean recordingAllowed = null;
         for (int i = 0; i < c.scenarios().size(); i++) {
             var b = c.scenarios().get(i);
             var s = catalogRows.get(i);
@@ -194,14 +218,21 @@ class TaskPublication {
                 issues.add(new TaskValidationIssueVo(path, "请移除场景未定义的扩展参数"));
             var schedule = c.schedule();
             if (schedule.mode() != ScheduleMode.CONTINUOUS) {
-                double span =
-                        schedule.observeSeconds() != null
-                                ? schedule.observeSeconds()
-                                : (schedule.observeFrames() - 1) / sampling.fps();
-                if (schedule.observeFrames() != null && span >= schedule.timeoutSeconds()) {
-                    issues.add(new TaskValidationIssueVo(path + ".sampling", "当前采样率无法在超时前取得指定帧数"));
+                boolean coversHold = hold <= ObservationCalendar.durationSeconds(schedule);
+                if (schedule.observeFrames() != null) {
+                    int frames = schedule.observeFrames();
+                    coversHold = compareFrameSpan(sampling, frames, hold) >= 0;
+                    if (compareFrameSpan(
+                                    sampling,
+                                    frames,
+                                    ObservationCalendar.shortestFrameWindow(schedule))
+                            >= 0) {
+                        issues.add(
+                                new TaskValidationIssueVo(
+                                        path + ".sampling", "当前采样率无法在超时或下次触发前取得指定帧数"));
+                    }
                 }
-                if (hold > span) {
+                if (!coversHold) {
                     issues.add(
                             new TaskValidationIssueVo(path + ".holdSeconds", "单次观察时间不足以覆盖场景持续判定"));
                 }
@@ -231,8 +262,19 @@ class TaskPublication {
                                             b.regionMode() == RegionMode.INHERIT
                                                     ? c.defaultRegions()
                                                     : b.regions())));
-            entry.set(
-                    "evidence", docs.evidence(b.evidence() == null ? c.evidence() : b.evidence()));
+            var policy = b.evidence() == null ? c.evidence() : b.evidence();
+            var evidence = docs.evidence(policy);
+            if (policy.preRecordSeconds() > 0 || policy.postRecordSeconds() > 0) {
+                if (recordingAllowed == null)
+                    recordingAllowed =
+                            scopes.recordingAllowed(DecimalInput.id(c.cameraId(), "cameraId")) == 1;
+                if (recordingAllowed) evidence.put("recordingAuthorized", true);
+                else
+                    issues.add(
+                            new TaskValidationIssueVo(
+                                    path + ".evidence", "该通道未授权告警录像，请关闭前后录或联系超级管理员在通道基本资料中授权"));
+            }
+            entry.set("evidence", evidence);
         }
         return new TaskValidationVo(
                 List.copyOf(issues),

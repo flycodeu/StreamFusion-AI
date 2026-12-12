@@ -60,6 +60,7 @@ export type NodeOption = {
   id: string
   name: string
   online: boolean
+  scenarioTracking?: Record<string, boolean> | null
   runningTasks?: number | null
   assignedTasks?: number
   maxTasks?: number | null
@@ -70,6 +71,16 @@ export type NodeOption = {
   gpuPercent?: number | null
   vramPercent?: number | null
   admissionStatus?: string | null
+}
+export interface SourceHealth {
+  sourceState: 'HEALTHY' | 'CONNECTING' | 'RECONNECTING' | 'FAILED' | 'UNKNOWN'
+  reasonCode: string | null
+  changedAt: string
+  lastFrameAt: string | null
+  lastObservedAt: string | null
+  interruptedAt: string | null
+  recoveredAt: string | null
+  reportedAt: string
 }
 export type Task = {
   streamProfileId?: string | null
@@ -84,6 +95,7 @@ export type Task = {
   desiredState: string
   actualState: string
   reason: string | null
+  sourceHealth?: SourceHealth | null
   observedAt: string | null
   scenarios?: string[]
   runMode?: string | null
@@ -124,7 +136,7 @@ export const statusText: Record<string, string> = {
   STOPPING: '正在停止',
   WAITING_NODE: '等待算力节点',
   LOST: '节点失联',
-  LEASE_EXPIRED: '等待停机确认',
+  LEASE_EXPIRED: '执行租约已到期',
   ACCEPTED: '节点已接收',
   REVOKING: '正在撤回',
 }
@@ -252,6 +264,72 @@ export function runModeLabel(mode: string | null | undefined): string {
   return '—'
 }
 
+export function recordingHint(evidence: Evidence): string {
+  const { preRecordSeconds: before, postRecordSeconds: after } = evidence
+  return before || after
+    ? `录像设置为告警前 ${before} 秒、告警后 ${after} 秒。`
+    : '告警录像已关闭。'
+}
+
+export function nextTimePoint(times: string[]): string | undefined {
+  if (times.length >= 48) return
+  const used = new Set(times.map((t) => t.slice(0, 5)))
+  const slots = ['09:00', '12:00', '15:00', '18:00', '21:00']
+  for (let hour = 0; hour < 24; hour++) {
+    const hh = String(hour).padStart(2, '0')
+    slots.push(hh + ':00', hh + ':30')
+  }
+  return slots.find((time) => !used.has(time))
+}
+
+function frameTimeLimit(s: Schedule): string {
+  const timeout = s.timeoutSeconds ?? 15
+  if (s.intervalSeconds != null || s.times.length < 2)
+    return `最长 ${Math.min(timeout, s.intervalSeconds ?? timeout)} 秒`
+  const starts = s.times
+    .map((t) => {
+      const [h, m, sec = 0] = t.split(':').map(Number)
+      return (h * 60 + m) * 60 + sec
+    })
+    .sort((a, b) => a - b)
+  const limits = starts.map((t, i) => Math.min(timeout, (starts[i + 1] ?? starts[0] + 86400) - t))
+  const min = Math.min(...limits)
+  if (min === 0) return '巡检时刻重复，请调整后再保存'
+  const max = Math.max(...limits)
+  const range = min === max ? `最长 ${max} 秒` : `各时刻观察上限为 ${min}～${max} 秒`
+  return range + '，最晚在下次巡检时刻结束'
+}
+
+export function observationSummary(s: Schedule): string {
+  if (s.observeFrames != null)
+    return `每个场景各完成 ${s.observeFrames} 帧有效分析，${frameTimeLimit(s)}`
+  return s.observeSeconds != null ? `观察 ${s.observeSeconds} 秒` : ''
+}
+
+export function observationConflict(s: Schedule): string {
+  if (s.intervalSeconds == null) return ''
+  if (s.observeFrames != null) {
+    return (s.timeoutSeconds ?? 0) > s.intervalSeconds
+      ? '本次巡检最晚在下次触发时结束。如需改用时长，请先缩短超时或延长检查间隔。'
+      : ''
+  }
+  const duration = s.observeSeconds ?? 0
+  if (s.mode === 'PATROL' && duration >= s.intervalSeconds) return '轮巡时长须短于检查间隔。'
+  return duration > s.intervalSeconds ? '单次巡检时长不能超过检查间隔。' : ''
+}
+
+export function setObservationMode(s: Schedule, mode: 'seconds' | 'frames'): void {
+  if (s.mode !== 'INTERVAL') return
+  if (mode === 'frames' && s.observeFrames == null) {
+    s.timeoutSeconds = s.observeSeconds ?? s.timeoutSeconds ?? 15
+    s.observeSeconds = null
+    s.observeFrames = 3
+  } else if (mode === 'seconds' && s.observeFrames != null && !observationConflict(s)) {
+    s.observeSeconds = s.timeoutSeconds ?? 15
+    s.observeFrames = null
+  }
+}
+
 export function scheduleSummary(s: Schedule): string {
   if (s.mode === 'CONTINUOUS') return '实时监控'
   if (s.mode === 'PATROL') {
@@ -265,13 +343,13 @@ export function scheduleSummary(s: Schedule): string {
       : s.times.length
         ? `每日 ${s.times.slice(0, 3).join('、')}${s.times.length > 3 ? ` 等 ${s.times.length} 个时刻` : ''}`
         : '固定时刻'
-  const cutoff =
-    s.observeFrames !== null
-      ? `取 ${s.observeFrames} 帧`
-      : s.observeSeconds !== null
-        ? `看 ${s.observeSeconds} 秒`
-        : ''
+  const cutoff = observationSummary(s)
   return `定点巡检（${trigger}${cutoff ? '，' + cutoff : ''}）`
+}
+
+export const samplingBounds = {
+  FPS: { min: 0.0001, max: 60, step: 0.5 },
+  EVERY_N_SECONDS: { min: 1 / 60, max: 86400, step: 1 },
 }
 
 export function samplingSummary(s: Sampling): string {

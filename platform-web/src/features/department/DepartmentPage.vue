@@ -9,7 +9,6 @@ import TableActions from '../../components/table/TableActions.vue'
 import TablePanel from '../../components/table/TablePanel.vue'
 import FilterBar from '../../components/ui/FilterBar.vue'
 import { useColumns } from '../../composables/table/useColumns'
-import { useTableSelection } from '../../composables/table/useTableSelection'
 import { useAsyncLoader } from '../../composables/useAsyncLoader'
 import DepartmentEditorDialog from './DepartmentEditorDialog.vue'
 import { confirmDanger } from '../../utils/confirm'
@@ -28,7 +27,6 @@ const completeNodes = computed(
   () => new Map(flattenTree(allRows.value).map((node) => [node.id, node])),
 )
 const asDepartment = (row: unknown): Department => row as Department
-const { singleSelected, setSelection, clearSelection } = useTableSelection<Department>()
 
 async function load(): Promise<void> {
   await runLoad(
@@ -41,7 +39,6 @@ async function load(): Promise<void> {
     ([filtered, all]) => {
       rows.value = filtered
       allRows.value = all
-      clearSelection()
     },
   )
 }
@@ -59,10 +56,6 @@ function openCreate(parent: Department | null = null): void {
 function openEdit(node: Department): void {
   error.value = null
   editorRef.value?.openEdit(completeNodes.value.get(node.id) || node)
-}
-
-function editSelected(): void {
-  if (singleSelected.value) openEdit(singleSelected.value)
 }
 
 async function remove(node: Department): Promise<void> {
@@ -95,7 +88,6 @@ onMounted(load)
     <TablePanel :initial-loading="loading && !rows.length">
       <template #actions>
         <ElButton type="primary" @click="openCreate()">新建部门</ElButton>
-        <ElButton :disabled="!singleSelected || loading" @click="editSelected">编辑</ElButton>
       </template>
       <template #tools>
         <ElButton :loading="loading" @click="load">刷新</ElButton>
@@ -117,9 +109,7 @@ onMounted(load)
         style="width: 100%"
         empty-text="暂无部门"
         default-expand-all
-        @selection-change="setSelection"
       >
-        <ElTableColumn type="selection" width="48" align="center" />
         <ElTableColumn
           v-if="columns.includes('name')"
           prop="name"

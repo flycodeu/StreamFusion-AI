@@ -207,6 +207,7 @@ public class CameraAssetQueries {
                 device,
                 row.getLifecycle(),
                 string(row.getDefaultPreviewProfileId()),
+                Boolean.TRUE.equals(row.getRecordingAllowed()),
                 row.getVersion().toString(),
                 instant(row.getCreatedAt()),
                 instant(row.getUpdatedAt()),

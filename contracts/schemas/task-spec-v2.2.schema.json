@@ -302,7 +302,8 @@
           }
         },
         "evidence": {
-          "$ref": "#/$defs/evidence"
+          "$ref": "#/$defs/evidence",
+          "not": { "required": ["recordingAuthorized"] }
         }
       }
     },
@@ -520,6 +521,13 @@
       },
       "else": {
         "properties": {
+          "scenarios": {
+            "items": {
+              "properties": {
+                "evidence": { "not": { "required": ["recordingAuthorized"] } }
+              }
+            }
+          },
           "camera": {
             "type": "null"
           },
@@ -577,6 +585,10 @@
         },
         "saveAnnotatedImage": {
           "type": "boolean"
+        },
+        "recordingAuthorized": {
+          "type": "boolean",
+          "description": "Only a platform-issued per-binding grant permits alarm recording. Omission denies capture."
         },
         "preRecordSeconds": {
           "type": "integer",

@@ -16,11 +16,14 @@ import java.util.TreeMap;
 import java.util.UUID;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
 /** Shared Artemis transport. Platform errors never become empty successful directories. */
 @Component
 public class HikPlatformApi {
+    private static final Logger LOG = LoggerFactory.getLogger(HikPlatformApi.class);
     public static final int STATUS_BATCH_SIZE = 100;
     private final CameraHttpTransport transport;
     private final ObjectMapper json;
@@ -49,8 +52,11 @@ public class HikPlatformApi {
                                                     UUID.randomUUID().toString()),
                                             false));
             context.checkAuthorization().run();
-            if (response == null || !"0".equals(response.path("code").asText()))
+            if (response == null || !"0".equals(response.path("code").asText())) {
+                String code = response == null ? "null" : safeCode(response.path("code").asText());
+                LOG.warn("Hikvision platform API rejected path={} code={}", path, code);
                 throw new CameraAdapterException("PLATFORM_API_REJECTED");
+            }
             if (response.path("data").isMissingNode() || response.path("data").isNull())
                 throw new CameraAdapterException("INVALID_PROTOCOL_RESPONSE");
             return response.path("data");
@@ -131,40 +137,52 @@ public class HikPlatformApi {
         var results = new LinkedHashMap<String, OnlineStatus>();
         codes.forEach(code -> results.put(code, new OnlineStatus(null, "PLATFORM_STATUS_MISSING")));
         var seen = new HashSet<String>();
-        for (var item : data.path("list")) {
-            String code = item.path("indexCode").asText("");
-            String alternative = item.path("cameraIndexCode").asText("");
-            if (code.isEmpty()) code = alternative;
-            if (!alternative.isEmpty() && !code.equals(alternative))
-                throw new CameraAdapterException("INVALID_PROTOCOL_RESPONSE");
-            if (!results.containsKey(code)) continue;
-            if (!seen.add(code)) {
-                results.put(code, new OnlineStatus(null, "PLATFORM_STATUS_UNKNOWN"));
-                continue;
+        var list = data.path("list");
+        if (list.isArray()) {
+            for (var item : list) {
+                String code = item.path("indexCode").asText("");
+                String alternative = item.path("cameraIndexCode").asText("");
+                if (code.isEmpty()) code = alternative;
+                if (!alternative.isEmpty() && !code.equals(alternative))
+                    throw new CameraAdapterException("INVALID_PROTOCOL_RESPONSE");
+                if (!results.containsKey(code)) continue;
+                if (!seen.add(code)) {
+                    results.put(code, new OnlineStatus(null, "PLATFORM_STATUS_UNKNOWN"));
+                    continue;
+                }
+                var value = item.path("online");
+                Integer online = null;
+                if (value.isIntegralNumber()
+                        && value.canConvertToInt()
+                        && (value.intValue() == 0 || value.intValue() == 1))
+                    online = value.intValue();
+                if (value.isTextual()
+                        && ("0".equals(value.textValue()) || "1".equals(value.textValue())))
+                    online = Integer.parseInt(value.textValue());
+                results.put(
+                        code,
+                        new OnlineStatus(
+                                online, online == null ? "PLATFORM_STATUS_UNKNOWN" : null));
             }
-            var value = item.path("online");
-            Integer online = null;
-            if (value.isIntegralNumber()
-                    && value.canConvertToInt()
-                    && (value.intValue() == 0 || value.intValue() == 1)) online = value.intValue();
-            if (value.isTextual()
-                    && ("0".equals(value.textValue()) || "1".equals(value.textValue())))
-                online = Integer.parseInt(value.textValue());
-            results.put(
-                    code,
-                    new OnlineStatus(online, online == null ? "PLATFORM_STATUS_UNKNOWN" : null));
         }
         return Map.copyOf(results);
     }
 
     private static JsonNode page(JsonNode data, int size) {
-        if (!data.path("list").isArray()
-                || data.path("list").size() > size
-                || !data.path("total").isIntegralNumber()
-                || !data.path("total").canConvertToLong()
-                || data.path("total").asLong() < 0)
+        var total = data.path("total");
+        if (!total.isIntegralNumber() || !total.canConvertToLong() || total.asLong() < 0)
+            throw new CameraAdapterException("INVALID_PROTOCOL_RESPONSE");
+        var list = data.path("list");
+        boolean emptyNullList = (list.isMissingNode() || list.isNull()) && total.asLong() == 0;
+        if (!emptyNullList && (!list.isArray() || list.size() > size))
             throw new CameraAdapterException("INVALID_PROTOCOL_RESPONSE");
         return data;
+    }
+
+    private static String safeCode(String raw) {
+        if (raw == null || raw.isBlank()) return "-";
+        String cleaned = raw.replaceAll("[^A-Za-z0-9_.-]", "");
+        return cleaned.isEmpty() ? "-" : cleaned.substring(0, Math.min(32, cleaned.length()));
     }
 
     public static void requireCode(String code) {

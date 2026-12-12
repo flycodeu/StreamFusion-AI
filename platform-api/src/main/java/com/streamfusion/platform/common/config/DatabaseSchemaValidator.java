@@ -87,9 +87,12 @@ public class DatabaseSchemaValidator implements ApplicationRunner {
                         "reason_code",
                         "spec_sha256",
                         "source_fingerprint",
+                        "source_health_sequence",
+                        "source_health_json",
                         "state",
                         "run_id",
                         "lease_until",
+                        "video_revoked_at",
                         "accepted_at"));
         required.put(
                 "algo_task_scenario_ref",
@@ -170,6 +173,7 @@ public class DatabaseSchemaValidator implements ApplicationRunner {
                         "image_error_code",
                         "result_kind",
                         "output_json",
+                        "video_json",
                         "boxes_json",
                         "storage_instance_id",
                         "bucket",

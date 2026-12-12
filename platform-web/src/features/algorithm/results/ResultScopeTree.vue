@@ -10,6 +10,11 @@ import { allVisible, type Option, type Scope } from './model'
 import { ancestry, singleScope, toggleScope, type TreeItem } from './scope'
 
 const scope = defineModel<Scope>({ required: true })
+const emit = defineEmits<{ selectName: [name: string] }>()
+function selectItem(item: TreeItem) {
+  emit('selectName', item.name)
+  scope.value = singleScope(item)
+}
 const props = defineProps<{ taskView?: boolean; refreshKey?: number }>()
 const groups = ref<Option[]>([])
 const groupMap = computed(() => new Map(groups.value.map((g) => [g.id, g])))
@@ -18,11 +23,12 @@ type Branch = { items: Option[]; page: number; total: number }
 const branches = ref(new Map<string, Branch>())
 const busy = ref(new Set<string>())
 const parents = new Map<string, string | null>()
-const branchError = ref<unknown>(null)
+const branchErrors = ref(new Map<string, unknown>())
 const capture = usePageScope()
 const initial = useAsyncLoader()
 const searching = useAsyncLoader()
 const keyword = ref('')
+const pendingSearch = ref(false)
 const matches = ref<Branch>({ items: [], page: 0, total: 0 })
 let timer: ReturnType<typeof globalThis.setTimeout> | undefined
 const root = '0'
@@ -36,7 +42,7 @@ async function loadCameras(parentId: string) {
   const prior = branches.value.get(parentId)
   if (prior && prior.items.length >= prior.total) return
   busy.value.add(parentId)
-  branchError.value = null
+  branchErrors.value.delete(parentId)
   const alive = capture()
   try {
     const page = await treeOptions('CAMERA', { parentId, page: (prior?.page ?? 0) + 1, size: 50 })
@@ -48,7 +54,7 @@ async function loadCameras(parentId: string) {
       total: page.total,
     })
   } catch (e) {
-    if (alive()) branchError.value = e
+    if (alive()) branchErrors.value.set(parentId, e)
   } finally {
     if (alive()) busy.value.delete(parentId)
   }
@@ -94,7 +100,12 @@ function find(text: string, append = false) {
 watch(keyword, (text) => {
   globalThis.clearTimeout(timer)
   matches.value = { items: [], page: 0, total: 0 }
-  if (text.trim()) timer = globalThis.setTimeout(() => void find(text.trim()), 200)
+  pendingSearch.value = !!text.trim()
+  if (text.trim())
+    timer = globalThis.setTimeout(() => {
+      pendingSearch.value = false
+      void find(text.trim())
+    }, 200)
 })
 onScopeDispose(() => globalThis.clearTimeout(timer))
 onMounted(initialize)
@@ -184,7 +195,8 @@ const partialGroups = computed(() => {
 </script>
 
 <template>
-  <aside class="scope-tree" aria-label="任务相机">
+  <aside class="scope-tree" :aria-label="taskView ? '任务相机' : '相机范围'">
+    <h2>{{ taskView ? '任务相机' : '相机范围' }}</h2>
     <ElInput
       v-model="keyword"
       aria-label="搜索分组或相机"
@@ -192,23 +204,34 @@ const partialGroups = computed(() => {
       clearable
       :prefix-icon="Search"
     />
-    <div v-if="taskView || scope.scopeMode === 'SELECTED'" class="scope-tools">
+    <div class="scope-tools">
       <small v-if="taskView">运行中 / 总任务</small>
+      <small v-else-if="scope.scopeMode === 'ALL_VISIBLE'">全部可见相机</small>
+      <small v-else-if="scope.groupIds.length || scope.cameraIds.length"
+        >已选 {{ scope.groupIds.length }} 个分组、{{ scope.cameraIds.length }} 路相机</small
+      >
+      <small v-else>尚未选择相机</small>
       <ElButton
         v-if="scope.scopeMode === 'SELECTED'"
         link
         type="primary"
         @click="scope = allVisible()"
       >
-        清除选择
+        {{ taskView ? '清除选择' : '查看全部' }}
       </ElButton>
     </div>
     <RequestError
-      v-if="initial.error.value || branchError || searching.error.value"
-      :error="initial.error.value || branchError || searching.error.value"
-      compact
+      v-if="initial.error.value"
+      :error="initial.error.value"
+      action="加载分组"
+      @retry="initialize"
     />
-    <ElButton v-if="initial.error.value" link @click="initialize">重新加载分组</ElButton>
+    <RequestError
+      v-if="keyword.trim() && !pendingSearch && searching.error.value"
+      :error="searching.error.value"
+      action="搜索相机"
+      @retry="find(keyword.trim())"
+    />
     <div class="scope-items" aria-label="分组和相机">
       <div
         v-for="row in rows"
@@ -243,7 +266,7 @@ const partialGroups = computed(() => {
             class="scope-name"
             :title="row.item.name"
             :aria-pressed="checked(row.item)"
-            @click="scope = singleScope(row.item)"
+            @click="selectItem(row.item)"
           >
             <ElIcon><component :is="row.item.kind === 'GROUP' ? Folder : VideoCamera" /></ElIcon
             ><span>{{ row.item.name }}</span>
@@ -252,6 +275,12 @@ const partialGroups = computed(() => {
             <strong>{{ row.item.runningCount }}</strong> / {{ row.item.taskCount }}
           </span>
         </template>
+        <RequestError
+          v-else-if="branchErrors.has(row.parent)"
+          :error="branchErrors.get(row.parent)"
+          action="加载相机"
+          @retry="loadCameras(row.parent)"
+        />
         <ElButton v-else link :loading="row.loading" @click="loadCameras(row.parent)"
           >加载相机</ElButton
         >
@@ -263,9 +292,26 @@ const partialGroups = computed(() => {
         @click="find(keyword.trim(), true)"
         >更多匹配相机</ElButton
       >
-      <small v-if="!rows.length && !initial.loading.value && !searching.loading.value">{{
-        keyword.trim() ? '未找到匹配的分组或相机' : '暂无已配置任务的相机'
-      }}</small>
+      <small v-if="pendingSearch || (keyword.trim() && searching.loading.value)">正在搜索…</small>
+      <template
+        v-else-if="
+          !rows.length &&
+          !initial.loading.value &&
+          !initial.error.value &&
+          !(keyword.trim() && searching.error.value)
+        "
+      >
+        <small>{{
+          keyword.trim()
+            ? '未找到匹配的分组或相机'
+            : taskView
+              ? '暂无已配置任务的相机'
+              : '暂无可查看的相机'
+        }}</small>
+        <ElButton v-if="keyword.trim()" link type="primary" @click="keyword = ''"
+          >清空搜索</ElButton
+        >
+      </template>
     </div>
   </aside>
 </template>
@@ -277,6 +323,10 @@ const partialGroups = computed(() => {
   border: 1px solid var(--sf-border);
   border-radius: var(--sf-radius-lg);
   align-self: start;
+}
+.scope-tree h2 {
+  margin: 0 0 12px;
+  font-size: var(--sf-fs-section);
 }
 .scope-tools {
   display: flex;
@@ -296,7 +346,7 @@ const partialGroups = computed(() => {
 .scope-row {
   display: flex;
   align-items: center;
-  min-height: 32px;
+  min-height: 36px;
   gap: 4px;
 }
 .scope-row :deep(.el-checkbox) {
@@ -340,6 +390,7 @@ const partialGroups = computed(() => {
   font-variant-numeric: tabular-nums;
 }
 small {
-  color: var(--el-text-color-secondary);
+  font-size: var(--sf-fs-sub);
+  color: var(--sf-text-regular);
 }
 </style>

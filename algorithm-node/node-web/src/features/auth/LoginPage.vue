@@ -34,7 +34,7 @@ async function submit(): Promise<void> {
         : '/'
     await router.replace(next === '/login' ? '/' : next)
   } catch (err) {
-    error.value = errorText(err, '登录失败，请检查账号和密码')
+    error.value = errorText(err, '登录失败，请检查账号和密码', 'login')
   } finally {
     busy.value = false
   }

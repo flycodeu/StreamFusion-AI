@@ -25,13 +25,16 @@ from app.core.errors import (
     NotFoundError,
     ServiceUnavailableError,
 )
+from app.nodes.runtime import scenario_tracking
 from app.supervision.runtime_client import RuntimeClient, RuntimeRejected, RuntimeUnavailable
+from app.tasks.capacity import node_capacity
 from app.tasks.local.crypto import classify_source, decrypt_source, encrypt_source, mask_source
 from app.tasks.local.models import LocalTask
 from app.tasks.local.spec import (
     SpecValidationError,
     build_runtime_spec,
     validate_and_normalize_config,
+    validate_frame_sampling,
 )
 from app.tasks.local.supervisor import CapacityExceededError, start_local_task, stop_local_task
 from app.tasks.local.upload import (
@@ -71,6 +74,7 @@ def _parse_task_payload(
     elif raw_url and len(raw_url) > 2048:
         raise SpecValidationError("视频源地址长度不能超过 2048 字符")
     config = validate_and_normalize_config(body.get("config"))
+    validate_frame_sampling(config)
     version = body.get("version")
     if not require_source and (type(version) is not int or version < 1):
         raise BadRequestError("请提供任务配置版本", code=ErrorCode.INVALID_LOCAL_TASK)
@@ -166,8 +170,7 @@ def _capacity_summary(rt: RuntimeClient) -> dict[str, Any]:
         return {
             "runtimeOnline": True,
             "runningTasks": caps.get("runningTasks", 0),
-            "maxTasks": caps.get("maxTasks"),
-            "availableSlots": caps.get("availableSlots"),
+            **node_capacity(caps, settings.NODE.max_tasks),
         }
     except RuntimeUnavailable:
         return {
@@ -210,9 +213,9 @@ def catalog_api(request: HttpRequest) -> HttpResponseBase:
             "runtimeOnline": True,
             "models": models,
             "scenarios": scenarios,
+            "scenarioTracking": scenario_tracking(caps.get("scenarioTracking"), scenarios),
             "runningTasks": caps.get("runningTasks", 0),
-            "maxTasks": caps.get("maxTasks"),
-            "availableSlots": caps.get("availableSlots"),
+            **node_capacity(caps, settings.NODE.max_tasks),
         }
     )
 
@@ -379,7 +382,8 @@ def _create_local_task(request: HttpRequest) -> HttpResponseBase:
         except CapacityExceededError as exc:
             LocalTask.objects.filter(id=task.id).update(desired_state=DesiredState.STOPPED.value)
             task.desired_state = DesiredState.STOPPED.value
-            start_error = {"code": ErrorCode.CAPACITY_EXCEEDED.value, "message": str(exc)}
+            run_rec = exc.record
+            start_error = {"code": exc.code, "message": str(exc)}
         except RuntimeUnavailable:
             LocalTask.objects.filter(id=task.id).update(desired_state=DesiredState.STOPPED.value)
             task.desired_state = DesiredState.STOPPED.value
@@ -476,7 +480,8 @@ def _update_local_task(request: HttpRequest, task_id: int) -> HttpResponseBase:
                 desired_state=DesiredState.STOPPED.value
             )
             task.desired_state = DesiredState.STOPPED.value
-            start_error = {"code": ErrorCode.CAPACITY_EXCEEDED.value, "message": str(exc)}
+            run_rec = exc.record
+            start_error = {"code": exc.code, "message": str(exc)}
         except RuntimeUnavailable:
             start_error = {
                 "code": ErrorCode.RUNTIME_UNAVAILABLE.value,

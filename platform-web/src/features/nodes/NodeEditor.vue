@@ -22,6 +22,7 @@ import {
   type NodeProvision,
   type NodeRow,
 } from './api'
+import { probeFeedback } from './presentation'
 
 const props = defineProps<{ row: NodeRow | null }>()
 const emit = defineEmits<{
@@ -180,8 +181,7 @@ async function save(): Promise<void> {
     <ElAlert
       v-if="probeResult"
       :type="probeResult.reachable ? 'success' : 'warning'"
-      :title="probeResult.reachable ? '节点连通正常' : '节点暂不可达'"
-      :description="probeResult.message"
+      :title="probeFeedback(probeResult)"
       show-icon
       closable
       class="node-dialog-alert"

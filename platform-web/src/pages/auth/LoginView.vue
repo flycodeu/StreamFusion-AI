@@ -42,7 +42,13 @@ const showPassword = ref(false)
 const capsLockOn = ref(false)
 const busy = ref(false)
 const loginEstablished = ref(false)
-const error = ref(route.query.reason === 'ip-blocked' ? '登录暂时受限，请联系管理员' : '')
+const error = ref(
+  route.query.reason === 'ip-blocked'
+    ? '登录暂时受限，请联系管理员'
+    : route.query.reason === 'expired'
+      ? '登录已过期，请重新登录后继续'
+      : '',
+)
 const storageNotice = ref('')
 const feedback = computed(
   () => captchaErrorMessage(captchaError.value) || error.value || storageNotice.value,

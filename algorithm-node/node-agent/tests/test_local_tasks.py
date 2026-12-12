@@ -138,6 +138,28 @@ def test_spec_defaults_validation_and_windows() -> None:
 
 
 @pytest.mark.django_db
+def test_local_catalog_uses_runtime_tracking_flags_and_handles_an_older_peer(
+    client, settings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings.NODE = _settings(tmp_path)
+    client.force_login(NodeUser.objects.create_user("reader", password="ReadOnly123"))
+    url = reverse("api_local_tasks_catalog")
+    rt = Mock(spec=RuntimeClient)
+    monkeypatch.setattr("app.tasks.local.views.RuntimeClient", lambda _s: rt)
+    inventory = {
+        "models": [{"code": "m", "name": "test", "scenarios": ["custom", "other", "invalid"]}],
+        "scenarioRevisions": {"custom": "standard-1"},
+        "scenarioTracking": {"custom": True, "other": False, "invalid": "true", "stale": True},
+    }
+    rt.capabilities.return_value = inventory
+    assert client.get(url).json()["scenarioTracking"] == {"custom": True, "other": False}
+    del inventory["scenarioTracking"]
+    catalog = client.get(url).json()
+    assert catalog["runtimeOnline"] is True
+    assert catalog["scenarioTracking"] == {}
+
+
+@pytest.mark.django_db
 def test_local_task_crud_rbac_and_secret_redaction(
     client, settings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -668,6 +690,30 @@ def test_batch1_binding_id_uniqueness_low_fps_zero_trackfps_and_window_refresh(
     assert timedelta(minutes=5) < (refresh_at - now) < timedelta(minutes=15)
 
 
+def test_local_task_preserves_helmet_omission_and_explicit_false() -> None:
+    config = validate_and_normalize_config(
+        {
+            "scenarios": [
+                {"scenarioCode": "helmet_missing", "trackFps": 0},
+                {
+                    "scenarioCode": "helmet_missing",
+                    "extraParams": {"minHeight": 60, "inferMissingFromPerson": False},
+                },
+                {"scenarioCode": "vehicle_recognition", "trackFps": 0, "holdSeconds": 0},
+            ],
+        }
+    )
+
+    spec, _sha = build_runtime_spec(1, "场景参数", 1, "rtsp://cam/1", config)
+    inherited, overridden, single_frame = spec["scenarios"]
+    assert "minHeight" not in inherited["params"]
+    assert "inferMissingFromPerson" not in inherited["params"]
+    assert inherited["trackFps"] == 0 and inherited["params"]["holdSeconds"] > 0
+    assert overridden["params"]["minHeight"] == 60
+    assert overridden["params"]["inferMissingFromPerson"] is False
+    assert single_frame["trackFps"] == 0 and single_frame["params"]["holdSeconds"] == 0
+
+
 @pytest.mark.django_db
 def test_batch1_stop_failure_preserved_recovery_on_fenced_stopped_and_s3_bucket_sync(
     client, settings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -779,7 +825,8 @@ def test_batch1_stop_failure_preserved_recovery_on_fenced_stopped_and_s3_bucket_
         confidence=0.88,
         frozen_payload="{}",
     )
-    img_path = tmp_path / "img.jpg"
+    img_path = tmp_path / "agent-evidence-staging" / evt.event_id / "img.jpg"
+    img_path.parent.mkdir(parents=True)
     img_bytes = b"jpeg-payload-test"
     img_path.write_bytes(img_bytes)
     img_id = str(uuid4())
@@ -862,7 +909,7 @@ def test_local_reconcile_reseeds_windows_after_restart_and_isolates_task_failure
     from app.tasks.local import supervisor as local_sup
     from app.tasks.local.crypto import encrypt_source
 
-    cfg = _settings(tmp_path)
+    cfg = _settings(tmp_path).model_copy(update={"log_timezone": "+00:00"})
     local_sup._WINDOW_REFRESH_AFTER.clear()
     runs = RunRepository()
 
@@ -870,8 +917,10 @@ def test_local_reconcile_reseeds_windows_after_restart_and_isolates_task_failure
         "scenarios": [{"taskScenarioId": "bind-01", "scenarioCode": "fire_detect"}],
         "schedule": {
             "mode": "INTERVAL",
-            "interval": {"activeSeconds": 10, "idleSeconds": 10},
-            "times": [],
+            "times": ["01:30", "07:30", "13:30", "19:30"],
+            # Historical single-frame tasks still start, even with the default two-second hold.
+            "observeFrames": 1,
+            "timeoutSeconds": 10,
             "shutdowns": [],
         },
     }
@@ -926,6 +975,14 @@ def test_local_reconcile_reseeds_windows_after_restart_and_isolates_task_failure
     reconcile_local_once(cfg, runtime=fake_rt, runs=runs)
     fake_rt.update_windows.assert_called_once()
     assert fake_rt.update_windows.call_args.args[0] == running_id
+    # The two tasks use Shanghai time even if diagnostics are written in UTC.
+    start = fake_rt.start_run.call_args.args[0]
+    assert start["spec"]["timezone"] == "Asia/Shanghai"
+    assert start["spec"]["schedule"]["observeFrames"] == 1
+    for windows in (start["windows"], fake_rt.update_windows.call_args.args[1]):
+        assert windows
+        for window in windows:
+            assert datetime.fromisoformat(window["start"]).hour in {5, 11, 17, 23}
     assert running_id in local_sup._WINDOW_REFRESH_AFTER
     fake_rt.stop_run.assert_called_once_with(orphan_id)
 

@@ -15,6 +15,7 @@ export const request = createApiClient({
       if (globalThis.location && globalThis.location.pathname !== '/login')
         globalThis.location.assign('/login?reason=ip-blocked')
     } else if (error.status === 401 && error.code !== 'LOGIN_FAILED') {
+      const wasSignedIn = !!sessionState.me
       rememberSessionEnded(error.code, error.data)
       clearIdentity()
       if (globalThis.location && globalThis.location.pathname !== '/login') {
@@ -27,7 +28,17 @@ export const request = createApiClient({
             .catch(() => {
               if (sessionState.epoch === clearedEpoch) globalThis.location.assign('/login')
             })
-        } else globalThis.location.assign('/login')
+        } else {
+          // Carry the page only. Never replay a write or persist form/query data across logins.
+          const path = globalThis.location.pathname
+          const target =
+            wasSignedIn && /^\/[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*$/.test(path)
+              ? '/login?reason=expired&next=' + encodeURIComponent(path)
+              : wasSignedIn
+                ? '/login?reason=expired'
+                : '/login'
+          globalThis.location.assign(target)
+        }
       }
     } else if (error.code === 'PASSWORD_CHANGE_REQUIRED') {
       if (globalThis.location) globalThis.location.assign('/change-password')

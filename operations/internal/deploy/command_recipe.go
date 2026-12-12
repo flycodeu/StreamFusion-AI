@@ -344,6 +344,9 @@ func (x *executor) installCommands(req Request, dir string) (Result, error) {
 	}
 	root := preflight.Root
 	if i.Source.Type == "ARCHIVE" {
+		if err := x.checkpoint(req, "COMMAND_ARTIFACT_TRANSFER"); err != nil {
+			return result, err
+		}
 		file := filepath.Join(dir, "command-artifact")
 		if x.installationInput == nil || receiveInstallArchive(file, x.installationInput, i.Source.ByteSize, 0) != nil {
 			return result, errors.New("COMMAND_ARTIFACT_TRANSFER_FAILED")

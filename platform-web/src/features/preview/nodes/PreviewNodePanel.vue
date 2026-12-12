@@ -22,6 +22,8 @@ import {
   type PreviewNodeStatus,
 } from './api/api'
 import RequestError from '../../../components/feedback/RequestError.vue'
+import { ApiRequestError } from '../../../lib/http/error'
+import { previewReason } from '../../../lib/media/previewReason'
 import PageHeader from '../../../components/ui/PageHeader.vue'
 import { usePageScope } from '../../../composables/usePageScope'
 import { sessionState } from '../../../session/state'
@@ -48,6 +50,7 @@ const {
   snapshot,
   busy,
   error,
+  failedStep,
   run,
   reset: resetObservation,
   liveZlmLoad,
@@ -68,6 +71,18 @@ const syncedNodeId = ref<string | null>(null)
 
 const administrator = computed(() => !!sessionState.me?.isSuperAdmin)
 const canManage = computed(() => props.management && administrator.value)
+const nodeAdvice = computed(() => {
+  if (failedStep.value === 'reload') return '操作已完成，暂时无法更新节点状态。请刷新查看最新结果。'
+  if (failedStep.value === 'load') return '暂时无法读取预览节点状态，请稍后刷新。'
+  const failure = error.value
+  if (!(failure instanceof ApiRequestError)) return '暂时无法确认操作结果，请先刷新节点状态。'
+  if (failure.code === 'ZLM_UNAVAILABLE') return '无法连接媒体服务，请检查 ZLM 地址、端口和网络。'
+  if (/^(NODE_|OPS_|MAINTENANCE_|ZLM_)/.test(failure.code))
+    return previewReason(failure.code, '暂时无法完成节点操作，请查看排查信息。')
+  if (failure.code === 'NETWORK_ERROR' || failure.code === 'REQUEST_TIMEOUT')
+    return '暂时无法确认操作结果，请先刷新节点状态。'
+  return undefined
+})
 const previewPath = computed(() => findPreviewPath(sessionState.me?.routes ?? []))
 const configuredConnections = computed(() =>
   (snapshot.value?.registrationOptions ?? []).map((item) => ({
@@ -341,10 +356,7 @@ function maintain(action?: 'PREPARE' | 'RELEASE') {
         >
       </template>
     </PageHeader>
-    <RequestError
-      :error="error"
-      advice="核对节点原因和预算；连接异常时检查证书、凭据与节点日志，资源未确认关闭前保留占用。"
-    />
+    <RequestError :error="error" action="更新预览节点状态" :advice="nodeAdvice" />
     <div v-if="snapshot" class="node-content">
       <div class="node-list">
         <PreviewNodeStatusCard

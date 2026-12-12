@@ -19,6 +19,7 @@ from app.core.errors import (
 )
 from app.diagnostics.logging import redact
 from app.sources.probe import probe_source
+from app.worker.admission import InferencePolicy
 from app.worker.protocol import (
     FenceRequest,
     FenceResponse,
@@ -62,6 +63,24 @@ router = APIRouter(
     tags=["Runtime Control"],
     dependencies=[Depends(_require_control_token)],
 )
+
+
+@router.get("/inference")
+async def inference_snapshot(
+    supervisor: Annotated[WorkerSupervisor, Depends(_get_supervisor)],
+) -> dict[str, object]:
+    installed = await supervisor.admission.installed()
+    return supervisor.admission.snapshot(supervisor.list_runs(), installed)
+
+
+@router.post("/inference/policy")
+async def inference_policy(
+    payload: InferencePolicy,
+    supervisor: Annotated[WorkerSupervisor, Depends(_get_supervisor)],
+) -> dict[str, object]:
+    installed = await supervisor.admission.installed()
+    supervisor.admission.apply(payload, installed)
+    return supervisor.admission.snapshot(supervisor.list_runs(), installed)
 
 
 @router.get("/runs", response_model=RunListResponse)
@@ -111,7 +130,7 @@ async def renew_run_lease(
     payload: RenewLeaseRequest,
     supervisor: Annotated[WorkerSupervisor, Depends(_get_supervisor)],
 ) -> RunStatus:
-    result = supervisor.renew_lease(str(run_id), payload.leaseExpiresAt)
+    result = await supervisor.renew_lease(str(run_id), payload.leaseExpiresAt)
     if result is None:
         raise NotFoundError("Run not found", code=RuntimeErrorCode.RUN_NOT_FOUND)
     return result
@@ -121,8 +140,9 @@ async def renew_run_lease(
 async def stop_run(
     run_id: UUID,
     supervisor: Annotated[WorkerSupervisor, Depends(_get_supervisor)],
+    handover: bool = False,
 ) -> RunStatus:
-    run_status = await supervisor.stop_run(str(run_id))
+    run_status = await supervisor.stop_run(str(run_id), handover=handover)
     if run_status is None:
         raise NotFoundError("Run not found", code=RuntimeErrorCode.RUN_NOT_FOUND)
     return run_status

@@ -131,6 +131,7 @@ import NodeDetail from './NodeDetail.vue'
 import NodeEditor from './NodeEditor.vue'
 import NodeTokenDialog from './NodeTokenDialog.vue'
 import type { NodeProvision, NodeRow } from './api'
+import { probeFeedback } from './presentation'
 
 const sampleNode: NodeRow = {
   nodeId: 'edge-01',
@@ -230,9 +231,40 @@ describe('算法节点管理界面', () => {
     expect(rendered).toContain('http://192.168.1.50:8100')
     expect(rendered).toContain('运行 2 · 分配 2 / 8')
     expect(rendered).toContain('CPU 24% · 内存 25% · GPU 30%')
-    expect(rendered).toContain('可达')
+    expect(rendered).toContain('通过')
     expect(rendered).not.toContain('模拟')
     expect(rendered).not.toContain('真实运行')
+  })
+
+  it('首次加载失败不显示零条或空表，恢复后空列表只保留一个登记入口', async () => {
+    api.loadNodes
+      .mockRejectedValueOnce(new Error('Bad Gateway'))
+      .mockResolvedValueOnce({ items: [], total: 0 })
+    mount(NodeRegistry)
+    await flush()
+    expect(text(root)).toContain('暂时无法读取算法节点')
+    expect(text(root)).not.toMatch(/共 0|尚无已登记|Bad Gateway/)
+    expect(nodes(root).some((n) => n.type === 'ElPagination')).toBe(false)
+    const retry = nodes(root).find((n) => n.type === 'button' && text(n).includes('重新加载'))!
+    ;(retry.props.onClick as () => void)()
+    await flush()
+    expect(text(root)).toContain('尚无已登记')
+    expect(text(root).match(/登记节点/g)).toHaveLength(1)
+    expect(nodes(root).some((n) => n.type === 'ElPagination')).toBe(false)
+  })
+
+  it('刷新失败保留上次成功的结果与更新时间', async () => {
+    api.loadNodes
+      .mockResolvedValueOnce({ items: [sampleNode], total: 1 })
+      .mockRejectedValueOnce(new Error('network failure'))
+    mount(NodeRegistry)
+    await flush()
+    const refresh = nodes(root).find((n) => n.type === 'ElButton' && text(n) === '刷新')!
+    ;(refresh.props.onClick as () => void)()
+    await flush()
+    expect(text(root)).toMatch(/更新失败，当前显示 \d{2}:\d{2}:\d{2}/)
+    expect(text(root)).toContain('东门边缘节点')
+    expect(text(root)).not.toContain('network failure')
   })
 
   it('编辑弹窗校验输入并支持保存前测试连接与签发凭据', async () => {
@@ -396,7 +428,8 @@ describe('算法节点管理界面', () => {
     expect(rendered).toContain('RTX 4090')
     expect(rendered).toContain('节点概览')
     expect(rendered).toContain('已同步')
-    expect(rendered).toContain('期望状态')
+    expect(rendered).toContain('操作要求')
+    expect(rendered).toContain('实际状态')
     expect(rendered).toContain('大门安全帽监测')
 
     const buttons = nodes(root).filter((n) => n.type === 'ElButton')
@@ -421,4 +454,21 @@ describe('算法节点管理界面', () => {
     expect(alert).toBeDefined()
     expect(String(alert?.props.title ?? '')).toContain('fire_smoke')
   })
+})
+
+it('连接测试只根据已知状态给出操作建议，不展示服务响应文本', () => {
+  const probe = {
+    reachable: false,
+    httpStatus: 200,
+    service: null,
+    mode: null,
+    latencyMs: 12,
+    message: 'node-agent service=internal',
+    probedAt: '2026-12-12T09:00:00',
+  }
+  expect(probeFeedback(probe)).toContain('核对服务地址')
+  expect(probeFeedback(probe)).not.toContain('internal')
+  expect(probeFeedback({ ...probe, httpStatus: 403 })).toContain('访问权限')
+  expect(probeFeedback({ ...probe, httpStatus: null })).toContain('地址和端口')
+  expect(probeFeedback({ ...probe, reachable: true })).toContain('12 毫秒')
 })

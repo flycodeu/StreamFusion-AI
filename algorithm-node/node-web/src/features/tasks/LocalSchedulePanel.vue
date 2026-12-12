@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import {
+  ElAlert,
   ElButton,
   ElCheckboxButton,
   ElCheckboxGroup,
@@ -17,6 +18,10 @@ import { Delete, Plus } from '@element-plus/icons-vue'
 import {
   defaultSchedule,
   formatDurationHint,
+  nextTimePoint,
+  observationConflict,
+  observationSummary,
+  setObservationMode,
   type LocalTaskConfig,
   type ScheduleConfig,
 } from './localTypes'
@@ -55,20 +60,16 @@ const triggerMode = computed<'cycle' | 'times'>({
   },
 })
 
-const cutoffMode = computed<'time' | 'frames'>({
-  get: () => (config.value.schedule.observeFrames === null ? 'time' : 'frames'),
-  set: (val) => {
-    const isFrames = val === 'frames'
-    config.value.schedule.observeFrames = isFrames ? 3 : null
-    config.value.schedule.observeSeconds = isFrames ? null : 30
-  },
+const cutoffMode = computed<'seconds' | 'frames'>({
+  get: () => (config.value.schedule.observeFrames == null ? 'seconds' : 'frames'),
+  set: (mode) => setObservationMode(config.value.schedule, mode),
 })
+const conflict = computed(() => observationConflict(config.value.schedule))
 
 function addTimePoint(): void {
-  if (config.value.schedule.times.length >= 48) return
-  const candidates = ['09:00', '12:00', '15:00', '18:00', '21:00']
-  const next = candidates.find((t) => !config.value.schedule.times.includes(t)) ?? '15:00'
-  config.value.schedule.times.push(next)
+  const times = config.value.schedule.times
+  const next = nextTimePoint(times)
+  if (next) times.push(next)
 }
 
 function addShift(): void {
@@ -145,11 +146,12 @@ function isShutdownRangeInvalid(item: { start: string; end: string }): boolean {
             </span>
           </label>
           <ElInputNumber
-            :model-value="config.schedule.intervalSeconds"
-            :min="1"
+            v-model="config.schedule.intervalSeconds"
+            :min="config.schedule.mode === 'PATROL' ? 10 : 1"
             :max="604800"
+            :precision="0"
+            value-on-clear="min"
             controls-position="right"
-            @update:model-value="(v) => (config.schedule.intervalSeconds = Number(v ?? 300))"
           />
         </div>
 
@@ -181,6 +183,7 @@ function isShutdownRangeInvalid(item: { start: string; end: string }): boolean {
                 size="small"
                 :icon="Delete"
                 aria-label="删除时刻"
+                :disabled="config.schedule.times.length === 1"
                 @click="config.schedule.times.splice(idx, 1)"
               />
             </div>
@@ -190,52 +193,61 @@ function isShutdownRangeInvalid(item: { start: string; end: string }): boolean {
         <div v-if="config.schedule.mode === 'INTERVAL'" class="form-cell">
           <label class="form-cell__label">单次截止方式</label>
           <ElRadioGroup v-model="cutoffMode" size="small">
-            <ElRadioButton value="time">按时长</ElRadioButton>
+            <ElRadioButton value="seconds" :disabled="cutoffMode === 'frames' && !!conflict">
+              按时长
+            </ElRadioButton>
             <ElRadioButton value="frames">按帧数</ElRadioButton>
           </ElRadioGroup>
         </div>
-
-        <div class="form-grid-2">
-          <div v-if="config.schedule.observeSeconds !== null" class="form-cell">
-            <label class="form-cell__label">
-              单次时长（秒）
-              <span v-if="formatDurationHint(config.schedule.observeSeconds)" class="inline-hint">
-                ≈ {{ formatDurationHint(config.schedule.observeSeconds) }}
-              </span>
-            </label>
-            <ElInputNumber
-              :model-value="config.schedule.observeSeconds"
-              :min="1"
-              :max="86400"
-              controls-position="right"
-              @update:model-value="(v) => (config.schedule.observeSeconds = Number(v ?? 30))"
-            />
+        <template v-if="cutoffMode === 'frames'">
+          <div class="form-grid-2">
+            <div class="form-cell">
+              <label class="form-cell__label">每个场景的有效帧数</label>
+              <ElInputNumber
+                v-model="config.schedule.observeFrames"
+                :min="1"
+                :max="10000"
+                :precision="0"
+                value-on-clear="min"
+                controls-position="right"
+              />
+            </div>
+            <div class="form-cell">
+              <label class="form-cell__label">取帧超时（秒）</label>
+              <ElInputNumber
+                v-model="config.schedule.timeoutSeconds"
+                :min="1"
+                :max="86400"
+                :precision="0"
+                value-on-clear="min"
+                controls-position="right"
+              />
+            </div>
           </div>
-
-          <div v-if="config.schedule.observeFrames !== null" class="form-cell">
-            <label class="form-cell__label">
-              单次帧数 <ElTag size="small" type="info" effect="plain">占位·按时长兜底</ElTag>
-            </label>
-            <ElInputNumber
-              :model-value="config.schedule.observeFrames"
-              :min="1"
-              :max="10000"
-              controls-position="right"
-              @update:model-value="(v) => (config.schedule.observeFrames = Number(v ?? 3))"
-            />
-          </div>
-
-          <div class="form-cell">
-            <label class="form-cell__label">首帧/取帧超时（秒）</label>
-            <ElInputNumber
-              :model-value="config.schedule.timeoutSeconds ?? 15"
-              :min="1"
-              :max="86400"
-              controls-position="right"
-              @update:model-value="(v) => (config.schedule.timeoutSeconds = Number(v ?? 15))"
-            />
-          </div>
+          <ElAlert
+            type="info"
+            :closable="false"
+            :title="observationSummary(config.schedule)"
+            description="仅跟踪、分析失败和过期的帧不计入。所有场景达标或观察窗口结束后，本次巡检停止。"
+          />
+        </template>
+        <div v-else class="form-cell">
+          <label class="form-cell__label">
+            单次时长（秒）
+            <span v-if="formatDurationHint(config.schedule.observeSeconds)" class="inline-hint">
+              ≈ {{ formatDurationHint(config.schedule.observeSeconds) }}
+            </span>
+          </label>
+          <ElInputNumber
+            v-model="config.schedule.observeSeconds"
+            :min="config.schedule.mode === 'PATROL' ? 5 : 1"
+            :max="86400"
+            :precision="0"
+            value-on-clear="min"
+            controls-position="right"
+          />
         </div>
+        <ElAlert v-if="conflict" type="warning" :closable="false" :title="conflict" />
       </div>
     </section>
 

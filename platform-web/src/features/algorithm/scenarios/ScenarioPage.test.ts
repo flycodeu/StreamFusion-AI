@@ -10,6 +10,8 @@ describe('动态场景管理入口', () => {
     app.provide(ZINDEX_INJECTION_KEY, { current: 0 })
     const html = await renderToString(app)
     for (const text of ['新增场景', '名称或编码', '暂无场景']) expect(html).toContain(text)
+    expect(html.match(/新增场景/g)).toHaveLength(1)
+    expect(html).not.toContain('el-pagination')
     for (const text of ['模型版本', '插件版本', '发布版', '清单']) expect(html).not.toContain(text)
   })
 })

@@ -4,7 +4,7 @@ from datetime import UTC, datetime, timedelta
 
 from app.events.engine import EventEngine, EvidencePolicy
 from app.inference.types import BoundingBox
-from app.sampling.scheduler import BindingSchedule, SamplingScheduler, is_in_windows
+from app.sampling.scheduler import BindingSchedule, SamplingScheduler, window_at
 from app.scenes.base import SubjectJudgment
 from app.scenes.roi import box_hits_regions
 
@@ -17,7 +17,7 @@ def test_media_time_sampling_left_closed_right_open_and_playback_speed_invarianc
     sched_fast = SamplingScheduler([BindingSchedule("b1", 1.0), BindingSchedule("b5", 0.2)])
 
     # Empty observation window list explicitly means idle (outside window).
-    assert not is_in_windows(t0, [])
+    assert window_at(t0, []) is None
 
     # 60s left-closed [0, 60) at 2fps frame stream -> b1 gets 60 samples, b5 gets 12 samples.
     counts_a = {"b1": 0, "b5": 0}

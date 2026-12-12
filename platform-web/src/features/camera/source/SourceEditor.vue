@@ -181,7 +181,7 @@ async function save() {
       !manualStorageReady.value &&
       (usernameAction === 'REPLACE' || passwordAction === 'REPLACE')
     )
-      throw validationError('凭据加密尚未配置，请联系系统管理员完成配置后保存账号密码。')
+      throw validationError('暂时无法保存账号密码，请联系管理员。')
     const common = {
       name: form.name.trim(),
       remark: form.remark.trim() || null,

@@ -16,7 +16,7 @@ const display = computed(() => factPresentation(props.profile))
         profile?.layer === 'UPSTREAM'
           ? '平台状态'
           : profile?.layer === 'MEDIA'
-            ? '视频收帧结果'
+            ? '视频检查结果'
             : '连接检查结果'
       }}</span>
       <span class="fact-status" :class="`tone-${display.tone}`">{{ display.label }}</span>
@@ -34,7 +34,7 @@ const display = computed(() => factPresentation(props.profile))
           <dt>检查时间</dt>
           <dd>{{ formatDateTime(profile.observation.observedAt) }}</dd>
         </div>
-        <div>
+        <div v-if="!display.historical && profile.observation.value === 'ACCESSIBLE'">
           <dt>结果说明</dt>
           <dd>{{ reasonLabel(profile.observation.reasonCode) || display.label }}</dd>
         </div>
@@ -64,13 +64,13 @@ const display = computed(() => factPresentation(props.profile))
             </dd>
           </div>
           <div v-if="observationSpan(profile)" class="fact-wide">
-            <dt>异常观测跨度</dt>
+            <dt>首次到最近一次异常的间隔</dt>
             <dd>{{ observationSpan(profile) }}</dd>
           </div>
         </template>
         <template v-if="profile.observation.mediaEvidence">
           <div>
-            <dt>采样窗口</dt>
+            <dt>检查时长</dt>
             <dd>
               {{
                 (
@@ -83,7 +83,7 @@ const display = computed(() => factPresentation(props.profile))
             </dd>
           </div>
           <div>
-            <dt>接收帧增量</dt>
+            <dt>检查期间收到的视频帧</dt>
             <dd>
               {{
                 profile.observation.mediaEvidence.lastFrames -

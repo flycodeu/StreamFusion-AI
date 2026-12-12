@@ -66,7 +66,7 @@ function planState(plan: StatusPlan) {
 }
 
 function checkLabel(plan: StatusPlan) {
-  return plan.layer === 'MEDIA' ? '视频收帧' : plan.checkVideo ? '在线状态 / 视频' : '在线状态'
+  return plan.layer === 'MEDIA' ? '视频接收' : plan.checkVideo ? '连接和视频' : '连接检查'
 }
 
 function planSummary(plan: StatusPlan) {
@@ -219,11 +219,11 @@ const reportPlan = computed(() => props.plans.find((plan) => plan.planId === pro
           class="plan-report"
           aria-label="巡检报告"
         >
-          <strong>最近回执汇总</strong>
-          <p v-if="!plan.progress">暂无巡检回执</p>
+          <strong>最近一次检查结果</strong>
+          <p v-if="!plan.progress">暂无巡检结果</p>
           <p>
             {{ checkLabel(plan) }} ·
-            {{ plan.dispatchMode === 'POLLING' ? '逐个轮询' : '有界并行' }}
+            {{ plan.dispatchMode === 'POLLING' ? '逐台检查' : `同时检查 ${plan.parallelism} 台` }}
           </p>
           <p>有效期 {{ formatDateTime(plan.startAt) }} — {{ formatDateTime(plan.endAt) }}</p>
           <p v-if="planActive(plan) && plan.nextAt">下次检测 {{ formatDateTime(plan.nextAt) }}</p>

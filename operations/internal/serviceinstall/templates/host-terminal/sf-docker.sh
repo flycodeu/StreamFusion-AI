@@ -15,6 +15,7 @@ usage() {
   sf-docker run 本机镜像 命令 [参数...]     以当前用户和工作目录运行
 
 容器可用名字或 ID。connect 使用宿主机客户端和发布端口，例如
+  sudo sf-docker exec mysql-3306 mysql -uroot -p
   sf-docker connect my-db mysql --user=app
   sf-docker connect my-cache redis --askpass
   sf-docker connect my-pg postgres -U app -d app
@@ -24,6 +25,31 @@ HELP
 fail() { printf '%s\n' "$*" >&2; exit 1; }
 container_name() {
     [[ $1 =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] || fail "请提供本机的容器名称或 ID。"
+}
+
+# Resolve the published MySQL port on an Ops-managed service. Container names
+# and full IDs remain available for explicit selection.
+container_ref() {
+    local ref=$1 port inventory id addresses address match=
+    container_name "$ref"
+    if [[ ! $ref =~ ^mysql-([1-9][0-9]{0,4})$ ]]; then
+        printf '%s\n' "$ref"
+        return
+    fi
+    port=${BASH_REMATCH[1]}
+    (( port <= 65535 )) || fail "MySQL 别名中的宿主机端口无效。"
+    inventory=$("${docker[@]}" container ls --all --quiet --no-trunc --filter label=com.streamfusion.ops.service=1) || return
+    while read -r id; do
+        [[ $id =~ ^[a-f0-9]{64}$ ]] || continue
+        addresses=$("${docker[@]}" port "$id" 3306/tcp 2>/dev/null) || continue
+        while read -r address; do
+            [[ ${address##*:} == "$port" ]] || continue
+            [[ -z $match || $match == "$id" ]] || fail "有多个 MySQL 容器匹配 $ref，请指定实际容器名。"
+            match=$id
+        done <<< "$addresses"
+    done <<< "$inventory"
+    [[ -n $match ]] || fail "未找到对应 $ref 的 Ops 容器，请核对 MySQL 的发布端口。"
+    printf '%s\n' "$match"
 }
 tool_catalog() {
     cat <<'CATALOG'
@@ -105,7 +131,7 @@ connect() {
     local container=$1 protocol= mapping published host port key inside
     shift
     case ${1:-} in mysql|redis|postgres) protocol=$1; shift ;; esac
-    container_name "$container"
+    container=$(container_ref "$container") || return
     mapping=$("${docker[@]}" port "$container")
     local -A hosts=() ports=()
     while read -r inside arrow published; do
@@ -152,13 +178,14 @@ case $command in
         exec "${docker[@]}" image ls --format 'table {{.Repository}}:{{.Tag}}\t{{.ID}}' ;;
     ports|logs)
         (( $# == 1 )) || fail "用法：sf-docker $command 容器"
-        container_name "$1"
-        if [[ $command == ports ]]; then exec "${docker[@]}" port "$1"; fi
-        exec "${docker[@]}" logs --tail 100 "$1" ;;
+        container=$(container_ref "$1")
+        if [[ $command == ports ]]; then exec "${docker[@]}" port "$container"; fi
+        exec "${docker[@]}" logs --tail 100 "$container" ;;
     exec)
         (( $# >= 2 )) || fail "用法：sf-docker exec 容器 命令 [参数...]"
-        container_name "$1"
-        exec "${docker[@]}" exec "${stdio[@]}" "$@" ;;
+        container=$(container_ref "$1")
+        shift
+        exec "${docker[@]}" exec "${stdio[@]}" "$container" "$@" ;;
     connect)
         (( $# >= 1 )) || fail "用法：sf-docker connect 容器 [mysql|redis|postgres] [客户端参数...]"
         connect "$@" ;;

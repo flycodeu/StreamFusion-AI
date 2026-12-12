@@ -615,7 +615,9 @@ describe('management page interactions', () => {
     })
     await flush()
     expect(button(root, '删除').props.disabled).toBe(true)
-    await click(button(root, '编辑', 1))
+    expect(findAll(root, 'ElTableColumn').some((c) => c.props.type === 'selection')).toBe(false)
+    expect(findAll(root, 'ElButton').filter((b) => content(b) === '编辑')).toHaveLength(1)
+    await click(button(root, '编辑'))
     const parent = field(root, '上级部门')
     expect(findAll(parent, 'ElOption').map((item) => item.props.value)).toEqual([])
   })
@@ -680,7 +682,9 @@ describe('management page interactions', () => {
     await loading
     expect(resolve).not.toHaveBeenCalled()
     api.getMenus.mockClear().mockResolvedValue([rootMenu])
-    await click(button(root, '编辑', 1))
+    expect(findAll(root, 'ElTableColumn').some((c) => c.props.type === 'selection')).toBe(false)
+    expect(findAll(root, 'ElButton').filter((b) => content(b) === '编辑')).toHaveLength(1)
+    await click(button(root, '编辑'))
     expect(api.getMenus).toHaveBeenCalledExactlyOnceWith({ type: 'DIRECTORY' })
   })
 
@@ -780,6 +784,13 @@ describe('management page interactions', () => {
     )
     expect(api.refreshIdentity).toHaveBeenCalledOnce()
     expect(api.replaceRoute).toHaveBeenCalledOnce()
+  })
+
+  it('keeps row editing without a duplicate selector for roles', async () => {
+    api.getRoles.mockResolvedValue({ items: [role('2')], total: 1, page: 1, size: 20 })
+    const root = await mount(RoleView)
+    expect(findAll(root, 'ElTableColumn').some((c) => c.props.type === 'selection')).toBe(false)
+    expect(findAll(root, 'ElButton').filter((b) => content(b) === '编辑')).toHaveLength(1)
   })
 
   it('keeps the latest chosen role and its menus together when responses arrive out of order', async () => {

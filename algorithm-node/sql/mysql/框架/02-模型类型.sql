@@ -21,4 +21,6 @@ INSERT INTO django_content_type (id, app_label, model) VALUES
   (11, 'event_records', 'nodeeventrecord'),
   (12, 'event_records', 'nodeeventimage'),
   (13, 'tasks', 'localtask'),
-  (14, 'event_records', 'resultrunorigin');
+  (14, 'event_records', 'resultrunorigin'),
+  (15, 'tasks', 'inferencepolicy'),
+  (16, 'event_records', 'nodeeventvideo');

@@ -42,7 +42,7 @@ async function submit(): Promise<void> {
     ElMessage.success('密码已更新')
     emit('close')
   } catch (err) {
-    error.value = errorText(err, '修改密码失败')
+    error.value = errorText(err, '修改密码失败', 'write')
   } finally {
     busy.value = false
   }

@@ -5,6 +5,7 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.*;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 @JsonIgnoreProperties(ignoreUnknown = true)
@@ -17,7 +18,11 @@ public record NodeCapability(
         @Size(max = 32) String runtimeMode,
         AdmissionStatus admissionStatus,
         @Min(1) @Max(10000) Integer maxTasks,
-        @Valid Resources resources) {
+        @Valid Resources resources,
+        @Size(max = 256)
+                Map<@Pattern(regexp = "[a-z][a-z0-9_]{0,63}") String, @NotNull Boolean>
+                        scenarioTracking,
+        Boolean alarmVideo) {
 
     public NodeCapability(
             long sequence,
@@ -25,7 +30,18 @@ public record NodeCapability(
             RuntimeState runtimeState,
             List<Model> models,
             Integer runningTasks) {
-        this(sequence, sampledAt, runtimeState, models, runningTasks, null, null, null, null);
+        this(
+                sequence,
+                sampledAt,
+                runtimeState,
+                models,
+                runningTasks,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null);
     }
 
     public enum RuntimeState {
@@ -68,7 +84,8 @@ public record NodeCapability(
     @com.fasterxml.jackson.annotation.JsonIgnore
     @AssertTrue(message = "模型与运行数必须与 Runtime 状态一致")
     public boolean isConsistent() {
-        if (runtimeState == RuntimeState.UNAVAILABLE) return models == null && runningTasks == null;
+        if (runtimeState == RuntimeState.UNAVAILABLE)
+            return models == null && runningTasks == null && scenarioTracking == null;
         return models != null
                 && runningTasks != null
                 && models.stream().allMatch(java.util.Objects::nonNull)

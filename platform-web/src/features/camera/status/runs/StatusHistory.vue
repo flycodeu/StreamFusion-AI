@@ -82,8 +82,8 @@ onScopeDispose(() => {
         /> </ElSelect
       ><ElButton :loading="loading" @click="load">刷新记录</ElButton>
     </header>
-    <RequestError :error="error" />
-    <template v-if="history">
+    <RequestError :error="error" action="加载检测记录" />
+    <template v-if="history && !error">
       <div class="history-summary-bar">
         <div class="sample-counts">
           <ElTag type="success" effect="plain" size="small">通过 {{ history.accessible }}</ElTag>

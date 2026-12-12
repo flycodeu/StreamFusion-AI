@@ -19,6 +19,11 @@ public class AlgorithmNodeProperties {
     private boolean reconcileEnabled = true;
     private long reconcileIntervalMs = 15000L;
 
+    /** A persisted decision (including false) takes precedence over the deployment default. */
+    public boolean allowsCredentialedStream(String nodeId, Boolean profileSetting) {
+        return profileSetting != null ? profileSetting : credentialedStreamNodes.contains(nodeId);
+    }
+
     @PostConstruct
     void validate() {
         if (nodeTokens.size() > 100

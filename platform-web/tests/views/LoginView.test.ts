@@ -8,6 +8,7 @@ import type { Host } from '../support/renderer'
 import { ApiRequestError } from '../../src/lib/http/error'
 import { clearIdentity, sessionState } from '../../src/session/state'
 
+const query = vi.hoisted(() => ({}) as Record<string, string>)
 const api = vi.hoisted(() => ({
   create: vi.fn(),
   login: vi.fn(),
@@ -30,7 +31,7 @@ vi.mock('../../src/session/rememberedLogin', () => ({
 }))
 vi.mock('vue-router', () => ({
   useRouter: () => ({ replace: api.replace }),
-  useRoute: () => ({ query: {} }),
+  useRoute: () => ({ query }),
 }))
 vi.mock('element-plus', async () => {
   const { defineComponent, h } = await import('vue')
@@ -261,4 +262,16 @@ describe('login form captcha interaction', () => {
     expect(submitButton(root).props.disabled).toBe(true)
     expect(refreshButton(root).props.disabled).toBe(false)
   })
+})
+
+it('explains normal expiry to the returning user', async () => {
+  query.reason = 'expired'
+  try {
+    const root = await mount()
+    expect(nodes(root).find((n) => n.type === 'ElAlert')?.props.title).toBe(
+      '登录已过期，请重新登录后继续',
+    )
+  } finally {
+    delete query.reason
+  }
 })

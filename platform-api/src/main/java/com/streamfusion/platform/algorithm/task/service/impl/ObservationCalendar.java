@@ -15,19 +15,81 @@ final class ObservationCalendar {
 
     static final ZoneId ZONE = PlatformTime.ZONE;
 
+    // The worker may finish earlier on successful observations.
+    static int durationSeconds(TaskConfigDto.Schedule plan) {
+        return plan.observeSeconds() != null ? plan.observeSeconds() : plan.timeoutSeconds();
+    }
+
+    static double shortestFrameWindow(TaskConfigDto.Schedule plan) {
+        if (plan.intervalSeconds() != null)
+            return Math.min(plan.timeoutSeconds(), plan.intervalSeconds());
+        var times = plan.times().stream().sorted().toList();
+        long previous = times.getLast().toNanoOfDay() - Duration.ofDays(1).toNanos();
+        double shortest = plan.timeoutSeconds();
+        for (var time : times) {
+            long current = time.toNanoOfDay();
+            shortest = Math.min(shortest, (current - previous) / 1_000_000_000.0);
+            previous = current;
+        }
+        return shortest;
+    }
+
+    /** Retain queued captures only in the current trigger's uninterrupted authorized segment. */
+    static List<ObservationWindowVo> grant(
+            TaskConfigDto.Schedule plan,
+            Instant anchor,
+            Instant from,
+            Instant until,
+            Instant activeSince) {
+        if (plan.observeFrames() == null
+                || activeSince == null
+                || !activeSince.isBefore(from)
+                || !anchor.isBefore(from)) return observations(plan, anchor, from, until);
+        var trigger = triggerAt(plan, anchor, from);
+        var start = trigger.isBefore(activeSince) ? activeSince : trigger;
+        return observations(plan, anchor, start, until).stream()
+                .filter(window -> window.end().isAfter(from))
+                .toList();
+    }
+
+    private static Instant triggerAt(TaskConfigDto.Schedule plan, Instant anchor, Instant at) {
+        if (plan.intervalSeconds() != null)
+            return intervalStart(anchor, at, plan.intervalSeconds());
+        var local = at.atZone(ZONE);
+        return plan.times().stream()
+                .map(time -> local.toLocalDate().atTime(time).atZone(ZONE))
+                .map(t -> t.isAfter(local) ? t.minusDays(1) : t)
+                .max(Comparator.naturalOrder())
+                .orElseThrow()
+                .toInstant();
+    }
+
+    /** A clip cannot cross a closure or borrow time from an adjacent observation cycle. */
+    static boolean coversClip(
+            TaskConfigDto.Schedule plan, Instant anchor, Instant from, Instant until) {
+        if (from.isBefore(anchor) || !from.isBefore(until)) return false;
+        if (plan.mode() != TaskConfigDto.ScheduleMode.CONTINUOUS
+                && !triggerAt(plan, anchor, from)
+                        .equals(triggerAt(plan, anchor, until.minusNanos(1)))) return false;
+        return observations(plan, anchor, from, until)
+                .equals(List.of(new ObservationWindowVo(from, until)));
+    }
+
+    private static Instant intervalStart(Instant anchor, Instant at, long period) {
+        long elapsed = Duration.between(anchor, at).getSeconds();
+        return anchor.plusSeconds(Math.max(0, Math.floorDiv(elapsed, period)) * period);
+    }
+
     static List<ObservationWindowVo> observations(
             TaskConfigDto.Schedule plan, Instant anchor, Instant from, Instant until) {
         var allowed = windows(plan, from, until);
         if (plan.mode() == TaskConfigDto.ScheduleMode.CONTINUOUS) return allowed;
-        int duration =
-                plan.observeSeconds() != null ? plan.observeSeconds() : plan.timeoutSeconds();
+        int duration = durationSeconds(plan);
         var output = new ArrayList<ObservationWindowVo>();
         for (var window : allowed) {
             if (plan.intervalSeconds() != null) {
                 long period = plan.intervalSeconds();
-                long elapsed = Duration.between(anchor, window.start()).getSeconds();
-                long cycle = Math.max(0, Math.floorDiv(elapsed, period));
-                for (var start = anchor.plusSeconds(cycle * period);
+                for (var start = intervalStart(anchor, window.start(), period);
                         start.isBefore(window.end());
                         start = start.plusSeconds(period))
                     intersect(output, window, start, duration);

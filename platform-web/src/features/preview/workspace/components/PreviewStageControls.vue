@@ -11,6 +11,8 @@ import type { SavedView } from '../saved-views'
 defineProps<{
   deviceMode: boolean
   catalogOpen: boolean
+  catalogHint: string
+  catalogFailed: boolean
   showStats: boolean
   openingView: boolean
   layout: PreviewLayout
@@ -27,15 +29,17 @@ const emit = defineEmits<{
 
 <template>
   <footer class="stage-controls" aria-label="预览控制">
-    <PreviewCapacity />
+    <PreviewCapacity :show-stats="showStats" />
     <ElButton
       v-if="!deviceMode"
       class="catalog-toggle"
+      :class="{ 'has-error': catalogFailed && !catalogOpen }"
       :icon="Folder"
       :aria-expanded="catalogOpen"
       @click="emit('toggleCatalog')"
-      >相机列表</ElButton
     >
+      相机列表<span role="status">{{ catalogHint ? ' · ' + catalogHint : '' }}</span>
+    </ElButton>
     <div class="canvas-options">
       <ElButton
         size="small"
@@ -43,7 +47,7 @@ const emit = defineEmits<{
         :aria-pressed="showStats"
         :icon="Grid"
         @click="emit('toggleStats')"
-        >码率信息</ElButton
+        >播放信息</ElButton
       >
       <PreviewSavedViews
         :busy="openingView"
@@ -80,21 +84,32 @@ const emit = defineEmits<{
 }
 .stage-controls :deep(.el-button) {
   height: 32px;
+  font-size: 13px;
 }
 .catalog-toggle {
   display: none;
 }
 @media (max-width: 1100px) {
+  .stage-controls {
+    flex-wrap: wrap;
+  }
   .catalog-toggle {
     display: inline-flex;
     margin-right: auto;
+    color: #1e40af;
+    background: #eff6ff;
+    border-color: #93c5fd;
+  }
+  .catalog-toggle.has-error {
+    color: #991b1b;
+    background: #fff1f2;
+    border-color: #fca5a5;
   }
 }
 @media (max-width: 680px) {
   .stage-controls {
     gap: 6px;
     padding: 8px 10px;
-    flex-wrap: wrap;
   }
   .canvas-options {
     margin-left: auto;
@@ -102,7 +117,8 @@ const emit = defineEmits<{
   }
   .catalog-toggle {
     padding-inline: 8px;
-    font-size: 12px;
+    width: 100%;
+    font-size: 14px;
   }
 }
 </style>

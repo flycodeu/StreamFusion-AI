@@ -5,7 +5,7 @@ from dataclasses import replace
 import pytest
 
 from app.inference.types import BoundingBox, Detection, InferenceResult
-from app.scenes.base import EvaluationContext
+from app.scenes.base import EvaluationContext, SceneOutput
 from app.scenes.plugins.fire_smoke.plugin import FireSmokePlugin
 from app.scenes.registry import (
     create_scene_plugin,
@@ -172,3 +172,13 @@ def test_vehicle_plugin_returns_a_tracked_recognition_result() -> None:
     assert car.subject_key == "vehicle:21" and car.identity_stable
     assert car.output is not None and car.output.data == {"vehicleType": "car"}
     assert car.overlays[0].bbox == box
+
+
+def test_revalidate_mutable_plugin_data_before_handover() -> None:
+    output = SceneOutput(data={"marks": ["000731"]})
+    output.data["marks"] = list(range(65))
+    with pytest.raises(ValueError, match="64 items"):
+        output.to_wire()
+    output.data.clear()
+    with pytest.raises(ValueError, match="empty"):
+        output.to_wire()

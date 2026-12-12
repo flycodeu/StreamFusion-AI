@@ -4,14 +4,15 @@ from __future__ import annotations
 
 import base64
 import io
+from contextlib import ExitStack
 from pathlib import Path
-from typing import Any
 from urllib.parse import unquote, urlsplit
 
 from PIL import Image
 
 from app.diagnostics.logging import redact
-from app.sources.media import is_file_source
+from app.sources import HttpMediaError
+from app.sources.media import is_file_source, open_media
 from app.worker.protocol import ProbeSourceResponse
 
 ALLOWED_STREAM_SCHEMES = frozenset({"rtsp", "rtsps", "rtmp", "http", "https"})
@@ -46,23 +47,9 @@ def probe_source(source_url: str, timeout_sec: float = 5.0) -> ProbeSourceRespon
         if scheme not in ALLOWED_STREAM_SCHEMES:
             raise ValueError("仅支持 RTSP/RTMP/HTTP 流地址或本地视频文件")
 
-    import av
-
-    options: dict[str, str] = {}
-    if not is_file:
-        timeout_us = str(int(max(1.0, timeout_sec) * 1_000_000))
-        options = {
-            "rw_timeout": timeout_us,
-            "fflags": "nobuffer",
-            "flags": "low_delay",
-        }
-        if urlsplit(cleaned).scheme.lower() in {"rtsp", "rtsps"}:
-            options["rtsp_transport"] = "tcp"
-            options["stimeout"] = timeout_us
-
-    container: Any = None
+    resources = ExitStack()
     try:
-        container = av.open(target, options=options, timeout=(timeout_sec, timeout_sec))
+        container = open_media(resources, target, timeout_sec, timeout_sec)
         video_streams = container.streams.video
         if not video_streams:
             raise RuntimeError("视频源中未找到视频轨")
@@ -102,15 +89,9 @@ def probe_source(source_url: str, timeout_sec: float = 5.0) -> ProbeSourceRespon
             isFile=is_file,
             imageDataUrl=f"data:image/jpeg;base64,{encoded}",
         )
-    except ValueError:
-        raise
-    except RuntimeError:
+    except (ValueError, RuntimeError, HttpMediaError):
         raise
     except Exception as exc:
         raise RuntimeError(f"视频源探测失败（{redact(type(exc).__name__)}）") from None
     finally:
-        if container is not None:
-            try:
-                container.close()
-            except Exception:
-                pass
+        resources.close()

@@ -44,6 +44,8 @@ export const changeNames: Record<string, string> = {
   beforeLifecycle: '变更前状态',
   afterLifecycle: '变更后状态',
   beforeDefaultProfileId: '变更前默认码流编号',
+  beforeRecordingAllowed: '变更前允许告警录像',
+  afterRecordingAllowed: '变更后允许告警录像',
   afterDefaultProfileId: '变更后默认码流编号',
   label: '码流名称',
   usageHint: '码流用途',

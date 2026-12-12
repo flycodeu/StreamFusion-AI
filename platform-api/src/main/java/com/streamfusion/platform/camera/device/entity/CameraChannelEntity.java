@@ -21,6 +21,7 @@ public class CameraChannelEntity {
     private String name;
     private String sourceName;
     private String remark;
+    private Boolean recordingAllowed;
     private String lifecycle;
     private String mappingOrigin;
     private LocalDateTime catalogObservedAt;

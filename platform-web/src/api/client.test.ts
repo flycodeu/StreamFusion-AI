@@ -125,3 +125,20 @@ it.each(['UNAUTHORIZED', 'SESSION_REPLACED', 'SESSION_FORCED_LOGOUT'])(
     }
   },
 )
+
+it('restores only the signed-in page path for an expired session, without request data', async () => {
+  sessionState.me = { user: { id: '5' } } as NonNullable<typeof sessionState.me>
+  vi.stubGlobal('location', {
+    pathname: '/algorithm/tasks',
+    search: '?secret=private',
+    assign: vi.fn(),
+  })
+  const fetchMock = vi.fn().mockResolvedValue(response('UNAUTHORIZED'))
+  vi.stubGlobal('fetch', fetchMock)
+  await expect(request(options)).rejects.toMatchObject({ status: 401 })
+  expect(location.assign).toHaveBeenCalledExactlyOnceWith(
+    '/login?reason=expired&next=%2Falgorithm%2Ftasks',
+  )
+  expect(sessionState.me).toBeNull()
+  expect(fetchMock).toHaveBeenCalledTimes(1)
+})

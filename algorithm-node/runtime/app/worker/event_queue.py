@@ -25,7 +25,7 @@ class PendingEventQueue:
         self._refill_threshold = self._page_size // 2
         self._lock = threading.Lock()
         self._pending: dict[str, dict[str, Any]] = {}
-        self._order: deque[str] = deque()
+        self._offered: set[str] = set()
         self._acked: deque[str] = deque(maxlen=max(self._page_size * 2, int(ack_cache_size)))
         self._has_disk_backlog = False
 
@@ -36,8 +36,21 @@ class PendingEventQueue:
 
     def recover_finished_run(self, run_id: str) -> None:
         with self._lock:
-            EvidencePackager.recover_intents(self._staging_dir, run_id)
+            # Recovered receipts can sort behind a full page of older files.
+            EvidencePackager.recover_intents(self._staging_dir, run_id, on_recovered=self._refresh)
             self._refill_from_disk()
+
+    def _refresh(self, delivery: dict[str, Any]) -> None:
+        """Advance an existing entry without replaying older capture or video metadata."""
+        event_id = delivery.get("eventId")
+        if not isinstance(event_id, str) or event_id not in self._pending:
+            return
+        current = self._pending[event_id]
+        if (current.get("capturePending") and not delivery.get("capturePending")) or (
+            current.get("videoPending") and delivery.get("video")
+        ):
+            self._pending[event_id] = delivery
+            self._offered.discard(event_id)
 
     def enqueue(self, delivery: dict[str, Any]) -> None:
         event_id = delivery.get("eventId")
@@ -47,47 +60,50 @@ class PendingEventQueue:
             if event_id in self._acked:
                 return
             if event_id in self._pending:
-                if self._pending[event_id].get("capturePending") and not delivery.get(
-                    "capturePending"
-                ):
-                    self._pending[event_id] = delivery
+                self._refresh(delivery)
                 return
-            if len(self._order) >= self._page_size:
-                # Event is already persisted in EvidencePackager staging on disk; do not drop
-                # older unacked entries or overwrite blindly. Mark backlog for low-watermark refill.
+            if len(self._pending) >= self._page_size:
+                # Both items are durable. Only a previously offered, unfinished capture
+                # may yield its slot until the worker reports progress or the page refills.
                 self._has_disk_backlog = True
-                return
+                if not self._offered:
+                    return
+                del self._pending[self._offered.pop()]
             self._pending[event_id] = delivery
-            self._order.append(event_id)
 
     def ack(self, event_id: str) -> bool:
         with self._lock:
-            if self._pending.get(event_id, {}).get("capturePending"):
+            pending = self._pending.get(event_id)
+            if pending is None or pending.get("capturePending") or pending.get("videoPending"):
                 return False
-            existed = self._pending.pop(event_id, None) is not None
-            if existed:
-                try:
-                    self._order.remove(event_id)
-                except ValueError:
-                    pass
-            if event_id not in self._acked:
-                self._acked.append(event_id)
+            del self._pending[event_id]
+            self._acked.append(event_id)
             EvidencePackager.mark_acked(self._staging_dir, event_id)
-            if self._has_disk_backlog and len(self._order) <= self._refill_threshold:
+            if self._has_disk_backlog and len(self._pending) <= self._refill_threshold:
                 self._refill_from_disk()
-            return existed
+            return True
 
     def list_pending(
         self, *, limit: int | None = None, include_intents: bool = False
     ) -> list[dict[str, Any]]:
         with self._lock:
-            if self._has_disk_backlog and len(self._order) <= self._refill_threshold:
+            if self._has_disk_backlog and len(self._pending) <= self._refill_threshold:
                 self._refill_from_disk()
-            items = [self._pending[eid] for eid in self._order if eid in self._pending]
-            if not include_intents:
-                items = [item for item in items if not item.get("capturePending")]
+            items = [
+                item
+                for item in self._pending.values()
+                if include_intents or not item.get("capturePending")
+            ]
             if limit is not None:
-                return items[: max(1, int(limit))]
+                # Offer new and changed deliveries before repeating a long post-roll.
+                # Stable ordering avoids churning the Agent's cache on idle polls.
+                items.sort(key=lambda item: item["eventId"] in self._offered)
+                items = items[: max(1, int(limit))]
+            self._offered.update(
+                item["eventId"]
+                for item in items
+                if item.get("capturePending") or item.get("videoPending")
+            )
             return items
 
     def _refill_from_disk(self) -> None:
@@ -99,12 +115,10 @@ class PendingEventQueue:
             if not isinstance(eid, str) or not eid or eid in self._acked:
                 continue
             if eid in self._pending:
-                if self._pending[eid].get("capturePending"):
-                    self._pending[eid] = delivery
+                self._refresh(delivery)
                 continue
-            if len(self._order) < self._page_size:
+            if len(self._pending) < self._page_size:
                 self._pending[eid] = delivery
-                self._order.append(eid)
             else:
                 more_available = True
                 break

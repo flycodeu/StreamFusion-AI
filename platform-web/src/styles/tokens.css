@@ -53,8 +53,8 @@
   /* Slate text hierarchy */
   --sf-text-primary: #0f172a;
   --sf-text-regular: #334155;
-  --sf-text-secondary: #64748b;
-  --sf-text-muted: #94a3b8;
+  --sf-text-secondary: #52637a;
+  --sf-text-muted: #64748b;
 
   /* Typography scale (6 steps) */
   --sf-font-sans: 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;

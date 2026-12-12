@@ -20,7 +20,6 @@ import TableActions from '../../components/table/TableActions.vue'
 import TablePanel from '../../components/table/TablePanel.vue'
 import FilterBar from '../../components/ui/FilterBar.vue'
 import { useColumns } from '../../composables/table/useColumns'
-import { useTableSelection } from '../../composables/table/useTableSelection'
 import { useAsyncLoader } from '../../composables/useAsyncLoader'
 import MenuEditorDialog from './MenuEditorDialog.vue'
 import { menuTypeLabel, menuTypeLabels } from './presentation'
@@ -40,7 +39,6 @@ const columns = useColumns('menus', [
   'visible',
   'sortOrder',
 ])
-const { singleSelected, setSelection, clearSelection } = useTableSelection<MenuNode>()
 const rows = ref<MenuNode[]>([])
 const tableRevision = ref(0)
 const appliedQuery = ref<Parameters<typeof api.getMenus>[0]>({})
@@ -64,7 +62,6 @@ function query() {
 
 async function load(): Promise<void> {
   failedChild = null
-  clearSelection()
   const requested = query()
   await runLoad(
     () => api.getMenus({ ...requested, lazy: true }),
@@ -167,14 +164,9 @@ onMounted(load)
     </FilterBar>
     <RequestError :error="error" />
     <TablePanel :initial-loading="loading && !rows.length">
-      <template #actions
-        ><ElButton type="primary" :disabled="editorLoading" @click="blank()">新建菜单</ElButton
-        ><ElButton
-          :disabled="!singleSelected || editorLoading"
-          @click="singleSelected && openEdit(singleSelected)"
-          >编辑</ElButton
-        ></template
-      >
+      <template #actions>
+        <ElButton type="primary" :disabled="editorLoading" @click="blank()">新建菜单</ElButton>
+      </template>
       <template #tools
         ><ElButton :loading="loading" @click="load">刷新</ElButton
         ><ColumnPicker
@@ -200,9 +192,7 @@ onMounted(load)
         :tree-props="{ children: 'children', hasChildren: 'hasChildren', checkStrictly: true }"
         style="width: 100%"
         empty-text="暂无菜单"
-        @selection-change="setSelection"
       >
-        <ElTableColumn type="selection" width="48" align="center" />
         <ElTableColumn
           v-if="columns.includes('name')"
           prop="name"

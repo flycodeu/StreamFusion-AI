@@ -8,9 +8,11 @@ import logging
 import os
 import sys
 from collections.abc import Callable, Iterator, Sequence
+from concurrent.futures import Future
 from contextlib import contextmanager
 from math import isfinite
 from pathlib import Path
+from threading import RLock
 from time import monotonic, sleep
 from typing import Any
 from uuid import uuid4
@@ -20,9 +22,12 @@ from numpy.typing import NDArray
 
 from app.events.engine import TriggeredEvent
 from app.evidence.capture_worker import CaptureWorker
+from app.evidence.recorder import AlarmRecorder, missing_clip
+from app.evidence.video_files import clip_path, finalize_video
 from app.rendering.drawer import encode_annotated_jpeg, encode_rgb_jpeg
 
 LOG = logging.getLogger(__name__)
+VideoResult = Future[tuple[dict[str, Any], bytes | None]]
 
 
 class StagingQuotaExceeded(OSError):
@@ -84,12 +89,27 @@ def _dir_bytes(root: Path) -> int:
 class EvidencePackager:
     """Stages raw and annotated trigger frames atomically under a hard size cap."""
 
-    def __init__(self, staging_dir: Path, *, max_bytes: int = 512 * 1024 * 1024) -> None:
+    def __init__(
+        self,
+        staging_dir: Path,
+        *,
+        max_bytes: int = 512 * 1024 * 1024,
+        recorder: AlarmRecorder | None = None,
+    ) -> None:
+        self.recorder = recorder
+        self._commit = RLock()
+        self._closed = False
         self.staging_dir = staging_dir.resolve()
         self.max_bytes = max(1024 * 1024, max_bytes)
 
+    def close(self) -> None:
+        with self._commit:
+            self._closed = True
+
     def _write_staged(self, path: Path, data: bytes, *, sync: bool = True) -> None:
-        with _lock_staging(self.staging_dir):
+        with self._commit, _lock_staging(self.staging_dir):
+            if self._closed:
+                raise OSError("run closed")
             try:
                 replaced_bytes = path.stat().st_size
             except FileNotFoundError:
@@ -155,12 +175,12 @@ class EvidencePackager:
         }
         if event.result_kind == "RECOGNITION":
             delivery["resultKind"] = event.result_kind
+        elif policy.recording_authorized and (
+            policy.pre_record_seconds or policy.post_record_seconds
+        ):
+            delivery["videoPending"] = True
         if event.output is not None:
-            output = event.output.model_dump(mode="json")
-            encoded = json.dumps(output, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
-            if len(encoded.encode("utf-8")) > 8192:
-                raise ValueError("structured output exceeds 8192 bytes")
-            delivery["output"] = output
+            delivery["output"] = event.output.to_wire()
         requests = [
             (kind, str(uuid4()))
             for kind, enabled in (
@@ -173,21 +193,26 @@ class EvidencePackager:
         # A terminated encoder leaves a durable event with explicit per-image gaps.
         intent_path = event_dir / "intent.json"
         final_path = event_dir / "delivery.json"
-        if not requests:
-            self._write_staged(final_path, json.dumps(delivery).encode())
-            if on_delivery is not None:
-                on_delivery(delivery)
-            return delivery
-
         delivery["imageErrors"] = {kind: "CAPTURE_INTERRUPTED" for kind, _ in requests}
-        self._write_staged(intent_path, json.dumps(delivery).encode())
+        self._write_staged(intent_path if requests else final_path, json.dumps(delivery).encode())
+        # Register before the quota can close the segment. The image and video workers
+        # may finish in either order, but the image manifest must always be delivered first.
+        video: VideoResult | None = None
+        if delivery.get("videoPending"):
+            video = VideoResult()
+            if self.recorder:
+                self.recorder.request(event, lambda info, data: video.set_result((info, data)))
+            else:
+                video.set_result((missing_clip("VIDEO_NOT_AVAILABLE"), None))
+        if not requests:
+            self._publish_images(delivery, final_path, video, on_delivery)
+            return delivery
 
         def finish(*, skipped: bool = False) -> dict[str, Any]:
             completed = self._write_images(
                 delivery, event_dir, event, frame_rgb, source, regions, skipped=skipped
             )
-            if on_delivery is not None:
-                on_delivery(completed)
+            self._publish_images(completed, final_path, video, on_delivery)
             return completed
 
         if capture is None or on_delivery is None:
@@ -199,6 +224,29 @@ class EvidencePackager:
         if not capture.submit(finish):
             finish(skipped=True)
         return summary
+
+    def _publish_images(
+        self,
+        delivery: dict[str, Any],
+        manifest: Path,
+        video: VideoResult | None,
+        send: Callable[[dict[str, Any]], None] | None,
+    ) -> None:
+        if send:
+            send(delivery)
+        if video is None:
+            return
+
+        def complete(result: VideoResult) -> None:
+            with self._commit:
+                if self._closed:
+                    return
+                info, data = result.result()
+                final = finalize_video(manifest, delivery, info, data, self._write_staged)
+                if send:
+                    send(final)
+
+        video.add_done_callback(complete)
 
     def _write_images(
         self,
@@ -253,11 +301,19 @@ class EvidencePackager:
             )
             # Publish the durable intent if final metadata could not replace it.
             delivery = json.loads(intent.read_bytes())
-        intent.replace(event_dir / "delivery.json")
+        with self._commit:
+            if self._closed:
+                raise OSError("run closed")
+            intent.replace(event_dir / "delivery.json")
         return delivery
 
     @staticmethod
-    def recover_intents(staging_dir: Path, run_id: str | None = None) -> None:
+    def recover_intents(
+        staging_dir: Path,
+        run_id: str | None = None,
+        *,
+        on_recovered: Callable[[dict[str, Any]], None] | None = None,
+    ) -> None:
         # Call only at supervisor startup or after the owning worker exits.
         for intent in staging_dir.glob(f"{run_id or '*'}/*/intent.json"):
             final = intent.with_name("delivery.json")
@@ -269,6 +325,21 @@ class EvidencePackager:
             except FileNotFoundError:
                 continue
 
+        for manifest in staging_dir.glob(f"{run_id or '*'}/*/delivery.json"):
+            if manifest.is_symlink():
+                continue
+            try:
+                saved = _read_manifest(manifest)
+                if saved.pop("videoPending", False):
+                    path = clip_path(manifest)
+                    path.unlink(missing_ok=True)
+                    saved["video"] = {**missing_clip("VIDEO_INTERRUPTED"), "evidenceId": path.stem}
+                    _atomic_write(manifest, json.dumps(saved).encode())
+                if on_recovered is not None:
+                    on_recovered(saved)
+            except (OSError, ValueError):
+                LOG.warning("Cannot recover video manifest eventId=%s", manifest.parent.name)
+
     @staticmethod
     def mark_acked(staging_dir: Path, event_id: str) -> None:
         if not event_id or "/" in event_id or "\\" in event_id or ".." in event_id:
@@ -277,6 +348,9 @@ class EvidencePackager:
         for delivery_file in staging_root.glob(f"*/{event_id}/delivery.json"):
             try:
                 event_dir = delivery_file.parent
+                if delivery_file.is_symlink() or event_dir.resolve() != event_dir:
+                    continue
+                clip_path(delivery_file).unlink(missing_ok=True)
                 (event_dir / "intent.json").unlink(missing_ok=True)
                 delivery_file.unlink(missing_ok=True)
                 if event_dir.is_dir():
@@ -319,9 +393,20 @@ class EvidencePackager:
             if len(deliveries) >= limit:
                 break
             try:
-                parsed = json.loads(delivery_file.read_text(encoding="utf-8"))
+                parsed = _read_manifest(delivery_file)
             except (OSError, ValueError):
                 continue
             if isinstance(parsed, dict) and isinstance(parsed.get("eventId"), str):
                 deliveries.append(parsed)
         return deliveries
+
+
+def _read_manifest(path: Path) -> dict[str, Any]:
+    with path.open("rb") as handle:
+        data = handle.read(1024 * 1024 + 1)
+    if len(data) > 1024 * 1024:
+        raise ValueError("oversized evidence manifest")
+    saved = json.loads(data)
+    if not isinstance(saved, dict) or not isinstance(saved.get("eventId"), str):
+        raise ValueError("malformed evidence manifest")
+    return saved

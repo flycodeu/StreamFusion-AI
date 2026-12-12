@@ -4,7 +4,6 @@ import {
   ElDropdown,
   ElDropdownItem,
   ElDropdownMenu,
-  ElEmpty,
   ElTable,
   ElTableColumn,
   ElTag,
@@ -18,8 +17,6 @@ import { sourceBrandLabel } from '../../model/presentation'
 defineProps<{
   rows: CameraDeviceGroup[]
   loading: boolean
-  error: unknown
-  hasFilters: boolean
   canManage: boolean
   deleting: boolean
   columns: string[]
@@ -28,9 +25,6 @@ defineProps<{
 
 const emit = defineEmits<{
   selectionChange: [rows: CameraDeviceGroup[]]
-  reload: []
-  reset: []
-  create: []
   preview: [device: CameraDeviceGroup]
   detail: [device: CameraDeviceGroup]
   move: [device: CameraDeviceGroup]
@@ -48,21 +42,8 @@ const asDevice = (value: unknown): CameraDeviceGroup => value as CameraDeviceGro
     :data="rows"
     row-key="deviceId"
     border
-    empty-text="暂无可访问相机"
     @selection-change="emit('selectionChange', $event)"
   >
-    <template #empty>
-      <ElEmpty
-        :image-size="64"
-        :description="
-          error ? '相机列表读取失败' : hasFilters ? '未找到符合条件的相机' : '暂无可访问相机'
-        "
-      >
-        <ElButton v-if="error" @click="emit('reload')">重新加载</ElButton>
-        <ElButton v-else-if="hasFilters" @click="emit('reset')">重置筛选</ElButton>
-        <ElButton v-else-if="canManage" type="primary" @click="emit('create')">添加相机</ElButton>
-      </ElEmpty>
-    </template>
     <ElTableColumn
       v-if="canManage"
       type="selection"

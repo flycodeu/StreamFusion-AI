@@ -21,7 +21,6 @@ import TableActions from '../../components/table/TableActions.vue'
 import TablePanel from '../../components/table/TablePanel.vue'
 import FilterBar from '../../components/ui/FilterBar.vue'
 import { useColumns } from '../../composables/table/useColumns'
-import { useTableSelection } from '../../composables/table/useTableSelection'
 import { useAsyncLoader } from '../../composables/useAsyncLoader'
 import RoleEditorDialog from './RoleEditorDialog.vue'
 import RoleMenuDialog from './RoleMenuDialog.vue'
@@ -42,7 +41,6 @@ const { loading, error, captureScope, revision, run: runLoad } = useAsyncLoader(
 const asRole = (row: unknown): Role => row as Role
 const editorRef = ref<InstanceType<typeof RoleEditorDialog> | null>(null)
 const menuDialogRef = ref<InstanceType<typeof RoleMenuDialog> | null>(null)
-const { singleSelected, setSelection, clearSelection } = useTableSelection<Role>()
 
 async function load(): Promise<void> {
   await runLoad(
@@ -55,7 +53,6 @@ async function load(): Promise<void> {
       }),
     (result) => {
       rows.value = result.items
-      clearSelection()
       total.value = result.total
     },
   )
@@ -80,11 +77,6 @@ function openCreate(): void {
 function openEdit(role: Role): void {
   error.value = null
   editorRef.value?.openEdit(role)
-}
-
-function editSelected(): void {
-  if (singleSelected.value && singleSelected.value.code !== 'SUPER_ADMIN')
-    openEdit(singleSelected.value)
 }
 
 function openMenus(role: Role): Promise<void> {
@@ -161,11 +153,6 @@ onMounted(load)
     <TablePanel :initial-loading="loading && !rows.length">
       <template #actions>
         <ElButton type="primary" @click="openCreate">新建角色</ElButton>
-        <ElButton
-          :disabled="!singleSelected || singleSelected.code === 'SUPER_ADMIN' || loading"
-          @click="editSelected"
-          >编辑</ElButton
-        >
       </template>
       <template #tools>
         <ElButton :loading="loading" @click="load">刷新</ElButton>
@@ -186,7 +173,6 @@ onMounted(load)
         row-key="id"
         style="width: 100%"
         empty-text="暂无角色"
-        @selection-change="setSelection"
       >
         <template #empty>
           <ElEmpty
@@ -200,7 +186,6 @@ onMounted(load)
             <ElButton v-else type="primary" @click="openCreate">新建角色</ElButton>
           </ElEmpty>
         </template>
-        <ElTableColumn type="selection" width="48" align="center" />
         <ElTableColumn v-if="columns.includes('code')" prop="code" label="编码" min-width="150" />
         <ElTableColumn v-if="columns.includes('name')" prop="name" label="名称" min-width="150" />
         <ElTableColumn

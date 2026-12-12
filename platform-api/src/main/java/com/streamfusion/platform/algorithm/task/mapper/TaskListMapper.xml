@@ -10,6 +10,13 @@
       AND EXISTS(SELECT 1 FROM algo_task_assignment a WHERE a.id=t.active_assignment_id
       AND a.task_version=t.published_version
       AND a.lease_until&lt;=#{now}) THEN 'LOST'
+    <!-- Older stop operations may still point at a confirmed allocation after replacement. -->
+    WHEN t.actual_state='STOPPING'
+      AND EXISTS(SELECT 1 FROM algo_task_assignment a WHERE a.id=t.active_assignment_id
+        AND a.task_version=t.published_version AND a.state='STOPPED')
+      AND NOT EXISTS(SELECT 1 FROM algo_task_assignment a WHERE a.task_id=t.id
+        AND <include refid="com.streamfusion.platform.algorithm.task.mapper.TaskAssignmentMapper.pendingRevocation"/>)
+      THEN 'STOPPED'
     WHEN t.actual_state='STOPPING'
       AND NOT EXISTS(SELECT 1 FROM algo_task_assignment a WHERE a.task_id=t.id
         AND a.state='REVOKING'
@@ -27,7 +34,11 @@
     t.id, t.name, t.camera_id, c.name AS camera_name, t.version, t.published_version, t.applied_version,
         t.desired_state,
     <include refid="reportedState"/> AS actual_state,t.reason,t.observed_at,
-    CASE WHEN t.published_version=0 THEN t.draft_json ELSE v.config_json END AS display_json
+    CASE WHEN t.published_version=0 THEN t.draft_json ELSE v.config_json END AS display_json,
+    (SELECT a.source_health_json FROM algo_task_assignment a
+      JOIN algo_node n ON n.node_id=a.node_id AND n.instance_id=a.instance_id
+      WHERE a.id=t.active_assignment_id AND a.task_id=t.id AND a.task_version=t.applied_version
+        AND t.desired_state='RUNNING' AND a.state='RUNNING' AND a.lease_until&gt;#{now}) AS source_health_json
   </sql>
   <select id="summary" resultType="com.streamfusion.platform.algorithm.task.mapper.TaskListMapper$TaskSummaryRow">
     SELECT <include refid="columns"/>

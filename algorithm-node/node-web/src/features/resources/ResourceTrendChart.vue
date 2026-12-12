@@ -126,7 +126,7 @@ watch([() => props.history, mode], () => renderChart(), { deep: true })
     <div class="sf-section-head">
       <div>
         <h2 class="sf-section-title">实时资源趋势</h2>
-        <span class="sf-section-sub">内存中最近 {{ history.length }} 个采样点</span>
+        <span v-if="history.length" class="sf-section-sub">最近 {{ history.length }} 次采样</span>
       </div>
       <ElRadioGroup v-model="mode" size="small">
         <ElRadioButton value="compute">算力与内存</ElRadioButton>

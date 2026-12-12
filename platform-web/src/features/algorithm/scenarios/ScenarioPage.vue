@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
+import { ApiRequestError } from '../../../lib/http/error'
 import {
   ElAlert,
   ElButton,
@@ -46,13 +47,28 @@ const total = ref(0)
 const rows = ref<Scene[]>([])
 const filter = ref<{ keyword?: string; category?: string; enabled?: boolean }>({})
 const { run, loading, error, captureScope } = useAsyncLoader()
+const filtered = computed(() => Object.values(filter.value).some((v) => v !== undefined))
 const mutation = ref<unknown>(null)
 const busy = ref(false)
 const form = ref<Scene | null | undefined>(undefined)
 
 async function load() {
   await run(
-    () => listScenes({ ...filter.value, page: page.value, size: size.value }),
+    async (current) => {
+      try {
+        return await listScenes({ ...filter.value, page: page.value, size: size.value })
+      } catch (cause) {
+        if (
+          current() &&
+          cause instanceof ApiRequestError &&
+          ([401, 403].includes(cause.status ?? 0) || cause.code === 'FORBIDDEN')
+        ) {
+          rows.value = []
+          total.value = 0
+        }
+        throw cause
+      }
+    },
     (result) => {
       rows.value = result.items
       total.value = result.total
@@ -224,34 +240,22 @@ function sceneExtras(values?: Parameters | null): ExtraParameter[] {
       </ElFormItem>
     </FilterBar>
 
-    <RequestError :error="error || mutation" />
+    <RequestError v-if="error" :error="error" action="加载场景列表" @retry="load" />
+    <RequestError v-else :error="mutation" />
 
-    <TablePanel :initial-loading="loading && !rows.length">
+    <TablePanel v-if="!error || rows.length" :initial-loading="loading && !rows.length">
       <template #actions>
         <ElButton type="primary" @click="form = null">新增场景</ElButton>
         <span v-if="total > 0" class="sf-count-pill">共 {{ total }} 个场景</span>
       </template>
       <template #tools>
-        <ElButton :loading="loading" @click="load">刷新</ElButton>
+        <ElButton v-if="!error" :loading="loading" @click="load">刷新</ElButton>
       </template>
 
       <ElTable v-loading="loading" :data="rows" row-key="id" border>
         <template #empty>
-          <ElEmpty
-            :image-size="64"
-            :description="
-              error
-                ? '场景列表读取失败'
-                : Object.values(filter).some((v) => v !== undefined)
-                  ? '未找到符合条件的场景'
-                  : '暂无场景'
-            "
-          >
-            <ElButton v-if="error" @click="load">重新加载</ElButton>
-            <ElButton v-else-if="Object.values(filter).some((v) => v !== undefined)" @click="reset">
-              清除筛选
-            </ElButton>
-            <ElButton v-else type="primary" @click="form = null">新增场景</ElButton>
+          <ElEmpty :image-size="64" :description="filtered ? '未找到符合条件的场景' : '暂无场景'">
+            <ElButton v-if="filtered" @click="reset">清空筛选</ElButton>
           </ElEmpty>
         </template>
 
@@ -262,7 +266,7 @@ function sceneExtras(values?: Parameters | null): ExtraParameter[] {
           </template>
         </ElTableColumn>
         <ElTableColumn prop="categoryName" label="分类" min-width="96" show-overflow-tooltip />
-        <ElTableColumn label="布控默认参数" min-width="270">
+        <ElTableColumn label="默认检测设置" min-width="270">
           <template #default="{ row }">
             <div class="param-cell">
               <div class="param-matrix">
@@ -336,7 +340,7 @@ function sceneExtras(values?: Parameters | null): ExtraParameter[] {
         </ElTableColumn>
       </ElTable>
 
-      <template #footer>
+      <template v-if="total > 0" #footer>
         <StandardPagination v-model:page="page" v-model:size="size" :total="total" @change="load" />
       </template>
     </TablePanel>

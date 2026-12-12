@@ -721,6 +721,8 @@ class NodeManagementIntegrationTest extends CameraTestSupport {
                                                         List.of("helmet_missing"))),
                                         "runningTasks",
                                         1,
+                                        "scenarioTracking",
+                                        Map.of("helmet_missing", true, "new_plugin", false),
                                         "resources",
                                         Map.ofEntries(
                                                 Map.entry("cpuPercent", 15.0),
@@ -752,10 +754,23 @@ class NodeManagementIntegrationTest extends CameraTestSupport {
                 assertThat(opt.path("maxTasks").asInt()).isEqualTo(16);
                 assertThat(opt.path("runningTasks").asInt()).isEqualTo(1);
                 assertThat(opt.path("gpuPercent").asDouble()).isEqualTo(18.0);
+                assertThat(opt.at("/scenarioTracking/helmet_missing").booleanValue()).isTrue();
+                assertThat(opt.at("/scenarioTracking/new_plugin").asText()).isEqualTo("false");
                 sawIdleTelemetry = true;
+            } else if (busyNode.equals(opt.path("id").asText())) {
+                assertThat(opt.hasNonNull("scenarioTracking")).isFalse();
             }
         }
         assertThat(sawIdleTelemetry).isTrue();
+        jdbc.update(
+                "UPDATE algo_node_capability SET received_at=DATEADD('MINUTE',-2,received_at) WHERE node_id=?",
+                idleNode);
+        for (var opt : read("/algorithm/tasks/node-options", auth))
+            if (idleNode.equals(opt.path("id").asText()))
+                assertThat(opt.hasNonNull("scenarioTracking")).isFalse();
+        jdbc.update(
+                "UPDATE algo_node_capability SET received_at=DATEADD('MINUTE',2,received_at) WHERE node_id=?",
+                idleNode);
 
         // Auto-dispatch selects the idle node with more headroom over the busy node.
         var channel = camera(auth, source(auth).path("sourceId").asText(), "调度测试通道");

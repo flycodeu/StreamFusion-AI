@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { ElAlert, ElButton, ElDialog, ElRadioButton, ElRadioGroup, ElTag } from 'element-plus'
 import { Refresh } from '@element-plus/icons-vue'
 import { ApiError, errorText, requestJson } from '../../api/client'
+import ErrorDetails from '../../components/ErrorDetails.vue'
 import { sessionState } from '../../session/state'
 
 export interface LivePreviewTarget {
@@ -54,6 +55,7 @@ const playing = ref(false)
 const resolutionText = ref('')
 const errorMsg = ref('')
 const noticeMsg = ref('')
+const previewError = shallowRef<unknown>(null)
 
 let renewTimer: number | null = null
 let activeRunId: string | null = null
@@ -132,7 +134,7 @@ async function negotiateWebRtc(runId: string, seq: number): Promise<void> {
   const PeerCtor = globalThis.RTCPeerConnection
   const StreamCtor = globalThis.MediaStream
   if (typeof PeerCtor !== 'function' || typeof StreamCtor !== 'function') {
-    throw new Error('当前浏览器不支持 WebRTC 播放')
+    throw new ApiError(0, 'PLAYBACK_UNSUPPORTED', '当前浏览器不支持预览')
   }
 
   const peer = new PeerCtor()
@@ -160,7 +162,8 @@ async function negotiateWebRtc(runId: string, seq: number): Promise<void> {
     } else if (st === 'failed' || st === 'disconnected') {
       playing.value = false
       if (!noticeMsg.value) {
-        errorMsg.value = 'WebRTC 媒体连接中断，可点击「重连」重试。'
+        previewError.value = new ApiError(0, 'PLAYBACK_DISCONNECTED', '')
+        errorMsg.value = '画面连接中断，请点击「重连」。'
       }
     }
   }
@@ -192,6 +195,7 @@ async function acquireAndPlay(): Promise<void> {
   connecting.value = true
   errorMsg.value = ''
   noticeMsg.value = ''
+  previewError.value = null
 
   const genVid =
     viewerId.value ?? `v-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
@@ -222,11 +226,12 @@ async function acquireAndPlay(): Promise<void> {
   } catch (err) {
     if (connectSeq !== seq) return
     closePeer()
+    previewError.value = err
     if (err instanceof ApiError && err.status === 409) {
       clearRenewTimer()
-      noticeMsg.value = err.message || '当前任务已结束运行，无法继续实时预览。'
+      noticeMsg.value = errorText(err, '当前无法预览，请查看任务状态。')
     } else {
-      errorMsg.value = errorText(err, '无法启动 ZLM WebRTC 实时预览，请检查 ZLM 与 FFmpeg 状态。')
+      errorMsg.value = errorText(err, '暂时无法打开画面，请稍后点击「重连」。')
     }
   } finally {
     if (connectSeq === seq) {
@@ -237,6 +242,7 @@ async function acquireAndPlay(): Promise<void> {
 
 async function renewLease(): Promise<void> {
   if (!props.visible || !activeRunId || !viewerId.value) return
+  const seq = connectSeq
   try {
     const res = await requestJson<PreviewLeaseResponse>(
       `/node/api/runs/${encodeURIComponent(activeRunId)}/preview/lease/`,
@@ -245,17 +251,19 @@ async function renewLease(): Promise<void> {
         body: { viewerId: viewerId.value, ttlSeconds: 30 },
       },
     )
-    activeViewers.value = res.activeViewers
+    if (seq === connectSeq) activeViewers.value = res.activeViewers
   } catch (err) {
+    if (seq !== connectSeq) return
     clearRenewTimer()
+    previewError.value = err
     if (err instanceof ApiError && err.status === 409) {
       closePeer()
       activeRunId = null
       viewerId.value = null
-      noticeMsg.value = err.message || '任务已分析完成，实时预览已自动停止。'
+      noticeMsg.value = errorText(err, '预览已结束，请查看任务状态。')
       errorMsg.value = ''
     } else {
-      errorMsg.value = errorText(err, '预览租约续期失败，请点击「重连」。')
+      errorMsg.value = errorText(err, '无法保持画面连接，请点击「重连」。')
     }
   }
 }
@@ -284,7 +292,8 @@ watch(
     void negotiateWebRtc(activeRunId, seq)
       .catch((err) => {
         if (connectSeq !== seq) return
-        errorMsg.value = errorText(err, '切换流失败，请点击「重连」。')
+        previewError.value = err
+        errorMsg.value = errorText(err, '切换画面失败，请点击「重连」。')
       })
       .finally(() => {
         if (connectSeq === seq) connecting.value = false
@@ -333,7 +342,7 @@ onBeforeUnmount(() => {
             {{ target?.origin === 'LOCAL' ? '本地' : '平台' }}
           </ElTag>
           <ElTag size="small" type="primary" effect="light">
-            {{ leaseMode === 'ALWAYS' ? '常开' : '按需' }} · WebRTC
+            {{ leaseMode === 'ALWAYS' ? '常开' : '按需' }}
           </ElTag>
           <span v-if="resolutionText" class="preview-meta sf-mono">{{ resolutionText }}</span>
           <span v-if="activeViewers !== null" class="preview-meta">
@@ -343,8 +352,8 @@ onBeforeUnmount(() => {
 
         <div class="preview-header__actions">
           <ElRadioGroup v-if="canViewRaw" v-model="kind" size="small">
-            <ElRadioButton value="annotated">结果流</ElRadioButton>
-            <ElRadioButton value="raw">原流</ElRadioButton>
+            <ElRadioButton value="annotated">检测画面</ElRadioButton>
+            <ElRadioButton value="raw">原始画面</ElRadioButton>
           </ElRadioGroup>
           <ElButton size="small" :icon="Refresh" :loading="connecting" @click="acquireAndPlay">
             重连
@@ -356,6 +365,7 @@ onBeforeUnmount(() => {
     <div class="preview-body">
       <ElAlert v-if="noticeMsg" :title="noticeMsg" type="info" show-icon :closable="false" />
       <ElAlert v-if="errorMsg" :title="errorMsg" type="error" show-icon :closable="false" />
+      <ErrorDetails v-if="noticeMsg || errorMsg" :error="previewError" :subject="`预览任务 ${target?.taskId ?? ''}`" />
 
       <div class="preview-stage">
         <video
@@ -368,13 +378,14 @@ onBeforeUnmount(() => {
           @playing="handleVideoPlaying"
         />
         <div v-if="!playing && !errorMsg && !noticeMsg" class="preview-waiting">
-          {{ connecting ? '正在建立 ZLM WebRTC 视频流...' : '等待关键帧接入...' }}
+          {{ connecting ? '正在连接视频…' : '正在等待画面…' }}
         </div>
       </div>
 
-      <div class="preview-footer">
-        <span class="sf-mono">runId: {{ target?.runId ?? '—' }}</span>
-      </div>
+      <details v-if="target?.runId" class="preview-footer">
+        <summary>播放信息</summary>
+        <span class="sf-mono">运行编号 {{ target.runId }}</span>
+      </details>
     </div>
   </ElDialog>
 </template>
@@ -445,10 +456,8 @@ onBeforeUnmount(() => {
 }
 
 .preview-footer {
-  display: flex;
-  align-items: center;
-  justify-content: flex-start;
-  font-size: 12px;
+  cursor: pointer;
+  font-size: 13px;
   color: var(--sf-text-secondary);
 }
 </style>

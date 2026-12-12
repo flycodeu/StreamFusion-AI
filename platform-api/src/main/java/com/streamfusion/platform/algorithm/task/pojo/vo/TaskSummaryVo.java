@@ -22,4 +22,5 @@ public record TaskSummaryVo(
         @Schema(description = "当前绑定的检测场景名称列表") List<String> scenarios,
         @Schema(description = "任务运行方式（PRODUCTION 或 SHADOW）") String runMode,
         @Schema(description = "任务观察计划模式（CONTINUOUS、PATROL 或 INTERVAL）") String scheduleMode,
-        @Schema(description = "推理分析分辨率，空值表示原画质") TaskConfigDto.Resolution inferenceResolution) {}
+        @Schema(description = "推理分析分辨率，空值表示原画质") TaskConfigDto.Resolution inferenceResolution,
+        @Schema(description = "当前运行的视频源健康快照，未收到有效上报时为空") SourceHealthVo sourceHealth) {}

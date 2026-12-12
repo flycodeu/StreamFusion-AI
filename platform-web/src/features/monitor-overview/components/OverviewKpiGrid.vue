@@ -81,7 +81,7 @@ const cards = computed<KpiCardItem[]>(() => {
     if (!data) {
       result.push({
         key: 'camera',
-        label: '在线相机（最近巡检）',
+        label: '最近巡检可访问',
         statusText: '暂不可用',
         dotTone: 'danger',
         primary: '—',
@@ -93,10 +93,25 @@ const cards = computed<KpiCardItem[]>(() => {
       const scopeHint = data.scopedToUser ? '授权范围 · ' : ''
       result.push({
         key: 'camera',
-        label: '在线相机（最近巡检）',
+        label: '最近巡检可访问',
         statusText:
-          obs.failed > 0 ? `离线 ${obs.failed}` : data.channelCount > 0 ? '观测正常' : '暂无通道',
-        dotTone: obs.failed > 0 ? 'warn' : obs.accessible > 0 ? 'ok' : 'neutral',
+          obs.failed > 0
+            ? `未通过 ${obs.failed}`
+            : !data.channelCount
+              ? '暂无通道'
+              : obs.neverChecked
+                ? '尚未全部检查'
+                : obs.unsupported
+                  ? '含不支持的通道'
+                  : obs.accessible === data.channelCount
+                    ? '全部通过'
+                    : '待确认',
+        dotTone:
+          obs.failed > 0
+            ? 'warn'
+            : obs.accessible === data.channelCount && obs.accessible > 0
+              ? 'ok'
+              : 'neutral',
         primary: String(obs.accessible),
         denom: `/ ${data.channelCount} 通道`,
         meta: `${scopeHint}设备 ${data.deviceCount} · 分组 ${data.groupCount} · 未检 ${obs.neverChecked}`,

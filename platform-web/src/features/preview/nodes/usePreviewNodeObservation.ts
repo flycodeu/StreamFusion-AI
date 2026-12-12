@@ -7,6 +7,7 @@ export function usePreviewNodeObservation(onForegroundRead: (snapshot: PreviewCl
   const snapshot = ref<PreviewCluster | null>(null)
   const busy = ref(false)
   const error = ref<unknown>(null)
+  const failedStep = ref<'load' | 'apply' | 'reload'>('load')
   const displayClock = ref(Date.now())
   const observedAt = ref(0)
   let lastAttemptAt = Date.now()
@@ -45,16 +46,21 @@ export function usePreviewNodeObservation(onForegroundRead: (snapshot: PreviewCl
     const isCurrent = () => active() && foreground === controller && !controller.signal.aborted
     busy.value = true
     error.value = null
+    let step: typeof failedStep.value = operation ? 'apply' : 'load'
     try {
       if (operation) await operation()
       if (!isCurrent()) return
+      if (operation) step = 'reload'
       afterApplied?.()
       const value = await getPreviewNodes(controller.signal)
       if (!isCurrent()) return
       publish(value)
       onForegroundRead(value)
     } catch (cause) {
-      if (isCurrent()) error.value = cause
+      if (isCurrent()) {
+        failedStep.value = step
+        error.value = cause
+      }
     } finally {
       if (foreground === controller) {
         foreground = undefined
@@ -101,5 +107,5 @@ export function usePreviewNodeObservation(onForegroundRead: (snapshot: PreviewCl
     globalThis.clearInterval(timer)
   })
 
-  return { snapshot, busy, error, run, reset, liveZlmLoad }
+  return { snapshot, busy, error, failedStep, run, reset, liveZlmLoad }
 }

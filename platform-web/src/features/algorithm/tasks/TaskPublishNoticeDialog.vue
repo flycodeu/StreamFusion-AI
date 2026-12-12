@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { ElAlert, ElButton, ElDialog, ElTable, ElTableColumn } from 'element-plus'
-import type { DefaultChangeNotice } from './taskEditorHelpers'
+import type { PublishReview } from './taskEditorHelpers'
 
 defineProps<{
-  notices: DefaultChangeNotice[] | null
+  review: PublishReview | null
   busy: boolean
 }>()
 
@@ -15,24 +15,32 @@ const emit = defineEmits<{
 
 <template>
   <ElDialog
-    :model-value="Boolean(notices)"
-    title="确认场景默认参数变化"
+    :model-value="Boolean(review)"
+    title="确认场景设置"
     width="min(720px, 95vw)"
     class="management-dialog"
     append-to-body
     @close="emit('close')"
   >
-    <div v-if="notices" class="publish-notice-body">
+    <div v-if="review" class="publish-notice-body">
       <ElAlert
+        v-if="review.trackingWarning"
+        type="warning"
+        show-icon
+        :closable="false"
+        :title="review.trackingWarning"
+      />
+      <ElAlert
+        v-if="review.notices.length"
         type="info"
         show-icon
         :closable="false"
-        title="以下未单独覆盖的默认参数当前生效值与编辑时或上一版本不同，确认按当前最新值发布启动？"
+        title="以下场景的默认设置有变化。确认后，任务将使用新设置启动。"
       />
-      <ElTable :data="notices" border max-height="320">
+      <ElTable v-if="review.notices.length" :data="review.notices" border max-height="320">
         <ElTableColumn prop="target" label="场景 / 参数项" min-width="180" />
-        <ElTableColumn prop="before" label="原值 / 编辑时" min-width="140" />
-        <ElTableColumn label="当前生效值" min-width="140">
+        <ElTableColumn prop="before" label="原设置" min-width="140" />
+        <ElTableColumn label="新设置" min-width="140">
           <template #default="{ row }">
             <strong class="notice-after">{{ row.after }}</strong>
           </template>
@@ -41,7 +49,7 @@ const emit = defineEmits<{
     </div>
     <template #footer>
       <ElButton @click="emit('close')">返回草稿</ElButton>
-      <ElButton type="primary" :loading="busy" @click="emit('confirm')">按当前值发布</ElButton>
+      <ElButton type="primary" :loading="busy" @click="emit('confirm')">确认并启动</ElButton>
     </template>
   </ElDialog>
 </template>

@@ -7,7 +7,7 @@ describe('device CONTROL summary', () => {
     const device = {
       statusSummary: { state: 'ACCESSIBLE' },
     } as CameraDeviceGroup
-    expect(deviceStatus(device).label).toBe('在线')
+    expect(deviceStatus(device).label).toBe('上次连接正常')
     expect(
       deviceStatus({ ...device, statusSummary: { ...device.statusSummary!, state: 'STALE' } })
         .label,
@@ -16,7 +16,7 @@ describe('device CONTROL summary', () => {
   })
   it('does not label failed CONTROL or a partially observed recorder as offline', () => {
     expect(deviceStatus({ statusSummary: { state: 'FAILED' } } as CameraDeviceGroup).label).toBe(
-      '连接异常',
+      '上次连接异常',
     )
     expect(
       deviceStatus({ statusSummary: { state: 'PARTIAL' } } as CameraDeviceGroup).label,

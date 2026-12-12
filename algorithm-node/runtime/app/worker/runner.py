@@ -1,11 +1,4 @@
-"""Isolated worker subprocess entrypoint.
-
-Receives frozen run configuration and ephemeral streamUrl over UTF-8 stdin JSON lines
-(never argv or disk), delegates real media streams to ``app.worker.pipeline.run_media_pipeline``
-(falling back to skeleton lifecycle heartbeats only when invoked without ``streamUrl``), emits
-bounded JSON-lines heartbeats/events over UTF-8 stdout, and exits cleanly on SIGTERM/SIGINT or
-stdin stop.
-"""
+"""One worker multiplexes bounded, run-scoped stdin controls and media threads."""
 
 from __future__ import annotations
 
@@ -15,19 +8,22 @@ import selectors
 import signal
 import sys
 import threading
+from collections.abc import Callable
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Any
+from time import monotonic
+from typing import Any
 
 from app.core.enums import RunPhase, RunState
 from app.core.time_utils import parse_window_pairs, utc_now_iso
+from app.worker.model_pool import ModelPool
 from app.worker.pipeline import resize_for_inference as _resize_for_inference
 from app.worker.pipeline import run_media_pipeline
+from app.worker.process_io import (
+    INFERENCE_STALLED_EXIT,
+    MAX_CONTROL_LINE_BYTES,
+    MAX_STDOUT_LINE_BYTES,
+)
 from app.worker.spec_models import WorkerControlCommand
-
-if TYPE_CHECKING:
-    pass
-
-MAX_CONTROL_LINE_BYTES = 512 * 1024
 
 __all__ = ["_resize_for_inference", "_run_media_pipeline", "main"]
 
@@ -46,10 +42,18 @@ def _configure_utf8_stdio() -> None:
                 pass
 
 
+_stdout_lock = threading.Lock()
+
+
 def _emit(payload: dict[str, Any]) -> None:
     line = json.dumps(payload, ensure_ascii=False) + "\n"
-    sys.stdout.buffer.write(line.encode("utf-8"))
-    sys.stdout.buffer.flush()
+    data = line.encode("utf-8")
+    if len(data) > MAX_STDOUT_LINE_BYTES:
+        sys.stderr.write("Worker message exceeded stdout size limit\n")
+        return
+    with _stdout_lock:
+        sys.stdout.buffer.write(data)
+        sys.stdout.buffer.flush()
 
 
 def _validate_payload(
@@ -160,6 +164,7 @@ def _run_skeleton_loop(
     windows_lock: threading.Lock,
     windows_state: list[tuple[datetime, datetime]],
     interval: float,
+    emit: Callable[[dict[str, Any]], None],
 ) -> int:
     while not stop_event.is_set():
         now_dt = datetime.now(UTC)
@@ -167,7 +172,7 @@ def _run_skeleton_loop(
         with windows_lock:
             current_windows = list(windows_state)
         observing = any(start <= now_dt < end for start, end in current_windows)
-        _emit(
+        emit(
             {
                 "type": "heartbeat",
                 "state": RunState.RUNNING.value,
@@ -204,117 +209,233 @@ def _run_media_pipeline(
     )
 
 
+class _Run:
+    """State owned by one incarnation of a run, never shared with other sources."""
+
+    def __init__(self, payload: dict[str, Any]) -> None:
+        self.identity = {k: payload[k] for k in ("protocol", "runId", "sessionId", "generation")}
+        self.run_id = str(payload["runId"])
+        self.stop = threading.Event()
+        self.windows_lock = threading.Lock()
+        self.spec, self.interval, windows = _validate_payload(payload)
+        self.windows = parse_window_pairs(windows)
+        self.preview_lock = threading.Lock()
+        self.preview: dict[str, Any] = {
+            "enabled": True if payload.get("previewEnabled") else None,
+            "pushBaseUrl": None,
+            "ffmpegBin": None,
+            "publisher": None,
+        }
+        self.deadline = float("inf")
+        self.next_sample = 0.0
+        if payload.get("leaseExpiresAt"):
+            self._renew(payload["leaseExpiresAt"])
+
+    def authorized(self) -> bool:
+        return monotonic() < self.deadline and not self.stop.is_set()
+
+    def emit(self, msg: dict[str, Any]) -> None:
+        _emit({**msg, **self.identity})
+
+    def _renew(self, raw: str) -> None:
+        deadline = datetime.fromisoformat(raw)
+        self.deadline = monotonic() + (deadline - datetime.now(UTC)).total_seconds()
+        if not self.authorized():
+            self.stop.set()
+
+    def run(self, payload: dict[str, Any], pool: ModelPool) -> int:
+        if not self.authorized():
+            return 0
+        has_stream = bool(payload.get("streamUrl"))
+        self.emit(
+            {
+                "type": "status",
+                "state": RunState.CONNECTING.value,
+                "phase": (
+                    RunPhase.CONNECTING_SOURCE if has_stream else RunPhase.PREPARING_PIPELINE
+                ).value,
+                "at": _utc_now(),
+            }
+        )
+        if not has_stream:
+            return _run_skeleton_loop(
+                self.stop,
+                self.windows_lock,
+                self.windows,
+                self.interval,
+                self.emit,
+            )
+        return run_media_pipeline(
+            payload,
+            self.spec,
+            self.stop,
+            self.windows_lock,
+            self.windows,
+            self.interval,
+            emit_fn=self.emit,
+            preview_lock=self.preview_lock,
+            preview_state=self.preview,
+            model_pool=pool,
+            is_authorized=self.authorized,
+        )
+
+    def control(self, raw: dict[str, Any]) -> None:
+        if not self.authorized():
+            return
+        if raw["type"] == "lease":
+            self._renew(raw["leaseExpiresAt"])
+            if self.authorized():
+                self.emit({"type": "lease_applied", "requestId": raw["requestId"]})
+            return
+        cmd = WorkerControlCommand.model_validate(raw)
+        if cmd.type == "stop":
+            self.stop.set()
+        elif cmd.type == "windows" and cmd.windows is not None:
+            updated = parse_window_pairs(cmd.windows)
+            with self.windows_lock:
+                # A rolling grant starts at refresh time. Keep queued captures from
+                # the same live interval, but never carry an old end into the new grant.
+                now = datetime.now(UTC)
+                for i, (start, end) in enumerate(updated):
+                    if not start <= now < end:
+                        continue
+                    for previous_start, previous_end in self.windows:
+                        if previous_start < start <= now < previous_end < end:
+                            updated[i] = previous_start, end
+                            break
+                self.windows[:] = updated
+            self.emit({"type": "windows_applied", "requestId": cmd.requestId})
+        elif cmd.type == "preview" and cmd.enabled is not None:
+            with self.preview_lock:
+                self.preview["enabled"] = cmd.enabled
+                if cmd.pushBaseUrl:
+                    self.preview["pushBaseUrl"] = cmd.pushBaseUrl
+                if cmd.ffmpegBin:
+                    self.preview["ffmpegBin"] = cmd.ffmpegBin
+                pub = self.preview.get("publisher")
+                if pub is not None:
+                    pub.set_enabled(
+                        cmd.enabled,
+                        push_base_url=self.preview["pushBaseUrl"],
+                        ffmpeg_bin=self.preview["ffmpegBin"],
+                    )
+            self.emit({"type": "preview_applied", "requestId": cmd.requestId})
+
+
+class _Worker:
+    def __init__(self) -> None:
+        self.pool = ModelPool()
+        self.closed = threading.Event()
+        self._generation: str | None = None
+        self._lock = threading.Lock()
+        self._runs: dict[str, _Run] = {}
+        self._stall_timeout = 30.0
+
+    def dispatch(self, msg: dict[str, Any]) -> None:
+        if msg.get("protocol") != 1 or not msg.get("sessionId") or not msg.get("requestId"):
+            return
+        if not self._generation and msg["type"] == "start":
+            self._generation = str(msg["generation"])
+            self._stall_timeout = float(msg["runtimeConfig"]["stallTimeoutSeconds"])
+        if msg.get("generation") != self._generation:
+            return
+        run_id = str(msg["runId"])
+        with self._lock:
+            current = self._runs.get(run_id)
+            if msg["type"] == "start":
+                if current is not None:
+                    return
+                try:
+                    session = _Run(msg)
+                except (TypeError, ValueError):
+                    # Invalid input belongs to this channel, not the shared process.
+                    identity = {k: msg[k] for k in ("protocol", "generation", "runId", "sessionId")}
+                    _emit({**identity, "type": "finished", "code": 2})
+                    return
+                self._runs[run_id] = session
+                threading.Thread(
+                    target=self._execute,
+                    args=(session, msg),
+                    name=f"run-{run_id[:8]}",
+                    daemon=True,
+                ).start()
+                return
+        if current and msg["sessionId"] == current.identity["sessionId"]:
+            try:
+                current.control(msg)
+            except (KeyError, TypeError, ValueError, OSError) as exc:
+                # The caller will see the missing acknowledgement only for this request.
+                sys.stderr.write(f"control runId={run_id} error={type(exc).__name__}\n")
+
+    def _execute(self, session: _Run, payload: dict[str, Any]) -> None:
+        code = 1
+        try:
+            code = session.run(payload, self.pool)
+        except Exception as exc:
+            sys.stderr.write(f"runId={session.run_id} error={type(exc).__name__}\n")
+            session.emit({"type": "status", "message": f"pipeline error: {type(exc).__name__}"})
+        finally:
+            with self._lock:
+                self._runs.pop(session.run_id, None)
+            session.emit({"type": "finished", "code": code})
+
+    def watch(self) -> None:
+        while not self.closed.wait(0.1):
+            with self._lock:
+                sessions = tuple(self._runs.values())
+            if self.pool.inference_stalled(self._stall_timeout):
+                sys.stderr.write("Worker inference stalled beyond the configured timeout\n")
+                sys.stderr.flush()
+                # A wedged provider cannot be interrupted safely by a Python thread.
+                os._exit(INFERENCE_STALLED_EXIT)
+            now = monotonic()
+            for session in sessions:
+                if not session.authorized():
+                    session.stop.set()
+                elif now >= session.next_sample:
+                    session.next_sample = now + session.interval
+                    try:
+                        sample = self.pool.metrics_for(session.run_id)
+                    except Exception as exc:
+                        # A bad snapshot must not disable lease checks for other runs.
+                        sys.stderr.write(f"metrics runId={session.run_id} {type(exc).__name__}\n")
+                        continue
+                    if sample:
+                        session.emit(sample)
+
+    def close(self) -> None:
+        self.closed.set()
+        with self._lock:
+            for session in self._runs.values():
+                session.stop.set()
+        self.pool.close()
+
+
 def main() -> int:
     _configure_utf8_stdio()
-    stop_event = threading.Event()
-    windows_lock = threading.Lock()
+    worker = _Worker()
 
     def _handle_stop(_signum: int, _frame: object) -> None:
-        stop_event.set()
+        worker.closed.set()
 
     signal.signal(signal.SIGTERM, _handle_stop)
     signal.signal(signal.SIGINT, _handle_stop)
-
-    stdin_buf = bytearray()
+    threading.Thread(target=worker.watch, name="worker-monitor", daemon=True).start()
+    buffer = bytearray()
     try:
-        raw_line = _read_stdin_line_utf8(stdin_buf)
-    except ValueError as exc:
-        sys.stderr.write(f"invalid worker payload: {exc}\n")
-        return 2
-
-    if not raw_line:
-        sys.stderr.write("worker bootstrap payload missing on stdin\n")
-        return 2
-
-    try:
-        payload = json.loads(raw_line)
-        if not isinstance(payload, dict):
-            raise ValueError("bootstrap payload must be a JSON object")
-        spec, interval, initial_windows = _validate_payload(payload)
-    except ValueError as exc:
-        sys.stderr.write(f"invalid worker payload: {exc}\n")
-        return 2
-
-    windows_state = parse_window_pairs(initial_windows)
-    preview_lock = threading.Lock()
-    preview_state: dict[str, Any] = {
-        "enabled": None,
-        "pushBaseUrl": None,
-        "ffmpegBin": None,
-        "publisher": None,
-    }
-
-    def _control_reader() -> None:
-        while not stop_event.is_set():
-            try:
-                line = _read_stdin_line_utf8(stdin_buf, stop_event=stop_event)
-            except (OSError, ValueError):
-                stop_event.set()
-                break
+        while not worker.closed.is_set():
+            line = _read_stdin_line_utf8(buffer, stop_event=worker.closed)
             if not line:
-                stop_event.set()
                 break
-            try:
-                cmd = WorkerControlCommand.model_validate(json.loads(line))
-            except ValueError:
-                continue
-            if cmd.type == "stop":
-                stop_event.set()
-                break
-            if cmd.type == "windows" and isinstance(cmd.windows, list):
-                next_windows = parse_window_pairs(cmd.windows)
-                with windows_lock:
-                    windows_state[:] = next_windows
-                if cmd.requestId:
-                    _emit({"type": "windows_applied", "requestId": cmd.requestId})
-            elif cmd.type == "preview" and cmd.enabled is not None:
-                enabled = cmd.enabled
-                push_url = cmd.pushBaseUrl
-                ffmpeg_bin = cmd.ffmpegBin
-                with preview_lock:
-                    preview_state["enabled"] = enabled
-                    if isinstance(push_url, str) and push_url.strip():
-                        preview_state["pushBaseUrl"] = push_url.strip()
-                    if isinstance(ffmpeg_bin, str) and ffmpeg_bin.strip():
-                        preview_state["ffmpegBin"] = ffmpeg_bin.strip()
-                    pub = preview_state.get("publisher")
-                    resolved_push = preview_state.get("pushBaseUrl")
-                    resolved_ffmpeg = preview_state.get("ffmpegBin")
-                if pub is not None:
-                    pub.set_enabled(
-                        enabled,
-                        push_base_url=resolved_push if isinstance(resolved_push, str) else None,
-                        ffmpeg_bin=resolved_ffmpeg if isinstance(resolved_ffmpeg, str) else None,
-                    )
-
-    reader = threading.Thread(target=_control_reader, name="worker-stdin-ctrl", daemon=True)
-    reader.start()
-
-    # Ephemeral streamUrl stays strictly in memory and is never printed or written to disk.
-    has_stream = bool(isinstance(payload.get("streamUrl"), str) and payload["streamUrl"].strip())
-    _emit(
-        {
-            "type": "status",
-            "state": RunState.CONNECTING.value,
-            "phase": (
-                RunPhase.CONNECTING_SOURCE if has_stream else RunPhase.PREPARING_PIPELINE
-            ).value,
-            "at": _utc_now(),
-        }
-    )
-
-    if has_stream:
-        return _run_media_pipeline(
-            payload,
-            spec,
-            stop_event,
-            windows_lock,
-            windows_state,
-            interval,
-            preview_lock=preview_lock,
-            preview_state=preview_state,
-        )
-    return _run_skeleton_loop(stop_event, windows_lock, windows_state, interval)
+            msg = json.loads(line)
+            if isinstance(msg, dict):
+                worker.dispatch(msg)
+    except (ValueError, OSError, KeyError, TypeError):
+        sys.stderr.write("Worker control stream invalid or closed\n")
+        return 1
+    finally:
+        worker.close()
+    return 0
 
 
 if __name__ == "__main__":

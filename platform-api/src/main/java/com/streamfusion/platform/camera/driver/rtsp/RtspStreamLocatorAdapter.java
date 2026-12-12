@@ -40,6 +40,11 @@ public class RtspStreamLocatorAdapter implements StreamLocatorAdapter {
     }
 
     @Override
+    public boolean hasIndependentAddress(JsonNode config) {
+        return "EXPLICIT".equals(configuration(config).hostMode());
+    }
+
+    @Override
     public TargetEndpoint resolveTargetEndpoint(
             JsonNode config, TargetEndpoint sourceEndpoint, int defaultRtspPort) {
         var c = configuration(config);

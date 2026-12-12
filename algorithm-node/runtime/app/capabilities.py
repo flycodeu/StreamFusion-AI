@@ -6,8 +6,9 @@ import asyncio
 
 from fastapi import APIRouter, Request
 
+from app.evidence.clip import encoder_available
 from app.model_loading.registry import ModelRegistry
-from app.scenes.registry import supported_scenario_codes
+from app.scenes.registry import requires_subject_tracking, supported_scenario_codes
 from app.worker.supervisor import WorkerSupervisor
 
 router = APIRouter()
@@ -60,48 +61,46 @@ async def capabilities(request: Request) -> dict[str, object]:
     installed = await asyncio.to_thread(ModelRegistry(settings.effective_models_dir()).scan)
     supported_scenes = supported_scenario_codes()
 
+    summary = request.headers.get("X-Runtime-Summary") == "1"
     by_code: dict[str, dict[str, object]] = {}
+    scenes_by_model: dict[str, set[str]] = {}
     revisions: dict[str, str] = {}
+    # Registry order makes the first runnable version the default for each model code.
     for entry in installed:
         manifest = entry.manifest
-        runnable_scenarios = [s for s in manifest.scenarios if s in supported_scenes]
-        if not runnable_scenarios:
+        scenes = supported_scenes.intersection(manifest.scenarios)
+        if not scenes:
             continue
-        existing = by_code.get(manifest.modelCode)
-        labels = [manifest.labels[k] for k in sorted(manifest.labels)]
-        if existing is None:
-            by_code[manifest.modelCode] = {
-                "code": manifest.modelCode,
-                "name": manifest.name,
-                "version": manifest.version,
-                "sha256": entry.sha256,
-                "labels": labels,
-                "scenarios": list(runnable_scenarios),
-            }
-        else:
-            merged = list(dict.fromkeys([*existing["scenarios"], *runnable_scenarios]))  # type: ignore[misc]
-            existing["scenarios"] = merged
-            if (manifest.version, entry.sha256) > (
-                str(existing.get("version") or ""),
-                str(existing.get("sha256") or ""),
-            ):
-                existing["version"] = manifest.version
-                existing["sha256"] = entry.sha256
-                existing["labels"] = labels
-        for scene in runnable_scenarios:
-            revisions.setdefault(scene, manifest.scenarioRevisions.get(scene, "standard-1"))
+        code = manifest.modelCode
+        scenes_by_model.setdefault(code, set()).update(scenes)
+        if code not in by_code:
+            by_code[code] = {"code": code, "name": manifest.name}
+            if not summary:
+                by_code[code].update(
+                    version=manifest.version,
+                    sha256=entry.sha256,
+                    labels=[manifest.labels[k] for k in sorted(manifest.labels)],
+                )
+        for scene in sorted(scenes):
+            # Advertise a stronger revision only if it also handles the default one.
+            if entry.supports(scene, revisions.get(scene)):
+                revisions[scene] = entry.revision(scene)
 
-    models: list[dict[str, object]] = list(by_code.values())
-    scenario_revisions = revisions
-    inference = await asyncio.to_thread(_inference_inventory, settings.inference_device)
-
-    return {
+    for code, model in by_code.items():
+        model["scenarios"] = sorted(scenes_by_model[code])
+    response: dict[str, object] = {
         "mode": "worker",
-        "models": models,
-        "scenarios": sorted(revisions),
-        "scenarioRevisions": scenario_revisions,
+        "models": [by_code[code] for code in sorted(by_code)],
+        "scenarioRevisions": revisions,
+        "scenarioTracking": {code: requires_subject_tracking(code) for code in revisions},
+        "alarmVideo": encoder_available(),
         "runningTasks": supervisor.active_run_count(),
         "maxTasks": settings.max_workers,
         "availableSlots": supervisor.available_slots(),
-        "inference": inference,
     }
+    if not summary:
+        response["scenarios"] = sorted(revisions)
+        response["inference"] = await asyncio.to_thread(
+            _inference_inventory, settings.inference_device
+        )
+    return response

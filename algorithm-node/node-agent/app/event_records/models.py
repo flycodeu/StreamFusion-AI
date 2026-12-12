@@ -67,6 +67,30 @@ class ResultRunOrigin(models.Model):
         db_table = "node_result_run_origin"
 
 
+class NodeEventVideo(models.Model):
+    """One immutable clip per alarm, with a separate upload and receipt lifecycle."""
+
+    event = models.OneToOneField(
+        NodeEventRecord, on_delete=models.CASCADE, primary_key=True, related_name="video"
+    )
+    evidence_id = models.CharField(max_length=36, unique=True)
+    manifest = models.JSONField()
+    missing_reason = models.CharField(max_length=64, blank=True, default="")
+    bucket = models.CharField(max_length=128)
+    state = models.CharField(max_length=16)
+    retry_count = models.PositiveSmallIntegerField(default=0)
+    next_retry_at = models.DateTimeField(null=True)
+    last_error = models.CharField(max_length=64, blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True)
+    acked_at = models.DateTimeField(null=True)
+
+    class Meta:
+        db_table = "node_event_video"
+        verbose_name = "节点事件录像"
+        verbose_name_plural = "节点事件录像"
+        indexes = [models.Index(fields=["state", "next_retry_at"], name="idx_evt_video_outbox")]
+
+
 class NodeEventImage(models.Model):
     image_id = models.CharField(max_length=36, primary_key=True)
     event = models.ForeignKey(

@@ -28,7 +28,14 @@ export interface ResultQuery extends Scope {
   size: number
 }
 
+export type ResultKind = 'ALARM' | 'RECOGNITION'
+export interface ResultOutput {
+  schemaVersion: number
+  data: Record<string, unknown>
+}
+
 export interface ResultRow {
+  resultKind?: ResultKind
   eventId: string
   taskId: string
   cameraId: string
@@ -50,6 +57,7 @@ export interface ResultRow {
 export type ResultTableRow = Pick<
   ResultRow,
   | 'eventId'
+  | 'resultKind'
   | 'taskName'
   | 'cameraName'
   | 'scenarioName'
@@ -58,11 +66,21 @@ export type ResultTableRow = Pick<
   | 'confidence'
   | 'annotatedState'
   | 'annotatedImageUrl'
->
+> & { runMode?: string }
+
+export interface AlarmVideo {
+  evidenceId: string
+  state: 'READY' | 'PARTIAL' | 'MISSING'
+  preMs: number
+  postMs: number
+  sizeBytes: number | null
+  errorCode: string | null
+  url: string | null
+}
 
 export interface ResultDetail extends ResultRow {
-  resultKind?: 'ALARM' | 'RECOGNITION'
-  output?: { schemaVersion: number; data: Record<string, unknown> } | null
+  video: AlarmVideo | null
+  output: ResultOutput | null
   taskVersion: string | null
   assignmentId: string | null
   assignmentEpoch: string | null
@@ -99,11 +117,11 @@ export function recentWeek(now = new Date()): [string, string] {
 
 export const evidenceLabels: Record<string, string> = {
   READY: '可查看',
-  PENDING: '等待补图',
+  PENDING: '图片暂未送达',
   MISSING: '图片缺失',
-  DISABLED: '历史未保存',
+  DISABLED: '未保存图片',
   EXPIRED: '图片已过期',
-  LEGACY_UNKNOWN: '历史状态未知',
+  LEGACY_UNKNOWN: '暂无图片信息',
 }
 
 const resultTypes: Record<string, string> = {
@@ -115,7 +133,13 @@ const resultTypes: Record<string, string> = {
 }
 
 export function resultType(code: string | null, fallback = '—') {
-  return code ? (resultTypes[code] ?? fallback) : fallback
+  return code && Object.hasOwn(resultTypes, code) ? resultTypes[code]! : fallback
+}
+
+export function resultKindLabel(kind?: ResultKind) {
+  if (kind === 'RECOGNITION') return '识别记录'
+  if (kind === 'ALARM') return '异常告警'
+  return '检测结果'
 }
 
 export function score(value: number | null) {

@@ -1,8 +1,17 @@
 from __future__ import annotations
 
+import json
+from dataclasses import replace
+from pathlib import Path
+from unittest.mock import Mock
+
+import pytest
+
 from app.inference.types import BoundingBox, Detection, InferenceResult
 from app.scenes.base import EvaluationContext
 from app.scenes.plugins.helmet_missing.plugin import HelmetMissingPlugin
+from app.worker.binding_setup import prepare_bindings
+from app.worker.spec_models import ParsedTaskSpec
 
 
 def _ctx(
@@ -98,3 +107,65 @@ def test_explicit_no_helmet_class_works_when_present() -> None:
         ("VIOLATION", "NO_HELMET_DETECTED"),
         ("COMPLIANT", "HELMET_WORN"),
     ]
+
+
+@pytest.mark.parametrize(
+    ("defaults", "overrides", "expected"),
+    [
+        ({}, {}, "HELMET_NOT_WORN"),
+        ({"minPersonHeightPx": 180}, {}, "TOO_SMALL"),
+        ({"minPersonHeightPx": 180}, {"minHeight": 100}, "HELMET_NOT_WORN"),
+        ({"minPersonHeightPx": 80}, {"minHeight": 101}, "TOO_SMALL"),
+        ({"inferMissingFromPerson": False}, {}, "NO_EXPLICIT_NO_HELMET_CLASS"),
+        ({"inferMissingFromPerson": False}, {"inferMissingFromPerson": True}, "HELMET_NOT_WORN"),
+        (
+            {"inferMissingFromPerson": True},
+            {"inferMissingFromPerson": False},
+            "NO_EXPLICIT_NO_HELMET_CLASS",
+        ),
+    ],
+)
+def test_binding_resolves_task_node_and_builtin_defaults(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    defaults: dict[str, object],
+    overrides: dict[str, object],
+    expected: str,
+) -> None:
+    code = "helmet_missing"
+    model = tmp_path / "helmet"
+    model.mkdir()
+    (model / "weights.onnx").write_bytes(b"fixture")
+    (model / "manifest.json").write_text(
+        json.dumps(
+            {
+                "modelCode": "helmet",
+                "name": "helmet",
+                "artifactPath": "weights.onnx",
+                "labels": {"0": "person", "1": "helmet"},
+                "scenarios": [code],
+                "scenarioRevisions": {code: "standard-2"},
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr("app.inference.backends.onnx.OnnxDetectorBackend", Mock())
+    spec = ParsedTaskSpec.model_validate(
+        {
+            "scenarios": [
+                {"scenarioCode": code, "params": overrides, "parameterRevision": "standard-2"},
+                {"scenarioCode": code, "params": {"minHeight": 60, "inferMissingFromPerson": True}},
+            ]
+        }
+    )
+    bindings, plugins, _, _ = prepare_bindings(
+        parsed_spec=spec, cfg={"modelsDir": str(tmp_path), "pluginDefaults": {code: defaults}}
+    )
+    _, ctx = _ctx(
+        (Detection(0, "person", 0.9, BoundingBox(100, 100, 170, 200), "helmet", "a" * 64),),
+        expected_model_code="helmet",
+    )
+    for key, reason in (("bind-01", expected), ("bind-02", "HELMET_NOT_WORN")):
+        result = plugins[key].evaluate(replace(ctx, binding_id=key, params=bindings[key].params))
+        assert result[0].reason_code == reason
+    assert spec.scenarios[0].params == overrides

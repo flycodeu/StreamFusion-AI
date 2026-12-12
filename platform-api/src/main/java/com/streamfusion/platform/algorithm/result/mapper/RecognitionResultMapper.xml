@@ -57,7 +57,10 @@
       e.assignment_epoch,e.binding_id,e.run_id,
       e.source_instance_id,e.subject_key,e.model_code,e.model_sha256,
       e.source_width,e.source_height,e.total_box_count,e.boxes_json,e.group_path_json,e.last_revision,
-      e.evidence_ref,e.image_error_code,e.time_source,e.output_json <include refid="visibleEvents"/> AND e.event_id=#{id}
+      e.evidence_ref,e.image_error_code,e.time_source,e.output_json,e.video_json <include refid="visibleEvents"/> AND e.event_id=#{id}
+  </select>
+  <select id="video" resultType="string">
+    SELECT e.video_json <include refid="visibleEvents"/> AND e.event_id=#{id} AND e.result_kind='ALARM'
   </select>
   <select id="image" resultType="com.streamfusion.platform.algorithm.result.mapper.RecognitionResultMapper$ImageRow">
     SELECT <include refid="effectiveAnnotatedState"/> AS annotated_state, e.evidence_ref, e.storage_instance_id,

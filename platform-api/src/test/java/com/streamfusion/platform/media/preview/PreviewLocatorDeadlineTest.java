@@ -5,10 +5,12 @@ import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.streamfusion.platform.camera.config.CameraProperties;
 import com.streamfusion.platform.camera.device.entity.CameraProfileEntity;
 import com.streamfusion.platform.camera.driver.registry.StreamLocatorAdapterRegistry;
 import com.streamfusion.platform.camera.driver.spi.CameraAccessContext;
 import com.streamfusion.platform.camera.driver.spi.StreamLocatorAdapter;
+import com.streamfusion.platform.camera.driver.url.UrlStreamLocatorAdapter;
 import com.streamfusion.platform.camera.locator.CameraStreamLocator;
 import com.streamfusion.platform.camera.locator.entity.CameraLocatorEntity;
 import com.streamfusion.platform.camera.locator.mapper.CameraLocatorMapper;
@@ -45,6 +47,7 @@ class PreviewLocatorDeadlineTest {
     @BeforeEach
     void setup() {
         profile.setId(20L);
+        profile.setEnabled(true);
         profile.setSourceId(30L);
         var locator = new CameraLocatorEntity();
         locator.setProfileId(20L);
@@ -72,6 +75,11 @@ class PreviewLocatorDeadlineTest {
         when(adapter.type()).thenReturn("RTSP");
         when(adapter.acceptsEndpoint("RTSP")).thenReturn(true);
         when(adapter.resolve(any(), any(), any())).thenReturn(URI.create("rtsp://127.0.0.1/live"));
+        useDriver(adapter);
+    }
+
+    private void useDriver(StreamLocatorAdapter driver) {
+        if (service != null) service.close();
         service =
                 new PreviewLocatorService(
                         new CameraStreamLocator(
@@ -80,7 +88,8 @@ class PreviewLocatorDeadlineTest {
                                 endpoints,
                                 credentials,
                                 crypto,
-                                new StreamLocatorAdapterRegistry(List.of(adapter))),
+                                new CameraProperties(),
+                                new StreamLocatorAdapterRegistry(List.of(driver))),
                         rules,
                         null);
     }
@@ -88,6 +97,30 @@ class PreviewLocatorDeadlineTest {
     @AfterEach
     void close() {
         service.close();
+    }
+
+    @Test
+    void pinnedHlsRetainsTheOriginalHostAndSignedQueryForMixedCaseHttps() {
+        var locator = locators.withProfile(20L);
+        locator.setLocatorKind("HLS");
+        locator.setEndpointPurpose("STREAM");
+        sources.selectById(30L).setAdapterType("HLS");
+        var endpoint = endpoints.selectOne(null);
+        endpoint.setScheme("https");
+        endpoint.setPurpose("STREAM");
+        endpoint.setPort(443);
+        when(crypto.decrypt(anyString(), any()))
+                .thenReturn(
+                        new ObjectMapper()
+                                .createObjectNode()
+                                .put("uri", "HTTPS://localhost/live.m3u8?key=a%2Fb%3D&n=1"));
+        useDriver(new UrlStreamLocatorAdapter());
+        var uri = resolve(PreviewDeadline.after(Duration.ofSeconds(2))).uri();
+        assertThat(uri.getHost()).isNotEqualTo("localhost");
+        assertThat(uri.getScheme()).isEqualTo("https");
+        assertThat(uri.getPort()).isEqualTo(443);
+        assertThat(uri.getRawQuery()).isEqualTo("key=a%2Fb%3D&n=1");
+        assertThat(uri.getRawFragment()).isEqualTo("sf-origin=localhost");
     }
 
     @Test
@@ -113,18 +146,7 @@ class PreviewLocatorDeadlineTest {
                                 .put("username", "private-appkey")
                                 .put("password", "private-appsecret"));
         when(adapter.type()).thenReturn("HIK_PLATFORM");
-        service.close();
-        service =
-                new PreviewLocatorService(
-                        new CameraStreamLocator(
-                                locators,
-                                sources,
-                                endpoints,
-                                credentials,
-                                crypto,
-                                new StreamLocatorAdapterRegistry(List.of(adapter))),
-                        rules,
-                        null);
+        useDriver(adapter);
         var uri = resolve(PreviewDeadline.after(Duration.ofSeconds(2))).uri();
         assertThat(uri.getRawUserInfo()).isNull();
         assertThat(uri.toString()).doesNotContain("private-appkey", "private-appsecret");

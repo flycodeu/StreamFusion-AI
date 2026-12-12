@@ -105,11 +105,11 @@ function keydown(event: globalThis.KeyboardEvent) {
       </ElSelect>
     </div>
     <div v-if="profiles.length" class="context-section">
-      <span>码流</span>
+      <span>画质</span>
       <ElSelect
         :model-value="profileId"
         size="small"
-        aria-label="切换码流"
+        aria-label="切换画质"
         @change="emit('profile', $event)"
       >
         <ElOption
@@ -121,7 +121,7 @@ function keydown(event: globalThis.KeyboardEvent) {
       </ElSelect>
     </div>
     <button type="button" :disabled="!playing" @click="emit('action', 'snapshot')">抓图</button>
-    <button type="button" @click="emit('action', 'maximize')">大屏</button>
+    <button type="button" @click="emit('action', 'maximize')">放大画面</button>
     <button type="button" @click="emit('action', 'reconnect')">重新连接</button>
     <button v-if="failed" type="button" @click="emit('action', 'diagnostics')">排查信息</button>
     <button type="button" @click="emit('action', 'close')">关闭预览</button>

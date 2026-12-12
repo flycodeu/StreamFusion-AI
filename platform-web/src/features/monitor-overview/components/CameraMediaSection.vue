@@ -91,10 +91,8 @@ function nodeStateTagType(
     <section v-if="showLeft" class="overview-panel">
       <div class="overview-panel-head">
         <div class="overview-panel-title-group">
-          <h2 class="overview-panel-title">相机资产与巡检观测</h2>
-          <span v-if="camera.data?.scopedToUser" class="overview-panel-note">
-            当前仅统计已授权范围
-          </span>
+          <h2 class="overview-panel-title">相机与巡检</h2>
+          <span v-if="camera.data?.scopedToUser" class="overview-panel-note"> 已授权范围 </span>
         </div>
         <div class="overview-panel-actions">
           <RouterLink v-if="cameraStatusLink" :to="cameraStatusLink" class="overview-link">
@@ -141,8 +139,7 @@ function nodeStateTagType(
             </div>
             <div class="overview-list-row">
               <div class="overview-list-main">
-                <span class="overview-list-name">最近巡检快照时间</span>
-                <span class="overview-list-sub">口径：在线指最近巡检可访问，非实时心跳</span>
+                <span class="overview-list-name">最近巡检</span>
               </div>
               <span class="overview-list-right">
                 {{

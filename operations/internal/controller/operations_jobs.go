@@ -43,22 +43,24 @@ const jobHistorySQL = `WITH inputs AS (
  created_at,updated_at,software_id,subject_name,operation_key,host_name FROM history `
 
 type jobSummary struct {
-	ID                 string          `json:"id"`
-	Kind               string          `json:"kind"`
-	InstanceID         string          `json:"instanceId"`
-	TargetID           string          `json:"targetId"`
-	Status             string          `json:"status"`
-	Phase              string          `json:"phase"`
-	ErrorCode          string          `json:"errorCode"`
-	TargetAckPending   bool            `json:"targetAckPending"`
-	TraceID            string          `json:"traceId"`
-	Result             json.RawMessage `json:"result"`
-	CreatedAt          string          `json:"createdAt"`
-	UpdatedAt          string          `json:"updatedAt"`
-	SoftwareInstanceID string          `json:"softwareInstanceId"`
-	SubjectName        string          `json:"subjectName"`
-	OperationKey       string          `json:"operationKey"`
-	HostName           string          `json:"hostName"`
+	ID                 string                 `json:"id"`
+	Kind               string                 `json:"kind"`
+	InstanceID         string                 `json:"instanceId"`
+	TargetID           string                 `json:"targetId"`
+	Status             string                 `json:"status"`
+	Phase              string                 `json:"phase"`
+	ErrorCode          string                 `json:"errorCode"`
+	TargetAckPending   bool                   `json:"targetAckPending"`
+	TraceID            string                 `json:"traceId"`
+	Result             json.RawMessage        `json:"result"`
+	CreatedAt          string                 `json:"createdAt"`
+	UpdatedAt          string                 `json:"updatedAt"`
+	SoftwareInstanceID string                 `json:"softwareInstanceId"`
+	SubjectName        string                 `json:"subjectName"`
+	OperationKey       string                 `json:"operationKey"`
+	HostName           string                 `json:"hostName"`
+	PhaseName          string                 `json:"phaseName,omitempty"`
+	InstallTransfer    *installTransferStatus `json:"installTransfer,omitempty"`
 }
 
 func scanJobSummary(row interface{ Scan(...any) error }) (jobSummary, error) {
@@ -147,6 +149,14 @@ func (h *HTTP) getJob(w http.ResponseWriter, r *http.Request, id string) {
 	if e != nil {
 		h.opsError(w, r, e)
 		return
+	}
+	if job.Kind == "SOFTWARE_INSTALL" && job.Status == "RUNNING" {
+		if value, ok := h.installProgress.Load(id); ok {
+			progress := value.(softwareInstallProgress)
+			if progress.phase == job.Phase {
+				job.PhaseName, job.InstallTransfer = progress.name, progress.transfer
+			}
+		}
 	}
 	h.success(w, r, job)
 }

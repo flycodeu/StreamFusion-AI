@@ -51,6 +51,8 @@ public interface RecognitionResultMapper {
             @Param("id") String id,
             @Param("evidenceTimeoutCutoff") LocalDateTime evidenceTimeoutCutoff);
 
+    String video(@Param("visibility") Visibility visibility, @Param("id") String id);
+
     List<Long> groupPlacements(@Param("visibility") Visibility visibility);
 
     List<Option> options(

@@ -344,7 +344,7 @@ describe('监控总览页面', () => {
 
     expect(content).toContain('监控总览')
     expect(content).toContain('整体运行正常')
-    expect(content).toContain('在线相机（最近巡检）')
+    expect(content).toContain('最近巡检可访问')
     expect(content).toContain('ZLM / 预览节点')
     expect(content).toContain('角色与权限配置')
     expect(content).toContain('启用页面 17 · 相机授权账户 5')
@@ -358,6 +358,24 @@ describe('监控总览页面', () => {
     expect(btn14).toBeDefined()
     ;(btn14?.props.onClick as (() => void) | undefined)?.()
     await vi.waitFor(() => expect(api.getMonitorOverview).toHaveBeenCalledWith(14))
+  })
+
+  it('未巡检通道不能显示为全部通过或当前离线', async () => {
+    const response = makeFullOverview(7)
+    const camera = response.camera.data!
+    camera.observation = {
+      ...camera.observation,
+      accessible: 0,
+      failed: 0,
+      neverChecked: camera.channelCount,
+      unsupported: 0,
+      latestObservedAt: null,
+    }
+    api.getMonitorOverview.mockResolvedValueOnce(response)
+    const content = text(await mount())
+    expect(content).toContain('尚未全部检查')
+    expect(content).toContain('尚未巡检')
+    expect(content).not.toMatch(/观测正常|离线 0|口径：|内存中自动滚动保留/)
   })
 
   it('omits unauthorized sections for scoped business roles and highlights scoped camera visibility', async () => {
@@ -383,7 +401,7 @@ describe('监控总览页面', () => {
     const root = await mount()
     const content = text(root)
 
-    expect(content).toContain('当前仅统计已授权范围')
+    expect(content).toContain('已授权范围')
     expect(content).toContain('实时预览会话')
     expect(content).not.toContain('核心服务状态')
     expect(content).not.toContain('图床存储实例')
@@ -406,6 +424,6 @@ describe('监控总览页面', () => {
 
     expect(content).toContain('存在关注项')
     expect(content).toContain('该区块聚合查询异常，已自动隔离降级')
-    expect(content).toContain('在线相机（最近巡检）')
+    expect(content).toContain('最近巡检可访问')
   })
 })

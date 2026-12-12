@@ -1,9 +1,8 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import {
   ElAlert,
   ElButton,
-  ElEmpty,
-  ElIcon,
   ElInput,
   ElOption,
   ElSelect,
@@ -12,13 +11,14 @@ import {
   ElTabs,
   ElTag,
 } from 'element-plus'
-import { Check, Close, UploadFilled, VideoCamera } from '@element-plus/icons-vue'
+import { Close, UploadFilled, VideoCamera } from '@element-plus/icons-vue'
+import ErrorDetails from '../../components/ErrorDetails.vue'
 import LocalPreviewEvidenceTab from './LocalPreviewEvidenceTab.vue'
 import LocalScenarioCard from './LocalScenarioCard.vue'
 import LocalSchedulePanel from './LocalSchedulePanel.vue'
 import RegionCanvas from './RegionCanvas.vue'
 import { scenarioNameOnly, type CatalogResponse, type LocalTaskItem } from './localTypes'
-import { useLocalTaskForm } from './useLocalTaskForm'
+import { useLocalTaskForm, type TaskNotice } from './useLocalTaskForm'
 
 const props = defineProps<{
   editingTask: LocalTaskItem | null
@@ -27,7 +27,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   close: []
-  saved: []
+  saved: [notice?: TaskNotice]
 }>()
 
 const {
@@ -41,9 +41,11 @@ const {
   probeResult,
   probing,
   probeError,
+  probeFailure,
   uploading,
   saving,
   formError,
+  formFailure,
   formNotice,
   activeTab,
   expandedId,
@@ -77,6 +79,26 @@ const {
   submit,
 } = useLocalTaskForm(props, emit)
 
+const trackingWarning = computed(() => {
+  const required: string[] = []
+  const unknown: string[] = []
+  config.value.scenarios.forEach((scene, index) => {
+    if (scene.trackFps !== 0 || scene.holdSeconds <= 0) return
+    const tracking = props.catalog.scenarioTracking?.[scene.scenarioCode]
+    if (tracking === false) return
+    const group = tracking === true ? required : unknown
+    group.push(`${index + 1}. ${scenarioNameOnly(scene.scenarioCode)}`)
+  })
+  const messages: string[] = []
+  if (required.length)
+    messages.push(`${required.join('、')} 已关闭跟踪，仅画框，不会产生持续判定结果。`)
+  if (unknown.length)
+    messages.push(`${unknown.join('、')} 未提供跟踪要求。若场景需要跟踪，关闭后无法持续判定。`)
+  if (messages.length)
+    messages.push('请在高级选项中开启跟踪，或将持续判定设为 0 秒以启用单帧判定。')
+  return messages.join(' ')
+})
+
 function bindFileInput(el: unknown): void {
   fileInputRef.value = el as HTMLInputElement | null
 }
@@ -107,7 +129,7 @@ function handleAddScenarioSelect(val: unknown): void {
           :type="editingTask.desiredState === 'RUNNING' ? 'success' : 'info'"
           effect="plain"
         >
-          {{ editingTask.desiredState === 'RUNNING' ? '期望运行' : '已停止' }}
+          {{ editingTask.desiredState === 'RUNNING' ? '期望运行' : '期望停止' }}
         </ElTag>
         <ElTag v-else size="small" type="warning" effect="plain">草稿</ElTag>
       </div>
@@ -128,15 +150,6 @@ function handleAddScenarioSelect(val: unknown): void {
       </div>
 
       <div class="workbench__actions">
-        <div class="readiness-pills">
-          <span class="readiness-pill" :class="{ 'is-ready': sourceReady }">
-            <ElIcon v-if="sourceReady"><Check /></ElIcon>
-            <span>{{ sourceReady ? '源已就绪' : '未选视频源' }}</span>
-          </span>
-          <span class="readiness-pill" :class="{ 'is-ready': config.scenarios.length > 0 }">
-            <span>场景 {{ config.scenarios.length }}</span>
-          </span>
-        </div>
         <ElButton :loading="saving" @click="submit(false)">
           {{ editingTask ? '保存修改' : '保存草稿' }}
         </ElButton>
@@ -197,7 +210,7 @@ function handleAddScenarioSelect(val: unknown): void {
                   editingTask
                     ? `留空保持当前源（${editingTask.sourceDisplay}）`
                     : sourceMode === 'RTSP'
-                      ? '输入 RTSP 地址，如 rtsp://用户:密码@192.168.1.10:554/stream'
+                      ? '填写相机的 RTSP 视频地址'
                       : '输入算法节点本地文件路径，如 D:\\videos\\test.mp4'
                 "
                 @keyup.enter="runProbe()"
@@ -205,8 +218,8 @@ function handleAddScenarioSelect(val: unknown): void {
             </div>
 
             <div class="source-row__actions">
-              <ElButton :icon="VideoCamera" :loading="probing" @click="runProbe()">
-                {{ probeResult ? '重新抓帧' : '测试并抓帧' }}
+              <ElButton v-if="sourceReady" :icon="VideoCamera" :loading="probing" @click="runProbe()">
+                {{ probeResult ? '重新获取画面' : '获取画面' }}
               </ElButton>
               <label v-if="isFileSourceMode" class="loop-toggle" title="视频文件播放结束后自动从头循环">
                 <ElSwitch v-model="config.loopPlayback" size="small" />
@@ -235,6 +248,7 @@ function handleAddScenarioSelect(val: unknown): void {
           @probe-request="runProbe()"
           @pick-source="handlePickSource"
         />
+        <ErrorDetails v-if="probeError" :error="probeFailure" subject="获取视频画面" />
       </section>
 
       <aside class="workbench__config-pane">
@@ -279,7 +293,6 @@ function handleAddScenarioSelect(val: unknown): void {
                               scenarioBindingCounts[sc] > 1 ? ` ×${scenarioBindingCounts[sc]}` : ''
                             }}
                           </ElTag>
-                          <span class="scene-option__code sf-mono">{{ sc }}</span>
                         </div>
                       </div>
                     </ElOption>
@@ -290,19 +303,15 @@ function handleAddScenarioSelect(val: unknown): void {
                   v-if="!catalog.scenarios.length"
                   :title="
                     catalog.runtimeOnline
-                      ? 'Runtime 未发现可用模型，可先保存草稿，启动前请安装对应模型。'
-                      : 'Runtime 离线，可先保存草稿，启动前请确认模型可用。'
+                      ? '暂无可用模型。可以先保存草稿，请联系管理员添加模型。'
+                      : '检测服务未连接。可以先保存草稿，连接恢复后再启动。'
                   "
                   type="info"
                   :closable="false"
                   class="catalog-alert"
                 />
 
-                <div v-if="!config.scenarios.length" class="empty-scenes-guide">
-                  <ElEmpty :image-size="48" description="暂未添加检测场景，请在上方选择添加" />
-                </div>
-
-                <div v-else class="scenario-list">
+                <div v-if="config.scenarios.length" class="scenario-list">
                   <LocalScenarioCard
                     v-for="(item, idx) in config.scenarios"
                     :key="item.taskScenarioId"
@@ -365,7 +374,14 @@ function handleAddScenarioSelect(val: unknown): void {
           </ElTabs>
         </div>
 
-        <div v-if="formError || formNotice" class="config-alerts">
+        <div v-if="formError || formNotice || trackingWarning" class="config-alerts">
+          <ElAlert
+            v-if="trackingWarning"
+            :title="trackingWarning"
+            type="warning"
+            show-icon
+            :closable="false"
+          />
           <ElAlert
             v-if="formError"
             :title="formError"
@@ -373,7 +389,9 @@ function handleAddScenarioSelect(val: unknown): void {
             show-icon
             closable
             @close="formError = ''"
-          />
+          >
+            <ErrorDetails v-if="formFailure" :error="formFailure" :subject="editingTask ? `编辑任务 ${editingTask.taskId}` : '新建任务'" />
+          </ElAlert>
           <ElAlert
             v-if="formNotice"
             :title="formNotice"
@@ -472,34 +490,6 @@ function handleAddScenarioSelect(val: unknown): void {
 
 .workbench__actions :deep(.el-button + .el-button) {
   margin-left: 0;
-}
-
-.readiness-pills {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  margin-right: 4px;
-}
-
-.readiness-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 24px;
-  padding: 0 8px;
-  border-radius: var(--sf-radius-pill);
-  background: var(--sf-surface-subtle);
-  border: 1px solid var(--sf-border);
-  color: var(--sf-text-secondary);
-  font-size: 11px;
-  font-weight: 500;
-  white-space: nowrap;
-}
-
-.readiness-pill.is-ready {
-  background: var(--sf-success-soft);
-  border-color: var(--sf-success-border);
-  color: var(--sf-success);
 }
 
 .workbench__body {
@@ -697,23 +687,8 @@ function handleAddScenarioSelect(val: unknown): void {
   gap: 8px;
 }
 
-.scene-option__code {
-  color: var(--sf-text-muted);
-}
-
 .catalog-alert {
   margin-bottom: 14px;
-}
-
-.empty-scenes-guide {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 8px;
-  padding: 20px 12px;
-  border-radius: var(--sf-radius-md);
-  background: var(--sf-surface-subtle);
-  border: 1px dashed var(--sf-border);
 }
 
 .scenario-list {
@@ -740,12 +715,6 @@ function handleAddScenarioSelect(val: unknown): void {
 
   .workbench__name-bar {
     max-width: 380px;
-  }
-}
-
-@media (max-width: 1240px) {
-  .readiness-pills {
-    display: none;
   }
 }
 

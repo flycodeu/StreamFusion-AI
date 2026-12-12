@@ -26,6 +26,13 @@ def safe_non_empty_str(value: object) -> str | None:
     return str(value) if isinstance(value, str) and value else None
 
 
+def model_capacity_message(rejection: RuntimeRejected) -> str:
+    # Retain only the model identifier and count from the local error.
+    match = re.match(r"模型 [a-zA-Z0-9_.-]{1,64} 已满（[0-9]{1,5}/[0-9]{1,5}）", rejection.detail)
+    summary = match.group(0) if match else "模型实例任务数已满"
+    return f"{summary}，请释放名额或提高该模型上限后重新启动"
+
+
 def make_run_record(
     *,
     assignment_id: str,

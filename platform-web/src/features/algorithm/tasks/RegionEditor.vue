@@ -1,5 +1,6 @@
 <script setup lang="ts">
 /* global HTMLVideoElement, HTMLElement, SVGSVGElement, ResizeObserver, PointerEvent, KeyboardEvent, window */
+import { previewFailure, previewPlaybackMessage } from '../../preview/player/failure'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
   ElButton,
@@ -18,11 +19,9 @@ import {
   Refresh,
   RefreshLeft,
   Switch,
-  VideoCamera,
   VideoPause,
   VideoPlay,
 } from '@element-plus/icons-vue'
-import { previewReason } from '../../../lib/media/previewReason'
 import { createPreviewPlayer, type PreviewPlayer } from '../../preview/player/player'
 import {
   clampPoint,
@@ -54,7 +53,6 @@ const props = defineProps<{
   scope: string
   scopeOptions?: ScopeOption[]
   emptyHint?: string
-  canPickSource?: boolean
   highlight?: boolean
 }>()
 
@@ -62,7 +60,6 @@ const emit = defineEmits<{
   update: [regions: Region[], frame?: Frame]
   'update:scope': [value: string]
   clear: []
-  pickSource: []
 }>()
 
 type DrawTool = 'SELECT' | 'RECT' | 'POLYGON'
@@ -448,7 +445,7 @@ async function play() {
     failed: (code) => {
       if (current === player) {
         streamState.value = 'error'
-        streamError.value = previewReason(code)
+        streamError.value = previewPlaybackMessage(code)
         pixels.value = { w: 0, h: 0 }
       }
     },
@@ -459,7 +456,7 @@ async function play() {
   } catch (e) {
     if (current === player) {
       streamState.value = 'error'
-      streamError.value = e instanceof Error ? e.message : '无法连接视频流'
+      streamError.value = previewFailure(e).message
       pixels.value = { w: 0, h: 0 }
     }
   }
@@ -479,12 +476,12 @@ async function recoverVideo() {
   try {
     if (!(await current.recoverVideoError(code)) && current === player) {
       streamState.value = 'error'
-      streamError.value = '浏览器无法解码当前码流，请切换其他码流'
+      streamError.value = '当前画质无法播放，请尝试其他画质。'
     }
   } catch (e) {
     if (current === player) {
       streamState.value = 'error'
-      streamError.value = e instanceof Error ? e.message : '视频解码异常'
+      streamError.value = previewFailure(e).message
     }
   }
 }
@@ -530,7 +527,7 @@ onBeforeUnmount(() => {
 
 <template>
   <section class="roi-studio">
-    <div class="roi-toolbar">
+    <div v-if="cameraId" class="roi-toolbar">
       <div class="roi-toolbar__left">
         <ElSelect
           v-if="showScopeSelect"
@@ -651,7 +648,10 @@ onBeforeUnmount(() => {
     <div
       ref="stage"
       class="roi-stage"
-      :class="{ 'is-custom-scope': Boolean(scope), 'is-highlighted': highlight }"
+      :class="{
+        'is-custom-scope': Boolean(scope),
+        'is-highlighted': highlight,
+      }"
     >
       <video
         ref="video"
@@ -664,22 +664,16 @@ onBeforeUnmount(() => {
       />
 
       <!-- Top-right floating stream HUD -->
-      <div v-if="cameraId" class="stage-hud">
+      <div v-if="cameraId && profileId && streamState === 'playing'" class="stage-hud">
         <span class="stage-hud__status">
           <span
             class="stage-hud__dot"
             :class="{
               'is-live': streamState === 'playing' && !paused,
               'is-paused': paused,
-              'is-error': streamState === 'error',
             }"
           />
-          <template v-if="streamState === 'playing'">
-            {{ paused ? '已定格' : '实时' }} · {{ pixels.w }}×{{ pixels.h }}
-          </template>
-          <template v-else-if="streamState === 'connecting'">连接中…</template>
-          <template v-else-if="streamState === 'error'">连接失败</template>
-          <template v-else>未选码流</template>
+          {{ paused ? '已定格' : '实时' }} · {{ pixels.w }}×{{ pixels.h }}
         </span>
 
         <div class="stage-hud__buttons">
@@ -690,7 +684,7 @@ onBeforeUnmount(() => {
             </ElIcon>
             <span>{{ paused ? '继续' : '定格' }}</span>
           </button>
-          <button type="button" class="hud-btn" :disabled="!profileId" @click="play">
+          <button type="button" class="hud-btn" @click="play">
             <ElIcon><Refresh /></ElIcon>
             <span>重连</span>
           </button>
@@ -698,26 +692,13 @@ onBeforeUnmount(() => {
       </div>
 
       <!-- Empty / Error overlays -->
-      <div v-if="!cameraId" class="stage-overlay">
-        <div class="stage-empty">
-          <ElIcon :size="32" class="stage-empty__icon"><VideoCamera /></ElIcon>
-          <span class="stage-empty__title">未选择监控通道</span>
-          <ElButton
-            v-if="canPickSource"
-            type="primary"
-            size="small"
-            @mousedown.stop
-            @click="emit('pickSource')"
-          >
-            选择通道
-          </ElButton>
-        </div>
+      <div v-if="!profileId" class="stage-overlay">
+        <div class="stage-empty">请先选择视频画质。没有可用画质时请联系管理员。</div>
       </div>
-
       <div v-else-if="streamState === 'error'" class="stage-overlay">
         <div class="stage-empty">
           <span class="stage-empty__title">无法获取视频画面</span>
-          <span class="stage-empty__desc">{{ streamError || '请检查网络或切换码流' }}</span>
+          <span class="stage-empty__desc">{{ streamError || '请检查网络或切换画质' }}</span>
           <ElButton type="primary" size="small" :icon="Refresh" @click="play">重新连接</ElButton>
         </div>
       </div>
@@ -905,7 +886,7 @@ onBeforeUnmount(() => {
 
       <div v-if="cameraId" class="roi-helper-bar">
         <span>{{ statusHint }}</span>
-        <span class="roi-helper-bar__count">{{ regions.length }} / 16</span>
+        <span v-if="regions.length" class="roi-helper-bar__count">{{ regions.length }} / 16</span>
       </div>
     </div>
   </section>
@@ -1149,10 +1130,6 @@ onBeforeUnmount(() => {
   background: #f59e0b;
 }
 
-.stage-hud__dot.is-error {
-  background: #ef4444;
-}
-
 .stage-hud__buttons {
   display: inline-flex;
   align-items: center;
@@ -1207,10 +1184,6 @@ onBeforeUnmount(() => {
   gap: 10px;
   color: #e2e8f0;
   text-align: center;
-}
-
-.stage-empty__icon {
-  color: #64748b;
 }
 
 .stage-empty__title {
@@ -1476,9 +1449,17 @@ onBeforeUnmount(() => {
 }
 
 @media (max-width: 1120px) {
+  .roi-studio {
+    flex: none;
+  }
   .roi-stage {
     flex: none;
     aspect-ratio: 16 / 9;
+  }
+  .roi-stage.without-camera {
+    aspect-ratio: auto;
+    height: clamp(160px, 24dvh, 230px);
+    min-height: 160px;
   }
 }
 </style>

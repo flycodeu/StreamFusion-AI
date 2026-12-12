@@ -129,8 +129,6 @@ const activeScopeLabel = computed(() => {
   return matched?.label || '共用区域'
 })
 
-const showHud = computed(() => Boolean(props.sourceReady || hasMedia.value || blankCanvasEnabled.value))
-
 function bindStage(el: unknown): void {
   stageRef.value = el as HTMLElement | null
 }
@@ -191,7 +189,7 @@ function enableBlankCanvas(): void {
 
 <template>
   <section class="roi-studio">
-    <div class="roi-toolbar">
+    <div v-if="drawable" class="roi-toolbar">
       <div class="roi-toolbar__left">
         <ElSelect
           v-if="showScopeSelect"
@@ -349,7 +347,7 @@ function enableBlankCanvas(): void {
       <div v-else-if="drawable" class="roi-grid-backdrop" :style="svgBoxStyle" />
 
       <!-- Top-right floating media HUD -->
-      <div v-if="showHud" class="stage-hud">
+      <div v-if="drawable" class="stage-hud">
         <span class="stage-hud__status">
           <span
             class="stage-hud__dot"
@@ -404,7 +402,6 @@ function enableBlankCanvas(): void {
       <div v-if="!drawable && !sourceReady" class="stage-overlay">
         <div class="stage-empty">
           <ElIcon :size="32" class="stage-empty__icon"><VideoCamera /></ElIcon>
-          <span class="stage-empty__title">未配置视频源</span>
           <div class="stage-empty__actions">
             <ElButton type="primary" size="small" @mousedown.stop @click="emit('pickSource')">
               {{ sourceMode === 'UPLOAD' ? '上传视频' : '填写视频源' }}
@@ -422,11 +419,10 @@ function enableBlankCanvas(): void {
 
       <div v-else-if="!drawable && probeError" class="stage-overlay">
         <div class="stage-empty">
-          <span class="stage-empty__title">无法获取参考画面</span>
-          <span class="stage-empty__desc">{{ probeError }}</span>
+          <span class="stage-empty__title">{{ probeError }}</span>
           <div class="stage-empty__actions">
             <ElButton type="primary" size="small" :icon="Refresh" @click="emit('probeRequest')">
-              重新抓帧
+              重新获取画面
             </ElButton>
             <ElButton size="small" text class="stage-empty__ghost" @click="enableBlankCanvas">
               空白画布画区
@@ -438,11 +434,9 @@ function enableBlankCanvas(): void {
       <div v-else-if="!drawable && sourceReady" class="stage-overlay">
         <div class="stage-empty">
           <ElIcon :size="32" class="stage-empty__icon"><VideoCamera /></ElIcon>
-          <span class="stage-empty__title">点击获取参考画面后即可实时画区</span>
-          <span class="stage-empty__desc">未画区域时任务默认分析全画面</span>
           <div class="stage-empty__actions">
             <ElButton type="primary" size="small" :icon="Refresh" @click="emit('probeRequest')">
-              测试并抓帧
+              获取画面
             </ElButton>
             <ElButton size="small" text class="stage-empty__ghost" @click="enableBlankCanvas">
               先在空白画布画区
@@ -585,8 +579,9 @@ function enableBlankCanvas(): void {
     </div>
 
     <p v-if="drawError" class="roi-error" role="alert">{{ drawError }}</p>
+    <p v-if="drawable && probeError" class="roi-error" role="alert">{{ probeError }}</p>
 
-    <div class="roi-footer">
+    <div v-if="drawable" class="roi-footer">
       <div v-if="modelValue.length" class="region-chips">
         <div
           v-for="(r, i) in modelValue"
@@ -633,7 +628,7 @@ function enableBlankCanvas(): void {
 
       <div v-if="drawable || readonlyMessage" class="roi-helper-bar">
         <span>{{ statusHint }}</span>
-        <span class="roi-helper-bar__count">{{ modelValue.length }} / 16</span>
+        <span v-if="modelValue.length" class="roi-helper-bar__count">{{ modelValue.length }} / 16</span>
       </div>
     </div>
   </section>

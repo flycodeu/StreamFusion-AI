@@ -35,6 +35,7 @@ const diagnosticTarget = shallowRef<{
 } | null>(null)
 const deviceModel = ref<string | null>(null)
 const deviceError = ref<unknown>(null)
+const retryDevice = ref(0)
 const captureScope = usePageScope()
 
 watch(
@@ -49,8 +50,8 @@ watch(
 )
 
 watch(
-  () => (open.value ? selectedChannelId.value : null),
-  async (cameraId, _previous, onCleanup) => {
+  [() => (open.value ? selectedChannelId.value : null), retryDevice],
+  async ([cameraId], _previous, onCleanup) => {
     deviceModel.value = null
     deviceError.value = null
     diagnosticTarget.value = null
@@ -154,7 +155,7 @@ function profileOptionLabel(profile: CameraProfile): string {
     :destroy-on-close="false"
   >
     <template v-if="target">
-      <RequestError :error="deviceError" advice="请重新打开状态详情以读取设备资料。" />
+      <RequestError :error="deviceError" action="加载设备资料" @retry="retryDevice++" />
       <div v-loading="detailLoading">
         <StatusPanel
           :camera="diagnosticTarget"
@@ -235,7 +236,7 @@ function profileOptionLabel(profile: CameraProfile): string {
                     />
                   </ElSelect>
                   <ElButton
-                    v-if="channelOptions.length < channelTotal"
+                    v-if="!channelError && channelOptions.length < channelTotal"
                     :loading="channelLoading"
                     @click="loadChannels"
                     >加载更多</ElButton
@@ -243,7 +244,7 @@ function profileOptionLabel(profile: CameraProfile): string {
                 </div>
               </div>
             </section>
-            <RequestError :error="channelError" advice="可重新打开状态详情以加载通道选项。" />
+            <RequestError :error="channelError" action="加载通道列表" @retry="loadChannels" />
           </template>
         </StatusPanel>
       </div>

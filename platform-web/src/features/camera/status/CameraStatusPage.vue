@@ -1,5 +1,5 @@
 <script setup lang="ts">
-/** 相机状态监控主页面，展示全量授权相机的分层连接/收流/平台在线状态与巡检计划入口。 */
+/** 相机状态监控主页面，展示全量授权相机的分层连接/收流/平台在线状态与巡检任务入口。 */
 import { computed, ref, shallowRef, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import {
@@ -51,14 +51,15 @@ watch(
   { immediate: true },
 )
 
-const { rows, result, summary, total, loading, error, paused, refresh } = useStatusPage(
-  query,
-  computed(() => !drawerOpen.value && !plansOpen.value),
-)
+const { rows, result, summary, total, loading, error, paused, refresh, changingQuery } =
+  useStatusPage(
+    query,
+    computed(() => !drawerOpen.value && !plansOpen.value),
+  )
 
 const capacityHint = computed(() =>
   error.value instanceof ApiRequestError && error.value.code === 'CONFLICT'
-    ? '请缩小相机搜索范围；仍失败时提供请求标识给管理员核对码流数量与授权配置。'
+    ? '请缩小相机搜索范围后重试。'
     : '',
 )
 
@@ -128,35 +129,55 @@ function showDiagnostic(channel: StatusChannel, profile: StatusProfile): void {
         </ElSelect>
       </ElFormItem>
     </FilterBar>
-    <RequestError :error="error" />
-    <p v-if="capacityHint" class="capacity-hint" role="alert">{{ capacityHint }}</p>
-    <StatusOverviewBar :layer="layer" :summary="summary" />
+    <RequestError
+      :error="error"
+      :action="rows.length ? '更新相机状态' : '加载相机状态'"
+      :advice="capacityHint || (rows.length ? '未能更新，以下是上次加载的相机状态。' : undefined)"
+    />
+    <StatusOverviewBar :layer="layer" :summary="changingQuery ? null : summary" />
     <TablePanel :initial-loading="loading && !result">
       <template #actions
         ><ElButton type="primary" @click="plansOpen = true">巡检任务</ElButton></template
       >
       <template #tools>
-        <ElButton :loading="loading && !result" @click="refresh">刷新</ElButton>
+        <ElButton :loading="loading && !result" @click="refresh">刷新列表</ElButton>
       </template>
-      <div v-loading="loading && !result" class="camera-card-grid" :aria-busy="loading">
+      <div
+        v-loading="loading && (!result || changingQuery)"
+        class="camera-card-grid"
+        :aria-busy="loading"
+      >
         <StatusCard
-          v-for="channel in rows"
+          v-for="channel in changingQuery ? [] : rows"
           :key="channel.deviceId"
           :channel="channel"
           :layer="query.layer"
           @details="showDiagnostic"
         />
-        <p v-if="!rows.length && !loading" class="empty-list">
-          {{ error ? '状态未读取，请重试刷新' : result ? '暂无符合条件的相机' : '状态未读取' }}
+        <p v-if="!rows.length && !loading && !error" class="empty-list">
+          {{
+            !result
+              ? '状态未读取'
+              : query.name || query.observation
+                ? '暂无符合条件的相机'
+                : '当前账号暂无可查看的相机'
+          }}
+          <ElButton
+            v-if="result && (query.name || query.observation)"
+            link
+            type="primary"
+            @click="reset"
+            >清空筛选</ElButton
+          >
         </p>
       </div>
-      <p v-if="paused" class="read-paused" role="status">已暂停读取检查进度，请点击“刷新”。</p>
-      <template #footer>
+      <p v-if="paused" class="read-paused" role="status">已暂停更新，请点击“刷新列表”查看进度。</p>
+      <template v-if="result && total > 0" #footer>
         <StandardPagination
           :page="query.page"
           :size="query.size"
           :total="total"
-          :disabled="!result"
+          :disabled="changingQuery"
           @update:page="changePage($event)"
           @update:size="changePage(1, $event)"
         />
@@ -173,11 +194,6 @@ function showDiagnostic(channel: StatusChannel, profile: StatusProfile): void {
 }
 .status-search .observation-field {
   width: 185px;
-}
-.capacity-hint {
-  margin: 8px 0 16px;
-  color: var(--text-secondary);
-  font-size: 13px;
 }
 .camera-card-grid {
   display: grid;

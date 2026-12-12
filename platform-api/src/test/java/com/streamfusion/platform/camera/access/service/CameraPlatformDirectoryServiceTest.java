@@ -3,12 +3,16 @@ package com.streamfusion.platform.camera.access.service;
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
+import com.streamfusion.platform.camera.access.controller.CameraPlatformDirectoryController;
 import com.streamfusion.platform.camera.access.model.CameraConnection;
 import com.streamfusion.platform.camera.driver.spi.CameraAccessContext;
 import com.streamfusion.platform.camera.driver.spi.CameraAdapterDescriptor;
+import com.streamfusion.platform.camera.driver.spi.CameraAdapterException;
 import com.streamfusion.platform.camera.driver.spi.CameraPlatformAccessAdapter;
 import com.streamfusion.platform.camera.scope.CameraAccessService;
 import com.streamfusion.platform.camera.source.CameraSourceService;
+import com.streamfusion.platform.common.exception.BusinessException;
+import com.streamfusion.platform.common.exception.ErrorCode;
 import com.streamfusion.platform.support.AccessDriverFixtures;
 import java.net.URI;
 import java.util.List;
@@ -101,8 +105,35 @@ class CameraPlatformDirectoryServiceTest {
                                 service.regions(
                                         new CameraPlatformDirectoryService.Query(
                                                 connection, "region-A", 1, 101)))
-                .isInstanceOf(com.streamfusion.platform.common.exception.BusinessException.class);
+                .isInstanceOf(BusinessException.class);
         verify(adapter, never()).regions(any(), any(), anyInt(), anyInt());
+    }
+
+    @Test
+    void directoryControllerMapsUpstreamReasonsToActionableErrorCodes() {
+        var delegate = mock(CameraPlatformDirectoryService.class);
+        var controller = new CameraPlatformDirectoryController(delegate);
+        var query = new CameraPlatformDirectoryService.Query(connection, null, 1, 100);
+        var expected =
+                java.util.Map.of(
+                        "TLS_VALIDATION_FAILED", ErrorCode.CAMERA_PLATFORM_TLS_FAILED,
+                        "CONNECTION_TIMEOUT", ErrorCode.CAMERA_PLATFORM_TIMEOUT,
+                        "CONNECTION_FAILED", ErrorCode.CAMERA_PLATFORM_UNREACHABLE,
+                        "AUTHENTICATION_FAILED", ErrorCode.CAMERA_PLATFORM_AUTH_FAILED,
+                        "PLATFORM_API_REJECTED", ErrorCode.CAMERA_PLATFORM_REJECTED,
+                        "DESTINATION_REJECTED", ErrorCode.CAMERA_PLATFORM_NETWORK_BLOCKED,
+                        "INVALID_PROTOCOL_RESPONSE", ErrorCode.CAMERA_PLATFORM_PROTOCOL_ERROR);
+        expected.forEach(
+                (reason, code) -> {
+                    doThrow(new CameraAdapterException(reason)).when(delegate).regions(query);
+                    assertThatThrownBy(() -> controller.regions(query))
+                            .isInstanceOfSatisfying(
+                                    BusinessException.class,
+                                    ex -> {
+                                        assertThat(ex.code()).isEqualTo(code);
+                                        assertThat(ex.diagnosticReason()).isEqualTo(reason);
+                                    });
+                });
     }
 
     private CameraPlatformDirectoryService service() {

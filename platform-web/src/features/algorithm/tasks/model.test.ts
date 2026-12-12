@@ -9,6 +9,8 @@ import {
   fresh,
   isAxisAlignedRectangle,
   moveVertex,
+  nextTimePoint,
+  observationConflict,
   polygonValid,
   rectanglePoints,
   regionShapeLabel,
@@ -16,10 +18,12 @@ import {
   resizeRectangle,
   resolutionPresetKey,
   runModeLabel,
+  samplingBounds,
   samplingSummary,
   schedule,
   scheduleModeLabel,
   scheduleSummary,
+  setObservationMode,
   statusLabel,
   translatePolygon,
 } from './model'
@@ -104,6 +108,7 @@ describe('任务画区与几何编辑', () => {
 describe('任务展示与状态语义', () => {
   it('区分期望与实际状态语义色并输出通俗标签', () => {
     expect(statusLabel('RUNNING')).toBe('运行中')
+    expect(statusLabel('LEASE_EXPIRED')).toBe('执行租约已到期')
     expect(desiredStatusTag('RUNNING')).toBe('success')
     expect(desiredStatusTag('DRAFT')).toBe('warning')
     expect(actualStatusTag('FAILED')).toBe('danger')
@@ -132,7 +137,83 @@ describe('任务展示与状态语义', () => {
     expect(scheduleSummary(schedule('CONTINUOUS'))).toBe('实时监控')
     expect(scheduleSummary(schedule('PATROL'))).toContain('定时轮巡')
     expect(samplingSummary({ mode: 'FPS', value: 1 })).toBe('每秒分析 1 帧')
+    expect(samplingBounds.FPS.max).toBe(60)
+    expect(samplingBounds.EVERY_N_SECONDS.max).toBe(86400)
     expect(samplingSummary({ mode: 'EVERY_N_SECONDS', value: 5 })).toBe('每隔 5 秒分析 1 帧')
+  })
+
+  it('每个场景按有效帧数截止，切换方式时保留本次最长观察时长', () => {
+    const plan = schedule('INTERVAL')
+    plan.observeSeconds = 21
+    setObservationMode(plan, 'frames')
+    expect(plan).toMatchObject({ observeFrames: 3, observeSeconds: null, timeoutSeconds: 21 })
+    expect(scheduleSummary(plan)).toContain('每个场景各完成 3 帧有效分析，最长 21 秒')
+    setObservationMode(plan, 'seconds')
+    expect(plan).toMatchObject({ observeFrames: null, observeSeconds: 21, timeoutSeconds: 21 })
+    expect(scheduleSummary(plan)).toContain('观察 21 秒')
+  })
+
+  it('短周期限制按帧的观察上限，历史超时保留，改为时刻触发后可转回时长', () => {
+    const plan = schedule('INTERVAL')
+    Object.assign(plan, {
+      intervalSeconds: 5,
+      observeFrames: 3,
+      observeSeconds: null,
+      timeoutSeconds: 15,
+    })
+    const saved = structuredClone(plan)
+    expect(scheduleSummary(plan)).toContain('最长 5 秒')
+    expect(observationConflict(plan)).toContain('缩短超时')
+    setObservationMode(plan, 'seconds')
+    expect(plan).toEqual(saved)
+    plan.intervalSeconds = null
+    plan.times = ['23:59', '00:01']
+    expect(observationConflict(plan)).toBe('')
+    expect(scheduleSummary(plan)).toContain('最长 15 秒')
+    expect(scheduleSummary(plan)).toContain('最晚在下次巡检时刻结束')
+    setObservationMode(plan, 'seconds')
+    expect(plan).toMatchObject({
+      times: ['23:59', '00:01'],
+      observeFrames: null,
+      observeSeconds: 15,
+    })
+  })
+
+  it('轮巡时长须短于周期，定点巡检允许时长等于周期', () => {
+    const patrol = schedule('PATROL')
+    patrol.intervalSeconds = patrol.observeSeconds
+    expect(observationConflict(patrol)).toContain('短于')
+    setObservationMode(patrol, 'frames')
+    expect(patrol.observeFrames).toBeNull()
+    const plan = schedule('INTERVAL')
+    plan.intervalSeconds = plan.observeSeconds
+    expect(observationConflict(plan)).toBe('')
+    plan.intervalSeconds = 29
+    expect(observationConflict(plan)).toContain('不能超过')
+  })
+
+  it('新增巡检时刻避开已有时刻，最多可设置 48 个', () => {
+    const times = ['09:00:00', '12:00', '15:00', '18:00', '21:00']
+    for (let i = times.length; i < 48; i++) {
+      const next = nextTimePoint(times) ?? ''
+      expect(next).toMatch(/^([01]\d|2[0-3]):[0-5]\d$/)
+      expect(times.map((time) => time.slice(0, 5))).not.toContain(next)
+      times.push(next)
+    }
+    expect(nextTimePoint(times)).toBeUndefined()
+  })
+
+  it('按时刻触发时计算相邻和跨日窗口的上限，不重排草稿', () => {
+    const plan = schedule('INTERVAL')
+    setObservationMode(plan, 'frames')
+    plan.intervalSeconds = null
+    plan.times = ['23:59:00', '09:00', '00:00']
+    plan.timeoutSeconds = 90
+    expect(scheduleSummary(plan)).toContain('各时刻观察上限为 60～90 秒')
+    expect(plan.times).toEqual(['23:59:00', '09:00', '00:00'])
+    plan.times = ['18:00', '06:00']
+    plan.timeoutSeconds = 86400
+    expect(scheduleSummary(plan)).toContain('最长 43200 秒')
   })
 
   it('明确分辨率识别预置档位、自定义尺寸并正确格式化', () => {

@@ -140,7 +140,18 @@ class CameraSourceIntegrationTest extends CameraTestSupport {
                         Long.parseLong(id));
         assertThat(new String(original, java.nio.charset.StandardCharsets.UTF_8))
                 .doesNotContain("p@ss");
-        write(put("/camera-sources/" + id), admin, Map.of("version", "0", "name", "renamed"), 200);
+        var keep = Map.of("action", "KEEP");
+        write(
+                put("/camera-sources/" + id),
+                admin,
+                Map.of(
+                        "version",
+                        "0",
+                        "name",
+                        "renamed",
+                        "credentialsUpsert",
+                        List.of(Map.of("purpose", "RTSP", "username", keep, "password", keep))),
+                200);
         assertThat(
                         jdbc.queryForObject(
                                 "SELECT secret_ciphertext FROM camera_source_credential WHERE source_id=?",

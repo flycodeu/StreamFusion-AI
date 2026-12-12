@@ -178,7 +178,13 @@ type Owner struct {
 	DockerSocket    string `json:"dockerSocket"`
 	DockerBinary    string `json:"dockerBinary"`
 }
+type InstallTransfer struct {
+	ReceivedBytes int64 `json:"receivedBytes"`
+	TotalBytes    int64 `json:"totalBytes"`
+}
+
 type Result struct {
+	InstallTransfer      *InstallTransfer                   `json:"installTransfer,omitempty"`
 	RuntimePolicy        *runtimepolicy.State               `json:"runtimePolicy,omitempty"`
 	RuntimePolicyBinding *SoftwareRequest                   `json:"runtimePolicyBinding,omitempty"`
 	Management           *serviceinstall.ManagementEvidence `json:"management,omitempty"`

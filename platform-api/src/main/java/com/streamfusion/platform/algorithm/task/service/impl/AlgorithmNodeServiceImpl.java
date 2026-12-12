@@ -3,6 +3,7 @@ package com.streamfusion.platform.algorithm.task.service.impl;
 import com.streamfusion.platform.algorithm.task.pojo.dto.NodeDetectionDto;
 import com.streamfusion.platform.algorithm.task.pojo.dto.NodeReceiptDto;
 import com.streamfusion.platform.algorithm.task.pojo.dto.NodeRegistrationDto;
+import com.streamfusion.platform.algorithm.task.pojo.dto.NodeSourceHealthDto;
 import com.streamfusion.platform.algorithm.task.pojo.dto.NodeSyncDto;
 import com.streamfusion.platform.algorithm.task.pojo.vo.NodeInventoryVo;
 import com.streamfusion.platform.algorithm.task.pojo.vo.NodeReceiptVo;
@@ -11,6 +12,7 @@ import com.streamfusion.platform.algorithm.task.pojo.vo.NodeWatchVo;
 import com.streamfusion.platform.algorithm.task.pojo.vo.TaskSpecSnapshotVo;
 import com.streamfusion.platform.algorithm.task.service.AlgorithmNodeService;
 import com.streamfusion.platform.common.response.R;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -75,6 +77,11 @@ public class AlgorithmNodeServiceImpl implements AlgorithmNodeService {
     public NodeReceiptVo report(
             String node, UUID instance, long id, long version, NodeReceiptDto receipt) {
         return tasks.report(node, instance, id, version, receipt);
+    }
+
+    @Override
+    public List<String> sourceHealth(String node, UUID instance, NodeSourceHealthDto request) {
+        return tasks.sourceHealth(node, instance, request);
     }
 
     @Override

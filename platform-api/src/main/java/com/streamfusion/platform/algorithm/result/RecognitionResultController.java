@@ -13,6 +13,7 @@ import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
 
 @RestController
 @RequestMapping("/algorithm/events")
@@ -21,6 +22,7 @@ import org.springframework.web.bind.annotation.*;
 public class RecognitionResultController {
     private final RecognitionResultService results;
     private final RecognitionImageService images;
+    private final RecognitionVideoService videos;
 
     @PostMapping("/search")
     public R<PageResultVo<RecognitionResult>> search(@Valid @RequestBody ResultSearch request) {
@@ -41,6 +43,13 @@ public class RecognitionResultController {
     @GetMapping("/{eventId}")
     public R<RecognitionResult.Detail> detail(@PathVariable UUID eventId) {
         return R.success(results.detail(eventId));
+    }
+
+    @GetMapping("/{eventId}/video")
+    public ResponseEntity<StreamingResponseBody> video(
+            @PathVariable UUID eventId,
+            @RequestHeader(value = "Range", required = false) String range) {
+        return videos.open(eventId, range);
     }
 
     @GetMapping("/{eventId}/images/annotated")

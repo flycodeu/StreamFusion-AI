@@ -3,6 +3,7 @@ package com.streamfusion.platform.algorithm.task.controller;
 import com.streamfusion.platform.algorithm.task.pojo.dto.NodeDetectionDto;
 import com.streamfusion.platform.algorithm.task.pojo.dto.NodeReceiptDto;
 import com.streamfusion.platform.algorithm.task.pojo.dto.NodeRegistrationDto;
+import com.streamfusion.platform.algorithm.task.pojo.dto.NodeSourceHealthDto;
 import com.streamfusion.platform.algorithm.task.pojo.dto.NodeSyncDto;
 import com.streamfusion.platform.algorithm.task.pojo.vo.NodeInventoryVo;
 import com.streamfusion.platform.algorithm.task.pojo.vo.NodeReceiptVo;
@@ -121,6 +122,15 @@ public class AlgorithmNodeController {
             @PathVariable long version,
             @Valid @RequestBody NodeReceiptDto report) {
         return R.success(service.report(node.getName(), instance, id, version, report));
+    }
+
+    @Operation(summary = "批量上报视频源健康快照，返回已接收的运行 ID")
+    @PostMapping("/nodes/source-health")
+    public R<List<String>> sourceHealth(
+            Principal node,
+            @RequestHeader("X-Agent-Instance") UUID instance,
+            @Valid @RequestBody NodeSourceHealthDto request) {
+        return R.success(service.sourceHealth(node.getName(), instance, request));
     }
 
     @Operation(summary = "上报检测结果")

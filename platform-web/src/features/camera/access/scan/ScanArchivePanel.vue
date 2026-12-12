@@ -71,7 +71,7 @@ async function saveSelected() {
     return
   }
   if (!props.storageReady && selected.some((row) => !row.pending)) {
-    error.value = formError('保存连接资料所需的部署密钥尚未配置，请联系系统管理员。')
+    error.value = formError('暂时无法保存连接资料，请联系管理员。')
     return
   }
   error.value = null
@@ -174,10 +174,17 @@ onBeforeUnmount(() => {
                 ? '已保存并归档'
                 : '已保存，待归档'
               : row.pending
-                ? '结果未知，可重试原保存'
+                ? row.error
+                  ? '暂时无法确认结果，请再次保存勾选的相机'
+                  : '保存中…'
                 : '端口可达，未识别设备'
           }}</span
-          ><RequestError compact :error="row.error" /><ElButton
+          ><RequestError
+            v-if="!row.pending"
+            compact
+            :error="row.error"
+            action="保存相机资料"
+          /><ElButton
             v-if="row.cameraId && !row.assigned"
             link
             type="primary"

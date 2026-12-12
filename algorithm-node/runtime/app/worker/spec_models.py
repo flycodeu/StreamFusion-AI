@@ -35,8 +35,9 @@ class EvidenceConfigModel(BaseModel):
 
     saveRawImage: bool = False
     saveAnnotatedImage: bool = True
-    preRecordSeconds: int = Field(default=0, ge=0, le=3600)
-    postRecordSeconds: int = Field(default=0, ge=0, le=3600)
+    preRecordSeconds: int = Field(default=0, ge=0, le=300)
+    postRecordSeconds: int = Field(default=0, ge=0, le=300)
+    recordingAuthorized: bool = Field(default=False, strict=True)
 
     @field_validator("saveAnnotatedImage", mode="before")
     @classmethod
@@ -50,7 +51,8 @@ class ScenarioBindingSpec(BaseModel):
     taskScenarioId: str | None = None
     scenarioCode: str = ""
     modelCode: str | None = None
-    inferFps: float = 1.0
+    parameterRevision: str | None = None
+    inferFps: float = Field(default=1.0, gt=0, le=60, allow_inf_nan=False)
     trackFps: float = 1.0
     hitRule: str = "BOTTOM_CENTER"
     overlapFraction: float | None = None
@@ -58,12 +60,13 @@ class ScenarioBindingSpec(BaseModel):
     params: dict[str, Any] = Field(default_factory=dict)
     evidence: EvidenceConfigModel = Field(default_factory=EvidenceConfigModel)
 
+    def binding_id(self, index: int) -> str:
+        return (self.taskScenarioId or "").strip() or f"bind-{index:02d}"
+
     @field_validator("inferFps", mode="before")
     @classmethod
-    def _normalize_infer_fps(cls, val: object) -> float:
-        if val is None:
-            return 1.0
-        return max(1e-4, min(60.0, float(val)))  # type: ignore[arg-type]
+    def _normalize_infer_fps(cls, val: object) -> object:
+        return 1.0 if val is None else val
 
     @field_validator("trackFps", mode="before")
     @classmethod
@@ -95,6 +98,7 @@ class RuntimeBlockSpec(BaseModel):
     model_config = ConfigDict(extra="allow")
 
     preview: PreviewConfigModel = Field(default_factory=PreviewConfigModel)
+    evidence: EvidenceConfigModel = Field(default_factory=EvidenceConfigModel)
 
 
 class ParsedTaskSpec(BaseModel):
@@ -102,6 +106,8 @@ class ParsedTaskSpec(BaseModel):
 
     model_config = ConfigDict(extra="allow")
 
+    schemaVersion: str | None = None
+    sourceOrigin: str | None = None
     scenarios: list[ScenarioBindingSpec] = Field(default_factory=list)
     defaultRegions: list[dict[str, Any]] = Field(default_factory=list)
     inferenceResolution: ResolutionModel | None = None

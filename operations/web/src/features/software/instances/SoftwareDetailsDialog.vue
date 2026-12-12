@@ -86,7 +86,7 @@ const policyCloseState = ref({ blocked: false, dirty: false });
 const accountCloseState = ref({ blocked: false, dirty: false });
 const mavenCloseState = ref({ blocked: false, dirty: false });
 watch(
-  () => [props.detail?.id, props.initialTab] as const,
+  [() => props.detail?.id, () => props.initialTab],
   ([id, tab], prev) => {
     detailTab.value = tab || "overview";
     if (id !== prev?.[0]) {
@@ -100,6 +100,7 @@ watch(
       mavenCloseState.value = { blocked: false, dirty: false };
     }
   },
+  { immediate: true },
 );
 const configurationBlocked = computed(() => configCloseState.value.blocked || accessCloseBlocked.value || gitCloseState.value.blocked || managementCloseState.value.blocked || nginxCloseState.value.blocked || policyCloseState.value.blocked || accountCloseState.value.blocked || mavenCloseState.value.blocked);
 const editingBlocked = computed(() => props.busy || configurationBlocked.value);

@@ -20,6 +20,7 @@ public interface AlgorithmNodeMapper extends BaseMapper<AlgorithmNodeEntity> {
             long assignmentRevision,
             Integer maxTasks,
             String schedulable,
+            Boolean allowCredentialedStream,
             String reportJson,
             LocalDateTime reportedAt,
             int assignedTasks) {}

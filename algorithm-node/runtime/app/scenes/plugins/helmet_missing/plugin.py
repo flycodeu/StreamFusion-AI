@@ -20,7 +20,7 @@ from app.scenes.roi import box_hits_regions
 
 
 class HelmetParams(BaseScenarioParams):
-    minHeight: int = Field(default=60, ge=16, le=4096)
+    minHeight: int | None = Field(default=None, ge=16, le=4096)
     inferMissingFromPerson: bool | None = None
 
 
@@ -108,12 +108,6 @@ class HelmetMissingPlugin:
             ]
 
         min_conf = float(ctx.params.get("confidence", 0.5))
-        min_height_raw = ctx.params.get("minHeight")
-        min_height_px = (
-            max(16, int(min_height_raw))
-            if isinstance(min_height_raw, (int, float)) and not isinstance(min_height_raw, bool)
-            else self.default_min_height_px
-        )
 
         # Isolate candidates strictly by expected model_code when specified.
         raw_dets: list[tuple[int, Detection]] = []
@@ -274,7 +268,7 @@ class HelmetMissingPlugin:
                 continue
 
             # Visibility gates prevent occlusion/clipping/tiny subjects from false alarming.
-            if person.bbox.height < float(min_height_px):
+            if person.bbox.height < self.default_min_height_px:
                 results.append(
                     SubjectJudgment(
                         subject_key=subject_key,
@@ -402,13 +396,17 @@ class HelmetMissingPlugin:
 
 def _build_helmet_plugin(init_ctx: PluginInitContext) -> HelmetMissingPlugin:
     defaults = init_ctx.runtime_defaults
-    infer_missing = bool(defaults.get("inferMissingFromPerson", True))
-    raw_min_h = defaults.get("minPersonHeightPx", 60)
+    infer_missing = init_ctx.params.get("inferMissingFromPerson")
+    if infer_missing is None:
+        infer_missing = defaults.get("inferMissingFromPerson", True)
+    raw_min_h = init_ctx.params.get("minHeight")
+    if raw_min_h is None:
+        raw_min_h = defaults.get("minPersonHeightPx", 60)
     min_h = int(raw_min_h) if isinstance(raw_min_h, (int, float)) else 60
     return HelmetMissingPlugin(
         scenario_code=init_ctx.scenario_code,
         expected_model_code=init_ctx.expected_model_code,
-        infer_missing_from_person=infer_missing,
+        infer_missing_from_person=bool(infer_missing),
         default_min_height_px=max(16, min_h),
     )
 

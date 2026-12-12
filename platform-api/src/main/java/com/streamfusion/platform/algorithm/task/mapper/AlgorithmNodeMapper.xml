@@ -11,6 +11,7 @@
     n.assignment_revision AS assignmentRevision,
     p.max_tasks AS maxTasks,
     COALESCE(p.schedulable, 'ACTIVE') AS schedulable,
+    p.allow_credentialed_stream AS allowCredentialedStream,
     c.report_json AS reportJson,
     c.received_at AS reportedAt,
     (SELECT COUNT(*)
@@ -20,7 +21,7 @@
        AND a.node_id = n.node_id
        AND a.instance_id = n.instance_id
        AND a.state IN ('PENDING_SYNC', 'ACCEPTED', 'RUNNING')
-       <if test="excludeTaskId != null">AND t.id &lt;&gt; #{excludeTaskId}</if>) AS assignedTasks
+       <if test="_parameter != null and excludeTaskId != null">AND t.id &lt;&gt; #{excludeTaskId}</if>) AS assignedTasks
   </sql>
 
   <select id="lockNode" resultType="com.streamfusion.platform.algorithm.task.pojo.entity.AlgorithmNodeEntity">
@@ -30,25 +31,7 @@
   </select>
 
   <select id="optionRows" resultType="com.streamfusion.platform.algorithm.task.mapper.AlgorithmNodeMapper$CandidateRow">
-    SELECT
-      n.node_id AS nodeId,
-      n.instance_id AS instanceId,
-      n.name AS name,
-      p.display_name AS displayName,
-      n.scenario_codes AS scenarioCodes,
-      n.last_heartbeat_at AS lastHeartbeatAt,
-      n.assignment_revision AS assignmentRevision,
-      p.max_tasks AS maxTasks,
-      COALESCE(p.schedulable, 'ACTIVE') AS schedulable,
-      c.report_json AS reportJson,
-      c.received_at AS reportedAt,
-      (SELECT COUNT(*)
-       FROM algo_task t
-       JOIN algo_task_assignment a ON a.id = t.active_assignment_id AND a.task_version = t.published_version
-       WHERE t.desired_state = 'RUNNING'
-         AND a.node_id = n.node_id
-         AND a.instance_id = n.instance_id
-         AND a.state IN ('PENDING_SYNC', 'ACCEPTED', 'RUNNING')) AS assignedTasks
+    SELECT <include refid="candidateColumns"/>
     FROM algo_node n
     LEFT JOIN algo_node_profile p ON p.node_id = n.node_id
     LEFT JOIN algo_node_capability c ON c.node_id = n.node_id AND c.instance_id = n.instance_id

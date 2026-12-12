@@ -107,6 +107,7 @@ function receive(value: AccessJob) {
 }
 async function loadOptions() {
   const active = captureScope()
+  error.value = null
   try {
     const value = await api.getAccessOptions()
     if (active()) options.value = value
@@ -181,6 +182,13 @@ async function start() {
   }
   const active = captureScope()
   busy.value = true
+  if (!frozen.value) {
+    rows.value = []
+    job.value = null
+    jobId.value = null
+    selectedCandidateId.value = undefined
+    paused.value = false
+  }
   try {
     const created = await api.createScanJob(
       creation.capture({
@@ -193,10 +201,6 @@ async function start() {
     if (!active()) return
     sequence++
     ownerEpoch = sessionState.epoch
-    paused.value = false
-    rows.value = []
-    selectedCandidateId.value = undefined
-    job.value = null
     jobId.value = created.jobId
     reads = 0
     creation.reset()
@@ -275,7 +279,12 @@ onBeforeUnmount(() => {
   <CameraDialogFrame v-else embedded>
     <template #default>
       <div class="scan-form-centered" :class="{ 'has-results': rows.length > 0 }">
-        <RequestError compact :error="error" />
+        <RequestError
+          v-if="!frozen"
+          compact
+          :error="error"
+          :action="jobId ? '更新搜索结果' : '搜索设备'"
+        />
         <ElButton v-if="!options && error" @click="loadOptions">重新检查</ElButton>
         <ElAlert
           v-if="options && !options.networkPolicies.length"
@@ -287,13 +296,13 @@ onBeforeUnmount(() => {
           v-if="options && !options.ready && options.networkPolicies.length"
           type="warning"
           :closable="false"
-          title="接入配置未就绪，请管理员检查相机凭据存储密钥。"
+          title="暂时无法添加设备，请联系管理员。"
         />
         <ElAlert
-          v-if="frozen"
+          v-if="frozen && !busy"
           type="warning"
           :closable="false"
-          title="搜索请求结果未知，请重试原请求。"
+          title="暂时没收到搜索结果，请继续上次搜索。"
         />
         <ElForm
           ref="scanForm"
@@ -417,7 +426,7 @@ onBeforeUnmount(() => {
             </div>
           </ElFormItem>
         </ElForm>
-        <p v-if="running" class="scan-note" role="status">平台服务器正在搜索…</p>
+        <p v-if="running && !paused" class="scan-note" role="status">正在搜索设备…</p>
         <p
           v-else-if="job && ['SUCCEEDED', 'PARTIAL'].includes(job.status)"
           class="scan-note"
@@ -434,7 +443,7 @@ onBeforeUnmount(() => {
           :closable="false"
           :title="accessWarningLabel(warning)"
         />
-        <p v-if="paused" class="scan-note">自动查询已暂停。</p>
+        <p v-if="paused && !error" class="scan-note">自动更新已暂停，请点击“刷新搜索状态”。</p>
         <p v-if="job?.status === 'SUCCEEDED' && !rows.length" class="scan-note">
           未发现开放端口，请检查地址范围和端口。
         </p>
@@ -463,7 +472,7 @@ onBeforeUnmount(() => {
         :loading="busy"
         :disabled="!options?.ready || !options.networkPolicies.length"
         @click="start"
-        >{{ frozen ? '重试原搜索' : job ? '重新搜索' : '开始搜索' }}</ElButton
+        >{{ frozen ? '继续上次搜索' : job ? '重新搜索' : '开始搜索' }}</ElButton
       >
     </template>
   </CameraDialogFrame>

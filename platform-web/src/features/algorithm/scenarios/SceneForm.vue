@@ -215,31 +215,6 @@ watch(
   { deep: true },
 )
 
-const overrideCount = computed(() => {
-  let count = numericParameters.filter(
-    (f) => form.defaults[f.key] != null && form.defaults[f.key] !== systemDefaults.value[f.key],
-  ).length
-  if (
-    form.defaults.hitRule != null &&
-    (form.defaults.hitRule !== systemDefaults.value.hitRule ||
-      (form.defaults.hitRule === 'OVERLAP' &&
-        form.defaults.overlapFraction !== systemDefaults.value.overlapFraction))
-  ) {
-    count += 1
-  }
-  return count
-})
-
-const footerSummary = computed(() => {
-  const parts: string[] = []
-  if (overrideCount.value > 0) parts.push(`已自定义 ${overrideCount.value} 项默认参数`)
-  else parts.push('使用推荐默认参数')
-  const extraCount = form.defaults.extras?.length ?? 0
-  if (extraCount > 0) parts.push(`${extraCount} 项扩展参数`)
-  if (dirty.value) parts.push('有未保存修改')
-  return parts.join(' · ')
-})
-
 onMounted(async () => {
   const alive = capture()
   try {
@@ -422,13 +397,13 @@ async function save() {
           </div>
         </section>
 
-        <!-- 分区 2: 核心布控默认参数 -->
+        <!-- 分区 2: 默认检测设置 -->
         <section class="drawer-section">
           <header class="drawer-section__head">
             <div class="drawer-section__title-group">
               <div class="drawer-section__title-row">
                 <span class="section-step">2</span>
-                <h4>核心布控默认参数</h4>
+                <h4>默认检测设置</h4>
               </div>
             </div>
           </header>
@@ -436,8 +411,6 @@ async function save() {
           <ParameterFields
             :values="form.defaults"
             :defaults="systemDefaults"
-            default-label="推荐默认"
-            reset-all-label="恢复推荐默认"
             @change="editValues"
           />
         </section>
@@ -499,7 +472,7 @@ async function save() {
 
     <template #footer>
       <div class="scene-drawer__footer">
-        <span class="scene-drawer__summary">{{ footerSummary }}</span>
+        <span v-if="dirty" class="scene-drawer__summary">有未保存修改</span>
         <div class="scene-drawer__actions">
           <ElButton
             v-if="error instanceof ApiRequestError && error.code === 'VERSION_CONFLICT' && base"

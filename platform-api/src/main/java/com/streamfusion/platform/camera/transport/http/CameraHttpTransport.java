@@ -1,5 +1,6 @@
 package com.streamfusion.platform.camera.transport.http;
 
+import com.streamfusion.platform.camera.config.CameraProperties;
 import com.streamfusion.platform.camera.driver.spi.CameraAccessContext;
 import com.streamfusion.platform.camera.driver.spi.CameraAdapterException;
 import com.streamfusion.platform.camera.network.CameraNetworkPolicy;
@@ -13,20 +14,40 @@ import java.net.Socket;
 import java.net.SocketTimeoutException;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.GeneralSecurityException;
+import java.security.KeyStore;
+import java.security.cert.Certificate;
+import java.security.cert.CertificateException;
+import java.security.cert.CertificateFactory;
+import java.security.cert.X509Certificate;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLEngine;
 import javax.net.ssl.SSLException;
 import javax.net.ssl.SSLSocket;
 import javax.net.ssl.SSLSocketFactory;
+import javax.net.ssl.TrustManager;
+import javax.net.ssl.TrustManagerFactory;
+import javax.net.ssl.X509ExtendedTrustManager;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 /** Small read-only HTTP/1.1 transport with pinned DNS, system TLS trust and bounded I/O. */
 @Component
 public class CameraHttpTransport {
+    private static final Logger LOG = LoggerFactory.getLogger(CameraHttpTransport.class);
     static final int MAX_BODY = 1_048_576;
     private final CameraNetworkPolicy rules;
     private final SSLSocketFactory tlsFactory;
@@ -52,7 +73,11 @@ public class CameraHttpTransport {
                     },
                     new ThreadPoolExecutor.AbortPolicy());
 
-    @org.springframework.beans.factory.annotation.Autowired
+    @Autowired
+    public CameraHttpTransport(CameraNetworkPolicy rules, CameraProperties properties) {
+        this(rules, buildTlsFactory(properties));
+    }
+
     public CameraHttpTransport(CameraNetworkPolicy rules) {
         this(rules, (SSLSocketFactory) SSLSocketFactory.getDefault());
     }
@@ -307,6 +332,10 @@ public class CameraHttpTransport {
                     timeout.cancel(false);
                 }
             } catch (SSLException ex) {
+                if (hasTimeoutCause(ex)) {
+                    throw new CameraAdapterException("CONNECTION_TIMEOUT");
+                }
+                remaining();
                 throw new CameraAdapterException("TLS_VALIDATION_FAILED");
             } catch (SocketTimeoutException ex) {
                 throw new CameraAdapterException("CONNECTION_TIMEOUT");
@@ -422,6 +451,171 @@ public class CameraHttpTransport {
                 previous = value;
             }
             throw new CameraAdapterException("RESPONSE_TOO_LARGE");
+        }
+    }
+
+    private static boolean hasTimeoutCause(Throwable ex) {
+        Throwable current = ex;
+        for (int depth = 0; current != null && depth < 8; depth++) {
+            if (current instanceof SocketTimeoutException) return true;
+            current = current.getCause();
+        }
+        return false;
+    }
+
+    static SSLSocketFactory buildTlsFactory(CameraProperties properties) {
+        List<String> files =
+                properties == null
+                                || properties.getTls() == null
+                                || properties.getTls().getCaCertFiles() == null
+                        ? List.of()
+                        : properties.getTls().getCaCertFiles().stream()
+                                .filter(item -> item != null && !item.isBlank())
+                                .map(String::trim)
+                                .toList();
+        if (files.isEmpty()) {
+            return (SSLSocketFactory) SSLSocketFactory.getDefault();
+        }
+        try {
+            KeyStore customStore = KeyStore.getInstance(KeyStore.getDefaultType());
+            customStore.load(null, null);
+            CertificateFactory factory = CertificateFactory.getInstance("X.509");
+            int loadedCerts = 0;
+            int loadedFiles = 0;
+            for (String raw : files) {
+                Path path = resolveCertificatePath(raw);
+                if (path == null) {
+                    LOG.warn("Configured camera CA certificate file not found: {}", raw);
+                    continue;
+                }
+                try (InputStream input = Files.newInputStream(path)) {
+                    var certs = factory.generateCertificates(input);
+                    if (certs.isEmpty()) {
+                        LOG.warn("Configured camera CA certificate file is empty: {}", path);
+                        continue;
+                    }
+                    for (Certificate cert : certs) {
+                        customStore.setCertificateEntry("camera-ca-" + (++loadedCerts), cert);
+                    }
+                    loadedFiles++;
+                } catch (IOException | CertificateException ex) {
+                    LOG.warn(
+                            "Failed to load camera CA certificate file {}: {}",
+                            path,
+                            ex.getClass().getSimpleName());
+                }
+            }
+            if (loadedCerts == 0) {
+                LOG.warn(
+                        "No valid camera CA certificates loaded; falling back to JVM default trust store");
+                return (SSLSocketFactory) SSLSocketFactory.getDefault();
+            }
+            X509ExtendedTrustManager defaultTm = trustManager(null);
+            X509ExtendedTrustManager customTm = trustManager(customStore);
+            SSLContext context = SSLContext.getInstance("TLS");
+            context.init(
+                    null,
+                    new TrustManager[] {new CompositeX509TrustManager(defaultTm, customTm)},
+                    null);
+            LOG.info(
+                    "Loaded {} custom camera CA certificate(s) from {} file(s) merged with system trust",
+                    loadedCerts,
+                    loadedFiles);
+            return context.getSocketFactory();
+        } catch (GeneralSecurityException | IOException ex) {
+            throw new IllegalStateException("Unable to initialize camera TLS trust store", ex);
+        }
+    }
+
+    private static Path resolveCertificatePath(String raw) {
+        Path direct = Path.of(raw);
+        if (Files.isRegularFile(direct)) return direct;
+        if (!direct.isAbsolute()) {
+            Path moduleRelative = Path.of("platform-api").resolve(direct);
+            if (Files.isRegularFile(moduleRelative)) return moduleRelative;
+        }
+        return null;
+    }
+
+    private static X509ExtendedTrustManager trustManager(KeyStore store)
+            throws GeneralSecurityException {
+        TrustManagerFactory tmf =
+                TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
+        tmf.init(store);
+        for (TrustManager manager : tmf.getTrustManagers()) {
+            if (manager instanceof X509ExtendedTrustManager x509) {
+                return x509;
+            }
+        }
+        throw new IllegalStateException("No X509ExtendedTrustManager available");
+    }
+
+    private static final class CompositeX509TrustManager extends X509ExtendedTrustManager {
+        private final X509ExtendedTrustManager primary;
+        private final X509ExtendedTrustManager secondary;
+        private final X509Certificate[] issuers;
+
+        private CompositeX509TrustManager(
+                X509ExtendedTrustManager primary, X509ExtendedTrustManager secondary) {
+            this.primary = primary;
+            this.secondary = secondary;
+            var all = new ArrayList<X509Certificate>();
+            all.addAll(Arrays.asList(primary.getAcceptedIssuers()));
+            all.addAll(Arrays.asList(secondary.getAcceptedIssuers()));
+            this.issuers = all.toArray(X509Certificate[]::new);
+        }
+
+        @Override
+        public void checkClientTrusted(X509Certificate[] chain, String authType)
+                throws CertificateException {
+            primary.checkClientTrusted(chain, authType);
+        }
+
+        @Override
+        public void checkClientTrusted(X509Certificate[] chain, String authType, Socket socket)
+                throws CertificateException {
+            primary.checkClientTrusted(chain, authType, socket);
+        }
+
+        @Override
+        public void checkClientTrusted(X509Certificate[] chain, String authType, SSLEngine engine)
+                throws CertificateException {
+            primary.checkClientTrusted(chain, authType, engine);
+        }
+
+        @Override
+        public void checkServerTrusted(X509Certificate[] chain, String authType)
+                throws CertificateException {
+            try {
+                primary.checkServerTrusted(chain, authType);
+            } catch (CertificateException ignored) {
+                secondary.checkServerTrusted(chain, authType);
+            }
+        }
+
+        @Override
+        public void checkServerTrusted(X509Certificate[] chain, String authType, Socket socket)
+                throws CertificateException {
+            try {
+                primary.checkServerTrusted(chain, authType, socket);
+            } catch (CertificateException ignored) {
+                secondary.checkServerTrusted(chain, authType, socket);
+            }
+        }
+
+        @Override
+        public void checkServerTrusted(X509Certificate[] chain, String authType, SSLEngine engine)
+                throws CertificateException {
+            try {
+                primary.checkServerTrusted(chain, authType, engine);
+            } catch (CertificateException ignored) {
+                secondary.checkServerTrusted(chain, authType, engine);
+            }
+        }
+
+        @Override
+        public X509Certificate[] getAcceptedIssuers() {
+            return issuers.clone();
         }
     }
 

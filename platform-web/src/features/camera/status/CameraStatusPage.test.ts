@@ -143,8 +143,9 @@ describe('independent camera status page presentation', () => {
     mock.rows = [row]
     const html = await renderPage(),
       card = html.slice(html.indexOf('<article'), html.indexOf('</article>'))
-    expect(card).toContain('平台在线')
-    expect(card).not.toContain('采样收帧正常')
+    expect(card).toContain('平台上次报告在线')
+    expect(card).toContain('详情与检查')
+    expect(card).not.toContain('上次收到视频数据')
     expect(card).not.toContain('代表流可达')
     expect(card).not.toContain('connection-state')
   })
@@ -158,13 +159,31 @@ describe('independent camera status page presentation', () => {
     mock.rows = [row]
     row.profiles[0]!.control.freshness = 'CURRENT'
     const html = await renderPage()
-    expect(html).toContain('在线')
+    expect(html).toContain('上次连接正常')
     expect(html).toContain('检查通过 0')
     expect(html).toContain('配置已变更 1')
     expect(html).toContain('连接检查')
     expect(mock.query?.layer).toBe('CONTROL')
   })
-  it('keeps observation times and failure duration out of the overview card', async () => {
+  it('uses the time of the selected video check and never borrows a connection timestamp', async () => {
+    const row = channel()
+    expect(await renderMediaCard(row)).not.toContain('<time')
+    const profile = row.profiles[0]!
+    profile.media = {
+      ...profile.media,
+      freshness: 'CURRENT',
+      observation: {
+        ...profile.control.observation!,
+        observedAt: '2026-10-13T02:12:34Z',
+        reasonCode: 'MEDIA_RECEIVING',
+      },
+    }
+    const html = await renderMediaCard(row)
+    expect(html).toContain('上次收到视频数据')
+    expect(html).toContain('2026/10/13 10:12:34')
+    expect(html).not.toMatch(/连接正常|在线|09:00:00/)
+  })
+  it('shows the observation time without implying a continuous failure duration', async () => {
     const row = channel()
     const profile = row.profiles[0]!.media
     profile.observation = { ...row.profiles[0]!.control.observation!, value: 'FAILED' }
@@ -178,7 +197,7 @@ describe('independent camera status page presentation', () => {
     expect(html).not.toContain('异常首检')
     expect(html).not.toContain('2026/10/13 07:00:00')
     expect(html).not.toContain('2 小时 0 分钟')
-    expect(html).not.toContain('<time')
+    expect(html).toContain('datetime="2026-10-13T01:00:00Z"')
     expect(html).not.toContain('已离线')
     profile.configurationCurrent = false
     expect(await renderPage()).not.toContain('异常首检')
@@ -192,6 +211,8 @@ describe('independent camera status page presentation', () => {
     expect(html).toContain('配置已变更 1')
     expect(html).toContain('检查通过 0')
     expect(html).toContain('巡检任务')
+    expect(html).toContain('刷新列表')
+    expect(html).not.toContain('如需重新检查')
     expect(html).not.toContain('当前页有效结果')
     expect(html).not.toContain('定时检查 · 全量范围 · 启停管理')
     expect(html).not.toContain('<h2>相机状态</h2>')
@@ -225,7 +246,7 @@ describe('independent camera status page presentation', () => {
     ]
     mock.rows = [row]
     const html = await renderMediaCard(row)
-    expect(html).toContain('采样收帧异常')
+    expect(html).toContain('上次视频检查异常')
     expect(html).toContain('state-dot')
     expect(html).not.toContain('stream-row')
   })
@@ -297,15 +318,45 @@ describe('independent camera status page presentation', () => {
     expect(card).toContain('未确认')
     expect(card).not.toContain('检测待适配')
   })
-  it('labels a successful connection online while keeping video evidence separate', async () => {
+  it('dates the last connection check and keeps video evidence separate', async () => {
     const row = channel()
     row.profiles[0]!.control.freshness = 'CURRENT'
     mock.rows = [row]
     const html = await renderPage()
-    expect(html).toContain('在线')
-    expect(html).toContain('最近一次相机连接检查结果')
+    expect(html).toContain('上次连接正常')
+    expect(html).toContain('详情与检查')
+    expect(html).toContain('2026/10/13 09:00:00')
     expect(await renderMediaCard(row)).toContain('尚未检查')
     expect(html).not.toMatch(/>正常<|>离线</)
+  })
+  it('only offers inspection for the current enabled layer when a new check can start', async () => {
+    const row = channel()
+    const profile = row.profiles[0]!
+    profile.media.canCheck = false
+    expect(await renderMediaCard(row)).toContain('>详情<')
+    profile.media.canCheck = true
+    expect(await renderMediaCard(row)).toContain('详情与检查')
+    profile.media.latestCheck = {
+      layer: 'MEDIA',
+      probeKind: 'ZLM_RTP_FRAMES',
+      observation: null,
+      checkId: '21',
+      cameraId: row.channelId,
+      streamProfileId: profile.streamProfileId,
+      executionState: 'RUNNING',
+      requestedAt: '2026-10-13T01:00:00Z',
+      startedAt: '2026-10-13T01:00:00Z',
+      finishedAt: null,
+      deadlineAt: '2026-10-13T01:00:30Z',
+      reasonCode: null,
+      durationMs: null,
+      traceId: 'b'.repeat(32),
+      snapshotApplied: false,
+    }
+    expect(await renderMediaCard(row)).toContain('>详情<')
+    profile.media.latestCheck = null
+    row.lifecycle = 'DISABLED'
+    expect(await renderMediaCard(row)).toContain('>详情<')
   })
   it('does not turn an authentication failure into an offline or online claim', async () => {
     const row = channel()
@@ -340,8 +391,8 @@ describe('independent camera status page presentation', () => {
       traceId: 'a'.repeat(32),
     })
     const html = await renderPage()
-    expect(html).toContain('状态未读取，请重试刷新')
+    expect(html).toContain('刷新列表')
     expect(html).toContain('请缩小相机搜索范围')
-    expect(html).not.toContain('暂无符合条件的通道')
+    expect(html).not.toContain('暂无符合条件的相机')
   })
 })

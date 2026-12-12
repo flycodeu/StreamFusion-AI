@@ -43,7 +43,8 @@ printf '%s\n' "$1" >> "$RECORD/calls"
 case "$1 $2" in
   'image ls') if [[ ${3:-} == --no-trunc ]]; then cat "$RECORD/images"; else echo local-fixture-image; fi ;;
   'image inspect') [[ ${5:-} == fixture:local ]] || exit 1; head -1 "$RECORD/images" ;;
-  'port '*) cat "$RECORD/ports" ;;
+  'container ls') [[ ${*:3} == '--all --quiet --no-trunc --filter label=com.streamfusion.ops.service=1' ]]; cat "$RECORD/managed" ;;
+  'port '*) if [[ ${3:-} == 3306/tcp ]]; then cat "$RECORD/mysql-published"; else cat "$RECORD/ports"; fi ;;
   'ps '*) cat "$RECORD/containers" ;;
   'run '*|'logs '*|'exec '*) printf '%s\0' "$@" > "$RECORD/args"; if [[ ! ${OMIT_STDIN:-} ]]; then cat > "$RECORD/input"; fi ;;
   *) exit 74 ;;
@@ -59,6 +60,26 @@ esac
 }
 
 const fixturePythonManifest = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+
+func TestHostTerminalResolvesMySQLAliasByPublishedPort(t *testing.T) {
+	f := newTerminalFixture(t)
+	id := strings.Repeat("b", 64)
+	f.write(t, "managed", id+"\n")
+	f.write(t, "mysql-published", "10.0.0.9:3306\n[::1]:13306\n")
+	args := f.run(t, "exec", "mysql-3306", "mysql", "-uroot", "-p")
+	if !slices.Equal(args, []string{"exec", "-i", id, "mysql", "-uroot", "-p"}) {
+		t.Fatalf("alias did not resolve to the exact container: %q", args)
+	}
+	for _, fixture := range []struct{ alias, instances string }{
+		{"mysql-3307", id + "\n"},
+		{"mysql-3306", id + "\n" + strings.Repeat("c", 64) + "\n"},
+	} {
+		f.write(t, "managed", fixture.instances)
+		if _, err := f.call(t, nil, `exec bash "$RECORD/sf-docker" "$@"`, "exec", fixture.alias, "mysql"); err == nil {
+			t.Fatalf("accepted unresolvable alias %s", fixture.alias)
+		}
+	}
+}
 
 func TestHostTerminalFindsToolByManifestDigest(t *testing.T) {
 	f := newTerminalFixture(t)

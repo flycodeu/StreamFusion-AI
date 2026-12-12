@@ -103,6 +103,7 @@ export interface CatalogResponse {
   runtimeOnline: boolean
   models: CatalogModel[]
   scenarios: string[]
+  scenarioTracking?: Record<string, boolean>
   runningTasks: number | null
   maxTasks: number | null
   availableSlots: number | null
@@ -132,6 +133,7 @@ export interface LocalTaskItem {
   workerPid: number | null
   reasonCode: string | null
   message: string | null
+  traceId?: string | null
   scenario: string
   digest: string
   digestShort: string
@@ -172,6 +174,13 @@ export function resolutionPresetKey(r: ResolutionConfig | null | undefined): str
   return matched ? matched.key : 'CUSTOM'
 }
 
+export function recordingHint(evidence: EvidenceConfig): string {
+  const { preRecordSeconds: before, postRecordSeconds: after } = evidence
+  return before || after
+    ? `当前仅保存图片。历史录像设置（告警前 ${before} 秒、告警后 ${after} 秒）保留但不生效。`
+    : '当前仅保存图片，不录制视频。'
+}
+
 export function formatDurationHint(seconds: number | null | undefined): string {
   if (!seconds || seconds < 60) return ''
   const mins = Math.floor(seconds / 60)
@@ -198,7 +207,14 @@ export function localScenarioOptions(available: string[]): string[] {
 }
 
 export function scenarioNameOnly(code: string): string {
-  return SCENARIO_LABELS[code] ?? code
+  return Object.hasOwn(SCENARIO_LABELS, code) ? SCENARIO_LABELS[code] : code
+}
+
+export function taskScenarioNames(summary: string): string {
+  return (summary || '—').split(/[,、]/).map((item) => {
+    const code = item.trim().replace(/\s+\([\w.-]+\)$/, '')
+    return scenarioNameOnly(code)
+  }).join('、')
 }
 
 export function scenarioLabel(code: string): string {
@@ -219,6 +235,65 @@ export function defaultSchedule(mode: ScheduleConfig['mode'] = 'CONTINUOUS'): Sc
     times: [],
     shifts: [],
     shutdowns: [],
+  }
+}
+
+export function nextTimePoint(times: string[]): string | undefined {
+  if (times.length >= 48) return
+  const used = new Set(times.map((t) => t.slice(0, 5)))
+  const slots = ['09:00', '12:00', '15:00', '18:00', '21:00']
+  for (let hour = 0; hour < 24; hour++) {
+    const hh = String(hour).padStart(2, '0')
+    slots.push(hh + ':00', hh + ':30')
+  }
+  return slots.find((time) => !used.has(time))
+}
+
+function frameTimeLimit(s: ScheduleConfig): string {
+  const timeout = s.timeoutSeconds ?? 15
+  if (s.intervalSeconds != null || s.times.length < 2)
+    return `最长 ${Math.min(timeout, s.intervalSeconds ?? timeout)} 秒`
+  const starts = s.times
+    .map((t) => {
+      const [h, m, sec = 0] = t.split(':').map(Number)
+      return (h * 60 + m) * 60 + sec
+    })
+    .sort((a, b) => a - b)
+  const limits = starts.map((t, i) => Math.min(timeout, (starts[i + 1] ?? starts[0] + 86400) - t))
+  const min = Math.min(...limits)
+  if (min === 0) return '巡检时刻重复，请调整后再保存'
+  const max = Math.max(...limits)
+  const range = min === max ? `最长 ${max} 秒` : `各时刻观察上限为 ${min}～${max} 秒`
+  return range + '，最晚在下次巡检时刻结束'
+}
+
+export function observationSummary(s: ScheduleConfig): string {
+  if (s.observeFrames != null)
+    return `每个场景各完成 ${s.observeFrames} 帧有效分析，${frameTimeLimit(s)}`
+  return s.observeSeconds != null ? `观察 ${s.observeSeconds} 秒` : ''
+}
+
+export function observationConflict(s: ScheduleConfig): string {
+  if (s.intervalSeconds == null) return ''
+  if (s.observeFrames != null) {
+    return (s.timeoutSeconds ?? 0) > s.intervalSeconds
+      ? '本次巡检最晚在下次触发时结束。如需改用时长，请先缩短超时或延长检查间隔。'
+      : ''
+  }
+  const duration = s.observeSeconds ?? 0
+  if (s.mode === 'PATROL' && duration >= s.intervalSeconds) return '轮巡时长须短于检查间隔。'
+  return duration > s.intervalSeconds ? '单次巡检时长不能超过检查间隔。' : ''
+}
+
+export function setObservationMode(s: ScheduleConfig, mode: 'seconds' | 'frames'): void {
+  if (s.mode !== 'INTERVAL') return
+  if (mode === 'frames' && s.observeFrames == null) {
+    s.timeoutSeconds = s.observeSeconds ?? s.timeoutSeconds ?? 15
+    s.observeSeconds = null
+    s.observeFrames = 3
+  } else if (mode === 'seconds' && s.observeFrames != null && !observationConflict(s)) {
+    s.observeSeconds = s.timeoutSeconds ?? 15
+    s.observeFrames = null
   }
 }
 

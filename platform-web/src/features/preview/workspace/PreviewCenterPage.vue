@@ -2,7 +2,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElButton, ElEmpty, ElMessage } from 'element-plus'
+import { ElButton, ElDialog, ElEmpty, ElMessage } from 'element-plus'
 import type { PreviewChannel } from '../api/types'
 import RequestError from '../../../components/feedback/RequestError.vue'
 import { defaultPlaybackProfile } from '../model'
@@ -18,7 +18,7 @@ import {
 import PreviewSlotMenu from './PreviewSlotMenu.vue'
 import PreviewDiagnosticsDialog from './PreviewDiagnosticsDialog.vue'
 import { usePreviewSlots } from './usePreviewSlots'
-import { usePreviewCatalog } from '../catalog/usePreviewCatalog'
+import { catalogAccessDenied, usePreviewCatalog } from '../catalog/usePreviewCatalog'
 import { useSavedPreviewWorkspace } from './useSavedPreviewWorkspace'
 import { sessionState } from '../../../session/state'
 import { usePreviewContextMenu } from './model/usePreviewContextMenu'
@@ -78,6 +78,8 @@ const {
   childPages,
   loading,
   error,
+  listReady,
+  appendFailed,
   missingTrialChannel,
   search,
   searching,
@@ -175,6 +177,42 @@ const {
 
 const slotCount = computed(() => layoutCount(layout.value))
 const workspaceOccupied = computed(() => slots.some((slot) => slot.channel || slot.player))
+const catalogHint = computed(() => {
+  if (catalogOpen.value) return ''
+  if (loading.value) return listReady.value ? '正在更新…' : '正在加载…'
+  if (error.value) {
+    if (catalogAccessDenied(error.value)) return '无法查看，点此了解原因'
+    return listReady.value ? '更新失败，点此处理' : '加载失败，点此处理'
+  }
+  if (!listReady.value || devices.value.length) return ''
+  return searching.value ? '没有匹配，点此重新搜索' : '暂无可查看的相机'
+})
+const pendingLayout = ref<PreviewLayout | null>(null)
+const pendingAssignments = ref(new Set<number>())
+const nextEmptySlot = computed(() => {
+  if (!slots[activeSlot.value]?.channel && !pendingAssignments.value.has(activeSlot.value))
+    return activeSlot.value
+  return slots.findIndex(
+    (slot, index) =>
+      index < slotCount.value && !slot.channel && !pendingAssignments.value.has(index),
+  )
+})
+const targetNote = computed(() => {
+  if (openingView.value) return '正在打开收藏…'
+  const target = nextEmptySlot.value >= 0 ? nextEmptySlot.value : activeSlot.value
+  const name = slots[target]?.channel?.name
+  return name ? `新画面将替换第 ${target + 1} 格「${name}」` : `新画面将放入第 ${target + 1} 格`
+})
+const closingCount = computed(() =>
+  pendingLayout.value
+    ? slots
+        .slice(layoutCount(pendingLayout.value), slotCount.value)
+        .filter((slot) => slot.channel || slot.player).length
+    : 0,
+)
+const enlargeIndex = computed(() =>
+  slots[activeSlot.value]?.channel ? activeSlot.value : slots.findIndex((slot) => slot.channel),
+)
 const layoutDefinition = computed(() => getPreviewLayout(layout.value))
 const gridStyle = computed(() => ({
   '--layout-columns': layoutDefinition.value.columns,
@@ -188,7 +226,6 @@ const gridStyle = computed(() => ({
   '--layout-narrow-height': `${Math.max(440, layoutDefinition.value.rows * 84)}px`,
 }))
 
-const pendingAssignments = new Set<number>()
 let statsTimer: ReturnType<typeof globalThis.setInterval> | undefined
 
 function addChannel(channel: PreviewChannel) {
@@ -201,23 +238,31 @@ function addChannel(channel: PreviewChannel) {
     catalogOpen.value = false
     return
   }
-  const empty =
-    !slots[activeSlot.value]?.channel && !pendingAssignments.has(activeSlot.value)
-      ? activeSlot.value
-      : slots.findIndex(
-          (slot, index) =>
-            index < slotCount.value && !slot.channel && !pendingAssignments.has(index),
-        )
-  const index = empty >= 0 ? empty : activeSlot.value
+  const index = nextEmptySlot.value >= 0 ? nextEmptySlot.value : activeSlot.value
   activeSlot.value = index
-  pendingAssignments.add(index)
+  pendingAssignments.value.add(index)
   catalogOpen.value = false
   void assign(index, channel, deviceMode.value ? 'SUB' : 'MAIN').finally(() =>
-    pendingAssignments.delete(index),
+    pendingAssignments.value.delete(index),
   )
 }
 
+function requestLayout(value: PreviewLayout) {
+  if (openingView.value) return
+  pendingLayout.value = value
+  if (!closingCount.value) chooseLayout(value)
+}
+
+function enlargeOnly() {
+  const index = enlargeIndex.value
+  pendingLayout.value = null
+  if (index < 0) return
+  activeSlot.value = index
+  maximizedSlot.value = index
+}
+
 function chooseLayout(value: PreviewLayout, isCurrent = () => true): boolean {
+  pendingLayout.value = null
   closeContext()
   if (!isCurrent()) return false
   trim(value)
@@ -301,6 +346,8 @@ function menuProfile(profileId: string) {
 }
 
 watch([deviceMode, selectedDevice, selectedChannel, selectedProfile], () => {
+  pendingLayout.value = null
+  activeSlot.value = 0
   cancelSavedView()
   resetCatalog()
   muteAll()
@@ -318,6 +365,7 @@ watch(
     muteAll()
     closeContext(false)
     diagnosticFailure.value = null
+    pendingLayout.value = null
     void clearIdentity()
   },
   { flush: 'sync' },
@@ -356,6 +404,10 @@ onBeforeUnmount(() => {
       v-model:search="search"
       :open="catalogOpen"
       :loading="loading"
+      :list-ready="listReady"
+      :error="error"
+      :append-failed="appendFailed"
+      :target="targetNote"
       :devices="devices"
       :child-pages="childPages"
       :groups="groups"
@@ -376,16 +428,25 @@ onBeforeUnmount(() => {
           <h2>{{ deviceMode ? deviceTitle : '预览中心' }}</h2>
         </div>
       </header>
-      <RequestError :error="error" />
       <div
         v-if="
           deviceMode && !loading && (missingTrialChannel || !channels.length) && !workspaceOccupied
         "
         class="device-empty"
       >
+        <RequestError
+          v-if="error"
+          :error="error"
+          action="加载相机画面"
+          retry-label="重新加载"
+          @retry="load()"
+        />
         <ElEmpty
+          v-else
           :description="
-            missingTrialChannel ? '找不到要试播的通道，请返回相机列表确认' : '暂无可见通道'
+            missingTrialChannel
+              ? '找不到要查看的画面，请返回相机列表确认'
+              : '这台相机暂无可查看的画面'
           "
         />
       </div>
@@ -404,6 +465,13 @@ onBeforeUnmount(() => {
             :slot-data="slot"
             :index="index"
             :selected="activeSlot === index"
+            :guide="
+              !deviceMode &&
+              !openingView &&
+              !workspaceOccupied &&
+              activeSlot === index &&
+              devices.length > 0
+            "
             :maximized="maximizedSlot === index"
             :lead="Boolean(layoutDefinition.leadSpan) && index === 0"
             :dense="layoutDefinition.columns >= 5"
@@ -437,6 +505,8 @@ onBeforeUnmount(() => {
       <PreviewStageControls
         :device-mode="deviceMode"
         :catalog-open="catalogOpen"
+        :catalog-hint="catalogHint"
+        :catalog-failed="!!error"
         :show-stats="showStats"
         :opening-view="openingView"
         :layout="layout"
@@ -444,9 +514,31 @@ onBeforeUnmount(() => {
         @toggle-catalog="catalogOpen = !catalogOpen"
         @toggle-stats="showStats = !showStats"
         @open-view="openView"
-        @select-layout="(value) => !openingView && chooseLayout(value)"
+        @select-layout="requestLayout"
       />
     </main>
+    <ElDialog
+      v-if="pendingLayout"
+      :model-value="true"
+      title="切换画面布局"
+      width="min(460px, calc(100vw - 32px))"
+      align-center
+      append-to-body
+      @close="pendingLayout = null"
+    >
+      切换到{{ getPreviewLayout(pendingLayout).label }}将保留前
+      {{ layoutCount(pendingLayout) }} 格，关闭其余 {{ closingCount }} 路画面。
+      <p v-if="enlargeIndex >= 0">只想看大图？双击画面即可放大，其他画面会保留。</p>
+      <template #footer>
+        <ElButton @click="pendingLayout = null">取消</ElButton>
+        <ElButton v-if="enlargeIndex >= 0" @click="enlargeOnly"
+          >仅放大第 {{ enlargeIndex + 1 }} 格</ElButton
+        >
+        <ElButton type="primary" @click="pendingLayout && chooseLayout(pendingLayout)"
+          >切换布局</ElButton
+        >
+      </template>
+    </ElDialog>
     <PreviewSlotMenu
       v-if="context && contextSlot?.channel"
       :position="context"

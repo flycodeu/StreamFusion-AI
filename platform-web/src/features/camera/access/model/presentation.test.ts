@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import type { AccessAdapter } from '../api/types'
-import { accessJobLabel, accessMethodLabel, connectionLabel } from './presentation'
+import {
+  accessJobLabel,
+  accessJobMessage,
+  accessMethodLabel,
+  connectionLabel,
+  importItemMessage,
+} from './presentation'
 
 describe('adapter metadata and job context', () => {
   it('prefers server labels and displays new adapter types without a client release', () => {
@@ -29,5 +35,21 @@ describe('adapter metadata and job context', () => {
     expect(accessJobLabel({ kind: 'CATALOG', status: 'RUNNING' })).toBe('正在读取设备')
     expect(accessJobLabel({ kind: 'SCAN', status: 'RUNNING' })).toBe('正在搜索')
     expect(accessJobLabel({ kind: 'BULK_IMPORT', status: 'RUNNING' })).toBe('正在导入')
+  })
+  it('does not invent reasons or use backend hints for unknown jobs and import items', () => {
+    const diagnostic = {
+      reasonCode: 'UNKNOWN_VENDOR_ERROR',
+      actionHint: 'raw internal details',
+      occurredAt: null,
+      originTraceId: null,
+    }
+    expect(accessJobMessage({ kind: 'BULK_IMPORT', diagnostic })).toBe(
+      '导入未全部完成，请核对导入结果。',
+    )
+    expect(accessJobMessage({ kind: 'SCAN', diagnostic })).toBe(
+      '搜索未完成，请核对搜索范围后重试。',
+    )
+    expect(importItemMessage(diagnostic.reasonCode)).toBe('这台相机未导入，请联系管理员核对。')
+    expect(importItemMessage(null)).not.toContain('资料')
   })
 })

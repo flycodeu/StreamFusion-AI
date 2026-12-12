@@ -189,8 +189,14 @@ def test_media_and_probe_only_inject_rtsp_transport_for_rtsp_scheme(
         def close(self) -> None:
             pass
 
-    def _fake_open(_url: str, *, options: dict[str, str], **_k: object) -> _FakeContainer:
-        seen_options.append(dict(options))
+    def _fake_open(
+        _url: object,
+        *,
+        options: dict[str, str] | None = None,
+        container_options: dict[str, str] | None = None,
+        **_k: object,
+    ) -> _FakeContainer:
+        seen_options.append(dict(container_options or options or {}))
         return _FakeContainer()
 
     fake_av = types.ModuleType("av")

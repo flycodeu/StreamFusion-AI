@@ -15,6 +15,7 @@ import {
 import { createCameraDevice, type DeviceCreate } from '../../device/api/api'
 import { usePageScope } from '../../../../composables/usePageScope'
 import { ApiRequestError } from '../../../../lib/http/error'
+import { operatorErrorMessage } from '../../../../lib/http/feedback'
 import GroupSelect from '../../groups/GroupSelect.vue'
 import BrandSelect from '../../components/BrandSelect.vue'
 import DeviceMoveDialog from '../../device/components/DeviceMoveDialog.vue'
@@ -26,6 +27,7 @@ import {
 } from '../../device/manual'
 import ConnectionForm from './ConnectionForm.vue'
 import type { AccessJob, AccessOptions } from '../api/types'
+import { accessJobMessage } from '../model/presentation'
 import type { ConnectionDraft } from '../model/form'
 
 const props = defineProps<{
@@ -99,8 +101,9 @@ const deviceType = ref<NonNullable<DeviceCreate['deviceType']>>('UNKNOWN')
 const fieldCause = ref<unknown>(null)
 const notice = computed(() => {
   const cause = saveError.value || props.error
-  if (issue.value || !cause || fieldCause.value === cause) return ''
-  return cause instanceof Error ? cause.message : '操作未完成，请重试。'
+  if (issue.value || !cause || fieldCause.value === cause || frozen.value || props.readPending)
+    return ''
+  return operatorErrorMessage(cause, saveError.value ? '保存设备资料' : '读取设备信息')
 })
 const hasAlerts = computed(
   () =>
@@ -108,6 +111,8 @@ const hasAlerts = computed(
     !!notice.value ||
     (!!props.failedJob &&
       !props.error &&
+      !saveError.value &&
+      !issue.value &&
       props.failedJob.diagnostic?.reasonCode !== 'AUTHENTICATION_FAILED') ||
     frozen.value ||
     props.readPending ||
@@ -180,7 +185,7 @@ async function save(next = false) {
     const problem = host.trim() ? deviceConnectionIssue(connection.value) : null
     if (problem) return showIssue(problem)
     if (!props.storageReady) {
-      saveError.value = formError('部署密钥尚未配置，请联系系统管理员。')
+      saveError.value = formError('暂时无法保存设备资料，请联系管理员。')
       return
     }
     continueAfterSave.value = next
@@ -254,13 +259,13 @@ onBeforeUnmount(() => {
       <div class="device-form-stage">
         <div v-if="hasAlerts" class="device-alerts">
           <p v-if="!deviceId && notice" class="form-notice" role="alert">{{ notice }}</p>
-          <template v-if="failedJob && !deviceId && !props.error">
+          <template v-if="failedJob && !deviceId && !props.error && !saveError && !issue">
             <p
               v-if="failedJob.diagnostic?.reasonCode !== 'AUTHENTICATION_FAILED'"
               class="form-notice"
               role="alert"
             >
-              {{ failedJob.diagnostic?.actionHint || '未能读取设备，可重试或保存设备。' }}
+              {{ accessJobMessage(failedJob) }}
             </p>
           </template>
           <ElAlert
@@ -271,11 +276,13 @@ onBeforeUnmount(() => {
           />
           <template v-else>
             <ElAlert
-              v-if="frozen || readPending"
+              v-if="(frozen || readPending) && !saving && !reading"
               type="warning"
               :closable="false"
               :title="
-                frozen ? '保存结果未确认，请重试原保存。' : '读取结果未确认，请重试原读取请求。'
+                frozen
+                  ? '暂时无法确认资料是否保存，请继续上次保存。'
+                  : '暂时没收到设备信息，请继续上次读取。'
               "
             />
             <ElAlert
@@ -284,7 +291,7 @@ onBeforeUnmount(() => {
               :closable="false"
               :title="
                 storageReady
-                  ? '暂时无法读取设备，可以保存设备。'
+                  ? '暂时无法读取设备，可以直接保存资料。'
                   : '相机接入配置未就绪，请联系管理员。'
               "
             />
@@ -327,6 +334,9 @@ onBeforeUnmount(() => {
               /></ElFormItem>
             </template>
           </ConnectionForm>
+          <p v-if="!editing && !connection.reuse && !frozen && !readPending" class="save-hint">
+            连接后可选择要添加的通道。直接保存资料不会检查画面。
+          </p>
         </template>
       </div>
       <template
@@ -356,7 +366,7 @@ onBeforeUnmount(() => {
             :disabled="reading || readPending"
             :loading="saving"
             @click="save(continueMode)"
-            >{{ frozen ? '重试原保存' : '保存设备' }}</ElButton
+            >{{ frozen ? '继续上次保存' : '直接保存资料' }}</ElButton
           >
           <ElButton
             v-if="!options?.ready"
@@ -371,7 +381,7 @@ onBeforeUnmount(() => {
             :loading="reading"
             :disabled="locked || loading || !options.methods.includes(connection.method)"
             @click="readDevice"
-            >{{ readPending ? '重试原读取请求' : '读取设备信息' }}</ElButton
+            >{{ readPending ? '继续上次读取' : '连接并读取信息' }}</ElButton
           >
         </template>
       </template>
@@ -388,6 +398,13 @@ onBeforeUnmount(() => {
 .device-form-stage {
   width: 100%;
   margin: auto 0;
+}
+.save-hint {
+  margin: 6px auto 0;
+  max-width: 640px;
+  color: var(--sf-text-secondary);
+  font-size: var(--sf-fs-sub);
+  text-align: center;
 }
 .device-alerts {
   width: 100%;

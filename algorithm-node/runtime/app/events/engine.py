@@ -20,6 +20,7 @@ class EvidencePolicy:
     save_annotated_image: bool = False
     pre_record_seconds: int = 0
     post_record_seconds: int = 0
+    recording_authorized: bool = False
 
 
 @dataclass(frozen=True)

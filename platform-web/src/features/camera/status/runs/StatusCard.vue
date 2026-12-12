@@ -4,10 +4,12 @@ import { ElButton, ElIcon } from 'element-plus'
 import { VideoCamera } from '@element-plus/icons-vue'
 import type { StatusChannel, StatusLayer, StatusProfile } from '../api/types'
 import { addressLabel, addressText } from '../../device/address'
+import { formatDateTime } from '../../../../utils/dateTime'
 import {
   connectionLabels,
   mediaLabels,
   representativeConnection,
+  representativeLayer,
   representativeProfile,
   upstreamLabels,
 } from '../model/health'
@@ -19,23 +21,25 @@ const emit = defineEmits<{ details: [channel: StatusChannel, profile: StatusProf
 const profile = computed(() => representativeProfile(props.channel))
 const displayName = computed(() => props.channel.deviceName || props.channel.name)
 const state = computed(() => representativeConnection(props.channel, props.layer))
-const platform = computed(
-  () =>
-    !!profile.value?.upstream &&
-    profile.value.upstream.blockingReasonCode !== 'STATUS_LAYER_NOT_APPLICABLE',
+const fact = computed(() => representativeLayer(props.channel, props.layer))
+const canCheck = computed(
+  () => props.channel.lifecycle === 'ENABLED' && fact.value?.canCheck && state.value !== 'checking',
+)
+const platform = computed(() => fact.value?.layer === 'UPSTREAM')
+const checkedAt = computed(() =>
+  props.channel.lifecycle === 'ENABLED' ? fact.value?.observation?.observedAt : null,
 )
 const labels = computed(() =>
   platform.value ? upstreamLabels : props.layer === 'CONTROL' ? connectionLabels : mediaLabels,
 )
-const statusLabel = computed(() =>
-  props.channel.lifecycle === 'DISABLED'
-    ? '已停用'
-    : props.channel.lifecycle === 'PENDING_ASSIGNMENT'
-      ? '待归档'
-      : !profile.value
-        ? '无可用码流'
-        : labels.value[state.value],
-)
+const statusLabel = computed(() => {
+  if (props.channel.lifecycle === 'DISABLED') return '已停用'
+  if (props.channel.lifecycle === 'PENDING_ASSIGNMENT') return '待归档'
+  if (!profile.value) return '无可用码流'
+  if (state.value === 'unknown' && fact.value?.observation?.value === 'UNSUPPORTED')
+    return '暂不支持此项检查'
+  return labels.value[state.value]
+})
 </script>
 
 <template>
@@ -56,14 +60,15 @@ const statusLabel = computed(() =>
     </header>
     <footer class="camera-card-footer">
       <div class="video-state">
-        <span>{{ platform ? '平台状态' : layer === 'CONTROL' ? '相机连接' : '视频收帧' }}</span
-        ><strong :title="layer === 'CONTROL' && !platform ? '最近一次相机连接检查结果' : undefined"
-          ><i class="state-dot" aria-hidden="true" />{{ statusLabel }}</strong
-        >
+        <strong><i class="state-dot" aria-hidden="true" />{{ statusLabel }}</strong>
+        <span v-if="checkedAt">
+          {{ platform ? '上次查询' : '上次检查' }}
+          <time :datetime="checkedAt">{{ formatDateTime(checkedAt) }}</time>
+        </span>
       </div>
-      <ElButton v-if="profile" link type="primary" @click="emit('details', channel, profile)"
-        >详情</ElButton
-      >
+      <ElButton v-if="profile" link type="primary" @click="emit('details', channel, profile)">{{
+        canCheck ? '详情与检查' : '详情'
+      }}</ElButton>
     </footer>
   </article>
 </template>
@@ -84,16 +89,20 @@ const statusLabel = computed(() =>
     transform 0.16s ease;
 }
 .camera-card.state-accessible {
+  --state-color: var(--sf-success);
   --state-soft-bg: var(--sf-success-soft);
 }
 .camera-card.state-failed {
+  --state-color: var(--sf-danger);
   --state-soft-bg: var(--sf-danger-soft);
   border-color: var(--sf-danger-border);
 }
 .camera-card.state-checking {
+  --state-color: var(--sf-primary);
   --state-soft-bg: var(--sf-primary-soft);
 }
 .camera-card.state-stale {
+  --state-color: var(--sf-warning);
   --state-soft-bg: var(--sf-warning-soft);
 }
 .camera-card:hover {
@@ -156,12 +165,14 @@ const statusLabel = computed(() =>
 }
 .video-state {
   display: inline-flex;
-  align-items: center;
-  gap: 8px;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
   min-width: 0;
 }
 .video-state span {
-  color: #64748b;
+  color: var(--sf-text-secondary);
+  font-variant-numeric: tabular-nums;
   font-size: 12px;
 }
 .video-state strong {
@@ -171,7 +182,7 @@ const statusLabel = computed(() =>
   padding: 2px 8px;
   border-radius: 999px;
   background: var(--state-soft-bg);
-  color: var(--state-color);
+  color: var(--state-color, var(--sf-text-regular));
   font-size: 12px;
   font-weight: 600;
   line-height: 18px;

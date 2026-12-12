@@ -112,6 +112,13 @@ async function inspect(target: StatusLayer) {
   layer.value = target
   await submit()
 }
+function checkButtonLabel(target: StatusLayer) {
+  if (pendingHere.value && pending.value?.uncertain && pending.value.input.layer === target)
+    return '继续上次检查'
+  if (target === 'UPSTREAM') return '查询平台状态'
+  const again = selectedProfile.value?.[layerKey(target)]?.observation
+  return (again ? '重新检查' : '检查') + (target === 'MEDIA' ? '视频' : '连接')
+}
 const targetError = computed(() =>
   pendingHere.value ? (pending.value?.error ?? error.value) : error.value,
 )
@@ -162,7 +169,7 @@ const connection = computed(() => {
           :aria-pressed="layer === target"
           @click="layer = target"
         >
-          {{ target === 'UPSTREAM' ? '平台状态' : target === 'MEDIA' ? '视频收帧' : '连接检查' }}
+          {{ target === 'UPSTREAM' ? '平台状态' : target === 'MEDIA' ? '视频检查' : '连接检查' }}
         </button>
       </div>
       <div class="status-actions">
@@ -189,15 +196,7 @@ const connection = computed(() => {
             :disabled="!canCheck(target)"
             @click="inspect(target)"
           >
-            {{
-              pending?.uncertain && pending.input.layer === target
-                ? '重试原检查'
-                : target === 'UPSTREAM'
-                  ? '查询平台状态'
-                  : target === 'MEDIA'
-                    ? '检查视频'
-                    : '检查连接'
-            }}
+            {{ checkButtonLabel(target) }}
           </ElButton>
         </div>
         <ElButton
@@ -207,18 +206,18 @@ const connection = computed(() => {
           :loading="reading"
           :disabled="!active || reading"
           @click="refresh"
-          >刷新</ElButton
+          >刷新结果</ElButton
         >
       </div>
     </div>
     <p v-if="pending?.uncertain" class="status-note" role="status">
       {{
         pendingHere
-          ? '响应未确认，重试将使用原检查请求。'
-          : `通道 ${pending.cameraId} 的码流 ${pending.input.streamProfileId} 有未确认请求，请返回原目标重试。`
+          ? '尚未确认检查是否开始，请点击“继续上次检查”。'
+          : '上次检查尚未确认，请切回原来的通道、码流和检查类型再继续。'
       }}
     </p>
-    <p v-else-if="selected && !selected.canCheck" class="status-note">
+    <p v-else-if="selected?.observation && !selected.canCheck" class="status-note">
       {{ reasonLabel(selected.blockingReasonCode) || '当前不能执行手动检查' }}
     </p>
     <template v-if="profileId">
@@ -247,6 +246,18 @@ const connection = computed(() => {
                 <code>{{ check.reasonCode }}</code>
               </dd>
             </div>
+            <div
+              v-if="
+                selected?.observation?.reasonCode &&
+                selected.observation.reasonCode !== check.reasonCode
+              "
+              class="check-field-wide"
+            >
+              <dt>结果代码</dt>
+              <dd>
+                <code>{{ selected.observation.reasonCode }}</code>
+              </dd>
+            </div>
             <div class="check-field-wide">
               <dt>请求标识</dt>
               <dd>
@@ -257,8 +268,10 @@ const connection = computed(() => {
         </details>
       </div>
     </template>
-    <p v-if="readPaused" class="status-note" role="status">已暂停读取，请点击“刷新”查询进度。</p>
-    <RequestError :error="targetError" />
+    <p v-if="readPaused && !targetError" class="status-note" role="status">
+      已暂停更新，请点击“刷新结果”查询进度。
+    </p>
+    <RequestError v-if="!pending?.uncertain" :error="targetError" action="获取检查结果" />
     <div v-if="profileId" class="status-footer">
       <ElButton
         size="small"

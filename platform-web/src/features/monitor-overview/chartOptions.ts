@@ -158,8 +158,8 @@ export function buildObservationDonutOption(
   const chrome = chartChrome(palette)
   const obs = data.observation
   const items = [
-    { name: '在线', value: obs.accessible, itemStyle: { color: palette.success } },
-    { name: '离线', value: obs.failed, itemStyle: { color: palette.danger } },
+    { name: '可访问', value: obs.accessible, itemStyle: { color: palette.success } },
+    { name: '未通过', value: obs.failed, itemStyle: { color: palette.danger } },
     { name: '未巡检', value: obs.neverChecked, itemStyle: { color: palette.textMuted } },
     { name: '不支持', value: obs.unsupported, itemStyle: { color: palette.warning } },
   ].filter((item) => item.value > 0)

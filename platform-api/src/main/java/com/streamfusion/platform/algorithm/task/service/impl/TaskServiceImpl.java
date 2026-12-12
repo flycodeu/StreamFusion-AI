@@ -481,7 +481,9 @@ public class TaskServiceImpl implements TaskService {
             throw BusinessException.error(ErrorCode.CONFLICT);
         nodes.revoke(row.getId());
         String actual =
-                assignmentMapper.pendingRevocations(row.getId()) > 0 ? "STOPPING" : "STOPPED";
+                assignmentMapper.pendingRevocations(row.getId(), PlatformTime.nowMicros(clock)) > 0
+                        ? "STOPPING"
+                        : "STOPPED";
         taskMapper.markStopped(deleting ? "DELETED" : "STOPPED", actual, row.getId());
         if (deleting) {
             taskMapper.deleteReferences(row.getId(), 0);

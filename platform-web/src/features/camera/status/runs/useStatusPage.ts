@@ -18,6 +18,7 @@ import { sessionState } from '../../../../session/state'
 
 export function useStatusPage(query: Ref<StatusSearch>, active: Ref<boolean>) {
   const result = shallowRef<StatusPage | null>(null)
+  const resultQuery = shallowRef<StatusSearch | null>(null)
   const total = ref(0)
   const loading = ref(false),
     paused = ref(false),
@@ -78,11 +79,17 @@ export function useStatusPage(query: Ref<StatusSearch>, active: Ref<boolean>) {
       const response = await getStatusPage({ ...query.value }, controller.signal)
       if (!current(generation)) return
       result.value = response
+      resultQuery.value = query.value
       total.value = response.total
       failures = 0
       error.value = null
     } catch (cause) {
       if (current(generation)) {
+        // A failed filter or layer change must not present the previous page as a new match.
+        if (resultQuery.value !== query.value) {
+          result.value = null
+          total.value = 0
+        }
         error.value = cause
         ++failures
       }
@@ -158,6 +165,7 @@ export function useStatusPage(query: Ref<StatusSearch>, active: Ref<boolean>) {
   )
   return {
     rows,
+    changingQuery: computed(() => !!result.value && resultQuery.value !== query.value),
     result: displayedResult,
     summary,
     coverage,

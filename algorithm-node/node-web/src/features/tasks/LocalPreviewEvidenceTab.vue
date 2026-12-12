@@ -6,10 +6,10 @@ import {
   ElRadioGroup,
   ElSelect,
   ElSwitch,
-  ElTag,
 } from 'element-plus'
 import {
   previewResolutionPresets,
+  recordingHint,
   resolutionPresets,
   type LocalTaskConfig,
 } from './localTypes'
@@ -126,36 +126,7 @@ const emit = defineEmits<{
           <ElSwitch v-model="config.evidence.saveRawImage" />
         </div>
       </div>
-      <div class="runtime-pair">
-        <div class="form-cell">
-          <label class="form-cell__label">
-            告警前录像（秒）
-            <ElTag size="small" type="info" effect="plain">占位</ElTag>
-          </label>
-          <ElInputNumber
-            v-model="config.evidence.preRecordSeconds"
-            :min="0"
-            :max="300"
-            :step="5"
-            :precision="0"
-            controls-position="right"
-          />
-        </div>
-        <div class="form-cell">
-          <label class="form-cell__label">
-            告警后录像（秒）
-            <ElTag size="small" type="info" effect="plain">占位</ElTag>
-          </label>
-          <ElInputNumber
-            v-model="config.evidence.postRecordSeconds"
-            :min="0"
-            :max="300"
-            :step="5"
-            :precision="0"
-            controls-position="right"
-          />
-        </div>
-      </div>
+      <small>{{ recordingHint(config.evidence) }}</small>
     </section>
   </div>
 </template>

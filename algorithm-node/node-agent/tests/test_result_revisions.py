@@ -3,13 +3,14 @@
 import json
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 
 import pytest
 
 from app.archive.uploader import process_pending_images
 from app.config.settings import Settings
 from app.event_records.models import NodeEventImage, NodeEventRecord
-from app.event_records.repository import ingest_runtime_delivery
+from app.event_records.repository import EventHandoverError, ingest_runtime_delivery
 from app.platform.reporting.sender import process_pending_reports
 from app.platform.task_sync.models import Assignment
 from app.platform.transport.client import PlatformClient
@@ -161,11 +162,26 @@ def test_lost_open_ack_late_image_and_restart_keep_the_same_event_and_destinatio
 
 
 @pytest.mark.django_db
+def test_invalid_recognition_leaves_staging_and_event_store_untouched(tmp_path: Path) -> None:
+    delivery = _delivery(runtime_staging=tmp_path / "rt")
+    delivery["resultKind"] = "RECOGNITION"
+    delivery["output"] = {"schemaVersion": 1, "data": {"marks": list(range(65))}}
+    with pytest.raises(EventHandoverError, match="invalid structured output"):
+        ingest_runtime_delivery(
+            delivery,
+            agent_staging_dir=tmp_path / "agent",
+            allowed_runtime_staging_dirs=[tmp_path / "rt"],
+            bucket="fixture-results",
+        )
+    assert not NodeEventRecord.objects.filter(event_id=delivery["eventId"]).exists()
+    assert not (tmp_path / "agent").exists()
+    assert all(Path(image["path"]).is_file() for image in delivery["images"])
+
+
+@pytest.mark.django_db
 def test_corrupt_staged_picture_preserves_event_with_missing_image(tmp_path):
     delivery = _delivery(runtime_staging=tmp_path / "rt", save_raw=False)
     image = next(i for i in delivery["images"] if i["kind"] == "ANNOTATED_IMAGE")
-    from pathlib import Path
-
     Path(image["path"]).write_bytes(b"broken")
     delivery["reservedImages"] = {"ANNOTATED_IMAGE": image["imageId"]}
     event = ingest_runtime_delivery(

@@ -102,7 +102,9 @@ async function load(targetPage = page.value): Promise<void> {
     page.value = targetPage
   } catch (err) {
     if (seq !== loadSeq) return
-    error.value = errorText(err, '读取任务记录失败')
+    error.value = data.value
+      ? '更新失败，正在显示上次读取的记录。'
+      : errorText(err, '暂时无法读取任务记录，请刷新重试。')
   } finally {
     if (seq === loadSeq) loading.value = false
   }
@@ -135,7 +137,7 @@ onMounted(() => void load(1))
     <div class="sf-toolbar-card">
       <div class="sf-toolbar-group">
         <span class="sf-section-title">平台下发任务记录</span>
-        <span v-if="data" class="sf-count-pill">第 {{ page }} 页 · {{ data.items.length }} 条</span>
+        <span v-if="data" class="sf-count-pill">本页 {{ data.items.length }} 条</span>
       </div>
       <div class="sf-toolbar-group">
         <ElButton size="small" :icon="Refresh" :loading="loading" @click="load()">刷新</ElButton>
@@ -144,13 +146,13 @@ onMounted(() => void load(1))
 
     <ElAlert v-if="error" :title="error" type="error" show-icon :closable="false" />
 
-    <section class="sf-card">
+    <section v-if="data || !error" class="sf-card">
       <ElTable v-loading="loading" :data="data?.items ?? []" border style="width: 100%">
         <template #empty>
           <ElEmpty :image-size="64" description="暂无平台任务下发记录" />
         </template>
 
-        <ElTableColumn label="设备 / 任务" min-width="220">
+        <ElTableColumn label="设备 / 任务" min-width="184">
           <template #default="{ row }">
             <div class="history-primary-cell">
               <div class="history-primary-cell__top">
@@ -177,7 +179,7 @@ onMounted(() => void load(1))
           </template>
         </ElTableColumn>
 
-        <ElTableColumn label="检测场景" min-width="150">
+        <ElTableColumn label="检测场景" min-width="118">
           <template #default="{ row }">
             <div v-if="(row as HistoryRow).scenarioNames?.length" class="history-scenarios">
               <ElTag
@@ -215,23 +217,16 @@ onMounted(() => void load(1))
           </template>
         </ElTableColumn>
 
-        <ElTableColumn prop="receivedAt" label="接收时间" width="166" />
-
-        <ElTableColumn label="停止时间" width="166">
+        <ElTableColumn label="接收时间" min-width="178">
           <template #default="{ row }">
-            {{ (row as HistoryRow).stoppedAt || '—' }}
-          </template>
-        </ElTableColumn>
-
-        <ElTableColumn label="来源平台" min-width="160" show-overflow-tooltip>
-          <template #default="{ row }">
-            <span class="sf-mono">{{ (row as HistoryRow).originAddress }}</span>
+            <div>{{ row.receivedAt }}</div>
+            <span v-if="row.stoppedAt" class="history-sub">停止于 {{ row.stoppedAt }}</span>
           </template>
         </ElTableColumn>
 
         <ElTableColumn label="操作" width="98" fixed="right" align="center">
           <template #default="{ row }">
-            <ElButton link type="primary" @click="openSpec(row as HistoryRow)">查看 Spec</ElButton>
+            <ElButton link type="primary" @click="openSpec(row as HistoryRow)">任务配置</ElButton>
           </template>
         </ElTableColumn>
       </ElTable>
@@ -249,7 +244,7 @@ onMounted(() => void load(1))
 
     <ElDrawer
       :model-value="Boolean(specRow)"
-      :title="`历史任务快照 · ${specRow ? primaryDeviceLabel(specRow) : ''}`"
+      :title="`任务配置 · ${specRow ? primaryDeviceLabel(specRow) : ''}`"
       size="min(720px, 94vw)"
       destroy-on-close
       @close="specRow = null"
@@ -279,22 +274,28 @@ onMounted(() => void load(1))
               {{ formatResolution(specRow.inferenceResolution) || '原始尺寸' }}
             </span>
           </ElDescriptionsItem>
-          <ElDescriptionsItem label="任务 ID">
-            <span class="sf-mono">{{ specRow.taskId }}</span>
-          </ElDescriptionsItem>
-          <ElDescriptionsItem label="分配 ID">
-            <span class="sf-mono">{{ specRow.assignmentId }}</span>
-          </ElDescriptionsItem>
-          <ElDescriptionsItem label="版本 / 纪元">
-            <span class="sf-mono">v{{ specRow.version }} / e{{ specRow.epoch }}</span>
-          </ElDescriptionsItem>
           <ElDescriptionsItem label="来源平台">
             <span class="sf-mono">{{ specRow.originAddress }}</span>
           </ElDescriptionsItem>
         </ElDescriptions>
 
+        <details v-if="specRow">
+          <summary>排查信息</summary>
+          <ElDescriptions :column="2" border size="small">
+            <ElDescriptionsItem label="任务 ID">
+              <span class="sf-mono">{{ specRow.taskId }}</span>
+            </ElDescriptionsItem>
+            <ElDescriptionsItem label="分配 ID">
+              <span class="sf-mono">{{ specRow.assignmentId }}</span>
+            </ElDescriptionsItem>
+            <ElDescriptionsItem label="版本 / 纪元">
+              <span class="sf-mono">v{{ specRow.version }} / e{{ specRow.epoch }}</span>
+            </ElDescriptionsItem>
+          </ElDescriptions>
+        </details>
         <ElAlert v-if="specError" :title="specError" type="error" show-icon :closable="false" />
-        <template v-else-if="specContent">
+        <details v-else-if="specContent">
+          <summary>原始配置</summary>
           <div class="spec-actions">
             <span class="sf-mono">摘要 {{ specRow?.digestShort }}</span>
             <ElButton
@@ -302,11 +303,11 @@ onMounted(() => void load(1))
               :icon="CopyDocument"
               @click="copyValue(specContent, '已复制快照内容')"
             >
-              复制 Spec
+              复制配置
             </ElButton>
           </div>
           <pre class="sf-code-pre">{{ specContent }}</pre>
-        </template>
+        </details>
       </div>
     </ElDrawer>
   </div>
@@ -366,6 +367,10 @@ onMounted(() => void load(1))
   color: var(--sf-text-secondary);
 }
 
+summary {
+  cursor: pointer;
+  color: var(--sf-primary);
+}
 .spec-actions {
   display: flex;
   align-items: center;

@@ -3,12 +3,14 @@ import { computed } from "vue";
 import type { Host } from "../../hosts/hosts";
 import { shellArgument } from "../../service-installation/materials/officialInstallation";
 import type { SoftwareInstance } from "../software";
-import { softwareConnectionCommands, softwareDockerCommands } from "./softwareConnectionCommands";
+import { mysqlShortCommand, mysqlSSHSettings, softwareConnectionCommands, softwareDockerCommands } from "./softwareConnectionCommands";
 import TerminalCommandEntry from "../../hosts/TerminalCommandEntry.vue";
 
 const props = defineProps<{ detail: SoftwareInstance; host?: Host }>();
 const commands = computed(() => softwareConnectionCommands(props.detail));
 const dockerCommands = computed(() => softwareDockerCommands(props.detail));
+const mysqlCommand = computed(() => mysqlShortCommand(props.detail));
+const ssh = computed(() => mysqlSSHSettings(props.detail, props.host));
 const mysql = computed(() => {
   const { softwareType, managementMode, installation } = props.detail;
   if (softwareType === "MYSQL" && managementMode === "MANAGED" && installation?.definition?.key === "mysql" &&
@@ -23,6 +25,16 @@ const configDir = computed(() => {
 <template>
   <section v-if="commands.length || dockerCommands.length" class="terminal-commands" aria-label="终端命令">
     <header><h3>终端命令</h3><span>在 {{ detail.hostName || host?.name || "软件所在主机" }} 的终端执行</span></header>
+    <details v-if="ssh" class="command-help">
+      <summary>Navicat 通过 SSH 连接 MySQL</summary>
+      <div class="help-content">
+        <dl class="mysql-account">
+          <dt>SSH</dt><dd><code>{{ ssh.sshAddress }}</code> · 端口 {{ ssh.sshPort }} · 账号 <code>{{ ssh.sshUser }}</code></dd>
+          <dt>常规</dt><dd><code>{{ ssh.database.host }}</code> · 端口 {{ ssh.database.port }} · MySQL 业务账号</dd>
+        </dl>
+        <p v-if="mysql">使用该业务账号的数据库密码。出现 1130 时，在「数据库管理」创建允许对应来源的业务账号，并授予所需数据库权限。允许来源以 MySQL 报错中的地址为准。</p>
+      </div>
+    </details>
     <details v-if="mysql" class="command-help">
       <summary>MySQL 账号、初始密码与建库权限</summary>
       <div class="help-content">
@@ -46,11 +58,12 @@ const configDir = computed(() => {
         </details>
       </div>
     </details>
+    <TerminalCommandEntry v-if="mysqlCommand" v-bind="mysqlCommand" />
     <TerminalCommandEntry v-for="entry in commands" :key="entry.label" v-bind="entry" />
     <details v-if="dockerCommands.length" class="docker-commands" :open="!commands.length">
       <summary>Docker 维护</summary>
       <div class="docker-command-list">
-        <p>使用有 Docker 权限的主机账号执行。如通过 sudo 访问 Docker，请在命令前加 sudo。</p>
+        <p>使用允许执行 sudo 的主机账号。</p>
         <TerminalCommandEntry v-for="entry in dockerCommands" :key="entry.label" v-bind="entry" />
       </div>
     </details>

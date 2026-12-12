@@ -7,7 +7,7 @@ import logging
 import subprocess
 from collections import deque
 from collections.abc import Callable
-from datetime import datetime
+from datetime import UTC, datetime
 from time import monotonic
 from typing import Any, Literal
 from uuid import uuid4
@@ -18,7 +18,6 @@ from app.core.enums import (
     NON_TERMINAL_RUN_STATES,
     TERMINAL_RUN_STATES,
     FenceScope,
-    PreviewMode,
     ReasonCode,
     RunPhase,
     RunState,
@@ -27,6 +26,7 @@ from app.core.enums import (
 from app.core.errors import CapacityError, ConflictError
 from app.core.time_utils import utc_now_iso
 from app.diagnostics.logging import redact
+from app.worker.admission import ModelAdmission
 from app.worker.event_codec import (
     apply_worker_event,
     classify_worker_exit,
@@ -43,7 +43,6 @@ from app.worker.lease_manager import (
     release_preview_for_entry,
     schedule_lease_expiry,
 )
-from app.worker.preview_leases import parse_preview_config
 from app.worker.process_io import (
     ManagedRun,
     cleanup_run_resources,
@@ -61,6 +60,7 @@ from app.worker.protocol import (
     RunStatus,
     StartRunRequest,
 )
+from app.worker.shared_process import SharedWorker, scoped_command
 
 LOG = logging.getLogger("streamfusion.worker.supervisor")
 
@@ -100,6 +100,10 @@ class WorkerSupervisor:
         backoff_base_seconds: float = 1.0,
     ) -> None:
         self._settings = settings
+        self.admission = ModelAdmission(settings)
+        self._shared = (
+            SharedWorker(settings, self._apply_worker_event) if command_factory is None else None
+        )
         self._command_factory = command_factory or default_command_factory
         self._backoff_base = max(0.05, backoff_base_seconds)
         self._runs: dict[str, _ManagedRun] = {}
@@ -144,6 +148,17 @@ class WorkerSupervisor:
                 if entry.actual_state in NON_TERMINAL_STATES
             ]
         await asyncio.gather(*(self.stop_run(run_id) for run_id in run_ids), return_exceptions=True)
+        if self._shared:
+            await self._shared.shutdown()
+            draining = [
+                entry.runner_task
+                for entry in self._runs.values()
+                if entry.runner_task is not None and not entry.runner_task.done()
+            ]
+            if draining:
+                _, pending = await asyncio.wait(draining, timeout=3)
+                if pending:
+                    LOG.warning("Timed out draining %s worker runs on shutdown", len(pending))
 
     def active_run_count(self) -> int:
         return sum(1 for entry in self._runs.values() if entry.actual_state in ACTIVE_STATES)
@@ -163,6 +178,9 @@ class WorkerSupervisor:
 
     async def start_run(self, request: StartRunRequest) -> tuple[RunStatus, bool]:
         run_id = str(request.runId)
+        # A fence arriving during model resolution must cover this in-progress start too.
+        self._seen_instances.add(request.agentInstanceId)
+        resolved = await self.admission.resolve(request) if run_id not in self._runs else {}
         async with self._lock:
             if self._closing:
                 raise SupervisorCapacityError("runtime supervisor is shutting down")
@@ -195,7 +213,6 @@ class WorkerSupervisor:
             if self.available_slots() == 0:
                 raise SupervisorCapacityError("runtime max_workers capacity reached")
 
-            self._seen_instances.add(request.agentInstanceId)
             stream_url = request.streamUrl.get_secret_value() if request.streamUrl else None
             stored_request = request.model_copy(update={"streamUrl": None})
             now_str = _utc_now()
@@ -217,20 +234,34 @@ class WorkerSupervisor:
                     else None
                 ),
             )
-            if request.leaseExpiresAt is not None:
-                self._schedule_expiry(entry, request.leaseExpiresAt)
-            self._runs[run_id] = entry
-            entry.runner_task = asyncio.create_task(
-                self._supervise_run(entry), name=f"worker-{run_id[:8]}"
-            )
+            entry.pinned_models = self.admission.reserve(request, resolved)
+            entry.pinned_model_signatures = {code: plan[1] for code, plan in resolved.items()}
+            try:
+                if request.leaseExpiresAt is not None:
+                    self._schedule_expiry(entry, request.leaseExpiresAt)
+                self._runs[run_id] = entry
+                entry.runner_task = asyncio.create_task(
+                    self._supervise_run(entry), name=f"worker-{run_id[:8]}"
+                )
+            except Exception:
+                cancel_run_timers(entry)
+                self._runs.pop(run_id, None)
+                self.admission.release(run_id)
+                raise
             return entry.to_status(), True
 
-    def renew_lease(self, run_id: str, deadline: datetime) -> RunStatus | None:
+    async def renew_lease(self, run_id: str, deadline: datetime) -> RunStatus | None:
         entry = self._runs.get(run_id)
         if entry is None:
             return None
         if entry.stop_requested or entry.actual_state not in ACTIVE_STATES:
             raise SupervisorConflict("run is no longer active")
+        if deadline <= datetime.now(UTC):
+            raise SupervisorConflict("run lease expired")
+        if entry.generation:
+            await self._confirmed_control(
+                entry, {"type": "lease", "leaseExpiresAt": deadline.isoformat()}
+            )
         self._schedule_expiry(entry, deadline)
         return entry.to_status()
 
@@ -242,9 +273,30 @@ class WorkerSupervisor:
     def _expire_lease(self, entry: _ManagedRun) -> None:
         expire_lease_entry(entry)
 
-    @staticmethod
-    def _preview_config(entry: _ManagedRun) -> tuple[str, bool, float]:
-        return parse_preview_config(entry.request.spec)
+    async def _confirmed_control(self, entry: _ManagedRun, payload: dict[str, Any]) -> None:
+        # Registration and writes are serialized on this event loop. Never wait for
+        # acknowledgements under the node lock, even for a stalled control channel.
+        proc = entry.process
+        if entry.stop_requested or proc is None or proc.returncode is not None:
+            raise SupervisorConflict("worker is unavailable")
+        kind = str(payload["type"])
+        expected = f"{kind}_applied"
+        if expected in entry.pending_controls:
+            raise SupervisorConflict(f"another {kind} update is awaiting confirmation")
+        request_id = uuid4().hex
+        ack = asyncio.get_running_loop().create_future()
+        entry.pending_controls[expected] = (request_id, ack)
+        try:
+            command = scoped_command(entry, {**payload, "requestId": request_id})
+            if not await self._send_stdin_command(proc, command):
+                raise SupervisorConflict(f"worker did not receive the {kind} update")
+            applied = await asyncio.wait_for(ack, timeout=2)
+            if not applied or entry.process is not proc or entry.stop_requested:
+                raise SupervisorConflict(f"worker changed while applying the {kind} update")
+        except TimeoutError:
+            raise SupervisorConflict(f"worker did not confirm the {kind} update") from None
+        finally:
+            entry.pending_controls.pop(expected, None)
 
     async def _send_stdin_command(
         self, proc: asyncio.subprocess.Process | None, payload: dict[str, Any]
@@ -274,7 +326,14 @@ class WorkerSupervisor:
                 conflict_cls=SupervisorConflict,
             )
         if should_send_cmd and proc is not None:
-            await self._send_stdin_command(proc, cmd_payload)
+            if entry.generation:
+                try:
+                    await self._confirmed_control(entry, cmd_payload)
+                except SupervisorConflict:
+                    await self.release_preview_lease(run_id, lease.viewerId)
+                    raise
+            else:
+                await self._send_stdin_command(proc, cmd_payload)
         return lease
 
     async def release_preview_lease(self, run_id: str, viewer_id: str) -> int | None:
@@ -292,7 +351,9 @@ class WorkerSupervisor:
     ) -> None:
         # An expiration callback can be delayed until after a new viewer has joined.
         if entry.process is proc and not entry.preview_viewers:
-            await self._send_stdin_command(proc, {"type": "preview", "enabled": False})
+            await self._send_stdin_command(
+                proc, scoped_command(entry, {"type": "preview", "enabled": False})
+            )
 
     def _expire_preview_viewer(self, run_id: str, viewer_id: str) -> None:
         entry = self._runs.get(run_id)
@@ -305,63 +366,51 @@ class WorkerSupervisor:
     async def update_windows(
         self, run_id: str, windows: list[ObservationWindow]
     ) -> RunStatus | None:
-        async with self._lock:
-            entry = self._runs.get(run_id)
-            if entry is None:
-                return None
-            proc = entry.process
-            if entry.stop_requested or proc is None or proc.returncode is not None:
-                raise SupervisorConflict("worker is unavailable for window updates")
-            if entry.pending_windows is not None:
-                raise SupervisorConflict("another window update is awaiting confirmation")
-            request_id = uuid4().hex
-            applied = asyncio.get_running_loop().create_future()
-            entry.pending_windows = (request_id, applied)
+        entry = self._runs.get(run_id)
+        if entry is None:
+            return None
+        await self._confirmed_control(
+            entry,
+            {
+                "type": "windows",
+                "windows": [window.model_dump() for window in windows],
+            },
+        )
+        entry.windows = list(windows)
+        entry.updated_at = _utc_now()
+        return entry.to_status()
 
-        try:
-            sent = await self._send_stdin_command(
-                proc,
-                {
-                    "type": "windows",
-                    "requestId": request_id,
-                    "windows": [window.model_dump() for window in windows],
-                },
-            )
-            if not sent:
-                raise SupervisorConflict("worker did not receive the windows")
-            try:
-                await asyncio.wait_for(applied, timeout=2.0)
-            except TimeoutError:
-                raise SupervisorConflict("worker did not confirm the windows") from None
-            if entry.process is not proc or entry.stop_requested:
-                raise SupervisorConflict("worker changed while applying the windows")
-            entry.windows = list(windows)
-            entry.updated_at = _utc_now()
-            return entry.to_status()
-        finally:
-            entry.pending_windows = None
-
-    async def stop_run(self, run_id: str) -> RunStatus | None:
+    async def stop_run(self, run_id: str, *, handover: bool = False) -> RunStatus | None:
         async with self._lock:
             entry = self._runs.get(run_id)
             if entry is None:
                 return None
             if entry.actual_state in TERMINAL_RUN_STATES:
                 return entry.to_status()
-            entry.stop_requested = True
-            entry.stop_event.set()
-            entry.transition(RunState.STOPPING, RunPhase.STOPPING)
+            if not entry.stop_requested:
+                entry.handover = handover
+                entry.stop_requested = True
+                entry.stop_event.set()
+                entry.transition(RunState.STOPPING, RunPhase.STOPPING)
+            elif not handover:
+                # A manual stop wins over a concurrent Agent handover or fence.
+                entry.handover = False
             proc = entry.process
             task = entry.runner_task
 
-        if proc is not None and proc.returncode is None:
+        if self._shared is None and proc is not None and proc.returncode is None:
             await self._terminate_process(proc)
         if task is not None:
             try:
                 await asyncio.wait_for(
-                    asyncio.shield(task), timeout=self._settings.stop_grace_seconds + 2.0
+                    asyncio.shield(task),
+                    timeout=12.0 if self._shared else self._settings.stop_grace_seconds + 2.0,
                 )
             except TimeoutError:
+                if self._shared is not None:
+                    # A successful DELETE lets Agent acknowledge STOPPED. Keep the seat
+                    # reserved and let Agent retry while a bounded source call drains.
+                    raise SupervisorConflict("worker is still stopping") from None
                 task.cancel()
                 try:
                     await task
@@ -412,17 +461,19 @@ class WorkerSupervisor:
             len(stale_ids),
         )
         results = await asyncio.gather(
-            *(self.stop_run(run_id) for run_id in stale_ids), return_exceptions=True
+            *(self.stop_run(run_id, handover=True) for run_id in stale_ids),
+            return_exceptions=True,
         )
-        return sum(
-            1 for item in results if not isinstance(item, BaseException) and item is not None
-        )
+        if any(isinstance(item, BaseException) for item in results):
+            raise SupervisorConflict("one or more fenced runs are still stopping")
+        return sum(item is not None for item in results)
 
     async def _terminate_process(self, proc: asyncio.subprocess.Process) -> None:
         await terminate_process(proc, grace_seconds=self._settings.stop_grace_seconds)
 
     def _record_terminated(self, run_id: str) -> None:
         entry = self._runs.get(run_id)
+        self.admission.release(run_id, handover=bool(entry and entry.handover))
         if entry:
             cancel_run_timers(entry)
         if run_id in self._terminated_order:
@@ -443,6 +494,7 @@ class WorkerSupervisor:
         *,
         returncode: int,
         bootstrap_ok: bool,
+        process_attempt: int | None = None,
     ) -> float | None:
         return classify_worker_exit(
             entry,
@@ -453,26 +505,46 @@ class WorkerSupervisor:
             max_restarts=self._settings.max_restarts,
             backoff_base=self._backoff_base,
             now_mono=monotonic(),
+            process_attempt=process_attempt,
         )
+
+    async def _execute_dedicated(self, entry: _ManagedRun) -> tuple[int, bool, int | None]:
+        """Legacy command-factory workers implement the original one-shot pipe contract."""
+        proc = await asyncio.create_subprocess_exec(
+            *self._command_factory(entry.request),
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+            env=_worker_env(),
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        entry.process = proc
+        entry.pid = proc.pid
+        if not entry.stop_requested:
+            entry.transition(RunState.CONNECTING, RunPhase.SPAWNED)
+        entry.stdout_task = asyncio.create_task(self._read_stdout(entry, proc.stdout))
+        entry.stderr_task = asyncio.create_task(self._read_stderr(entry, proc.stderr))
+        bootstrap_ok = not entry.stop_requested and await self._send_bootstrap(entry, proc)
+        if not bootstrap_ok:
+            await self._terminate_process(proc)
+        code = await proc.wait()
+        await self._drain_readers(entry)
+        entry.process = None
+        entry.pid = None
+        return code, bootstrap_ok, None
 
     async def _supervise_run(self, entry: _ManagedRun) -> None:
         try:
             while not entry.stop_requested and not self._closing:
                 entry.stalled = False
+                entry.stop_event.clear()
                 entry.exit_code = None
                 entry.signal_name = None
                 entry.last_healthy_mono = monotonic()
                 entry.updated_at = _utc_now()
-                cmd = self._command_factory(entry.request)
                 try:
-                    proc = await asyncio.create_subprocess_exec(
-                        *cmd,
-                        stdin=asyncio.subprocess.PIPE,
-                        stdout=asyncio.subprocess.PIPE,
-                        stderr=asyncio.subprocess.PIPE,
-                        env=_worker_env(),
-                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-                    )
+                    execute = self._shared.execute if self._shared else self._execute_dedicated
+                    code, bootstrap_ok, process_attempt = await execute(entry)
                 except OSError as exc:
                     entry.transition(
                         RunState.FAILED,
@@ -486,66 +558,23 @@ class WorkerSupervisor:
                         entry.run_id,
                         entry.message,
                     )
-                    self._record_terminated(entry.run_id)
                     return
 
-                async with self._lock:
-                    entry.process = proc
-                    entry.pid = proc.pid
-                    should_abort = entry.stop_requested or self._closing
-                    if not should_abort:
-                        entry.transition(RunState.CONNECTING, RunPhase.SPAWNED)
-
-                if should_abort:
-                    await self._terminate_process(proc)
-                    await self._drain_readers(entry)
-                    entry.process = None
-                    entry.pid = None
-                    entry.transition(RunState.STOPPED, RunPhase.STOPPED)
-                    self._record_terminated(entry.run_id)
-                    return
-
-                LOG.info(
-                    "Worker started taskId=%s runId=%s assignmentId=%s pid=%s",
-                    entry.request.taskId,
-                    entry.run_id,
-                    entry.request.assignmentId,
-                    proc.pid,
-                )
-                entry.stdout_task = asyncio.create_task(self._read_stdout(entry, proc.stdout))
-                entry.stderr_task = asyncio.create_task(self._read_stderr(entry, proc.stderr))
-
-                bootstrap_ok = await self._send_bootstrap(entry, proc)
-                if not bootstrap_ok:
-                    await self._terminate_process(proc)
-                else:
-                    mode, _raw_enabled, _fps = self._preview_config(entry)
-                    if entry.preview_viewers and mode == PreviewMode.ON_DEMAND:
-                        await self._send_stdin_command(
-                            proc,
-                            {
-                                "type": "preview",
-                                "enabled": True,
-                                "pushBaseUrl": entry.preview_push_base_url,
-                                "ffmpegBin": entry.preview_ffmpeg_bin,
-                            },
-                        )
-
-                returncode = await proc.wait()
-                await self._drain_readers(entry)
+                if process_attempt is not None:
+                    self.admission.update(entry.run_id, {"models": []})
                 await asyncio.to_thread(self._event_queue.recover_finished_run, entry.run_id)
-                entry.process = None
-                entry.pid = None
-                entry.exit_code = returncode
-                entry.signal_name = _signal_name(returncode)
+                entry.exit_code = code
+                entry.signal_name = _signal_name(code)
                 entry.updated_at = _utc_now()
-
                 backoff = self._classify_terminal_exit(
-                    entry, returncode=returncode, bootstrap_ok=bootstrap_ok
+                    entry,
+                    returncode=code,
+                    bootstrap_ok=bootstrap_ok,
+                    process_attempt=process_attempt,
                 )
-                if backoff is None:
-                    self._record_terminated(entry.run_id)
+                if backoff is None or entry.stop_requested:
                     return
+                entry.stop_event.clear()
                 try:
                     await asyncio.wait_for(entry.stop_event.wait(), timeout=backoff)
                 except TimeoutError:
@@ -576,10 +605,23 @@ class WorkerSupervisor:
         await read_stdout_loop(entry, stream, on_message=self._apply_worker_event)
 
     def _apply_worker_event(self, entry: _ManagedRun, msg: dict[str, Any]) -> None:
-        if msg.get("type") == "windows_applied":
-            pending = entry.pending_windows
+        if entry.stop_requested or entry.stalled or self._closing:
+            return
+        if entry.lease_timer and entry.lease_timer.when() <= asyncio.get_running_loop().time():
+            self._expire_lease(entry)
+            return
+        kind = msg.get("type")
+        if kind == "metrics":
+            self.admission.update(entry.run_id, msg)
+            return
+        if kind == "event":
+            delivery = msg.get("delivery")
+            if not isinstance(delivery, dict) or delivery.get("runId") != entry.run_id:
+                return
+        if isinstance(kind, str) and kind.endswith("_applied"):
+            pending = entry.pending_controls.get(kind)
             if pending and msg.get("requestId") == pending[0] and not pending[1].done():
-                pending[1].set_result(None)
+                pending[1].set_result(True)
             return
         apply_worker_event(
             entry,
@@ -601,7 +643,10 @@ class WorkerSupervisor:
                     timeout_seconds=self._settings.stall_timeout_seconds,
                     now_mono=monotonic(),
                 )
-                if stalled_procs:
+                if self._shared and stalled_procs:
+                    for entry, _ in stalled_procs:
+                        entry.stop_event.set()
+                elif stalled_procs:
                     await asyncio.gather(
                         *(self._terminate_process(proc) for _, proc in stalled_procs),
                         return_exceptions=True,

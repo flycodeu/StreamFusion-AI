@@ -46,6 +46,8 @@ public class AuditChanges {
                     "afterGroupId",
                     "beforeLifecycle",
                     "afterLifecycle",
+                    "beforeRecordingAllowed",
+                    "afterRecordingAllowed",
                     "beforeDefaultProfileId",
                     "afterDefaultProfileId",
                     "label",

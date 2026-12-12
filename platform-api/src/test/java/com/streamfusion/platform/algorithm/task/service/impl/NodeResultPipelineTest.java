@@ -235,7 +235,17 @@ class NodeResultPipelineTest extends CameraTestSupport {
         assertThat(batch(instance, open.deepCopy()).at("/0/status").asText()).isEqualTo("REJECTED");
         var output = open.putObject("output").put("schemaVersion", 1);
         output.putObject("data").put("mark", "000731").putArray("values").add(12).add(34);
-        assertThat(batch(instance, open).at("/0/code").asText()).isEqualTo("RUN_RECEIPT_PENDING");
+        var oversized = open.deepCopy();
+        var values =
+                oversized
+                        .putObject("output")
+                        .put("schemaVersion", 1)
+                        .putObject("data")
+                        .putArray("values");
+        for (int i = 0; i < 65; i++) values.add(i);
+        var mixed = batch(instance, oversized, open);
+        assertThat(mixed.at("/0/status").asText()).isEqualTo("REJECTED");
+        assertThat(mixed.at("/1/code").asText()).isEqualTo("RUN_RECEIPT_PENDING");
         var receipt =
                 Map.of(
                         "state",

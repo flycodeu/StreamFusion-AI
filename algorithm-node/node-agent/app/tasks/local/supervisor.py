@@ -28,11 +28,14 @@ from app.core.errors import NodeApiError
 from app.core.time_utils import parse_iso_utc, safe_pid, utc_now_iso
 from app.supervision.run_helpers import (
     make_run_record,
+    model_capacity_message,
     prefer_live_run,
     stop_active_runs_for_assignment,
 )
 from app.supervision.runtime_client import RuntimeClient, RuntimeRejected, RuntimeUnavailable
+from app.tasks.capacity import node_limit, reserve_local
 from app.tasks.db import db_session
+from app.tasks.inference import ensure_inference_policy
 from app.tasks.local.crypto import decrypt_source
 from app.tasks.local.models import LocalTask
 from app.tasks.local.spec import build_runtime_spec, compute_windows
@@ -49,8 +52,10 @@ _ACTIVE_STATES = ACTIVE_RUNTIME_STATES
 
 
 class CapacityExceededError(NodeApiError, RuntimeError):
-    def __init__(self, message: str) -> None:
-        super().__init__(ErrorCode.CAPACITY_EXCEEDED, message, status=503)
+    def __init__(self, message: str, record: RunRecord | None = None) -> None:
+        self.record = record
+        code = ErrorCode.MODEL_CAPACITY_EXCEEDED if record else ErrorCode.CAPACITY_EXCEEDED
+        super().__init__(code, message, status=503)
 
 
 def _utc_now() -> str:
@@ -102,7 +107,7 @@ def _upsert_run_from_live(
         version=int(task.version),
         task_id=_local_assignment_id(task.id),
         epoch=1,
-        sha256=spec_sha,
+        sha256=str(live.get("sha256") or spec_sha),
         instance=str(live.get("agentInstanceId") or LOCAL_INSTANCE),
         run_id=str(live["runId"]),
         actual_state=str(live.get("actualState") or RunState.PREPARING.value),
@@ -128,9 +133,19 @@ def start_local_task(
     aid = _local_assignment_id(task.id)
 
     with _LOCAL_LOCK:
-        # Stop any active previous version/run of this local task before starting the new one.
-        for run_id_old in stop_active_runs_for_assignment(rt, aid, active_states=_ACTIVE_STATES):
-            _WINDOW_REFRESH_AFTER.pop(run_id_old, None)
+        # Manual start and reconciliation may race. Reuse an already active matching run.
+        for live in rt.list_runs():
+            if live.get("assignmentId") != aid or live.get("actualState") not in _ACTIVE_STATES:
+                continue
+            if (
+                live.get("taskVersion") == task.version
+                and live.get("agentInstanceId") == LOCAL_INSTANCE
+            ):
+                previous = run_store.get(aid, int(task.version))
+                if previous and previous.run_id == live.get("runId"):
+                    return previous
+            rt.stop_run(str(live["runId"]))
+            _WINDOW_REFRESH_AFTER.pop(str(live["runId"]), None)
 
         caps = rt.capabilities()
         if caps.get("availableSlots") == 0:
@@ -148,7 +163,7 @@ def start_local_task(
             source_type=task.source_type,
             schedule_anchor=anchor,
         )
-        windows = compute_windows(config, anchor_utc=anchor, tz_offset=settings.log_timezone)
+        windows = compute_windows(spec, anchor_utc=anchor)
         run_id = str(uuid4())
         preview_target: dict[str, str] | None = None
         try:
@@ -176,8 +191,37 @@ def start_local_task(
         if preview_target is not None:
             payload["previewTarget"] = preview_target
         try:
-            started = rt.start_run(payload)
+            ensure_inference_policy(rt)
+            with reserve_local(aid, node_limit(settings.max_tasks, caps.get("maxTasks"))) as ok:
+                if not ok:
+                    raise CapacityExceededError("节点名额已被本地或平台任务占用")
+                started = rt.start_run(payload)
+                _WINDOW_REFRESH_AFTER[run_id] = _next_window_refresh_at(windows, datetime.now(UTC))
+                return _upsert_run_from_live(run_store, task, started, sha)
         except RuntimeRejected as exc:
+            if exc.code == ReasonCode.MODEL_CAPACITY_EXCEEDED:
+                message = model_capacity_message(exc)
+                denied = make_run_record(
+                    assignment_id=aid,
+                    version=int(task.version),
+                    task_id=aid,
+                    epoch=1,
+                    sha256=sha,
+                    instance=LOCAL_INSTANCE,
+                    run_id="",
+                    actual_state=RunState.FAILED,
+                    phase=RunPhase.MODEL_CAPACITY_EXCEEDED,
+                    reason_code=ReasonCode.MODEL_CAPACITY_EXCEEDED,
+                    message=message,
+                )
+                run_store.upsert(denied)
+                # The UI exposes manual start when desired state is STOPPED. Also prevent
+                # an Agent restart from automatically retrying this declined task.
+                with db_session():
+                    LocalTask.objects.filter(id=task.id, version=task.version).update(
+                        desired_state=DesiredState.STOPPED.value
+                    )
+                raise CapacityExceededError(message, denied) from None
             if exc.status == 503:
                 raise CapacityExceededError(
                     "节点并发任务数已达上限，请先停止其他运行中任务后再试"
@@ -185,9 +229,6 @@ def start_local_task(
             raise
         finally:
             raw_url = ""
-
-        _WINDOW_REFRESH_AFTER[run_id] = _next_window_refresh_at(windows, datetime.now(UTC))
-        return _upsert_run_from_live(run_store, task, started, sha)
 
 
 def stop_local_task(
@@ -286,6 +327,14 @@ def reconcile_local_once(
         aid = _local_assignment_id(task.id)
         key = (aid, int(task.version))
         live = live_by_key.get(key)
+        previous = existing_records.get(key)
+        if (
+            previous
+            and previous.reason_code == ReasonCode.MODEL_CAPACITY_EXCEEDED
+            and (live is None or live.get("actualState") in TERMINAL_RUNTIME_STATES)
+        ):
+            # Retain the rejection for the operator. Only an explicit start may retry it.
+            continue
 
         if task.desired_state != DesiredState.RUNNING:
             has_local_record = any(k[0] == aid for k in existing_records)
@@ -300,7 +349,7 @@ def reconcile_local_once(
 
         config = _parse_config(task)
         anchor = task.updated_at or task.created_at
-        _spec, sha = build_runtime_spec(
+        spec, sha = build_runtime_spec(
             task.id,
             task.name,
             int(task.version),
@@ -326,9 +375,7 @@ def reconcile_local_once(
                 rec = _upsert_run_from_live(run_store, task, live, sha)
                 refresh_at = _WINDOW_REFRESH_AFTER.get(rec.run_id)
                 if state in _ACTIVE_STATES and (refresh_at is None or now_utc >= refresh_at):
-                    windows = compute_windows(
-                        config, anchor_utc=anchor, tz_offset=settings.log_timezone
-                    )
+                    windows = compute_windows(spec, anchor_utc=anchor)
                     try:
                         rt.update_windows(rec.run_id, windows)
                     except (RuntimeUnavailable, RuntimeRejected) as exc:
@@ -358,6 +405,8 @@ def reconcile_local_once(
         try:
             start_local_task(settings, task, runtime=rt, runs=run_store)
         except CapacityExceededError as exc:
+            if exc.record is not None:
+                continue
             run_store.upsert(
                 make_run_record(
                     assignment_id=aid,
@@ -368,8 +417,8 @@ def reconcile_local_once(
                     instance=LOCAL_INSTANCE,
                     run_id="",
                     actual_state=RunState.FAILED,
-                    phase=RunPhase.CAPACITY_EXCEEDED,
-                    reason_code=ReasonCode.CAPACITY_EXCEEDED,
+                    phase=exc.code,
+                    reason_code=exc.code,
                     message=str(exc),
                 )
             )
@@ -416,7 +465,7 @@ def _stop_owned_local_runs(rt: RuntimeClient) -> None:
                 and run.get("agentInstanceId") == LOCAL_INSTANCE
                 and run.get("actualState") in _ACTIVE_STATES
             ):
-                rt.stop_run(str(run["runId"]))
+                rt.stop_run(str(run["runId"]), handover=True)
     except RuntimeUnavailable:
         pass
 
@@ -444,6 +493,7 @@ async def supervise_local(settings: Settings) -> None:
         name="local-image-upload",
     )
     next_upload_gc = monotonic() + 600.0
+    next_policy_check = 0.0
     try:
         while True:
             try:
@@ -453,6 +503,12 @@ async def supervise_local(settings: Settings) -> None:
                     runtime=rt,
                     runs=runs,
                 )
+                if monotonic() >= next_policy_check:
+                    next_policy_check = monotonic() + 5.0
+                    try:
+                        await asyncio.to_thread(ensure_inference_policy, rt)
+                    except RuntimeUnavailable:
+                        LOG.debug("Runtime inference policy unavailable")
                 if monotonic() >= next_upload_gc:
                     next_upload_gc = monotonic() + 600.0
                     await asyncio.to_thread(

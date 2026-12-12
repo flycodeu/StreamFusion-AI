@@ -1,5 +1,6 @@
 import type { SoftwareJob } from "../software/software";
 import type { Host } from "../hosts/hosts";
+import type { InstallTransferStatus } from "../jobs/jobPresentation";
 import type { RuntimePolicy } from "../software/runtime/runtimePolicy";
 import type { CredentialReference, ManagementDefinition, ParameterDefinition } from "../software/actions/softwareManagement";
 
@@ -306,6 +307,8 @@ export interface ServiceInstallReceipt {
 }
 
 export interface ServiceInstallJob extends SoftwareJob {
+  phaseName?: string;
+  installTransfer?: InstallTransferStatus;
   result?: unknown;
 }
 

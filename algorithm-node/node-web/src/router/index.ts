@@ -27,7 +27,7 @@ export const router = createRouter({
       path: '/events',
       name: 'events',
       component: () => import('../features/events/EventsPage.vue'),
-      meta: { title: '告警记录', breadcrumbs: ['节点管理', '告警记录'] },
+      meta: { title: '检测记录', breadcrumbs: ['节点管理', '检测记录'] },
     },
     {
       path: '/registry',

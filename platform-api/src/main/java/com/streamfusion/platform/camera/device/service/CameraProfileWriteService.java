@@ -319,6 +319,7 @@ class CameraProfileWriteService {
                 camera.getName(),
                 camera.getLifecycle(),
                 replacement,
+                Boolean.TRUE.equals(camera.getRecordingAllowed()),
                 camera.getVersion() + 1,
                 context);
     }

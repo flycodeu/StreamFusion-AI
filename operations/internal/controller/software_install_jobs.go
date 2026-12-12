@@ -25,6 +25,7 @@ func (h *HTTP) processSoftwareInstall(ctx context.Context, id string, req deploy
 	if !claimed {
 		return
 	}
+	defer h.installProgress.Delete(id)
 	archive := ""
 	if req.Installation.Source.Type == "ARCHIVE" || (req.Installation.Source.Type == "ONLINE" && req.Installation.Source.ByteSize > 0) {
 		var materialID string

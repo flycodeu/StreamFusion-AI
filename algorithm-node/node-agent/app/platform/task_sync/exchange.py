@@ -1,15 +1,9 @@
-import http.client
-import logging
-
-from app.platform.task_sync.assignments import receive_assignment
 from app.platform.task_sync.models import Assignment, Inventory
-from app.platform.task_sync.reconciler import reconcile_runs, reconcile_stops
-from app.platform.transport.client import PlatformClient, RejectedRequest
+from app.platform.task_sync.reconciler import StartCursor, reconcile_runs, reconcile_stops
+from app.platform.transport.client import PlatformClient
 from app.supervision.runtime_client import RuntimeClient
 from app.tasks.inbox.repository import TaskInbox
 from app.tasks.runs.repository import RunRepository
-
-LOG = logging.getLogger("streamfusion.task_sync")
 
 
 def _inventory(client: PlatformClient) -> tuple[list[Assignment], int]:
@@ -48,32 +42,10 @@ def sync_assignments(
     runtime: RuntimeClient,
     scenarios: dict[str, str],
     windows_expiry: dict[str, str | None],
+    start_cursor: StartCursor | None = None,
 ) -> tuple[int, bool]:
     items, revision = _inventory(client)
     stops = reconcile_stops(client, inbox, runs, runtime, items)
-    accepted_leases: dict[tuple[str, int], str] = {}
-    for item in items:
-        if item.desiredState == "STOPPED" and (
-            (item.assignmentId, item.taskVersion) in stops.handled_keys
-            or item.runId is not None
-            or runs.get(item.assignmentId, item.taskVersion) is not None
-        ):
-            continue
-        try:
-            deadline = receive_assignment(client, inbox, item, scenarios=scenarios, runs=runs)
-            if deadline:
-                accepted_leases[(item.assignmentId, item.taskVersion)] = deadline
-        except RejectedRequest as exc:
-            if exc.status in (401, 403):
-                raise
-            if exc.status not in (404, 409):
-                LOG.warning(
-                    "Assignment receive failed assignmentId=%s status=%d",
-                    item.assignmentId,
-                    exc.status,
-                )
-        except (OSError, http.client.HTTPException):
-            LOG.warning("Assignment receive interrupted assignmentId=%s", item.assignmentId)
     outcome = reconcile_runs(
         client,
         inbox,
@@ -82,6 +54,7 @@ def sync_assignments(
         items,
         stopped_run_ids=stops.stopped_run_ids,
         windows_expiry=windows_expiry,
-        accepted_leases=accepted_leases,
+        scenarios=scenarios,
+        start_cursor=start_cursor,
     )
     return revision, outcome.has_starting_workers

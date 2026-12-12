@@ -30,7 +30,7 @@ LOG = logging.getLogger("streamfusion.worker.supervisor")
 
 
 def expire_lease_entry(entry: ManagedRun) -> None:
-    """Transition an active worker to STOPPING/LEASE_EXPIRED and terminate its child process."""
+    """Signal this run. Only a legacy dedicated process may be terminated directly."""
     if entry.stop_requested or entry.actual_state not in ACTIVE_RUN_STATES:
         return
     entry.stop_requested = True
@@ -41,7 +41,7 @@ def expire_lease_entry(entry: ManagedRun) -> None:
         reason_code=ReasonCode.LEASE_EXPIRED,
     )
     LOG.warning("Worker lease expired taskId=%s runId=%s", entry.request.taskId, entry.run_id)
-    if entry.process is not None and entry.process.returncode is None:
+    if entry.generation is None and entry.process is not None and entry.process.returncode is None:
         try:
             entry.process.kill()
         except ProcessLookupError:
@@ -61,6 +61,7 @@ def schedule_lease_expiry(
         raise conflict_cls("run lease expired")
     if entry.lease_timer:
         entry.lease_timer.cancel()
+    entry.request = entry.request.model_copy(update={"leaseExpiresAt": deadline})
     entry.lease_timer = loop.call_later(remaining, on_expire, entry)
 
 
@@ -94,7 +95,7 @@ def acquire_preview_for_entry(
             "视频文件已分析完成",
             code=RuntimeErrorCode.PREVIEW_VIDEO_COMPLETED,
         )
-    if entry.actual_state not in NON_TERMINAL_RUN_STATES:
+    if entry.stop_requested or entry.actual_state not in NON_TERMINAL_RUN_STATES:
         raise conflict_cls(
             "任务当前未运行，无法开启实时预览",
             code=RuntimeErrorCode.PREVIEW_RUN_NOT_ACTIVE,

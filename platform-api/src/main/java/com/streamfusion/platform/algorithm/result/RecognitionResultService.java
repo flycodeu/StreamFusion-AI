@@ -58,6 +58,8 @@ public class RecognitionResultService {
         row.setBoxes(array(row.getBoxesJson()));
         row.setOutput(array(row.getOutputJson()));
         row.setGroupPath(array(row.getGroupPathJson()));
+        if (row.getVideoJson() != null && "ALARM".equals(row.getResultKind()))
+            row.setVideo(VideoEvidence.read(json, row.getVideoJson(), id).view());
         return row;
     }
 
